@@ -40,7 +40,17 @@ public enum MemberErrorCode implements ErrorCode {
             "비밀번호로 가입한 계정만 비밀번호를 바꿀 수 있습니다."),
     // 비밀번호 재설정(MB-D034): 토큰 없음·만료·사용됨·회원 불일치를 한 코드로 응답한다
     PASSWORD_RESET_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "MEMBER_PASSWORD_RESET_TOKEN_INVALID",
-            "재설정 링크가 만료되었거나 이미 사용되었습니다. 비밀번호 재설정을 다시 요청해 주세요.");
+            "재설정 링크가 만료되었거나 이미 사용되었습니다. 비밀번호 재설정을 다시 요청해 주세요."),
+    // 관리자 회원 관리(MB-D036, MB-D037)
+    MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "MEMBER_NOT_FOUND", "회원을 찾을 수 없습니다."),
+    ADMIN_TRANSITION_NOT_ALLOWED(HttpStatus.CONFLICT, "MEMBER_ADMIN_TRANSITION_NOT_ALLOWED",
+            "이 회원의 현재 상태에서는 요청한 변경을 할 수 없습니다."),
+    ADMIN_SELF_CHANGE_FORBIDDEN(HttpStatus.CONFLICT, "MEMBER_ADMIN_SELF_CHANGE_FORBIDDEN",
+            "자기 자신을 정지하거나 강등할 수 없습니다."),
+    LAST_ADMIN_PROTECTED(HttpStatus.CONFLICT, "MEMBER_LAST_ADMIN_PROTECTED",
+            "마지막 관리자는 정지하거나 강등할 수 없습니다."),
+    ADMIN_CHANGE_CONFLICT(HttpStatus.CONFLICT, "MEMBER_ADMIN_CHANGE_CONFLICT",
+            "다른 관리자 변경과 겹쳤습니다. 잠시 후 다시 시도해 주세요.");
 
     /** 비밀번호 변경·재설정에서 유출 비밀번호 검사를 할 수 없을 때의 안내(코드는 {@link #PASSWORD_CHECK_UNAVAILABLE}). */
     public static final String PASSWORD_CHECK_UNAVAILABLE_FOR_CHANGE_DETAIL =

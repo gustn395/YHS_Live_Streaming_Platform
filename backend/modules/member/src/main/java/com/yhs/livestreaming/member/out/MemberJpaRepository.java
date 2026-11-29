@@ -5,18 +5,20 @@ import org.springframework.data.jpa.repository.Lock;
 import com.yhs.livestreaming.member.domain.AccountStatus;
 import com.yhs.livestreaming.member.domain.AccountType;
 import com.yhs.livestreaming.member.domain.Member;
+import com.yhs.livestreaming.member.domain.MemberRole;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-interface MemberJpaRepository extends JpaRepository<Member, Long> {
+interface MemberJpaRepository extends JpaRepository<Member, Long>, JpaSpecificationExecutor<Member> {
 
     /** 가입 사전 검사(MB-D030): 만료 LOCAL PENDING을 빼고 이 username을 쥔 회원이 있는지. */
     @Query("select count(m) > 0 from Member m where m.username = :username and not (m.accountType = :local "
@@ -112,4 +114,29 @@ interface MemberJpaRepository extends JpaRepository<Member, Long> {
             + "where m.id = :id and m.accountStatus = :active")
     int updateNicknameOfActive(@Param("id") long id, @Param("nickname") String nickname, @Param("now") Instant now,
                                @Param("active") AccountStatus active);
+
+    /** 관리자 변경(MB-D037 ①): 이 트랜잭션에만 잠금 대기 상한을 건다(SET LOCAL과 같음). 호출자 트랜잭션 안에서만 부른다. */
+    @Query(value = "select set_config('lock_timeout', :value, true)", nativeQuery = true)
+    String setLocalLockTimeout(@Param("value") String value);
+
+    /**
+     * 관리자 변경(MB-D037 ①②): 관리 변경 고정 키의 트랜잭션 단위 advisory lock. 커밋·롤백 때 풀린다. 세션 단위 advisory lock은
+     * 쓰지 않는다. 호출자 트랜잭션 안에서만 부른다.
+     */
+    @Query(value = "select count(*) from (select pg_advisory_xact_lock(:key)) l", nativeQuery = true)
+    long acquireTransactionAdvisoryLock(@Param("key") long key);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update Member m set m.accountStatus = :to, m.updatedAt = :now where m.id = :id and m.accountStatus = :from")
+    int updateStatus(@Param("id") long id, @Param("from") AccountStatus from, @Param("to") AccountStatus to,
+                     @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update Member m set m.role = :to, m.updatedAt = :now where m.id = :id and m.role = :from")
+    int updateRole(@Param("id") long id, @Param("from") MemberRole from, @Param("to") MemberRole to,
+                   @Param("now") Instant now);
+
+    @Query("select count(m) from Member m where m.id <> :excludedId and m.role = :admin and m.accountStatus = :active")
+    long countActiveAdminsExcept(@Param("excludedId") long excludedId, @Param("admin") MemberRole admin,
+                                 @Param("active") AccountStatus active);
 }

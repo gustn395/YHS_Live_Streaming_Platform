@@ -135,5 +135,19 @@
 | 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (PR #37 대응 S5) | 성공(exit 0). global 55, member 386, app 172 통과 | |
 | 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (PR #37 S6 반영 뒤 S5, S10 뒤 최종 S5 각 1회) | 성공(exit 0). 두 번 모두 global 55, member 386, app 172 통과(실패·오류·건너뜀 0) | S6 반영: 재설정 통합 테스트의 쿠키 배열을 `Browser` record로 |
 | 2026-11-29 | `.\gradlew.bat :app:build` (PR #37 대응 Commit 직전) | 성공(exit 0) | |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*RedisMemberAuthStateRevokerTest"` (#39 단계 C, 구현 전 RED) | 8건 중 8 실패(단언 실패) | 정리 포트 껍데기. 구현 뒤 같은 명령 + `*RedisCredentialChangeStoreTest` 성공(각 8건) |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*AdminMemberChangeServiceTest"` (단계 D, RED) | 14건 중 14 실패(`UnsupportedOperationException`·단언) | 첫 실행은 Java 21 API(`getFirst`·`removeLast`) 컴파일 오류 → 테스트 수정 뒤 RED. 구현 뒤 14건 통과 |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*AdminMemberLockPersistenceTest"` (단계 D, RED) | 8건 중 8 실패 | 어댑터 껍데기. Flyway `V20261129_1`은 validate 통과. 구현 뒤 8건 통과(같은 연결·lock_timeout 409·동시 상호 정지/강등·대기 중 강등 403·Redis 실패 롤백) |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*AdminMemberQueryServiceTest"` / `"*AdminMemberSearchPersistenceTest"` (단계 E, RED) | 8건 중 8 실패 / 6건 중 6 실패 | 구현 뒤 8·6건 통과(첫 GREEN 시도는 Java 문자 리터럴 오류로 컴파일 실패 → 수정) |
+| 2026-11-29 | 임시 `TmpExplainProbeTest`(50,000행 EXPLAIN, 실행 뒤 파일 삭제) | 실행됨 | username·email 접두 LIKE는 Seq Scan, `ORDER BY id DESC LIMIT/OFFSET`은 PK 역방향 Index Scan. collation `en_US.utf8`. 인덱스는 추가하지 않음(승인 대기) |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*LoginCompletionServiceTest"` (단계 H, RED) | 30건 중 6 실패 | GOOGLE 잠금·role·커밋 보상 미구현. 구현 뒤 30건 + `*GoogleLoginServiceTest` 8건 통과 |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*MemberAdminPropertiesTest"` / `"*LogoutAllServiceTest"` (RED) | 3건 중 2 실패 / 2건 중 2 실패 | 구현 뒤 3·2건 통과 |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*LoginCompletionAdminRacePersistenceTest"` (구현 뒤 작성) | 6건 통과 | 변이(GOOGLE 완료에서 잠금 제거) 뒤 같은 명령: GOOGLE 경합 4건 실패 확인 → 파일 백업으로 되돌림 |
+| 2026-11-29 | `./gradlew :app:test --tests "*AdminMemberApiIntegrationTest"` (단계 F, RED) | 13건 중 13 실패(404 등) | 구현 뒤 13건 중 2 실패: 해석할 수 없는 enum 값이 `COMMON_BAD_REQUEST`(global 계약) → 테스트 기대값을 global 계약에 맞춤 → 13건 통과 |
+| 2026-11-29 | `./gradlew :app:test --tests "*LogoutAllApiIntegrationTest"` (단계 G, RED) | 4건 중 2 실패(404) | 구현 뒤 4건 통과 |
+| 2026-11-29 | `./gradlew :app:test --tests "*MemberOpenApiIntegrationTest"` (MB-T099, 구현 뒤 작성) | 3건 통과 | 변이(OpenAPI 보정에서 관리자 컨트롤러 제외) 뒤 1 실패 확인 → 되돌림 |
+| 2026-11-29 17:49 | `./gradlew :modules:global:test :modules:member:test :app:test --rerun --continue` (S5 전 전체 재실행) | 성공(exit 0). global 55, member 450, app 194 통과 | 실패·건너뜀 0 |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*MemberAdminPropertiesTest" --tests "*AdminMemberChangeServiceTest"` (S6 수용 지적의 회귀 테스트, 수정 전 RED) | 18건 중 2 실패 | `500us` 설정이 기동됨(0ms=무기한 대기), Redis 뒤 reload. 수정 뒤 같은 테스트 + `*LoginCompletionServiceTest`·`*AdminMemberLockPersistenceTest` 통과(3·15·30·8건) |
+| 2026-11-29 18:09 | `./gradlew :modules:global:test :modules:member:test :app:test --rerun --continue` (S6 반영 뒤 S5) | 성공(exit 0). global 55, member 451, app 194 통과 | 실패·건너뜀 0 |
 
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음).

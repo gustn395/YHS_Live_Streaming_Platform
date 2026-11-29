@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -94,4 +95,23 @@ public interface ApiV1MemberSpec {
     ResponseEntity<Void> changePassword(@Parameter(hidden = true) AuthenticatedMember me,
                                         @RequestBody PasswordChangeRequest request,
                                         @Parameter(hidden = true) HttpServletResponse httpResponse);
+
+    @Operation(summary = "모든 기기 로그아웃",
+            description = "이 브라우저를 포함해 로그인한 모든 기기의 로그인 세션을 폐기하고, 진행 중인 로그인 OTP를 무효로 한다. "
+                    + "비밀번호 재설정 링크는 그대로다. 성공하면 Access·Refresh·OTP Challenge 쿠키를 지우고 CSRF 토큰을 새로 "
+                    + "만든다. 이미 OTP 확인을 마치고 완료 중인 로그인까지 취소하지는 않는다.",
+            security = {@SecurityRequirement(name = ACCESS_SCHEME), @SecurityRequirement(name = CSRF_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "모든 기기에서 로그아웃됨(쿠키 삭제, 새 XSRF-TOKEN)"),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "CSRF 실패. code=AUTH_CSRF_INVALID",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "인증 저장소 장애(쿠키·CSRF 토큰 유지, 다시 시도 가능). "
+                    + "code=AUTH_SESSION_STORE_UNAVAILABLE",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<Void> logoutAll(@Parameter(hidden = true) AuthenticatedMember me,
+                                   @Parameter(hidden = true) HttpServletRequest httpRequest,
+                                   @Parameter(hidden = true) HttpServletResponse httpResponse);
 }

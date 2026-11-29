@@ -43,6 +43,8 @@ final class LoginFakes {
         Runnable onActivate;
         final List<Boolean> lockedAtActivate = new ArrayList<>();
         Runnable onLockedRead;
+        /** 잠금 트랜잭션의 커밋 실패(work는 끝났지만 커밋 예외) 흉내. */
+        RuntimeException commitFailure;
 
         void add(Member member) {
             byUsername.put(member.getUsername(), member);
@@ -129,7 +131,11 @@ final class LoginFakes {
             }
             locked = true;
             try {
-                return work.apply(findById(id));
+                T result = work.apply(findById(id));
+                if (commitFailure != null) {
+                    throw commitFailure;
+                }
+                return result;
             } finally {
                 locked = false;
             }

@@ -14,6 +14,7 @@ import com.yhs.livestreaming.member.app.otp.OtpService;
 import com.yhs.livestreaming.member.app.password.DummyPasswordHash;
 import com.yhs.livestreaming.member.app.password.PasswordHasher;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
+import com.yhs.livestreaming.member.app.session.MemberAuthStateRevoker;
 import com.yhs.livestreaming.member.app.session.RandomTokens;
 import java.time.Clock;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -74,5 +75,10 @@ public class MemberLoginConfig {
     @Bean
     LogoutService logoutService(LoginSessionStore sessions) {
         return new LogoutService(sessions);
+    }
+
+    @Bean
+    LogoutAllService logoutAllService(MemberAuthStateRevoker revoker) {
+        return new LogoutAllService(revoker);
     }
 }

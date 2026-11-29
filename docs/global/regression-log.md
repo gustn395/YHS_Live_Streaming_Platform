@@ -26,5 +26,8 @@
 | 2026-11-26 | `.\gradlew.bat :app:test --tests "*AccessTokenCookieIntegrationTest" --tests "*RefreshLogoutApiIntegrationTest" --tests "*AuthStoreFailureIntegrationTest"` (GL-T018 회귀 테스트 추가, 수정 전) | 32건 중 4 실패(의도) | GL-T018, Refresh(유효 Access 동반) CSRF 유지, 로그아웃 성공·장애 CSRF |
 | 2026-11-26 | 같은 범위 + `CsrfIntegrationTest`·`LoginApiIntegrationTest` (`NullAuthenticatedSessionStrategy` 적용 후) | 성공(exit 0) | 디버그 프로브 제거(`[DEBUG-s4c1]` 0건) |
 | 2026-11-26 | `.\gradlew.bat :modules:global:test :modules:member:test :app:test` | 성공(exit 0). global 54, member 202, app 98 통과 | app 중 global 쪽 33(`AccessTokenCookieIntegrationTest` 6) |
+| 2026-11-29 | `./gradlew :app:test --tests "*SecurityChainIntegrationTest"` (GL-T021, #39, 구현 전 RED) | 15건 중 1 실패 | USER가 `/api/v1/admin/**`에서 200. URL 규칙 추가 뒤 15건 + `*ModuleBoundaryTest` 7건 통과 |
+| 2026-11-29 17:49 | `./gradlew :modules:global:test :modules:member:test :app:test --rerun --continue` | 성공(exit 0). global 55, member 450, app 194 통과 | |
+| 2026-11-29 18:09 | `./gradlew :modules:global:test :modules:member:test :app:test --rerun --continue` (S6 반영 뒤) | 성공(exit 0). global 55, member 451, app 194 통과 | |
 
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음, CI가 실행), 실행 가능한 WAR 기동·외부 Tomcat 배포 확인.

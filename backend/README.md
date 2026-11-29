@@ -82,8 +82,19 @@ main 대상 PR, main push, 수동 실행(`workflow_dispatch`) 때 [`.github/work
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 없음 | Google OIDC 로그인 클라이언트(Google Cloud Console의 웹 애플리케이션). 비어 있으면 기동 실패. 테스트·CI는 실제 값을 쓰지 않는다([MB-D023](../docs/member/decisions.md#1-확정-결정)) |
 | `MEMBER_OAUTH_PUBLIC_BASE_URL` | 없음 | 브라우저가 보는 서비스 출처(경로 없는 `https://호스트[:포트]`, `http`는 `localhost`·`127.0.0.1`·`[::1]`만: `__Host-` 쿠키가 Secure라서). Google 콘솔의 승인된 Redirect URI는 `{이 값}/api/v1/auth/oauth2/code/google`이다. 비었거나 형식이 틀리면 기동 실패([MB-D024](../docs/member/decisions.md#1-확정-결정)) |
 | `MEMBER_PASSWORD_RESET_LINK_BASE_URL` | 없음 | 비밀번호 재설정 메일 링크의 Frontend 출처(경로 없는 `https://호스트[:포트]`, `http`는 `localhost`·`127.0.0.1`·`[::1]`만). 링크는 `{값}/password-reset#token=…`. 없거나 형식이 틀리면 기동 실패([MB-D034](../docs/member/decisions.md#1-확정-결정)) |
+| `MEMBER_ADMIN_LOCK_TIMEOUT` | `3s` | 관리자 상태·역할 변경 트랜잭션의 DB 잠금 대기 상한(`SET LOCAL lock_timeout`). 넘으면 409 `MEMBER_ADMIN_CHANGE_CONFLICT`. 0 이하면 기동 실패([MB-D037](../docs/member/decisions.md#1-확정-결정)) |
 
 요청·로그인·OTP 제한 수치는 `member.limits.*` 설정으로 바꿀 수 있고 기본값이 정책 값이다([MB-D017](../docs/member/decisions.md#1-확정-결정), [MB-D018](../docs/member/decisions.md#1-확정-결정)). 요청 제한의 클라이언트 IP는 `getRemoteAddr()`만 쓴다. 리버스 프록시 뒤에 두면 모든 요청이 프록시 IP로 묶이므로 외부 공개 전에 [MB-U06](../docs/member/decisions.md#2-미결)을 정해야 한다.
+
+첫 관리자 지정([MB-D036](../docs/member/decisions.md#1-확정-결정)): 관리자를 만드는 API·기동 설정은 없다. 운영자가 DB에서
+기존 ACTIVE 회원 하나를 직접 ADMIN으로 바꾼다. 이 수정은 기존 로그인 세션을 폐기하지 않고 감사 이력도 남기지 않으며, 다음 로그인·Refresh부터
+ADMIN 토큰이 발급된다. 강등·정지는 세션 폐기와 감사 이력이 필요하므로 SQL이 아니라 관리자 API로 한다.
+
+```sql
+-- 결과가 정확히 1행인지 확인한다(0행이면 대상이 없거나 ACTIVE USER가 아니다)
+UPDATE members SET role = 'ADMIN', updated_at = now()
+WHERE id = :memberId AND account_status = 'ACTIVE' AND role = 'USER';
+```
 
 원칙:
 
