@@ -2,6 +2,7 @@ import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { server } from '../../test/msw/server';
 import { createApiClient } from '../../shared/api/apiClient';
+import { createFakeAuthBridge } from '../../test/fakeAuthBridge';
 import { fetchProfile, parseProfileResponse, updateNickname } from './memberProfileApi';
 
 // FE-T060(응답 계약): Backend MemberProfileResponse 8개 필드·열거값·계정 유형별 username(MB-D028, member module.md API 표).
@@ -86,11 +87,37 @@ describe('fetchProfile·updateNickname', () => {
       }),
     );
     const client = createApiClient();
-    client.attachAuthBridge({ currentEpoch: () => 1, sessionSignal: () => new AbortController().signal, recoverSession: async () => 'unavailable' });
+    const fake = createFakeAuthBridge();
+    client.attachAuthBridge(fake.bridge);
     await expect(updateNickname(client, { nickname: '새이름', expectedMemberId: 7 })).resolves.toEqual({
       type: 'profile',
       profile: local({ nickname: '새이름' }),
     });
     expect(seen).toEqual({ body: { nickname: '새이름' }, csrf: 't1' });
+    expect(fake.stats.lockRuns).toBe(1); // 인증 쿠키 잠금 안에서 보낸다(FE-D061)
+  });
+
+  it('조회도 인증 쿠키 잠금 안에서 보낸다(FE-D061)', async () => {
+    server.use(http.get(ME, () => HttpResponse.json(local())));
+    const client = createApiClient();
+    const fake = createFakeAuthBridge();
+    client.attachAuthBridge(fake.bridge);
+    await expect(fetchProfile(client, { expectedMemberId: 7 })).resolves.toMatchObject({ type: 'profile' });
+    expect(fake.stats.lockRuns).toBe(1);
+  });
+
+  it('잠금 메서드가 없는 브리지로는 조회·수정을 보내지 않는다', async () => {
+    let calls = 0;
+    server.use(
+      http.get(ME, () => {
+        calls += 1;
+        return HttpResponse.json(local());
+      }),
+    );
+    const client = createApiClient();
+    client.attachAuthBridge({ currentEpoch: () => 1, sessionSignal: () => new AbortController().signal, recoverSession: async () => 'unavailable' });
+    await expect(fetchProfile(client, { expectedMemberId: 7 })).rejects.toThrow(/runWithAuthLock/);
+    await expect(updateNickname(client, { nickname: 'x', expectedMemberId: 7 })).rejects.toThrow(/runWithAuthLock/);
+    expect(calls).toBe(0);
   });
 });

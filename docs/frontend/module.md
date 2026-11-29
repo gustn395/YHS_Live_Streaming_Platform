@@ -52,10 +52,10 @@ frontend/
 
 ## 2. As-Is
 
-2026-11-29, 브랜치 `feature/40-frontend-my-info-layout` 작업 트리 기준(기준 커밋 9735eab = FE-05 PR #38, 커밋 전). FE-01(#14) 이후 FE-03(#23)에서 바뀐 것은
+2026-11-29, 브랜치 `feature/40-frontend-my-info-layout` 커밋 24b1cf9 + 작업 트리(CodeRabbit 1차 반영, 커밋 전) 기준. FE-01(#14) 이후 FE-03(#23)에서 바뀐 것은
 CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#26)에서 바뀐 것은 로그인 성공 전환·로그인·OTP 화면·공용 마감 대기·로컬 E2E다.
 FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 복구·공통 인증 잠금·탭 간 알림·재인증 필요·로그아웃·가입 화면 리다이렉트다.
-FE-07(#40)에서 바뀐 것은 앱 레이아웃·내 정보 화면·공유 회원 프로필·화면 요청의 세션 종료 보고(`reportSessionEnd`)다.
+FE-07(#40)에서 바뀐 것은 앱 레이아웃·내 정보 화면·공유 회원 프로필·화면 요청의 세션 종료 보고(`reportSessionEnd`)·화면 요청의 인증 쿠키 잠금(FE-D061)이다.
 
 - 빌드: Vite 8.3.8 + TypeScript 6.0.3, React 19.3.1, React Router 7.18.5(data 모드), Axios 1.21.1. 의존성 버전·선정 근거는
   [regression-log.md](regression-log.md). Node `^24.15.0`(`engines`), `.nvmrc` 24.
@@ -186,7 +186,8 @@ FE-07(#40)에서 바뀐 것은 앱 레이아웃·내 정보 화면·공유 회�
   재발송하면 history state를 새 값으로 replace, 다시 시작이면 `/login?from=`으로 replace하고 사유 state, 처음부터 다시 로그인 링크는 `from`을 유지). history state는 브라우저가 새로고침에도 유지하므로 일반 로그인 뒤 새로고침해도 저장된
   만료 시각·재발송 가능 시각을 그대로 쓴다(마감 시각이라 새로고침으로 늘어나지 않음).
 - 앱 레이아웃·내 정보(FE-07, FE-D055~FE-D058):
-  - `src/features/profile/memberProfileApi.ts`: `fetchProfile`(GET `/me`, `session`)·`updateNickname`(PATCH `/me` `{nickname}`, `session`, CSRF는 공통 Client).
+  - `src/features/profile/memberProfileApi.ts`: `fetchProfile`(GET `/me`, `session`)·`updateNickname`(PATCH `/me` `{nickname}`, `session`, CSRF는 공통 Client). 둘 다
+    `authCookieLock: true`로 인증 쿠키 공통 잠금 안에서 보낸다(FE-D061).
     파서는 memberId를 먼저 비교해 다르면 `memberMismatch`(형식 오류에 가려지지 않음), 그다음 8개 필드·`accountType`·`accountStatus` 열거값·LOCAL만 username을 검사한다.
     role은 비어 있지 않은 문자열만 본다(FE-D060 예외, 인증 응답의 principal 파서는 그대로).
   - `MemberProfileProvider.tsx`(+`memberProfileContext.ts`·`useMemberProfile.ts`): 주체(`{epoch, memberId}`)별 상태 `loading`·`ready`·`error`. 현재 주체의 상태가 없을 때만
@@ -195,7 +196,12 @@ FE-07(#40)에서 바뀐 것은 앱 레이아웃·내 정보 화면·공유 회�
     `'accountDisabled'`. 언마운트(StrictMode 가상 언마운트 포함)하면 진행 중 조회를 abort한다. `replaceProfile`은 PATCH 성공 응답 전용이다.
   - `NicknameEditor.tsx`(+`profileText.ts`): 지역 상태(수정 모드·입력·필드 오류·저장 중). `validateNickname`·`javaStrip`(가입 화면)을 재사용한다. 오류는
     `classifyFormFailure`로 나누고 `session-renewed`는 먼저 다시 저장 안내, transport(network·timeout·2xx 형식 오류)는 결과 불명, 503·5xx는 미반영을 단정하지 않는
-    안내. 늦은 응답은 시작 주체와 비교해 버린다. 화면이 주체별 `key`로 다시 만든다.
+    안내(전송 전 실패 `beforeSend`면 저장하지 못했다고 안내). 저장 중 입력 칸은 `readOnly`(제출값 고정, 오류 칸 포커스는 가능). 늦은 응답은 시작 주체와 비교해 버린다.
+    화면이 주체별 `key`로 다시 만든다.
+  - 공통 Client의 인증 쿠키 잠금(FE-D061): `ApiRequest.authCookieLock`(session 범위만)이면 `AuthBridge.runWithAuthLock` 안에서 전송 직전 검사(세대·취소)·CSRF 읽기·전송·응답
+    수신을 하고, 401 복구는 잠금을 놓은 뒤 한다(GET 재요청은 다시 잠금). 잠금 메서드가 없으면 `ApiRequestError`로 보내지 않는다. 실패 분류는 FE-D061 (4)이고,
+    보유 상한은 lockSignal의 이유(`TimeoutError`)로만 판정한다. AuthProvider는 생명주기가 있을 때만 `runWithAuthLock`을 붙이고(잠금 안에서 인증 상태 재확인),
+    생명주기의 `runExclusive`는 대기 초과 timeout·대기 중 취소 canceled를 beforeSend로 던지며 Web Locks 미지원이면 잠금 없이 실행한다.
   - `src/app/layout/AppLayout.tsx`(+CSS·`layoutText.ts`): `MemberProfileProvider`(앱 단일 Client) + Header(서비스 이름·`내 정보`·닉네임 말줄임·`LogoutButton`) + `Outlet`.
     `src/app/pages/MyInfoPage.tsx`(+CSS): 표시 항목 `dl`, 조회 중 `status`, 실패 `alert`+`다시 시도`.
   - 한계: 세대가 바뀌기 전에 서버에 전달된 PATCH는 취소되지 않는다. 다른 탭의 닉네임 변경은 새로고침·레이아웃 재마운트 때 반영된다.

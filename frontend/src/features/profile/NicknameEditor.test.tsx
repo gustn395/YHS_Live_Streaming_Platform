@@ -4,6 +4,8 @@ import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { server } from '../../test/msw/server';
 import { createApiClient, type AuthBridge } from '../../shared/api/apiClient';
+import { ApiError } from '../../shared/api/apiError';
+import { createFakeAuthBridge } from '../../test/fakeAuthBridge';
 import { AuthContext, type AuthContextValue } from '../auth/authContext';
 import { MESSAGES as SIGNUP_MESSAGES } from '../signup/signupValidation';
 import { MemberProfileProvider } from './MemberProfileProvider';
@@ -40,7 +42,7 @@ function SharedNickname() {
   return <p data-testid="shared">{profile?.nickname ?? '-'}</p>;
 }
 
-function setup(options: { recover?: AuthBridge['recoverSession'] } = {}) {
+function setup(options: { recover?: AuthBridge['recoverSession']; lock?: NonNullable<AuthBridge['runWithAuthLock']> } = {}) {
   const counts = { get: 0, patch: 0, bodies: [] as unknown[] };
   server.use(
     http.get(ME, () => {
@@ -49,11 +51,12 @@ function setup(options: { recover?: AuthBridge['recoverSession'] } = {}) {
     }),
   );
   const client = createApiClient();
-  client.attachAuthBridge({
-    currentEpoch: () => 1,
-    sessionSignal: () => new AbortController().signal,
-    recoverSession: options.recover ?? (async () => 'unavailable'),
-  });
+  client.attachAuthBridge(
+    createFakeAuthBridge({
+      ...(options.recover === undefined ? {} : { recover: options.recover }),
+      ...(options.lock === undefined ? {} : { lock: options.lock }),
+    }).bridge,
+  );
   const reportSessionEnd = vi.fn(() => true);
   const auth: AuthContextValue = {
     state: { status: 'authenticated', epoch: 1, principal: { memberId: 7, role: 'USER' } },
@@ -132,6 +135,9 @@ describe('닉네임 수정 흐름(FE-T056)', () => {
     await user.click(saveButton());
     expect(saveButton()).toBeDisabled();
     expect(cancelButton()).toBeDisabled();
+    // 저장 중에는 제출값이 바뀌지 않게 입력을 막는다(서버 필드 오류가 다른 값에 붙지 않게, CR1)
+    await user.type(input(), '추가');
+    expect(input()).toHaveValue(' 새이름 ');
     await user.click(saveButton());
     held.open();
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(PROFILE_TEXT.saved));
@@ -229,6 +235,43 @@ describe('PATCH 오류(FE-T057)', () => {
     patchWith(counts, () => HttpResponse.json({ status: 403, code: 'MEMBER_ACCOUNT_DISABLED' }, { status: 403, headers: PROBLEM }));
     await saveNew(user);
     await waitFor(() => expect(reportSessionEnd).toHaveBeenCalledWith(1, 'accountDisabled'));
+  });
+
+  it('잠금 대기 초과(전송 전 실패)는 저장하지 못했다고 안내하고 PATCH를 보내지 않는다', async () => {
+    let lockCalls = 0;
+    const { counts, user } = setup({
+      lock: async <T,>(send: (lockSignal: AbortSignal | undefined) => Promise<T>) => {
+        lockCalls += 1;
+        // 첫 호출은 프로필 조회라 통과시키고, 그다음(PATCH)은 대기 초과로 끝낸다
+        if (lockCalls === 1) return send(new AbortController().signal);
+        throw new ApiError({ kind: 'timeout' }, { beforeSend: true });
+      },
+    });
+    patchWith(counts, () => HttpResponse.json(body('새이름')));
+    await saveNew(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent(PROFILE_TEXT.rejected);
+    expect(counts.patch).toBe(0);
+    expect(input()).toHaveValue('새이름');
+  });
+
+  it('전송을 시작한 뒤 보유 상한으로 끊기면 결과 불명으로 안내한다', async () => {
+    let lockCalls = 0;
+    const { counts, user } = setup({
+      lock: async <T,>(send: (lockSignal: AbortSignal | undefined) => Promise<T>) => {
+        lockCalls += 1;
+        const hold = new AbortController();
+        if (lockCalls > 1) setTimeout(() => hold.abort(new DOMException('hold timeout', 'TimeoutError')), 30);
+        return send(hold.signal);
+      },
+    });
+    patchWith(counts, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return HttpResponse.json(body('새이름'));
+    });
+    await saveNew(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent(PROFILE_TEXT.unknown);
+    expect(counts.patch).toBe(1);
+    expect(screen.getByTestId('shared')).toHaveTextContent('테스터');
   });
 
   it('응답의 memberId가 다르면 재인증 필요를 보고하고 공유 프로필을 바꾸지 않는다', async () => {

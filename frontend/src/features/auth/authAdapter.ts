@@ -1,3 +1,4 @@
+import type { AuthLockedSend } from '../../shared/api/apiClient';
 import type { AuthChannelHandle, AuthMessage } from './authChannel';
 import type { AuthMarkers } from './authMarkers';
 import type { InitResult } from './authState';
@@ -28,4 +29,10 @@ export interface AuthLifecycle {
   verifyOtp(code: string, signal?: AbortSignal): Promise<AuthPrincipal>;
   /** 공통 잠금 안의 로그아웃. 204만 ok. */
   logout(signal?: AbortSignal): Promise<LogoutOutcome>;
+  /**
+   * 인증 쿠키를 바꿀 수 있는 화면 요청을 공통 잠금 안에서 실행한다(FE-D061). fn은 보유 상한 signal을 받는다.
+   * Web Locks가 없으면 FE-D046 미지원 예외대로 잠금 없이 실행한다. 대기 초과는 timeout, 대기 중 취소는 canceled이고
+   * 둘 다 beforeSend(전송 전)다. 로그아웃·OTP 확인의 기존 분류는 바꾸지 않는다.
+   */
+  runExclusive<T>(fn: AuthLockedSend<T>, signal: AbortSignal | undefined): Promise<T>;
 }

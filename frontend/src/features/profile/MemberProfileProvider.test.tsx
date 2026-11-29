@@ -6,6 +6,7 @@ import { server } from '../../test/msw/server';
 import { createFakeLocks } from '../../test/fakeLocks';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createApiClient } from '../../shared/api/apiClient';
+import { createFakeAuthBridge } from '../../test/fakeAuthBridge';
 import { AUTH_CHANNEL_NAME } from '../auth/authChannel';
 import { REAUTH_KEY } from '../auth/authMarkers';
 import { AuthContext, type AuthContextValue } from '../auth/authContext';
@@ -153,7 +154,7 @@ describe('공유 회원 프로필(FE-T054)', () => {
       }),
     );
     const client = createApiClient();
-    client.attachAuthBridge({ currentEpoch: () => 1, sessionSignal: () => new AbortController().signal, recoverSession: async () => 'unavailable' });
+    client.attachAuthBridge(createFakeAuthBridge().bridge);
     const fixed: AuthContextValue = {
       state: { status: 'authenticated', epoch: 1, principal: { memberId: 7, role: 'USER' } },
       retry: () => undefined,

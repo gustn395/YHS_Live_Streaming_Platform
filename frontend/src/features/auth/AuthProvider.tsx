@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
-import type { ApiClient, AuthBridge } from '../../shared/api/apiClient';
+import type { ApiClient, AuthBridge, AuthLockedSend } from '../../shared/api/apiClient';
+import { ApiError } from '../../shared/api/apiError';
 import type { AuthAdapter } from './authAdapter';
 import type { AuthMessage } from './authChannel';
 import { AuthContext, type AuthContextValue, type LogoutResult } from './authContext';
@@ -188,6 +189,15 @@ export function AuthProvider<P>({
         return (await checkInUse(epoch, true)) ? 'usable' : 'unavailable';
       },
     };
+    // 화면 요청의 인증 쿠키 잠금(FE-D061). 생명주기가 없는 어댑터에는 두지 않는다(잠금 요청은 보내지 않는다).
+    if (lifecycle) {
+      bridge.runWithAuthLock = <T,>(send: AuthLockedSend<T>, signal: AbortSignal | undefined) =>
+        lifecycle.runExclusive(async (lockSignal) => {
+          // 잠금을 기다리는 동안 인증이 끝났으면 보내지 않는다. 세대 비교는 공통 Client가 한다.
+          if (!scope.isAuthenticated()) throw new ApiError({ kind: 'canceled' }, { beforeSend: true });
+          return send(lockSignal);
+        }, signal);
+    }
     return client.attachAuthBridge(bridge);
   }, [client, scope, lifecycle, checkInUse]);
 

@@ -612,3 +612,23 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D055~FE-D059](deci
 | S5 최종 | lint / typecheck / `npx vitest run` / build | 0 / 0 / 49파일 799건 통과 / 성공·checkDist 통과 |
 | 로컬 E2E 3회차(최종) | `down -v` 뒤 기동, Full 9 → PR 7(HIBP 스텁, dev 서버) | **9 통과(118s 실측) / 7 통과(44s 실측)**. `hibp_stub_check --min-ok 16` → ok 16·unexpected 0 |
 | 정리(최종) | Frontend·Backend·스텁 종료, `down -v` | `yhs-e2e` 컨테이너 0·볼륨 0, 스텁 통계 파일 삭제 |
+
+#### Phase 5 CodeRabbit 1차(CR1·CR2) — 커밋 24b1cf9 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| CR1 RED·GREEN | 저장 중 입력 시도 단언 추가 → `npx vitest run src/features/profile/NicknameEditor.test.tsx` | 1건 실패(값이 바뀜) → `readOnly={saving}` 뒤 통과 |
+| CR2 RED(공통 Client) | `apiClient.cookieLock.test.ts` 13건 | 11건 실패(옵션 없음), 2건 통과(옵션 없는 요청 회귀, 복구 사이 세대 변경 시 재요청 없음 — 기존 동작) |
+| CR2 RED(인증) | `AuthProvider.authCookieLock.test.tsx` 7건 | 6건 실패(`runExclusive`·브리지 메서드 없음), 1건 통과(생명주기 없는 어댑터는 공통 Client가 이미 막음). 대기 중 로그아웃 테스트는 잠금이 요청 순서(FIFO)라는 점을 반영해 다른 탭 로그아웃 알림으로 다시 씀 |
+| CR2 RED(프로필) | 명시적 가짜 잠금 브리지(`src/test/fakeAuthBridge.ts`)로 교체 후 profile 테스트 | 5건 실패(잠금 미사용, 전송 전/후 실패 구분 없음) |
+| GREEN | `authCookieLock`·`runWithAuthLock`·`runExclusive`·AuthProvider 브리지·프로필 옵션·`beforeSend` 안내 | shared/api 155, features/auth 261, features/profile 50 통과 |
+| Mutation | 잠금 우회(`if (false && runWithAuthLock …)`) / 전송 뒤 보유 상한 판정 제거 | 11건 실패 / 1건 실패로 잡힘 → 되돌림 |
+| Vitest 전체 | `npx vitest run` | 51파일 823건 통과(실패 0) |
+| lint·typecheck | `npm run lint` / `npx tsc -b --noEmit` | 0 / 0 |
+| S6(CR 반영분) RED·GREEN | 보유 signal이 상한 아닌 이유(AbortError)로 끊긴 경우 테스트 추가 | 1건 실패(timeout으로 분류) → 보유 상한을 lockSignal 이유(`TimeoutError`)로만 판정하게 고친 뒤 통과. 함께 추가한 직렬화·해제 검증(같은 탭 로그아웃이 잠금을 쥔 동안 대기 뒤 세대 변경으로 미전송, PATCH 대기·최신 CSRF, 대기 취소 뒤 대기열 비움, 호출자 취소 뒤 잠금 해제)은 처음부터 통과(기존 동작 확인용 회귀) |
+| S6 반영 뒤 | `npx vitest run` / lint / typecheck | 51파일 826건 통과 / 0(테스트 파일의 렌더 중 바깥 변수 대입 1건을 effect로 고친 뒤) / 0 |
+| S10(CR 반영분) | 보안 리뷰 1회(S6 반영·S5 재검증 뒤) | 후보 0건 |
+| `origin/main` 확인 | `git fetch` 뒤 `git merge-tree --write-tree HEAD origin/main`(main 3c882e6 = BE-10 #41) | 충돌 없음(main 쪽 변경은 backend·docs/member·global·policy) |
+| S5 최종(CR 반영분) | lint / typecheck / `npx vitest run` / build | 0 / 0 / 51파일 826건 통과 / 성공·checkDist 통과 |
+| 로컬 E2E 4회차 | 1차 기동 실패: Backend `member.otp.hmac-key가 Base64 형식이 아니다` — 원인은 로컬 실행 스크립트(저장소 밖)에서 Git Bash(MSYS)가 `/`로 시작한 난수 키 환경변수를 Windows 경로로 바꾼 것. 키가 `/`로 시작하지 않게 생성하도록 스크립트만 고침(제품·저장소 변경 없음) | 재기동 뒤 **Full 9 통과(135s 실측) / PR 7 통과(54s 실측)**. `hibp_stub_check --min-ok 16` → ok 16·unexpected 0 |
+| 정리 | Frontend·Backend·스텁 종료, `down -v` | `yhs-e2e` 컨테이너 0·볼륨 0, 스텁 통계 파일 삭제 |

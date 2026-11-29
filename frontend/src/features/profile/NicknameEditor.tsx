@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { isApiError, type ApiFailure } from '../../shared/api/apiError';
+import { isApiError, type ApiError } from '../../shared/api/apiError';
 import { classifyFormFailure } from '../../shared/api/formFailure';
 import styles from '../../shared/ui/AuthForm.module.css';
 import { COMMON_TEXT } from '../../shared/ui/commonText';
@@ -67,7 +67,7 @@ export function NicknameEditor({ client }: { client: ApiClient }) {
     clear();
   };
 
-  const showFailure = (failure: ApiFailure, start: ProfileOwner) => {
+  const showFailure = ({ failure, beforeSend }: ApiError, start: ProfileOwner) => {
     if (failure.kind === 'session-renewed') {
       // 인증만 갱신했고 PATCH는 다시 보내지 않았다(FE-D047).
       show(errorBanner(PROFILE_TEXT.renewed));
@@ -84,7 +84,8 @@ export function NicknameEditor({ client }: { client: ApiClient }) {
         show(errorBanner(COMMON_TEXT.csrfUnavailable));
         return;
       case 'transport':
-        show(errorBanner(PROFILE_TEXT.unknown));
+        // 보내기 전에 끝났으면(잠금 대기 초과 등) 반영되지 않은 것이 확정이다. 보낸 뒤면 결과를 모른다(FE-D058 (4), FE-D061).
+        show(errorBanner(beforeSend ? PROFILE_TEXT.rejected : PROFILE_TEXT.unknown));
         return;
       case 'too-many':
         show(errorBanner(form.retryAfterSeconds === undefined ? COMMON_TEXT.tooMany : COMMON_TEXT.tooManyWithTime(Math.ceil(form.retryAfterSeconds / 60))));
@@ -139,7 +140,7 @@ export function NicknameEditor({ client }: { client: ApiClient }) {
       }
     } catch (caught: unknown) {
       if (!stillCurrent()) return;
-      if (isApiError(caught)) showFailure(caught.failure, start);
+      if (isApiError(caught)) showFailure(caught, start);
       else show(errorBanner(PROFILE_TEXT.rejected));
     } finally {
       savingRef.current = false;
@@ -161,6 +162,8 @@ export function NicknameEditor({ client }: { client: ApiClient }) {
               id={INPUT_ID}
               className={fieldError === null ? styles.input : `${styles.input} ${styles.inputInvalid}`}
               value={value}
+              // 저장 중에는 제출값이 바뀌지 않게 막는다. disabled가 아니라 readOnly라 400 필드 오류 때 포커스를 옮길 수 있다(FE-D028)
+              readOnly={saving}
               onChange={(event) => {
                 setValue(event.target.value);
                 setFieldError(null);

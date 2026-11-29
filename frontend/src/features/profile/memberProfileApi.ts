@@ -67,21 +67,24 @@ interface ProfileRequestOptions {
   signal?: AbortSignal;
 }
 
-/** 회원 프로필 조회(`GET /api/v1/members/me`). 현재 인증에 의존하므로 session 범위다(FE-D056 (2), 401 복구는 FE-D047). */
+/**
+ * 회원 프로필 조회(`GET /api/v1/members/me`). 현재 인증에 의존하므로 session 범위다(FE-D056 (2), 401 복구는 FE-D047).
+ * Backend가 회원 없음·PENDING 401과 DISABLED 403에서 인증 쿠키를 지우므로 인증 쿠키 잠금 안에서 보낸다(FE-D061).
+ */
 export function fetchProfile(client: ApiClient, { expectedMemberId, signal }: ProfileRequestOptions): Promise<ProfileResult> {
   return client.request(
-    { method: 'get', path: '/v1/members/me', authScope: 'session', ...(signal === undefined ? {} : { signal }) },
+    { method: 'get', path: '/v1/members/me', authScope: 'session', authCookieLock: true, ...(signal === undefined ? {} : { signal }) },
     (data, status) => parseProfileResponse(data, status, expectedMemberId),
   );
 }
 
-/** 닉네임 수정(`PATCH /api/v1/members/me`). 본문은 닉네임 전체 값이다(FE-D058 (4)). CSRF는 공통 Client가 붙인다. */
+/** 닉네임 수정(`PATCH /api/v1/members/me`). 본문은 닉네임 전체 값이다(FE-D058 (4)). CSRF는 공통 Client가 잠금 안에서 붙인다(FE-D061). */
 export function updateNickname(
   client: ApiClient,
   { nickname, expectedMemberId, signal }: ProfileRequestOptions & { nickname: string },
 ): Promise<ProfileResult> {
   return client.request(
-    { method: 'patch', path: '/v1/members/me', authScope: 'session', data: { nickname }, ...(signal === undefined ? {} : { signal }) },
+    { method: 'patch', path: '/v1/members/me', authScope: 'session', authCookieLock: true, data: { nickname }, ...(signal === undefined ? {} : { signal }) },
     (data, status) => parseProfileResponse(data, status, expectedMemberId),
   );
 }
