@@ -19,7 +19,7 @@ function fakeBridge(initialEpoch = 1) {
       }
       return c.signal;
     },
-    reportSessionLost: vi.fn(),
+    recoverSession: vi.fn<AuthBridge['recoverSession']>(async () => 'unavailable'),
   };
   return {
     bridge,
@@ -89,10 +89,10 @@ describe('401 판정', () => {
     const failure = await failureOf(client.request({ method: 'get', path: '/v1/me', authScope }));
     expect(failure).toMatchObject({ kind: 'http', status: 401 });
     if (expected) {
-      expect(bridge.reportSessionLost).toHaveBeenCalledTimes(1);
-      expect(bridge.reportSessionLost).toHaveBeenCalledWith(7);
+      expect(bridge.recoverSession).toHaveBeenCalledTimes(1);
+      expect(bridge.recoverSession).toHaveBeenCalledWith(7);
     } else {
-      expect(bridge.reportSessionLost).not.toHaveBeenCalled();
+      expect(bridge.recoverSession).not.toHaveBeenCalled();
     }
   });
 
@@ -115,7 +115,106 @@ describe('401 판정', () => {
     fake.advance();
     release();
     expect(await failureOf(pending)).toEqual({ kind: 'canceled' });
-    expect(fake.bridge.reportSessionLost).not.toHaveBeenCalled();
+    expect(fake.bridge.recoverSession).not.toHaveBeenCalled();
+  });
+});
+
+// FE-T045: session 범위 401의 자동 복구(FE-D047). GET만 같은 세대에서 최대 1회 다시 보낸다
+describe('자동 복구', () => {
+  const PROBLEM = { 'Content-Type': 'application/problem+json' };
+  const unauthorized = () => HttpResponse.json({ status: 401, code: 'AUTH_UNAUTHENTICATED' }, { status: 401, headers: PROBLEM });
+
+  function counting(method: 'get' | 'post', responses: (() => Response)[]) {
+    const calls = { count: 0 };
+    const handler = () => {
+      const response = responses[Math.min(calls.count, responses.length - 1)];
+      calls.count += 1;
+      if (!response) throw new Error('응답 없음');
+      return response();
+    };
+    server.use(method === 'get' ? http.get('*/api/v1/items', handler) : http.post('*/api/v1/items', handler));
+    return calls;
+  }
+
+  it('GET 401 → 복구 사용 가능 → 1회 다시 보내 성공한다', async () => {
+    const calls = counting('get', [unauthorized, () => HttpResponse.json({ ok: true })]);
+    const client = createApiClient();
+    const fake = fakeBridge(4);
+    vi.mocked(fake.bridge.recoverSession).mockResolvedValue('usable');
+    client.attachAuthBridge(fake.bridge);
+    await expect(client.request({ method: 'get', path: '/v1/items', authScope: 'session' })).resolves.toEqual({ ok: true });
+    expect(calls.count).toBe(2);
+    expect(fake.bridge.recoverSession).toHaveBeenCalledTimes(1);
+    expect(fake.bridge.recoverSession).toHaveBeenCalledWith(4);
+  });
+
+  it('다시 보낸 GET도 401이면 더 복구하지 않고 실패로 끝난다', async () => {
+    const calls = counting('get', [unauthorized]);
+    const client = createApiClient();
+    const fake = fakeBridge(4);
+    vi.mocked(fake.bridge.recoverSession).mockResolvedValue('usable');
+    client.attachAuthBridge(fake.bridge);
+    expect(await failureOf(client.request({ method: 'get', path: '/v1/items', authScope: 'session' }))).toMatchObject({ kind: 'http', status: 401 });
+    expect(calls.count).toBe(2);
+    expect(fake.bridge.recoverSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('POST 401은 복구해도 다시 보내지 않고 session-renewed로 끝난다', async () => {
+    document.cookie = 'XSRF-TOKEN=t1; path=/';
+    const calls = counting('post', [unauthorized, () => HttpResponse.json({ ok: true })]);
+    const client = createApiClient();
+    const fake = fakeBridge(4);
+    vi.mocked(fake.bridge.recoverSession).mockResolvedValue('usable');
+    client.attachAuthBridge(fake.bridge);
+    expect(await failureOf(client.request({ method: 'post', path: '/v1/items', authScope: 'session', data: {} }))).toEqual({ kind: 'session-renewed' });
+    expect(calls.count).toBe(1);
+  });
+
+  it('복구할 수 없으면 원래 401로 끝나고 다시 보내지 않는다', async () => {
+    const calls = counting('get', [unauthorized, () => HttpResponse.json({ ok: true })]);
+    const client = createApiClient();
+    const fake = fakeBridge(4);
+    client.attachAuthBridge(fake.bridge);
+    expect(await failureOf(client.request({ method: 'get', path: '/v1/items', authScope: 'session' }))).toMatchObject({ kind: 'http', status: 401 });
+    expect(calls.count).toBe(1);
+  });
+
+  it('복구를 기다리는 동안 호출자 signal이 취소되면 그 요청만 바로 canceled로 끝난다(CodeRabbit)', async () => {
+    counting('get', [unauthorized]);
+    const client = createApiClient();
+    const fake = fakeBridge(4);
+    vi.mocked(fake.bridge.recoverSession).mockImplementation(() => new Promise(() => undefined));
+    client.attachAuthBridge(fake.bridge);
+    const controller = new AbortController();
+    const pending = client.request({ method: 'get', path: '/v1/items', authScope: 'session', signal: controller.signal });
+    await vi.waitFor(() => expect(fake.bridge.recoverSession).toHaveBeenCalled());
+    controller.abort();
+    expect(await failureOf(pending)).toEqual({ kind: 'canceled' });
+  });
+
+  it('복구를 기다리는 동안 세대가 바뀌면 복구가 끝나지 않아도 바로 canceled로 끝난다(CodeRabbit)', async () => {
+    counting('get', [unauthorized]);
+    const client = createApiClient();
+    const fake = fakeBridge(4);
+    vi.mocked(fake.bridge.recoverSession).mockImplementation(() => new Promise(() => undefined));
+    client.attachAuthBridge(fake.bridge);
+    const pending = client.request({ method: 'get', path: '/v1/items', authScope: 'session' });
+    await vi.waitFor(() => expect(fake.bridge.recoverSession).toHaveBeenCalled());
+    fake.advance();
+    expect(await failureOf(pending)).toEqual({ kind: 'canceled' });
+  });
+
+  it('복구하는 동안 세대가 바뀌었으면 다시 보내지 않고 canceled', async () => {
+    const calls = counting('get', [unauthorized, () => HttpResponse.json({ ok: true })]);
+    const client = createApiClient();
+    const fake = fakeBridge(4);
+    vi.mocked(fake.bridge.recoverSession).mockImplementation(async () => {
+      fake.advance();
+      return 'usable';
+    });
+    client.attachAuthBridge(fake.bridge);
+    expect(await failureOf(client.request({ method: 'get', path: '/v1/items', authScope: 'session' }))).toEqual({ kind: 'canceled' });
+    expect(calls.count).toBe(1);
   });
 });
 
@@ -197,7 +296,7 @@ describe('선택적 취소', () => {
     fake.advance();
     expect(await failureOf(sessionReq)).toEqual({ kind: 'canceled' });
     await expect(publicReq).resolves.toEqual({ ok: true });
-    expect(fake.bridge.reportSessionLost).not.toHaveBeenCalled();
+    expect(fake.bridge.recoverSession).not.toHaveBeenCalled();
   });
 
   it('session 요청도 호출자 signal로 취소할 수 있다', async () => {

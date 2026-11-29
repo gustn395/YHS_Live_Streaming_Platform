@@ -16,6 +16,9 @@ export function presentApiFailure(failure: ApiFailure): FailurePresentation {
   switch (failure.kind) {
     case 'canceled':
       return 'silent';
+    case 'session-renewed':
+      // 인증은 갱신됐고 원래 요청만 다시 보내지 않았다(FE-D047). 호출 화면이 다시 시도를 안내한다.
+      return 'caller';
     case 'network':
     case 'timeout':
     case 'invalid-response':

@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from 'react-router';
 import type { InitError } from './authState';
+import { AUTH_TEXT } from './authText';
 import { useAuth } from './useAuth';
 
 function initErrorMessage(error: InitError): string {
@@ -17,7 +18,7 @@ export function RequireAuth() {
 
   switch (state.status) {
     case 'initializing':
-      if (state.initError === null) return <p role="status">로그인 상태를 확인하는 중입니다.</p>;
+      if (state.initError === null) return <p role="status">{AUTH_TEXT.checking}</p>;
       return (
         <div role="alert">
           <p>{initErrorMessage(state.initError)}</p>

@@ -49,9 +49,7 @@ export function LoginPage() {
       <p className={styles.brand}>YHS Live Streaming</p>
       <div className={styles.card}>
         <h1 className={styles.title}>로그인</h1>
-        {auth.status === 'unauthenticated' && auth.reason === 'sessionLost' && (
-          <p role="status">{LOGIN_PAGE_TEXT.sessionLost}</p>
-        )}
+        {auth.status === 'unauthenticated' && auth.reason !== 'initial' && <p role="status">{LOGIN_PAGE_TEXT[auth.reason]}</p>}
         <FormBanner banner={notice === null ? null : errorBanner(LOGIN_PAGE_TEXT[notice])} bannerKey={0} />
         <FormBanner banner={googleError === null ? null : errorBanner(googleError)} bannerKey={0} />
         <LoginForm

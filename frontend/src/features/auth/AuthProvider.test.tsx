@@ -63,7 +63,7 @@ describe('운영 어댑터', () => {
 
   it('인증 성공 결과를 돌려주는 경로가 없다', async () => {
     const results = await Promise.all(
-      Array.from({ length: 5 }, () => unavailableAuthAdapter.initialize({ signal: new AbortController().signal })),
+      Array.from({ length: 5 }, () => unavailableAuthAdapter.initialize({ signal: new AbortController().signal, epoch: 0 })),
     );
     expect(results.every((r) => r.authenticated === false)).toBe(true);
   });
@@ -156,9 +156,9 @@ describe('초기화', () => {
     expect(errorKind()).toBe('deadline');
   });
 
-  it('기본 Deadline은 15초다', async () => {
+  it('기본 Deadline은 60초다(FE-D046 (4), FE-05에서 15초에서 변경)', async () => {
     const { AUTH_INIT_DEADLINE_MS } = await import('./AuthProvider');
-    expect(AUTH_INIT_DEADLINE_MS).toBe(15_000);
+    expect(AUTH_INIT_DEADLINE_MS).toBe(60_000);
   });
 });
 

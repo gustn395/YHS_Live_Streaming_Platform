@@ -53,6 +53,47 @@ describe('LOGIN_SUCCEEDED', () => {
   });
 });
 
+// FE-T046: 세션 종료 사유와 principal 갱신(FE-D049·FE-D050·FE-D051·FE-D052)
+describe('FE-05 인증 상태 전이', () => {
+  const authed = () => reduce(initialAuthState, started(1), succeeded(1));
+
+  it.each(['reauthRequired', 'signedOut', 'accountDisabled', 'sessionLost'] as const)(
+    'SESSION_LOST(%s) → unauthenticated(사유), 세대 +1',
+    (reason) => {
+      expect(reduce(authed(), { type: 'SESSION_LOST', epoch: 1, reason })).toEqual({ status: 'unauthenticated', epoch: 2, reason });
+    },
+  );
+
+  it('사유를 생략하면 sessionLost(기존 동작)', () => {
+    expect(reduce(authed(), { type: 'SESSION_LOST', epoch: 1 })).toEqual({ status: 'unauthenticated', epoch: 2, reason: 'sessionLost' });
+  });
+
+  it('PRINCIPAL_UPDATED는 같은 세대의 인증 상태에서 principal만 바꾸고 세대를 유지한다', () => {
+    expect(reduce(authed(), { type: 'PRINCIPAL_UPDATED', epoch: 1, principal: { id: 'm1-admin' } })).toEqual({
+      status: 'authenticated',
+      epoch: 1,
+      principal: { id: 'm1-admin' },
+    });
+  });
+
+  it('PRINCIPAL_UPDATED는 다른 세대·미인증에서 같은 참조', () => {
+    const state = authed();
+    expect(reduce(state, { type: 'PRINCIPAL_UPDATED', epoch: 0, principal: { id: 'x' } })).toBe(state);
+    const unauth = reduce(initialAuthState, started(1), unauthenticated(1));
+    expect(reduce(unauth, { type: 'PRINCIPAL_UPDATED', epoch: 0, principal: { id: 'x' } })).toBe(unauth);
+  });
+
+  it.each(['reauthRequired', 'accountDisabled'] as const)('초기화 결과가 미인증(%s)이면 그 사유로 끝난다', (reason) => {
+    const state = reduce(initialAuthState, started(1), {
+      type: 'INIT_SUCCEEDED',
+      requestId: 1,
+      epoch: 0,
+      result: { authenticated: false, reason },
+    });
+    expect(state).toEqual({ status: 'unauthenticated', epoch: 0, reason });
+  });
+});
+
 describe('초기 상태', () => {
   it('initializing, 세대 0, 오류 없음', () => {
     expect(initialAuthState).toEqual({ status: 'initializing', epoch: 0, initRequestId: 0, initError: null });
