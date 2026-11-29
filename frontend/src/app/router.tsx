@@ -1,4 +1,5 @@
 import { createBrowserRouter, Outlet, type RouteObject } from 'react-router';
+import { RedirectIfAuthenticated } from '../features/auth/RedirectIfAuthenticated';
 import { RequireAuth } from '../features/auth/RequireAuth';
 import { LoginPage } from './pages/LoginPage';
 import { OtpPage } from './pages/OtpPage';
@@ -22,9 +23,9 @@ export const appRoutes: RouteObject[] = [
           // 로그인·OTP(FE-D034~FE-D038). OTP 화면은 일반 로그인과 Google 로그인(Backend 302)이 함께 쓴다
           { path: 'login', element: <LoginPage /> },
           { path: 'login/otp', element: <OtpPage /> },
-          // 인증 상태와 관계없이 공개 경로다. 인증된 사용자 처리는 FE-U10
-          { path: 'signup', element: <SignupPage /> },
-          { path: 'signup/complete', element: <SignupCompletePage /> },
+          // 공개 경로다. 인증된 사용자는 /app으로 보낸다(FE-D053)
+          { path: 'signup', element: <RedirectIfAuthenticated><SignupPage /></RedirectIfAuthenticated> },
+          { path: 'signup/complete', element: <RedirectIfAuthenticated><SignupCompletePage /></RedirectIfAuthenticated> },
           { path: 'forbidden', element: <Forbidden /> },
         ],
       },

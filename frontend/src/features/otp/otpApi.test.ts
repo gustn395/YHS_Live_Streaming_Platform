@@ -37,11 +37,8 @@ describe('verifyOtp', () => {
   it('code를 문자열로 보내 앞자리 0을 지키고, 성공 본문을 principal로 돌려준다', async () => {
     document.cookie = 'XSRF-TOKEN=t1; path=/';
     const calls = capture(VERIFY, () => HttpResponse.json(SUCCESS));
-    await expect(verifyOtp(createApiClient(), '0420')).resolves.toEqual({
-      memberId: 7,
-      role: 'USER',
-      accessTokenExpiresAt: Date.parse(AT_EXPIRES),
-    });
+    // principal은 memberId·role(FE-D050). accessTokenExpiresAt은 형식만 검사한다(FE-D043)
+    await expect(verifyOtp(createApiClient(), '0420')).resolves.toEqual({ memberId: 7, role: 'USER' });
     expect(calls).toEqual([{ body: '{"code":"0420"}', token: 't1' }]);
   });
 

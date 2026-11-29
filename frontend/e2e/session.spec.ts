@@ -1,0 +1,84 @@
+import { expect, test } from '@playwright/test';
+import { ACCESS_COOKIE, authLockState, cookieNames, countAuthRequests, logInToApp, REFRESH_COOKIE } from './support/session';
+
+/**
+ * 인증 생명주기 E2E(FE-D054, test-spec E2E-04~08). 실제 Backend로 복원·Refresh·로그아웃·탭 간 조정을 확인한다.
+ * 단언 실패 출력에 쿠키 값이 찍히지 않게 쿠키는 이름만 비교한다(fe06-e2e-ci.md Q10).
+ */
+
+test('E2E-04 로그인 뒤 새로고침하면 인증이 복원된다(Refresh 없음)', async ({ page }) => {
+  await logInToApp(page);
+  const counts = countAuthRequests(page);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '내 화면' })).toBeVisible();
+  await expect(page).toHaveURL(/\/app$/);
+  expect(counts).toEqual({ me: 1, refresh: 0 });
+});
+
+test('E2E-05 Access 쿠키를 지우고 새로고침하면 Refresh로 복원된다', async ({ page, context }) => {
+  await logInToApp(page);
+  // 실제 15분 만료가 아니라, 같은 401 AUTH_UNAUTHENTICATED 응답으로 FE 복구 경로를 확인한다(FE-D054 (1))
+  await context.clearCookies({ name: ACCESS_COOKIE });
+  const counts = countAuthRequests(page);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '내 화면' })).toBeVisible();
+  await expect(page).toHaveURL(/\/app$/);
+  expect(counts).toEqual({ me: 2, refresh: 1 });
+  expect(await cookieNames(page)).toContain(ACCESS_COOKIE);
+});
+
+test('E2E-06 로그아웃하면 보호 화면에 다시 들어갈 수 없다', async ({ page }) => {
+  await logInToApp(page);
+  await page.getByRole('button', { name: '로그아웃' }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByRole('status')).toHaveText('로그아웃했습니다.');
+  const names = await cookieNames(page);
+  expect(names).not.toContain(ACCESS_COOKIE);
+  expect(names).not.toContain(REFRESH_COOKIE);
+  await page.goto('/app');
+  await expect(page).toHaveURL(/\/login\?from=%2Fapp$/);
+});
+
+test('E2E-07 같은 브라우저의 두 탭이 동시에 복원해도 Refresh는 한 번만 나간다', async ({ page: pageA, context }) => {
+  await logInToApp(pageA);
+  const pageB = await context.newPage();
+  await pageB.goto('/app');
+  await expect(pageB.getByRole('heading', { name: '내 화면' })).toBeVisible();
+  await context.clearCookies({ name: ACCESS_COOKIE });
+
+  // Page A의 Refresh를 붙잡아 공통 잠금을 쥔 상태로 둔다. 실패·Timeout 때도 finally에서 놓아준다.
+  let refreshRequests = 0;
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await context.route('**/api/v1/auth/refresh', async (route) => {
+    refreshRequests += 1;
+    await gate;
+    await route.continue();
+  });
+  try {
+    const reloadA = pageA.reload();
+    await expect.poll(() => refreshRequests).toBe(1);
+    const reloadB = pageB.reload();
+    // Page B는 같은 잠금을 기다린다(임의 대기 없이 Web Locks 상태로 확인)
+    await expect.poll(() => authLockState(pageA)).toEqual({ held: 1, pending: 1 });
+    release();
+    await Promise.all([reloadA, reloadB]);
+    await expect(pageA.getByRole('heading', { name: '내 화면' })).toBeVisible();
+    await expect(pageB.getByRole('heading', { name: '내 화면' })).toBeVisible();
+    expect(refreshRequests).toBe(1);
+  } finally {
+    release();
+    await context.unrouteAll({ behavior: 'ignoreErrors' });
+  }
+});
+
+test('E2E-08 한 탭에서 로그아웃하면 다른 탭도 새로고침 없이 로그인 화면으로 간다', async ({ page: pageA, context }) => {
+  await logInToApp(pageA);
+  const pageB = await context.newPage();
+  await pageB.goto('/app');
+  await expect(pageB.getByRole('heading', { name: '내 화면' })).toBeVisible();
+  await pageA.getByRole('button', { name: '로그아웃' }).click();
+  await expect(pageA).toHaveURL(/\/login/);
+  await expect(pageB).toHaveURL(/\/login\?from=%2Fapp$/);
+  await expect(pageB.getByRole('status')).toHaveText('로그아웃했습니다.');
+});

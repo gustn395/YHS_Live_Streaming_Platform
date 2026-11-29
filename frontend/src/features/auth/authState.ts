@@ -11,15 +11,27 @@ export type InitError =
   | { kind: 'timeout' }
   | { kind: 'invalid-response'; status: number }
   | { kind: 'deadline' }
+  /** Refresh를 보냈는데 Rotation 여부를 알 수 없다(FE-D048 (4)). 다시 시도하면 Refresh 없이 `/me`로만 확인한다. */
+  | { kind: 'refresh-unknown' }
+  /** 공통 인증 잠금 대기 상한 초과(FE-D046 (4)). 요청은 보내지 않았다. */
+  | { kind: 'lock-timeout' }
   | { kind: 'unexpected' };
 
-/** 회원 정보 P의 모양은 어댑터가 정한다. Backend 계약 전이므로 여기서 필드를 정하지 않는다. */
+/**
+ * 인증이 끝난 사유(FE-D048·FE-D049·FE-D052). reauthRequired는 명시적 로그인·OTP 성공 전까지 자동 복원하지 않는다.
+ */
+export type SessionEndReason = 'sessionLost' | 'reauthRequired' | 'signedOut' | 'accountDisabled';
+export type UnauthenticatedReason = 'initial' | SessionEndReason;
+
+/** 회원 정보 P의 모양은 어댑터가 정한다(운영은 memberId·role, FE-D050). */
 export type AuthState<P> =
   | { status: 'initializing'; epoch: number; initRequestId: number; initError: InitError | null }
-  | { status: 'unauthenticated'; epoch: number; reason: 'initial' | 'sessionLost' }
+  | { status: 'unauthenticated'; epoch: number; reason: UnauthenticatedReason }
   | { status: 'authenticated'; epoch: number; principal: P };
 
-export type InitResult<P> = { authenticated: true; principal: P } | { authenticated: false };
+export type InitResult<P> =
+  | { authenticated: true; principal: P }
+  | { authenticated: false; reason?: 'initial' | 'reauthRequired' | 'accountDisabled' };
 
 /** 초기화 이벤트의 epoch는 그 초기화를 시작한 세대다. */
 export type AuthEvent<P> =
@@ -27,9 +39,12 @@ export type AuthEvent<P> =
   | { type: 'INIT_RETRY'; requestId: number; epoch: number }
   | { type: 'INIT_SUCCEEDED'; requestId: number; epoch: number; result: InitResult<P> }
   | { type: 'INIT_FAILED'; requestId: number; epoch: number; error: InitError }
-  | { type: 'SESSION_LOST'; epoch: number }
+  /** 인증 상태를 끝낸다. 사유를 생략하면 sessionLost. 세대 +1. */
+  | { type: 'SESSION_LOST'; epoch: number; reason?: SessionEndReason }
   /** 로그인(OTP 확인) 성공(FE-D034). epoch는 성공을 반영하기 직전 세대다. */
-  | { type: 'LOGIN_SUCCEEDED'; epoch: number; principal: P };
+  | { type: 'LOGIN_SUCCEEDED'; epoch: number; principal: P }
+  /** 같은 회원의 정보 갱신(role 변경 등). 세대를 유지한다(FE-D050). memberId 비교는 호출자가 한다. */
+  | { type: 'PRINCIPAL_UPDATED'; epoch: number; principal: P };
 
 export const initialAuthState: AuthState<never> = {
   status: 'initializing',
@@ -56,7 +71,7 @@ export function authReducer<P>(state: AuthState<P>, event: AuthEvent<P>): AuthSt
       if (!isCurrentInit(state, event)) return state;
       return event.result.authenticated
         ? { status: 'authenticated', epoch: state.epoch + 1, principal: event.result.principal }
-        : { status: 'unauthenticated', epoch: state.epoch, reason: 'initial' };
+        : { status: 'unauthenticated', epoch: state.epoch, reason: event.result.reason ?? 'initial' };
 
     case 'INIT_FAILED':
       if (!isCurrentInit(state, event)) return state;
@@ -64,7 +79,11 @@ export function authReducer<P>(state: AuthState<P>, event: AuthEvent<P>): AuthSt
 
     case 'SESSION_LOST':
       if (state.status !== 'authenticated' || state.epoch !== event.epoch) return state;
-      return { status: 'unauthenticated', epoch: state.epoch + 1, reason: 'sessionLost' };
+      return { status: 'unauthenticated', epoch: state.epoch + 1, reason: event.reason ?? 'sessionLost' };
+
+    case 'PRINCIPAL_UPDATED':
+      if (state.status !== 'authenticated' || state.epoch !== event.epoch) return state;
+      return { status: 'authenticated', epoch: state.epoch, principal: event.principal };
 
     case 'LOGIN_SUCCEEDED':
       // 초기화가 끝난 상태에서만 연다. 같은 탭 재로그인은 주체를 바꾼다(FE-D034, FE-D016은 다시 초기화하지 않는다).

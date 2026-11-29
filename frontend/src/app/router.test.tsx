@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { useEffect, useState } from 'react';
 import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
+import type { AuthAdapter } from '../features/auth/authAdapter';
 import { unavailableAuthAdapter } from '../features/auth/unavailableAuthAdapter';
 import { createApiClient } from '../shared/api/apiClient';
 import { isApiError } from '../shared/api/apiError';
@@ -16,6 +17,32 @@ function renderApp(path: string) {
   render(<AppProviders router={router} adapter={unavailableAuthAdapter} client={createApiClient()} />);
   return router;
 }
+
+// FE-T050·FE-T049: 인증 상태로 앱 전체를 조립했을 때(FE-D052·FE-D053)
+describe('인증된 사용자 라우팅', () => {
+  const authedAdapter: AuthAdapter<unknown> = { initialize: async () => ({ authenticated: true, principal: { memberId: 1, role: 'USER' } }) };
+  function renderAuthed(path: string, state?: unknown) {
+    const router = createMemoryRouter(appRoutes, { initialEntries: [state === undefined ? path : { pathname: path, state }] });
+    render(<AppProviders router={router} adapter={authedAdapter} client={createApiClient()} />);
+    return router;
+  }
+
+  it('/signup은 /app으로 replace 이동한다', async () => {
+    const router = renderAuthed('/signup');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app'));
+    expect(router.state.historyAction).toBe('REPLACE');
+  });
+
+  it('/signup/complete도 가입 완료 state와 관계없이 /app으로 간다', async () => {
+    const router = renderAuthed('/signup/complete', { signupCompleted: true });
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app'));
+  });
+
+  it('/app에는 로그아웃 버튼이 있다', async () => {
+    renderAuthed('/app');
+    expect(await screen.findByRole('button', { name: '로그아웃' })).toBeInTheDocument();
+  });
+});
 
 // FE-T012·FE-T015: 운영 어댑터(항상 미인증)로 앱 전체를 조립했을 때
 describe('앱 라우팅', () => {

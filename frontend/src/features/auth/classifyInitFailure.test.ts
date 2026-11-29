@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, type ApiFailure } from '../../shared/api/apiError';
 import { classifyInitFailure } from './classifyInitFailure';
+import { AuthInitFailure } from './memberAuthAdapter';
 
 const problem = (code: string) => ({ code, fieldErrors: [] });
 const api = (failure: ApiFailure) => new ApiError(failure);
 
 // FE-T010: 초기화 중 ProblemDetail 401 AUTH_UNAUTHENTICATED만 미인증이다(FE-D009)
+// FE-T052: 실제 어댑터의 초기화 실패(FE-D046·FE-D048)
+describe('classifyInitFailure(AuthInitFailure)', () => {
+  it.each([{ kind: 'refresh-unknown' }, { kind: 'lock-timeout' }] as const)('%j → 그대로 initError', (initError) => {
+    expect(classifyInitFailure(new AuthInitFailure(initError))).toEqual({ type: 'failed', error: initError });
+  });
+});
+
 describe('classifyInitFailure', () => {
   it.each<[string, unknown, ReturnType<typeof classifyInitFailure>]>([
     ['401 AUTH_UNAUTHENTICATED', api({ kind: 'http', status: 401, problem: problem('AUTH_UNAUTHENTICATED') }), { type: 'unauthenticated' }],

@@ -483,6 +483,96 @@ S5·S6(2026-11-28): S5 통과(Python 182, Frontend 0·0·569·0, 수집 3, YAML 
   결과·실패 단계·스텁 검증 출력(개수·고정 토큰), 스텁·preview·Backend loopback.
 - S7 퀴즈: 미실행(사용자 결정 Q1=b, 수동 예외).
 
+### 2026-11-29 FE-05(Issue #35) 인증 생명주기 — 브랜치 `feature/35-frontend-auth-lifecycle`, 기준 커밋 56fe9d6 + 작업 트리(커밋 전)
+
+Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D045~FE-D054](decisions.md#1-확정-결정), 요구사항은 [test-spec.md](test-spec.md) FE-T042~FE-T052·E2E-04~08.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED·GREEN 단위 | 모듈마다 테스트를 먼저 쓰고 `npx vitest run <파일>` | authMarkers(모듈 없음 → 16 통과), authLock(모듈 없음 → 8), memberAuthApi(모듈 없음 → 통과, 테스트 쪽 MSW 204 본문 오류 1건 고침), refreshCoordinator(모듈 없음 → 29, 세대 다른 확인의 기대값 1건을 정책대로 고침), authState·sessionScope(13건 실패 → 43), apiClient 자동 복구(6건 실패 → 통과), authChannel(모듈 없음 → 13), memberAuthAdapter(모듈 없음 → 12, 테스트 헬퍼 기본값 1건 고침), classifyInitFailure(2건 실패 → 통과), AuthProvider 생명주기(17건 실패 → 20), OTP principal·verify 주입(3건 실패 → 통과), RedirectIfAuthenticated·LogoutButton(모듈 없음 → 10), 로그인 사유 안내(3건 실패 → 통과), router(3건 실패 → 통과), app 어댑터(모듈 없음 → 2) |
+| RED 미관찰 | authMarkers의 "다른 탭이 지우면 따른다"·"결과 불명 메모리 대체" 2건은 수정 직후에 썼다 | 뮤테이션(메모리 표시를 항상 설정)으로 1건이 실패하는 것을 확인하고 복원 |
+| 기존 테스트 기대값 변경 | 결정 변경에 따른 것만 | Deadline 15초 → 60초(FE-D046 (4)), OTP principal에서 `accessTokenExpiresAt` 제외(FE-D050), 세션 상실 리스너 인자에 사유 추가, 브리지 `reportSessionLost` → `recoverSession`, 인증된 상태의 가입 시나리오 → `/app` 이동(FE-D053), 가입 화면은 초기화 끝난 뒤 입력(로딩 표시) |
+| lint·typecheck | `npm run lint` / `npm run typecheck` | 0 / 0(중간에 refs·react-refresh·unused 6건과 테스트 Context 목 타입을 고침) |
+| Vitest 전체 | `npx vitest run` | 44파일 722건 통과(실패 0) |
+| build | `npm run build` | 성공, checkDist 가안 표지 없음 |
+| 수집 | `npx playwright test --list` / `--grep-invert @slow` | 8건 / 7건 |
+| 로컬 E2E 1회차 | Full 8 → PR 7(HIBP 스텁, dev 서버) | **8 실패 / 7 실패**(기존 E2E-01~03 포함). 증상: 로그인 버튼이 "로그인 중…"에 10초 넘게 머묾 |
+| S4 원인 분석 | 가입→로그인을 Backend에 직접 보내는 스크립트, Backend 스레드 덤프 | 로그인 응답이 FE와 무관하게 약 21초. 스레드가 SMTP 연결의 EHLO 이름과 Message-ID 생성에서 로컬 호스트 역방향 DNS(`InetAddress.getCanonicalHostName`)를 기다림. 이 PC의 이름 조회 지연이 원인(FE 회귀 아님). 실행 환경에만 `SPRING_MAIL_PROPERTIES_MAIL_SMTP_LOCALHOST=localhost`·`SPRING_MAIL_PROPERTIES_MAIL_HOST=localhost`를 넣자 21초 → 12초(EHLO만) → 약 3초. 저장소 코드·설정은 바꾸지 않음 |
+| E2E-07 뮤테이션 | 잠금 안 `/me` 재확인을 건너뛰게 바꾼 뒤 E2E-07만 실행 | Refresh 2건으로 실패(기대 1). 복원 뒤 `MUTATION-` 표지 0건 |
+| 로컬 E2E 2회차(공식) | 시작 전 `down -v` → Full 8 → PR 7(HIBP 스텁, dev 서버, 위 메일 환경변수) | **Full 8 통과(114초, E2E-03 66초) / PR 7 통과(47초)**. Backend 기동 20초. 스텁 `ok 15·unexpected 0`(`hibp_stub_check --min-ok 15` 통과). 끝난 뒤 `yhs-e2e` 컨테이너·볼륨 0, 포트 5173·18080·18099 닫힘, 임시 폴더·실패 trace 삭제 |
+| 기타 | `git diff --check` | 오류 없음(줄바꿈 변환 경고만) |
+
+자체 리뷰 반영(S6 Standards·Spec, S10 보안)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | Refresh 응답 memberId 비교, `allowRefresh:false`, 인증 탭의 로그인 알림 확인, 미인증 탭의 `/me`만 확인 테스트 4건 | 4건 실패 |
+| GREEN | coordinator(Refresh 응답 주체 비교·`allowRefresh`), Provider(`checkInUse` 공용화, 로그인 알림 규칙) | 통과. 미인증 탭 테스트의 `/me` 기대 횟수 1건(3 → 2)을 고침 |
+| 뮤테이션 | 미인증 탭 로그인 알림 확인을 `allowRefresh:true`로 되돌림 | Refresh 2건으로 실패(기대 1). 복원 |
+| 정리 | `sessionEnded`→`sessionLost` 통일, `REASON_CHANGED`·`lock-timeout` 결과 삭제, 로딩 문구 `authText.ts`, principal 직접 비교, 생명주기 없는 logout `failed`, `send`의 불필요한 블록 제거 | 동작 변화 없음(기존 테스트 통과) |
+| S10 | 보안 리뷰(하위 작업) | 신뢰도 8 이상 후보 0건 |
+| S5 재검증 | lint / typecheck / `npx vitest run` / build / `git diff --check` / `MUTATION-`·`DEBUG-` 표지 검색 | 0 / 0 / 44파일 726건 통과 / 성공·checkDist 통과 / 오류 없음 / 0건 |
+| 로컬 E2E 3회차(수정 코드) | 시작 전 `down -v` → Full 8 → PR 7(HIBP 스텁, dev 서버, 메일 환경변수) | **Full 8 통과(125초) / PR 7 통과(44초)**, E2E-07 6.6초 통과. Backend 기동 27초. 스텁 `ok 15·unexpected 0`(`--min-ok 15` 통과). 컨테이너·볼륨 0, 포트 닫힘, 임시 폴더·trace 삭제 |
+
+- 미실행: GitHub CI(구현 PR 뒤), vite preview(4173) 방식 로컬 실행(CI 방식은 PR CI가 확인), 실제 HIBP 호출(이번 변경과 무관, 로컬 기본 절차의 실제 HIBP는 실행하지 않음), Safari·Firefox 수동 확인.
+- 기록: S4 원인 정리를 처음 보고할 때 eli5(E1) 설명을 먼저 만들지 않았고, ⑤ 요청 단계에서 사후 보완했다(재실행 없음).
+
+### 2026-11-29 FE-05(Issue #35) CodeRabbit 리뷰 반영 — 기준 커밋 a86ae5b + 작업 트리(커밋 전)
+
+CodeRabbit 인라인 6건·범위 밖 1건·nitpick 1건, 모두 현재 코드에서 유효해 반영했다(S8). 이어서 반영분만 S6(Standards·Spec) 재리뷰와 S10을 했다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | coordinator(Refresh 허용 확인의 재사용 금지, 전송 전 CSRF 확보 실패), apiClient(복구 대기 중 호출자 취소), Provider(미인증 탭 `/me` 403 알림, Web Locks 미지원 로그아웃 경쟁) 테스트 5건 | 5건 실패. 로그아웃 경쟁 테스트는 처음에 준비 단계가 틀려(재인증 표시가 탭 메모리에 남음) 다른 이유로 실패 → 첫 `/me`를 403으로 바꿔 의도한 이유(늦은 `/me` 200으로 인증됨)로 실패하는 것을 확인 |
+| GREEN | `ApiError.beforeSend`, `untilAborted`, inflight 키 `세대:refresh\|me`와 이어 실행, `adoptOtherTabLogin`의 세션 상실 알림·`endNoticeSeqRef` | 통과(auth·api 382건) |
+| S6 재리뷰 반영 | 이어 실행이 앞선 확인 거부에도 진행, `ApiRequestError`만 전송 전 실패·그 밖 예외는 결과 불명, 쓰지 않는 `csrf-unavailable` 분기 정리, test-spec 테스트 파일 근거·module 분류 중복(FE-D048 참조로 축약) | RED 2건(예상 밖 예외, 거부 전파) → GREEN |
+| 문서 | module(분류·single-flight·복구 대기·로그인 알림), test-spec(FE-T015 운영 어댑터 기준, FE-T044·045·048, 테스트 파일 근거), PROGRESS(결과 수치 제거) | — |
+| S10 | 반영분 보안 리뷰(하위 작업) | 신뢰도 8 이상 후보 0건 |
+| S5 | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 734건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| 로컬 E2E 4회차(CodeRabbit 반영 코드) | Full 8 → PR 7 | 통과(116초 / 44초) |
+| 로컬 E2E 5회차(최종 코드) | 시작 전 `down -v` → Full 8 → PR 7(HIBP 스텁, dev 서버, 메일 환경변수) | **Full 8 통과(111초) / PR 7 통과(41초)**. Backend 기동 22초. 스텁 `ok 15·unexpected 0`(`--min-ok 15` 통과). 컨테이너·볼륨 0, 포트 닫힘, 임시 폴더·trace 삭제 |
+| main 병합 시뮬레이션 | `git merge-tree --write-tree` (HEAD·작업 트리 vs `origin/main` f098089, BE-09) | 충돌 없음(실제 병합하지 않음) |
+
+- 미실행: GitHub CI(PR에서 확인. CI는 BE-09가 병합된 main 기준으로 실행됨), `coderabbit review --agent`(CLI 미설치, 사용자 지시).
+- 관찰: 이 PC는 Backend 메일 발송의 역방향 DNS 조회가 느려 로컬 E2E에 위 메일 환경변수가 필요했다. CI(Linux 러너)에는 해당하지 않는다고 보며 확인하지 않았다. test-spec 3장 절차 반영 여부는 후속 판단.
+
+### 2026-11-29 FE-05(Issue #35) CodeRabbit 2차 리뷰 반영 — 기준 커밋 c2623a9 + 작업 트리(커밋 전)
+
+CodeRabbit 인라인 4건, 모두 현재 코드에서 유효해 반영했다(S8). 이어서 반영분만 S6(Standards·Spec) 재리뷰와 S10을 했다. 모두 Claude가 실행했고 Backend는 실행하지 않았다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | Provider(앱 시작 확인 중 로그아웃 알림 뒤 늦은 `/me` 200, Web Locks 미지원), apiClient(복구 대기 중 세대 변경) 테스트 2건 | 2건 실패(늦은 결과로 `auth:7:USER:1`, 복구가 끝나지 않아 3초 시간 초과) |
+| GREEN | `startInit`의 종료 알림 번호(`endNoticeSeqRef`) 비교, 복구 대기에 호출자 signal과 `sessionSignal(epoch)` 결합 | 통과(두 파일 47건) |
+| S5 | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 736건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| S6 재리뷰 반영 | 시작 중 로그아웃 뒤 재로그인이면 미인증으로 남는 회귀(Spec), 세션 상실 경우 테스트 누락, 미인증 사유를 `initial`로 고정 확인, 복구 대기 타입·이름 정리(Standards) | RED 1건(재로그인 뒤 `unauth:initial:0`) → GREEN. 반영 안 함: 두 곳 확인의 헬퍼 추출(최소 변경), 사유를 알림 사유로 바꾸기(인증된 적 없는 탭은 FE-D051의 미인증 탭과 같게 `initial`) |
+| 문서 | test-spec(FE-T041 PR 7건·전체 8건, 3장 기본 명령과 CI PR 범위 구분, FE-T045·FE-T048, 집계), module(복구 대기·앱 시작 알림 번호) | — |
+| S5(재리뷰 반영 뒤) | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 738건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| S10 | 반영분 보안 리뷰(하위 작업) | 신뢰도 8 이상 후보 0건 |
+| 로컬 E2E 6회차(최종 코드) | Full 8 → PR 7(HIBP 스텁, dev 서버, 메일 환경변수) | **Full 8 통과(1.9분) / PR 7 통과(42.7초)**. Backend 기동 20초. 스텁 `ok 15·unexpected 0`(`--min-ok 15` 통과). 컨테이너·볼륨 0, 포트 닫힘, 임시 폴더 삭제 |
+
+- 미실행: GitHub CI(PR에서 확인), `coderabbit review --agent`(CLI 미설치, 사용자 지시).
+- 차이 정리: [FE-D044](decisions.md#1-확정-결정) (2)의 실행 범위 문장(PR E2E-01·02, 전체 01~03)이 [FE-D054](decisions.md#1-확정-결정) (1)로 E2E-04~08이 더해진 뒤의 실제 범위(PR 7건, 전체 8건)와 달라, 사용자 결정(Q2=a)으로 FE-D044 (2)에 반영 문장을 덧붙였다(새 ID 없음, 규칙 변경 없음).
+- Gate: check_skills가 S6·S10 앞 S5 Skill 호출 기록 없음(순서 위반 2건)을 보고했다. S5 명령은 S6 전에 실행했고(736건 통과) 반영 뒤 S5도 마쳤으므로, 사용자 결정(Q1=a)으로 충족으로 인정했다.
+
+### 2026-11-29 FE-05(Issue #35) CodeRabbit 3차 리뷰 반영 — 기준 커밋 deabd61 + 작업 트리(커밋 전)
+
+CodeRabbit 인라인 2건, 모두 현재 코드·문서에서 유효해 반영했다(S8). 순서는 S5 → S6 → 반영 → S5 → S10. 모두 Claude가 실행했고 Backend는 실행하지 않았다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | Provider: 앱 시작 결과가 미인증·인증일 때 확인 중 받은 로그인 알림, 종료 알림만 받은 경우(Web Locks 미지원 포함) 3건 | 2건 실패(미인증 결과에서 `/me` 재확인 없음, 인증 결과에서 다른 회원 미검출). 종료 알림만은 기존 동작 확인이라 처음부터 통과. 미인증 테스트는 처음에 준비 단계가 틀려(Web Locks 미지원 `/me` 401은 재인증 필요라 알림 무시가 맞음) `/me` 403 계정 사용 중지로 바꿔 의도한 이유로 실패하는 것을 확인 |
+| GREEN | 초기화 중 받은 로그인 알림을 초기 결과 커밋 뒤 effect에서 한 번 처리(`loginAfterEndNoticeRef`) | 통과(auth·api 392건) |
+| S5 | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 741건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| S6 재리뷰 반영 | 로그인 알림 처리 중복을 `handleOtherTabLogin`으로 정리, FE-D051 근거 열에 출처 추가(Standards) | 반영 안 함: `checkInUse` boolean 인자(기존 패턴), module·test-spec 서술(역할이 다른 문서), 초기 결과 커밋 직전 틈의 중복 `/me`·기존 경쟁(Spec, 결정적 재현 테스트 없음, 아래 관찰) |
+| S5(재리뷰 반영 뒤) | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 741건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| S10 | 반영분 보안 리뷰(하위 작업) | 신뢰도 8 이상 후보 0건 |
+| 로컬 E2E 7회차(최종 코드) | Full 8 → PR 7(HIBP 스텁, dev 서버, 메일 환경변수) | **Full 8 통과(1.9분) / PR 7 통과(42.5초)**. Backend 기동 23초. 스텁 `ok 15·unexpected 0`(`--min-ok 15` 통과). 컨테이너·볼륨 0, 포트 닫힘, 임시 폴더 삭제 |
+
+- 문서: [FE-D051](decisions.md#1-확정-결정) (2)에 BFCache 복원의 60초 간격 예외를 보완(2-5 사용자 보완·FE-T048·코드와 같은 내용, 정책 변경 아님, 새 ID 없음). module·test-spec FE-T048·집계 갱신.
+- 관찰(알려진 한계): `initDoneRef`가 켜진 뒤 초기 결과가 커밋되기 전의 짧은 틈에 로그인 알림이 오면 `/me`를 한 번 더 부를 수 있고(세대·인증 확인으로 무해), 같은 틈에 인증 탭 확인이 이전 principal 없이 돌 수 있다(이번 변경 전부터 있던 경쟁).
+- 미실행: GitHub CI(PR에서 확인), `coderabbit review --agent`(CLI 미설치, 사용자 지시).
+
 ### 2026-11-28 FE-06(Issue #32) CodeRabbit 리뷰 반영 — 기준 커밋 ae0ac44 + 작업 트리(커밋 전)
 
 인라인 2건을 지금 코드와 실제 데이터로 확인했다(S8). Docker·Backend는 실행하지 않았다.

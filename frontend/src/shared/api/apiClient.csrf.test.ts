@@ -178,7 +178,7 @@ describe('CSRF 대기 중 취소', () => {
         if (!controllers.has(e)) controllers.set(e, new AbortController());
         return controllers.get(e)!.signal;
       },
-      reportSessionLost: vi.fn(),
+      recoverSession: vi.fn(async () => 'unavailable' as const),
     };
     const csrf = controlledCsrf();
     const seen = recordWrites();
@@ -240,7 +240,7 @@ describe('CSRF 403 이후', () => {
         if (!controllers.has(e)) controllers.set(e, new AbortController());
         return controllers.get(e)!.signal;
       },
-      reportSessionLost: vi.fn(),
+      recoverSession: vi.fn(async () => 'unavailable' as const),
     };
     let release: () => void = () => {};
     let writes = 0;
