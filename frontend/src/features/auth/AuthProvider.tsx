@@ -3,7 +3,7 @@ import type { ApiClient, AuthBridge } from '../../shared/api/apiClient';
 import type { AuthAdapter } from './authAdapter';
 import type { AuthMessage } from './authChannel';
 import { AuthContext, type AuthContextValue, type LogoutResult } from './authContext';
-import { authReducer, initialAuthState, type AuthState, type SessionEndReason } from './authState';
+import { authReducer, initialAuthState, type AuthState, type ReportedSessionEnd, type SessionEndReason } from './authState';
 import { classifyInitFailure } from './classifyInitFailure';
 import type { AuthPrincipal } from './memberAuthApi';
 import type { CheckResult } from './refreshCoordinator';
@@ -351,11 +351,27 @@ export function AuthProvider<P>({
     }
   }, [lifecycle, scope]);
 
+  const reportSessionEnd = useCallback(
+    (epoch: number, reason: ReportedSessionEnd): boolean => {
+      // 이전 세대의 응답·오류로 현재 세션을 끝내지 않는다(FE-D057 (3)).
+      if (!scope.isAuthenticated() || scope.currentEpoch() !== epoch) return false;
+      if (reason === 'reauthRequired') {
+        lifecycle?.markers.setReauthRequired();
+        return scope.endSession(epoch, 'reauthRequired');
+      }
+      const ended = scope.endSession(epoch, 'accountDisabled');
+      // `/me` 403과 같은 확정 응답이라 다른 탭에도 알린다(FE-D051 (1)).
+      if (ended) lifecycle?.post({ type: 'session-lost', reason: 'accountDisabled' });
+      return ended;
+    },
+    [scope, lifecycle],
+  );
+
   const verifyOtp = useMemo(() => (lifecycle ? (code: string, signal?: AbortSignal) => lifecycle.verifyOtp(code, signal) : undefined), [lifecycle]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ state, retry, completeLogin, logout, ...(verifyOtp === undefined ? {} : { verifyOtp }) }),
-    [state, retry, completeLogin, logout, verifyOtp],
+    () => ({ state, retry, completeLogin, logout, reportSessionEnd, ...(verifyOtp === undefined ? {} : { verifyOtp }) }),
+    [state, retry, completeLogin, logout, reportSessionEnd, verifyOtp],
   );
   return <AuthContext value={value}>{children}</AuthContext>;
 }

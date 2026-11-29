@@ -585,3 +585,30 @@ CodeRabbit 인라인 2건, 모두 현재 코드·문서에서 유효해 반영�
 | CR-1 Mutation | 키를 (file, title) / (file, line, title)로 되돌림 | 1 실패로 잡힘 / 2 통과(이 회귀 테스트는 줄로도 구분됨, id·column은 같은 줄 두 테스트용 보조 구분자) |
 | CR-2 경로 확인 | Backend main 로그 호출 검색, 로컬 2회차 실제 Backend 로그 검색, CI 비밀·테스트 비밀번호 형식 확인 | 공백 있는 인용 비밀 값이 필터로 가는 경로 없음(로그 호출은 memberId·stage·reason·예외 클래스, 실제 로그 일치 2줄은 `keyvalue` 클래스 이름, 비밀은 Base64·hex·base64url). 지시대로 **미적용** |
 | 검증 | `git diff --check` | 오류 없음 |
+
+### 2026-11-29 FE-07(Issue #40) 내 정보 화면·앱 레이아웃 — 브랜치 `feature/40-frontend-my-info-layout`, 기준 커밋 9735eab + 작업 트리(커밋 전)
+
+Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D055~FE-D059](decisions.md#1-확정-결정), 요구사항은 [test-spec.md](test-spec.md) FE-T053~FE-T060·E2E-09.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED·GREEN 단위 | 모듈마다 테스트를 먼저 쓰고 `npx vitest run <파일>` | reportSessionEnd 4건 실패(`reportSessionEnd is not a function`) → 통과. memberProfileApi(모듈 없음 → 19 통과, 테스트 쪽 오류 2건: 요청 본문 옵션 이름 `data`·브리지 없는 session 요청은 `ApiRequestError`로 고침), MemberProfileProvider(모듈 없음 → 14), NicknameEditor(모듈 없음 → 13), AppLayout·라우팅(Header·`/app/me` 없음 7 실패 → 8) |
+| 테스트 설계 수정(구현 결함 아님) | Provider StrictMode·세대 변경 테스트 | StrictMode에서 AuthProvider 초기화 `/me`도 두 번 돌아 호출 순서 가정이 틀림 → 고정 인증 Context로 분리. 가상 언마운트로 취소된 요청은 서버에 닿지 않을 수 있어 "서버에 닿은 마지막 요청의 값만 보인다"로 단언. 시간 지연(40ms) 대신 응답을 붙잡는 hold로 바꿈(폴링 간격보다 짧아 세대 변경 전에 도착) |
+| 기존 테스트 변경 | 테스트용 Context 값에 `reportSessionEnd` 추가(5파일), E2E-04·05 `/me` 수 | 타입 맞춤만. E2E-04 `/me` 1 → 2, E2E-05 2 → 3(아래 S4), 프로필 로드(Header 닉네임) 뒤 집계 |
+| Mutation | Provider 렌더링 시점 검사 제거(`visible = stored`) | 2건 실패로 잡힘(세대 변경 직후 이전 프로필 렌더, 세션 종료 뒤 렌더) → 되돌림 |
+| lint·typecheck | `npm run lint` / `npm run typecheck` | 0 / 0 |
+| Vitest 전체 | `npx vitest run` | 49파일 799건 통과(실패 0) |
+| build | `npm run build` | 성공, checkDist 가안 표지 없음 |
+| 수집 | `npx playwright test --list` / `--grep-invert @slow` | 9건 / 7건 |
+| 로컬 E2E 1회차 | Full 9(HIBP 스텁, dev 서버) | 7 통과·**2 실패**(E2E-04 `/me` 기대 1·실제 2, E2E-05 기대 2·실제 3). E2E-09 통과 |
+| S4 원인 분석 | E2E-04·05만 반복(결정적), 임시 진단 spec(`[DEBUG-a4f2]`, 삭제함)으로 `/me` 요청·응답 순서 기록 | `/app` 새로고침: 인증 복원 `/me` 200(+261ms) 뒤 앱 레이아웃 프로필 조회 `/me`(+285ms) 순차 1회. 공개 화면 `/` 새로고침은 1회, 중복 요청 없음. 원인 = FE-D056의 설계된 추가 조회, 제품 결함 아님. 해결 = 기대값 갱신 + Header 닉네임 표시 뒤 집계. E2E-04·05 `--repeat-each 3` 6건 통과 |
+| 로컬 E2E 2회차(공식) | `down -v` 뒤 다시 기동(1회차 환경에서 가입 19회라 가입 IP 제한 10분 20회에 근접), Full 9 → PR 7 | **9 통과(118s 실측, 1.9m 보고) / 7 통과(42s)**. HIBP 스텁 `hibp_stub_check --min-ok 16` → ok 16·unexpected 0 |
+| 정리 | Frontend·Backend·스텁 종료, `docker compose -p yhs-e2e ... down -v` | `yhs-e2e` 컨테이너 0·볼륨 0. 스텁 통계 파일 삭제 |
+| 로컬 실행 환경 | 이 PC의 역방향 DNS 지연 회피 `SPRING_MAIL_PROPERTIES_MAIL_SMTP_LOCALHOST`·`SPRING_MAIL_PROPERTIES_MAIL_HOST`=localhost(FE-05 S4와 같음) | 저장소 변경 없음 |
+| 미실행 | CI(`e2e-ci`·`frontend-ci`) | PR 이후. Backend 제품 코드 변경이 없어 `:app:build`·Gradle clean build는 실행하지 않음(④ 승인 7) |
+| S6 반영 RED·GREEN | 지적 1(FE-D028 오류 필드 포커스)·지적 9(LOCAL username 빈 문자열 규칙 제거, FE-D060) 테스트 먼저 | RED 3건(지적 1: 2건, 지적 9: 1건) → 반영 뒤 통과. 나머지 지적(중복·타입·경계·문구 분리·문서 위치)은 동작 변화 없음 |
+| S5 재검증(S6 반영 뒤) | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 49파일 799건 통과 / 성공·checkDist 통과 / 오류 없음(줄바꿈 경고만) |
+| S10 보안 리뷰 | 1차(S6 반영 전 코드)·재실행(S6 반영·S5 재검증 뒤) | 두 번 모두 후보 0건(신뢰도 8 이상 없음) |
+| S5 최종 | lint / typecheck / `npx vitest run` / build | 0 / 0 / 49파일 799건 통과 / 성공·checkDist 통과 |
+| 로컬 E2E 3회차(최종) | `down -v` 뒤 기동, Full 9 → PR 7(HIBP 스텁, dev 서버) | **9 통과(118s 실측) / 7 통과(44s 실측)**. `hibp_stub_check --min-ok 16` → ok 16·unexpected 0 |
+| 정리(최종) | Frontend·Backend·스텁 종료, `down -v` | `yhs-e2e` 컨테이너 0·볼륨 0, 스텁 통계 파일 삭제 |

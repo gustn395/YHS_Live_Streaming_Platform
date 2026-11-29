@@ -9,8 +9,9 @@
 ```text
 frontend/
   src/main.tsx                 진입점. 운영 인증 어댑터를 조립한다(FE-05부터 실제 어댑터, FE-D045)
-  src/app/                     라우터·Provider 조립, 앱 단일 API Client, 화면(pages/)
+  src/app/                     라우터·Provider 조립, 앱 단일 API Client, 화면(pages/), 앱 레이아웃(layout/)
   src/features/auth/           인증 상태·Provider·가드·세대 관리·어댑터
+  src/features/profile/        회원 프로필 공유 Context·내 정보 API·닉네임 수정(FE-07)
   src/shared/api/              API Client, 오류 정규화, 요청 옵션·URL 검증
   src/test/                    테스트 전용(setup, MSW server, 가안 어댑터, lint 규칙 테스트)
   scripts/                     빌드 검사(모듈 그래프·dist 표지)
@@ -42,7 +43,8 @@ frontend/
 | 인증 어댑터 | 인터페이스 + 실제 어댑터(운영, FE-05) + 가안 Mock(테스트 전용). 앱 시작 복원은 `/me` → 401이면 Refresh 1회 → `/me` | [FE-D005](decisions.md#1-확정-결정), [FE-D045](decisions.md#1-확정-결정) |
 | 인증 상태 | Context + useReducer, Discriminated Union 3가지 상태 + initError, 순수 Reducer. 미인증 사유에 `reauthRequired` 추가(sessionStorage 비민감 표시로 탭 안에서 유지). 로그인 성공은 `LOGIN_SUCCEEDED`(세대+1, sessionScope 같은 세대). principal은 `memberId`·`role`(같은 회원의 새 세션·role 변경은 세대 유지) | [FE-D009](decisions.md#1-확정-결정), [FE-D034](decisions.md#1-확정-결정), [FE-D049](decisions.md#1-확정-결정), [FE-D050](decisions.md#1-확정-결정) |
 | 탭 간 조정·동기화 (FE-05) | 인증 쿠키를 바꾸는 요청(`/me`·Refresh·로그아웃·OTP 확인)의 Web Locks 공통 잠금(보유 25초·대기 30초, 미지원 환경은 Refresh 없음) + 같은 탭 single-flight. BroadcastChannel 로그아웃·로그인 알림, 탭 재활성화 `/me` 확인(최소 60초) | [FE-D046](decisions.md#1-확정-결정), [FE-D051](decisions.md#1-확정-결정) |
-| 만료 대응·로그아웃 (FE-05) | session 범위 401 → Refresh 1회 → GET만 1회 재요청, 실패 유형별 처리, Refresh 결과 불명은 재호출 없이 `/me`로만 확인. `/app` 로그아웃 버튼(204일 때만 미인증). 인증된 사용자의 `/signup`·`/signup/complete`는 `/app`으로 | [FE-D047](decisions.md#1-확정-결정), [FE-D048](decisions.md#1-확정-결정), [FE-D052](decisions.md#1-확정-결정), [FE-D053](decisions.md#1-확정-결정) |
+| 만료 대응·로그아웃 (FE-05) | session 범위 401 → Refresh 1회 → GET만 1회 재요청, 실패 유형별 처리, Refresh 결과 불명은 재호출 없이 `/me`로만 확인. 로그아웃 버튼(204일 때만 미인증, FE-07부터 앱 레이아웃 Header에만 둠). 인증된 사용자의 `/signup`·`/signup/complete`는 `/app`으로 | [FE-D047](decisions.md#1-확정-결정), [FE-D048](decisions.md#1-확정-결정), [FE-D052](decisions.md#1-확정-결정), [FE-D053](decisions.md#1-확정-결정) |
+| 앱 레이아웃·내 정보 (FE-07) | 인증 필요 영역에만 앱 레이아웃(Header: 서비스 이름·내 정보·닉네임·로그아웃), `/app` 홈, `/app/me` 내 정보 화면(계정 유형별 표시·닉네임 인라인 수정). 회원 프로필은 앱 레이아웃 범위 공유 Context(`session` 범위 GET, PATCH 응답으로 갱신, 메모리만), 응답 반영·렌더링 두 시점의 세대·`memberId` 검사. 다른 탭 변경은 실시간으로 맞추지 않음(한계) | [FE-D055](decisions.md#1-확정-결정)~[FE-D058](decisions.md#1-확정-결정) |
 | 로그인·OTP 화면 (FE-04) | `/login`: 빈 값만 검사하는 로그인 폼, Google 시작 버튼, `?error=` 고정 문구 안내. `/login/otp`: 화면 지역 상태(만료 시각·재발송 대기), 입력 칸 하나·문자열 OTP, 확인·재발송, 코드별 오류 처리, 성공 뒤 `from` 또는 `/app` | [FE-D035](decisions.md#1-확정-결정)~[FE-D038](decisions.md#1-확정-결정) |
 | 로컬 E2E (FE-04, 실행 기록은 regression-log) | Playwright(Chromium, CI 제외), `infrastructure/docker/e2e/compose.yml`(`yhs-e2e`), Mailpit API로 OTP 확인, `down -v` 초기화 | [FE-D039](decisions.md#1-확정-결정) |
 | 401·오류 처리 | 요청별 인증 영향 범위 필수 지정, 인증 세대·초기화 요청 ID, 선택적 취소, 단계별 세대 비교(이미 전달된 요청·Set-Cookie는 취소 불가) | [FE-D010](decisions.md#1-확정-결정), [FE-D011](decisions.md#1-확정-결정), [FE-D050](decisions.md#1-확정-결정) |
@@ -50,9 +52,10 @@ frontend/
 
 ## 2. As-Is
 
-2026-11-29, 브랜치 `feature/35-frontend-auth-lifecycle` 작업 트리 기준(기준 커밋 56fe9d6, 커밋 전). FE-01(#14) 이후 FE-03(#23)에서 바뀐 것은
+2026-11-29, 브랜치 `feature/40-frontend-my-info-layout` 작업 트리 기준(기준 커밋 9735eab = FE-05 PR #38, 커밋 전). FE-01(#14) 이후 FE-03(#23)에서 바뀐 것은
 CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#26)에서 바뀐 것은 로그인 성공 전환·로그인·OTP 화면·공용 마감 대기·로컬 E2E다.
 FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 복구·공통 인증 잠금·탭 간 알림·재인증 필요·로그아웃·가입 화면 리다이렉트다.
+FE-07(#40)에서 바뀐 것은 앱 레이아웃·내 정보 화면·공유 회원 프로필·화면 요청의 세션 종료 보고(`reportSessionEnd`)다.
 
 - 빌드: Vite 8.3.8 + TypeScript 6.0.3, React 19.3.1, React Router 7.18.5(data 모드), Axios 1.21.1. 의존성 버전·선정 근거는
   [regression-log.md](regression-log.md). Node `^24.15.0`(`engines`), `.nvmrc` 24.
@@ -164,12 +167,13 @@ FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 �
     Web Locks가 없으면 잠금 없이 보낸다. 잠금 대기 초과는 요청 없이 `timeout` 실패.
   - `AuthProvider`(lifecycle이 있을 때): 브리지 `recoverSession`이 확인 절차를 돌려 인증 상태에 반영한다(같은 회원이면 principal만 갱신·`usable`, 세션 종료·계정
     사용 중지는 `endSession`+알림, 재인증 필요는 표시+`endSession`, 결과 불명·일시 장애·취소는 상태 유지). 이때 session 요청은 원래 401로 끝나므로, 일시 장애·결과 불명
-    원인은 화면까지 전달되지 않는다(현재 session 범위 화면이 없어 영향 없음, 후속 화면 작업에서 다룸). 같은 회원의 role 변경만 `PRINCIPAL_UPDATED`(memberId 다름은 확인 절차가
+    원인은 화면까지 전달되지 않는다(FE-07의 내 정보 화면은 조회 실패를 `다시 시도`로, PATCH 401 실패를 일반 저장 실패로 안내한다. 401은 서버가 거부한 것이라 미반영이다). 같은 회원의 role 변경만 `PRINCIPAL_UPDATED`(memberId 다름은 확인 절차가
     재인증 필요로 돌려줌). 채널: 로그아웃 → `signedOut`, 세션 상실 → 그 사유(미인증 탭은 변화 없음), 로그인 → 인증 탭은 `/me`만 확인(재인증 필요 표시와 무관),
     미인증 탭은 재인증 필요 표시가 있으면 무시, 없으면 `/me`만 확인 뒤 `LOGIN_SUCCEEDED`(확인 결과가 쿠키 삭제 확정(`/me` 403)이면 세션 상실 알림을 보내고, 확인 도중
     로그아웃·세션 상실 알림을 받았으면 결과를 버린다 — 미인증 탭은 세대가 오르지 않으므로 알림 번호로 구분. 앱 시작 확인도 같은 번호로, 도중에 알림을 받았으면 늦은 인증 결과 대신 미인증(`initial`)으로 끝낸다. 초기화 중 마지막 종료 알림 뒤에 받은 로그인 알림은 초기 결과가 커밋된 뒤 한 번 처리한다: 인증이면 `/me`로 주체를 맞추고, 미인증이면 위 미인증 탭 규칙대로 `/me`만 확인한다). `visibilitychange`(visible, 마지막 확인 뒤 60초 이상)와
     `pageshow`(persisted)에 인증 상태면 재확인(401이면 Refresh 절차). `logout()`은 진행 중이면 `busy`, 생명주기가 없거나 미인증이면 `failed`, 204면 결과 불명 표시 해제·`endSession(signedOut)`·로그아웃 알림, 실패면 `failed`(상태 유지).
-    `completeLogin`은 두 표시를 지우고 로그인 알림을 보낸다. Context에 `logout`·`verifyOtp`(lifecycle이 있을 때만)를 더했다. lifecycle이 없는 어댑터(테스트 가안)는
+    `completeLogin`은 두 표시를 지우고 로그인 알림을 보낸다. Context에 `logout`·`verifyOtp`(lifecycle이 있을 때만)를 더했다. FE-07에서 `reportSessionEnd(epoch, reason)`을
+    더했다: 인증 상태이고 세대가 같을 때만, `accountDisabled`는 `endSession`+세션 상실 알림, `reauthRequired`는 재인증 표시+`endSession`(알림 없음), 서버 로그아웃 없음. lifecycle이 없는 어댑터(테스트 가안)는
     401이면 FE-04처럼 세션 상실만 한다.
   - `LogoutButton.tsx`(+`logoutText.ts`): 진행 중 비활성·동기 플래그, `signedOut`이면 `/login` replace, `failed`면 `role="alert"` 안내. `RedirectIfAuthenticated.tsx`:
     인증이면 `/app` replace, 초기화 중(오류 없음)이면 로딩, 그 밖은 자식 화면.
@@ -181,8 +185,22 @@ FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 �
   `loginPageText.ts`, `loginFlowState.ts`(두 화면 사이 history state 타입 `OtpPageState`·`LoginPageState`, `loginPath(from)`), `OtpPage.tsx`(state 모양 확인·`from` 재검사, Context의 `verifyOtp`가 있으면 OtpForm에 넘겨 잠금 안에서 확인, 성공하면 `completeLogin`이 true일 때만 `from ?? '/app'`으로 replace(false면 이동 없음),
   재발송하면 history state를 새 값으로 replace, 다시 시작이면 `/login?from=`으로 replace하고 사유 state, 처음부터 다시 로그인 링크는 `from`을 유지). history state는 브라우저가 새로고침에도 유지하므로 일반 로그인 뒤 새로고침해도 저장된
   만료 시각·재발송 가능 시각을 그대로 쓴다(마감 시각이라 새로고침으로 늘어나지 않음).
+- 앱 레이아웃·내 정보(FE-07, FE-D055~FE-D058):
+  - `src/features/profile/memberProfileApi.ts`: `fetchProfile`(GET `/me`, `session`)·`updateNickname`(PATCH `/me` `{nickname}`, `session`, CSRF는 공통 Client).
+    파서는 memberId를 먼저 비교해 다르면 `memberMismatch`(형식 오류에 가려지지 않음), 그다음 8개 필드·`accountType`·`accountStatus` 열거값·LOCAL만 username을 검사한다.
+    role은 비어 있지 않은 문자열만 본다(FE-D060 예외, 인증 응답의 principal 파서는 그대로).
+  - `MemberProfileProvider.tsx`(+`memberProfileContext.ts`·`useMemberProfile.ts`): 주체(`{epoch, memberId}`)별 상태 `loading`·`ready`·`error`. 현재 주체의 상태가 없을 때만
+    조회한다(실패도 상태라 자동 재조회 없음). 같은 주체의 조회가 진행 중이면 다시 보내지 않는다. 응답은 마지막 요청이고 시작 주체가 지금 주체와 같을 때만 반영한다.
+    렌더할 때도 저장된 주체가 지금 주체와 다르면 프로필을 내주지 않는다. memberId 불일치는 `reportSessionEnd(시작 세대, 'reauthRequired')`, 403 DISABLED는
+    `'accountDisabled'`. 언마운트(StrictMode 가상 언마운트 포함)하면 진행 중 조회를 abort한다. `replaceProfile`은 PATCH 성공 응답 전용이다.
+  - `NicknameEditor.tsx`(+`profileText.ts`): 지역 상태(수정 모드·입력·필드 오류·저장 중). `validateNickname`·`javaStrip`(가입 화면)을 재사용한다. 오류는
+    `classifyFormFailure`로 나누고 `session-renewed`는 먼저 다시 저장 안내, transport(network·timeout·2xx 형식 오류)는 결과 불명, 503·5xx는 미반영을 단정하지 않는
+    안내. 늦은 응답은 시작 주체와 비교해 버린다. 화면이 주체별 `key`로 다시 만든다.
+  - `src/app/layout/AppLayout.tsx`(+CSS·`layoutText.ts`): `MemberProfileProvider`(앱 단일 Client) + Header(서비스 이름·`내 정보`·닉네임 말줄임·`LogoutButton`) + `Outlet`.
+    `src/app/pages/MyInfoPage.tsx`(+CSS): 표시 항목 `dl`, 조회 중 `status`, 실패 `alert`+`다시 시도`.
+  - 한계: 세대가 바뀌기 전에 서버에 전달된 PATCH는 취소되지 않는다. 다른 탭의 닉네임 변경은 새로고침·레이아웃 재마운트 때 반영된다.
 - 라우팅(`src/app/router.tsx`): `/`(공개, 가입 링크), `/login`(로그인), `/login/otp`(OTP, 일반·Google 공용), `/signup`·`/signup/complete`(공개, `RedirectIfAuthenticated`로 감쌈, FE-D053),
-  `/forbidden`, `RequireAuth` 아래 `/app`(`ProtectedHome`에 `LogoutButton`), `*`(404),
+  `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보 링크)·`/app/me`(`MyInfoPage`), `*`(404),
   루트 `errorElement`(`RouteError`, 오류 상세 미노출).
 - 빌드 검사: `scripts/forbidTestModules.ts`(Vite build 플러그인, `enforce: 'pre'`, `src/test`·`*.test.*`·`msw` 모듈 load 시 실패. `?raw`·`?url` 포함),
   `scripts/checkDist.ts`(dist에서 가안 표지·경로 검색).
@@ -191,7 +209,7 @@ FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 �
 ## 3. 공개 API
 
 - 다른 모듈이 import하는 공개 API는 없다. frontend 안에서 화면 코드가 쓰는 진입점은 `app/apiClient.ts`의 `apiClient`, `features/auth`의
-  `useAuth`(`completeLogin`·`logout`·`verifyOtp` 포함)·`RequireAuth`·`RedirectIfAuthenticated`·`LogoutButton`, `features/signup`의 `SignupForm`·`features/login`의 `LoginForm`·`features/otp`의 `OtpForm`(client 주입),
+  `useAuth`(`completeLogin`·`logout`·`verifyOtp`·`reportSessionEnd` 포함)·`RequireAuth`·`RedirectIfAuthenticated`·`LogoutButton`, `features/profile`의 `MemberProfileProvider`·`useMemberProfile`·`NicknameEditor`(client 주입), `features/signup`의 `SignupForm`·`features/login`의 `LoginForm`·`features/otp`의 `OtpForm`(client 주입),
 `shared/api`의 `ApiRequest`·`ApiError`·`presentApiFailure`, `shared/time`의 마감 대기 함수다.
 
 ## 4. 다른 모듈 의존
@@ -201,11 +219,13 @@ FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 �
 | Backend 공통 오류 응답 | ProblemDetail + `code`·`errors[]`, 401 `AUTH_UNAUTHENTICATED`, 503 `AUTH_SESSION_STORE_UNAVAILABLE` ([docs/global/module.md](../global/module.md)) | [G-D003](../policy.md#3-공통-결정-이력), [G-D007](../policy.md#3-공통-결정-이력) |
 | Backend 인증 계약 | 로그인·OTP·Google 로그인: `POST /api/v1/auth/login`·`/otp/resend`·`/otp/verify`, `GET /api/v1/auth/oauth2/authorization/google`, 실패 이동 `/login?error=`·성공 이동 `/login/otp`. 인증 복원·만료 대응·로그아웃(FE-05): `GET /api/v1/members/me`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`(요청·응답·오류 코드는 [member module.md](../member/module.md) API 표) | [FE-D034](decisions.md#1-확정-결정)~[FE-D038](decisions.md#1-확정-결정), [FE-D045](decisions.md#1-확정-결정)~[FE-D052](decisions.md#1-확정-결정) |
 | Backend CSRF | `GET /api/v1/auth/csrf`(204), `XSRF-TOKEN` 쿠키·`X-XSRF-TOKEN` 헤더, 403 `AUTH_CSRF_INVALID` | [G-D014](../policy.md#3-공통-결정-이력) |
+| Backend 내 정보 | `GET`·`PATCH /api/v1/members/me`(응답 `MemberProfileResponse`, 오류 코드는 [member module.md](../member/module.md) API 표), 닉네임 규칙 MB-D008 | [FE-D056](decisions.md#1-확정-결정)~[FE-D058](decisions.md#1-확정-결정), MB-D028 |
 | Backend 회원가입 | `POST /api/v1/auth/signup` 요청·응답·오류 코드([member module.md](../member/module.md) API 표), 검증 규칙(MB-D004·D005·D008) | [FE-D022](decisions.md#1-확정-결정), [FE-D031](decisions.md#1-확정-결정) |
 
 ## 5. 데이터 모델
 
 - 서버 데이터 모델은 없다. 클라이언트 전역 상태는 인증 상태 `AuthState<P>` 하나이고, 운영 principal `P`는 `AuthPrincipal`(`memberId`·`role`)이다
   ([FE-D050](decisions.md#1-확정-결정)).
+- 회원 프로필(`MemberProfile`)은 전역 상태가 아니라 앱 레이아웃 범위 Context의 메모리 값이고, 브라우저 저장소에 저장하지 않는다([FE-D056](decisions.md#1-확정-결정)).
 - 브라우저 저장소의 인증 표시(값은 고정 문자열, Token·회원 정보 없음): sessionStorage `yhs.auth.reauthRequired`(재인증 필요, 탭별, [FE-D049](decisions.md#1-확정-결정)),
   localStorage `yhs.auth.refreshState`(Refresh 진행 중·결과 불명, 같은 출처 탭 공유, [FE-D048](decisions.md#1-확정-결정) (5)). 2장 As-Is의 `authMarkers.ts` 참조.

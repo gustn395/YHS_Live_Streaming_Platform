@@ -12,7 +12,9 @@ test('E2E-04 로그인 뒤 새로고침하면 인증이 복원된다(Refresh 없
   await page.reload();
   await expect(page.getByRole('heading', { name: '내 화면' })).toBeVisible();
   await expect(page).toHaveURL(/\/app$/);
-  expect(counts).toEqual({ me: 1, refresh: 0 });
+  // 인증 복원 `/me` 1회 뒤 앱 레이아웃의 회원 프로필 조회 `/me`가 1회 더 나간다(FE-D056). Header 닉네임이 보일 때까지 기다린 뒤 센다
+  await expect(page.getByRole('banner').locator('[title]')).toBeVisible();
+  expect(counts).toEqual({ me: 2, refresh: 0 });
 });
 
 test('E2E-05 Access 쿠키를 지우고 새로고침하면 Refresh로 복원된다', async ({ page, context }) => {
@@ -23,7 +25,9 @@ test('E2E-05 Access 쿠키를 지우고 새로고침하면 Refresh로 복원된�
   await page.reload();
   await expect(page.getByRole('heading', { name: '내 화면' })).toBeVisible();
   await expect(page).toHaveURL(/\/app$/);
-  expect(counts).toEqual({ me: 2, refresh: 1 });
+  // `/me` 401 → Refresh → `/me` 200(인증 복원) 뒤 회원 프로필 조회 `/me` 1회(FE-D056)
+  await expect(page.getByRole('banner').locator('[title]')).toBeVisible();
+  expect(counts).toEqual({ me: 3, refresh: 1 });
   expect(await cookieNames(page)).toContain(ACCESS_COOKIE);
 });
 
