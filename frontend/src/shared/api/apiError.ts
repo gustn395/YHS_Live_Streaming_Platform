@@ -24,7 +24,12 @@ export type ApiFailure =
   /** CSRF 발급 API는 성공했는데 쿠키를 읽을 수 없다(예: 쿠키 차단). 원래 요청은 보내지 않았다(FE-D031). */
   | { kind: 'csrf-unavailable' }
   /** 호출자·인증 전환·Deadline으로 취소했거나, 오래된 인증 세대의 응답이라 버렸다. 화면 오류로 표시하지 않는다. */
-  | { kind: 'canceled' };
+  | { kind: 'canceled' }
+  /**
+   * 상태 변경 요청이 401을 받아 인증을 갱신했지만 원래 요청은 다시 보내지 않았다(FE-D047). 다시 시도하도록 안내한다.
+   * 요청을 막는 장치가 아니다(인증 확인 중 일괄 차단은 하지 않는다, FE-D050).
+   */
+  | { kind: 'session-renewed' };
 
 export class ApiError extends Error {
   override readonly name = 'ApiError';

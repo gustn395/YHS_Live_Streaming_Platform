@@ -21,6 +21,8 @@ export interface OtpFormProps {
   onVerified: (principal: LoginPrincipal) => boolean;
   onResent: (result: OtpRequired, resendAvailableAt: number) => void;
   onRestart: (reason: OtpRestartReason) => void;
+  /** 공통 인증 잠금 안의 확인 함수(FE-D046). 실제 어댑터가 주며, 없으면 client로 직접 보낸다. */
+  verify?: (code: string, signal: AbortSignal) => Promise<LoginPrincipal>;
 }
 
 const OTP_LENGTH = 4;
@@ -46,7 +48,7 @@ function useCountdown(initial: number | null) {
  * 이메일 OTP 확인 폼(FE-D035, FE-D037). 일반 로그인과 Google 로그인이 함께 쓴다. 대기 상태는 이 화면만 가진다.
  * 확인과 재발송은 동시에 나가지 않는다.
  */
-export function OtpForm({ client, ready, otpExpiresAt, resendAvailableAt, onVerified, onResent, onRestart }: OtpFormProps) {
+export function OtpForm({ client, ready, otpExpiresAt, resendAvailableAt, onVerified, onResent, onRestart, verify }: OtpFormProps) {
   const [code, setCode] = useState('');
   const [pending, setPending] = useState<Pending>(null);
   const [focusKey, setFocusKey] = useState(0);
@@ -150,7 +152,7 @@ export function OtpForm({ client, ready, otpExpiresAt, resendAvailableAt, onVeri
     if (!ready || pendingRef.current !== null || submitted.length !== OTP_LENGTH || verifyRetry.isBlocked()) return;
     await run(
       'verify',
-      (signal) => verifyOtp(client, submitted, signal),
+      (signal) => (verify ? verify(submitted, signal) : verifyOtp(client, submitted, signal)),
       (principal) => {
         if (onVerified(principal)) return true;
         // 확인은 됐지만 화면의 로그인 상태를 바꾸지 못했다. 보호 화면으로 가지 않는다(FE-D042 (1))

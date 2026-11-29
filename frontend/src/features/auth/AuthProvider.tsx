@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
-import type { ApiClient } from '../../shared/api/apiClient';
+import type { ApiClient, AuthBridge } from '../../shared/api/apiClient';
 import type { AuthAdapter } from './authAdapter';
-import { AuthContext, type AuthContextValue } from './authContext';
-import { authReducer, initialAuthState, type AuthState } from './authState';
+import type { AuthMessage } from './authChannel';
+import { AuthContext, type AuthContextValue, type LogoutResult } from './authContext';
+import { authReducer, initialAuthState, type AuthState, type SessionEndReason } from './authState';
 import { classifyInitFailure } from './classifyInitFailure';
+import type { AuthPrincipal } from './memberAuthApi';
+import type { CheckResult } from './refreshCoordinator';
 import { createSessionScope } from './sessionScope';
 
-/** 인증 초기화 전체 상한(FE-01 구현 계획 확정, 2026-11-26). HTTP Timeout(10초)과 별개로 무한 로딩을 막는다. */
-export const AUTH_INIT_DEADLINE_MS = 15_000;
+/**
+ * 인증 초기화 전체 상한. HTTP Timeout(10초)과 별개로 무한 로딩을 막는다. FE-05에서 공통 잠금 대기(30초)와
+ * 보유(25초)를 포함하도록 15초에서 60초로 늘렸다(FE-D046 (4)).
+ */
+export const AUTH_INIT_DEADLINE_MS = 60_000;
+/** 탭 재활성화 확인의 최소 간격(FE-D051 (2)). BFCache 복원과 다른 탭 알림은 이 간격과 관계없이 확인한다. */
+export const VISIBILITY_RECHECK_MS = 60_000;
 
 interface AuthProviderProps<P> {
   adapter: AuthAdapter<P>;
@@ -24,9 +32,13 @@ interface ActiveInit {
   timer: ReturnType<typeof setTimeout>;
 }
 
+const asPrincipal = (value: unknown): AuthPrincipal | null =>
+  typeof value === 'object' && value !== null && typeof (value as AuthPrincipal).memberId === 'number' ? (value as AuthPrincipal) : null;
+
 /**
  * 인증 상태(Context + useReducer, FE-D009)와 API Client 브리지를 연결한다.
  * Reducer는 순수하고, 취소·타이머·네트워크 같은 부수 효과는 여기서만 다룬다.
+ * 어댑터가 인증 생명주기(lifecycle, FE-D045~FE-D052)를 주면 자동 복구·탭 동기화·재활성화 확인·로그아웃을 연결한다.
  */
 export function AuthProvider<P>({
   adapter,
@@ -36,26 +48,151 @@ export function AuthProvider<P>({
   children,
 }: AuthProviderProps<P>) {
   const [state, dispatch] = useReducer(authReducer<P>, initialAuthState as AuthState<P>);
+  // 비동기 콜백(복구·알림·재확인)이 최신 principal을 읽는다. 커밋 시점에 맞춘다.
+  const stateRef = useRef(state);
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  const lifecycle = adapter.lifecycle;
 
   const [scope] = useState(createSessionScope);
 
-  // 세션 상실 구독을 브리지 연결보다 먼저 한다(effect는 선언 순서대로 실행된다).
+  // 세션 종료 구독을 브리지 연결보다 먼저 한다(effect는 선언 순서대로 실행된다).
   useEffect(
     () =>
-      scope.subscribeSessionLost((epoch) => {
-        dispatch({ type: 'SESSION_LOST', epoch });
+      scope.subscribeSessionLost((epoch, reason) => {
+        dispatch({ type: 'SESSION_LOST', epoch, reason });
         onSessionLost?.();
       }),
     [scope, onSessionLost],
   );
 
-  // 브리지는 하나만 붙는다. StrictMode의 effect 재실행도 해제 → 연결로 짝을 맞춘다(FE-T014).
-  useEffect(() => client.attachAuthBridge(scope), [client, scope]);
-
   const seqRef = useRef(0);
   const activeRef = useRef<ActiveInit | null>(null);
   // 초기화가 결과(인증·미인증)로 끝났는지. 끝난 뒤에는 다시 초기화하지 않는다(FE-D016, Reducer 세대와 scope 세대 일치 유지).
   const initDoneRef = useRef(false);
+  const lastCheckRef = useRef(0);
+
+  /** 인증 상태에서 끝난 확인 결과를 반영한다. 계속 쓸 수 있으면 true(FE-D048·FE-D049·FE-D050). */
+  const applyInUse = useCallback(
+    (result: CheckResult, epoch: number): boolean => {
+      if (!lifecycle || scope.currentEpoch() !== epoch || !scope.isAuthenticated()) return false;
+      const end = (reason: SessionEndReason) => scope.endSession(epoch, reason);
+      switch (result.type) {
+        case 'authenticated': {
+          // memberId가 다른 경우는 확인 절차가 이미 재인증 필요로 돌려준다. 여기서는 같은 회원의 role 변경만 반영한다(FE-D050).
+          const current = asPrincipal(stateRef.current.status === 'authenticated' ? stateRef.current.principal : null);
+          if (current !== null && current.role !== result.principal.role) {
+            dispatch({ type: 'PRINCIPAL_UPDATED', epoch, principal: result.principal as P });
+          }
+          return true;
+        }
+        case 'unauthenticated':
+          if (end(result.reason) && result.broadcast) lifecycle.post({ type: 'session-lost', reason: result.reason });
+          return false;
+        case 'reauthRequired':
+          lifecycle.markers.setReauthRequired();
+          end('reauthRequired');
+          return false;
+        case 'refreshUnknown':
+        case 'transient':
+        case 'canceled':
+          // 인증 상태를 유지한다. 그 요청의 실패만 호출 화면이 안내한다.
+          return false;
+      }
+    },
+    [lifecycle, scope],
+  );
+
+  /** 인증 상태의 현재 세대로 확인 절차를 돌리고 반영한다. 계속 쓸 수 있으면 true(복구·재활성화·로그인 알림 공용). */
+  const checkInUse = useCallback(
+    async (epoch: number, allowRefresh: boolean): Promise<boolean> => {
+      if (!lifecycle || !scope.isAuthenticated() || scope.currentEpoch() !== epoch) return false;
+      lastCheckRef.current = Date.now();
+      const principal = asPrincipal(stateRef.current.status === 'authenticated' ? stateRef.current.principal : null);
+      const result = await lifecycle.check({
+        epoch,
+        ...(principal === null ? {} : { expectedMemberId: principal.memberId }),
+        ...(allowRefresh ? {} : { allowRefresh: false }),
+      });
+      return applyInUse(result, epoch);
+    },
+    [lifecycle, scope, applyInUse],
+  );
+
+  /** 재활성화 확인: 401이면 Refresh 절차까지 한다(FE-D051 (2)). */
+  const recheck = useCallback(() => void checkInUse(scope.currentEpoch(), true), [checkInUse, scope]);
+
+  /** 미인증(재인증 필요 아님) 탭이 다른 탭 로그인을 알게 됐을 때 `/me`로만 확인해 연다(FE-D051 (1)). */
+  const adoptOtherTabLogin = useCallback(async () => {
+    if (!lifecycle || !initDoneRef.current || lifecycle.markers.isReauthRequired()) return;
+    const epoch = scope.currentEpoch();
+    const result = await lifecycle.check({ epoch, allowRefresh: false });
+    if (result.type !== 'authenticated' || scope.currentEpoch() !== epoch || scope.isAuthenticated()) return;
+    if (!scope.markAuthenticated(epoch)) return;
+    dispatch({ type: 'LOGIN_SUCCEEDED', epoch, principal: result.principal as P });
+  }, [lifecycle, scope]);
+
+  const onChannelMessage = useCallback(
+    (message: AuthMessage) => {
+      if (!lifecycle) return;
+      const epoch = scope.currentEpoch();
+      switch (message.type) {
+        case 'logout':
+          scope.endSession(epoch, 'signedOut');
+          return;
+        case 'session-lost':
+          // 재인증 필요 탭은 미인증이라 endSession이 아무것도 하지 않고, 표시도 지우지 않는다.
+          scope.endSession(epoch, message.reason);
+          return;
+        case 'login':
+          // 인증 탭은 `/me`로 주체를 맞춘다. 재인증 필요 표시는 미인증 탭의 자동 복원만 막는다(FE-D049 (4), FE-D051 (1)).
+          if (scope.isAuthenticated()) void checkInUse(epoch, false);
+          else void adoptOtherTabLogin();
+          return;
+      }
+    },
+    [lifecycle, scope, checkInUse, adoptOtherTabLogin],
+  );
+
+  // 브리지는 하나만 붙는다. StrictMode의 effect 재실행도 해제 → 연결로 짝을 맞춘다(FE-T014).
+  useEffect(() => {
+    const bridge: AuthBridge = {
+      currentEpoch: () => scope.currentEpoch(),
+      sessionSignal: (epoch) => scope.sessionSignal(epoch),
+      async recoverSession(epoch) {
+        if (!lifecycle) {
+          // 생명주기가 없는 어댑터(테스트 가안 등)는 FE-04까지처럼 세션 상실로 처리한다.
+          scope.reportSessionLost(epoch);
+          return 'unavailable';
+        }
+        return (await checkInUse(epoch, true)) ? 'usable' : 'unavailable';
+      },
+    };
+    return client.attachAuthBridge(bridge);
+  }, [client, scope, lifecycle, checkInUse]);
+
+  // 탭 간 채널과 세대 연결(FE-D051). 언마운트 때 닫는다.
+  useEffect(() => lifecycle?.attach(scope, onChannelMessage), [lifecycle, scope, onChannelMessage]);
+
+  // 탭 재활성화·BFCache 복원 확인(FE-D051 (2)).
+  useEffect(() => {
+    if (!lifecycle) return;
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastCheckRef.current < VISIBILITY_RECHECK_MS) return;
+      recheck();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) recheck();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [lifecycle, recheck]);
 
   const cancelActive = useCallback(() => {
     const active = activeRef.current;
@@ -100,8 +237,9 @@ export function AuthProvider<P>({
       }, deadlineMs);
       activeRef.current = { id, controller, timer };
       dispatch({ type, requestId: id, epoch });
+      lastCheckRef.current = Date.now();
 
-      adapter.initialize({ signal: controller.signal }).then(
+      adapter.initialize({ signal: controller.signal, epoch }).then(
         (result) => {
           if (!finish()) return; // 취소·Deadline 뒤 늦게 온 결과는 반영하지 않는다
           if (result.authenticated && !scope.markAuthenticated(epoch)) {
@@ -149,11 +287,41 @@ export function AuthProvider<P>({
       // scope가 먼저 세대를 올려 이전 세대 session 요청을 취소하고, Reducer는 같은 직전 세대로 전이한다.
       if (!scope.markAuthenticated(epoch)) return false;
       dispatch({ type: 'LOGIN_SUCCEEDED', epoch, principal: principal as P });
+      if (lifecycle) {
+        // 명시적 로그인·OTP 성공에서만 두 표시를 지운다(FE-D048 (5)·FE-D049 (4)).
+        lifecycle.markers.clearReauthRequired();
+        lifecycle.markers.clearRefreshState();
+        lifecycle.post({ type: 'login' });
+      }
       return true;
     },
-    [scope],
+    [scope, lifecycle],
   );
 
-  const value = useMemo<AuthContextValue>(() => ({ state, retry, completeLogin }), [state, retry, completeLogin]);
+  const logoutPendingRef = useRef(false);
+  const logout = useCallback(async (): Promise<LogoutResult> => {
+    if (logoutPendingRef.current) return 'busy';
+    // 생명주기가 없는 어댑터(테스트 가안)는 로그아웃할 수 없다.
+    if (!lifecycle || !scope.isAuthenticated()) return 'failed';
+    logoutPendingRef.current = true;
+    const epoch = scope.currentEpoch();
+    try {
+      const outcome = await lifecycle.logout();
+      if (!outcome.ok) return 'failed';
+      lifecycle.markers.clearRefreshState();
+      scope.endSession(epoch, 'signedOut');
+      lifecycle.post({ type: 'logout' });
+      return 'signedOut';
+    } finally {
+      logoutPendingRef.current = false;
+    }
+  }, [lifecycle, scope]);
+
+  const verifyOtp = useMemo(() => (lifecycle ? (code: string, signal?: AbortSignal) => lifecycle.verifyOtp(code, signal) : undefined), [lifecycle]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({ state, retry, completeLogin, logout, ...(verifyOtp === undefined ? {} : { verifyOtp }) }),
+    [state, retry, completeLogin, logout, verifyOtp],
+  );
   return <AuthContext value={value}>{children}</AuthContext>;
 }

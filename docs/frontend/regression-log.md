@@ -483,6 +483,41 @@ S5·S6(2026-11-28): S5 통과(Python 182, Frontend 0·0·569·0, 수집 3, YAML 
   결과·실패 단계·스텁 검증 출력(개수·고정 토큰), 스텁·preview·Backend loopback.
 - S7 퀴즈: 미실행(사용자 결정 Q1=b, 수동 예외).
 
+### 2026-11-29 FE-05(Issue #35) 인증 생명주기 — 브랜치 `feature/35-frontend-auth-lifecycle`, 기준 커밋 56fe9d6 + 작업 트리(커밋 전)
+
+Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D045~FE-D054](decisions.md#1-확정-결정), 요구사항은 [test-spec.md](test-spec.md) FE-T042~FE-T052·E2E-04~08.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED·GREEN 단위 | 모듈마다 테스트를 먼저 쓰고 `npx vitest run <파일>` | authMarkers(모듈 없음 → 16 통과), authLock(모듈 없음 → 8), memberAuthApi(모듈 없음 → 통과, 테스트 쪽 MSW 204 본문 오류 1건 고침), refreshCoordinator(모듈 없음 → 29, 세대 다른 확인의 기대값 1건을 정책대로 고침), authState·sessionScope(13건 실패 → 43), apiClient 자동 복구(6건 실패 → 통과), authChannel(모듈 없음 → 13), memberAuthAdapter(모듈 없음 → 12, 테스트 헬퍼 기본값 1건 고침), classifyInitFailure(2건 실패 → 통과), AuthProvider 생명주기(17건 실패 → 20), OTP principal·verify 주입(3건 실패 → 통과), RedirectIfAuthenticated·LogoutButton(모듈 없음 → 10), 로그인 사유 안내(3건 실패 → 통과), router(3건 실패 → 통과), app 어댑터(모듈 없음 → 2) |
+| RED 미관찰 | authMarkers의 "다른 탭이 지우면 따른다"·"결과 불명 메모리 대체" 2건은 수정 직후에 썼다 | 뮤테이션(메모리 표시를 항상 설정)으로 1건이 실패하는 것을 확인하고 복원 |
+| 기존 테스트 기대값 변경 | 결정 변경에 따른 것만 | Deadline 15초 → 60초(FE-D046 (4)), OTP principal에서 `accessTokenExpiresAt` 제외(FE-D050), 세션 상실 리스너 인자에 사유 추가, 브리지 `reportSessionLost` → `recoverSession`, 인증된 상태의 가입 시나리오 → `/app` 이동(FE-D053), 가입 화면은 초기화 끝난 뒤 입력(로딩 표시) |
+| lint·typecheck | `npm run lint` / `npm run typecheck` | 0 / 0(중간에 refs·react-refresh·unused 6건과 테스트 Context 목 타입을 고침) |
+| Vitest 전체 | `npx vitest run` | 44파일 722건 통과(실패 0) |
+| build | `npm run build` | 성공, checkDist 가안 표지 없음 |
+| 수집 | `npx playwright test --list` / `--grep-invert @slow` | 8건 / 7건 |
+| 로컬 E2E 1회차 | Full 8 → PR 7(HIBP 스텁, dev 서버) | **8 실패 / 7 실패**(기존 E2E-01~03 포함). 증상: 로그인 버튼이 "로그인 중…"에 10초 넘게 머묾 |
+| S4 원인 분석 | 가입→로그인을 Backend에 직접 보내는 스크립트, Backend 스레드 덤프 | 로그인 응답이 FE와 무관하게 약 21초. 스레드가 SMTP 연결의 EHLO 이름과 Message-ID 생성에서 로컬 호스트 역방향 DNS(`InetAddress.getCanonicalHostName`)를 기다림. 이 PC의 이름 조회 지연이 원인(FE 회귀 아님). 실행 환경에만 `SPRING_MAIL_PROPERTIES_MAIL_SMTP_LOCALHOST=localhost`·`SPRING_MAIL_PROPERTIES_MAIL_HOST=localhost`를 넣자 21초 → 12초(EHLO만) → 약 3초. 저장소 코드·설정은 바꾸지 않음 |
+| E2E-07 뮤테이션 | 잠금 안 `/me` 재확인을 건너뛰게 바꾼 뒤 E2E-07만 실행 | Refresh 2건으로 실패(기대 1). 복원 뒤 `MUTATION-` 표지 0건 |
+| 로컬 E2E 2회차(공식) | 시작 전 `down -v` → Full 8 → PR 7(HIBP 스텁, dev 서버, 위 메일 환경변수) | **Full 8 통과(114초, E2E-03 66초) / PR 7 통과(47초)**. Backend 기동 20초. 스텁 `ok 15·unexpected 0`(`hibp_stub_check --min-ok 15` 통과). 끝난 뒤 `yhs-e2e` 컨테이너·볼륨 0, 포트 5173·18080·18099 닫힘, 임시 폴더·실패 trace 삭제 |
+| 기타 | `git diff --check` | 오류 없음(줄바꿈 변환 경고만) |
+
+자체 리뷰 반영(S6 Standards·Spec, S10 보안)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | Refresh 응답 memberId 비교, `allowRefresh:false`, 인증 탭의 로그인 알림 확인, 미인증 탭의 `/me`만 확인 테스트 4건 | 4건 실패 |
+| GREEN | coordinator(Refresh 응답 주체 비교·`allowRefresh`), Provider(`checkInUse` 공용화, 로그인 알림 규칙) | 통과. 미인증 탭 테스트의 `/me` 기대 횟수 1건(3 → 2)을 고침 |
+| 뮤테이션 | 미인증 탭 로그인 알림 확인을 `allowRefresh:true`로 되돌림 | Refresh 2건으로 실패(기대 1). 복원 |
+| 정리 | `sessionEnded`→`sessionLost` 통일, `REASON_CHANGED`·`lock-timeout` 결과 삭제, 로딩 문구 `authText.ts`, principal 직접 비교, 생명주기 없는 logout `failed`, `send`의 불필요한 블록 제거 | 동작 변화 없음(기존 테스트 통과) |
+| S10 | 보안 리뷰(하위 작업) | 신뢰도 8 이상 후보 0건 |
+| S5 재검증 | lint / typecheck / `npx vitest run` / build / `git diff --check` / `MUTATION-`·`DEBUG-` 표지 검색 | 0 / 0 / 44파일 726건 통과 / 성공·checkDist 통과 / 오류 없음 / 0건 |
+| 로컬 E2E 3회차(수정 코드) | 시작 전 `down -v` → Full 8 → PR 7(HIBP 스텁, dev 서버, 메일 환경변수) | **Full 8 통과(125초) / PR 7 통과(44초)**, E2E-07 6.6초 통과. Backend 기동 27초. 스텁 `ok 15·unexpected 0`(`--min-ok 15` 통과). 컨테이너·볼륨 0, 포트 닫힘, 임시 폴더·trace 삭제 |
+
+- 미실행: GitHub CI(구현 PR 뒤), vite preview(4173) 방식 로컬 실행(CI 방식은 PR CI가 확인), 실제 HIBP 호출(이번 변경과 무관, 로컬 기본 절차의 실제 HIBP는 실행하지 않음), Safari·Firefox 수동 확인.
+- 기록: S4 원인 정리를 처음 보고할 때 eli5(E1) 설명을 먼저 만들지 않았고, ⑤ 요청 단계에서 사후 보완했다(재실행 없음).
+- 관찰: 이 PC는 Backend 메일 발송의 역방향 DNS 조회가 느려 로컬 E2E에 위 메일 환경변수가 필요했다. CI(Linux 러너)에는 해당하지 않는다고 보며 확인하지 않았다. test-spec 3장 절차 반영 여부는 후속 판단.
+
 ### 2026-11-28 FE-06(Issue #32) CodeRabbit 리뷰 반영 — 기준 커밋 ae0ac44 + 작업 트리(커밋 전)
 
 인라인 2건을 지금 코드와 실제 데이터로 확인했다(S8). Docker·Backend는 실행하지 않았다.

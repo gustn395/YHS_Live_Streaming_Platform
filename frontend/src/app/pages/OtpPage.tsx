@@ -23,7 +23,7 @@ function readState(raw: unknown): { otpExpiresAt: number | null; resendAvailable
 export function OtpPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { state: auth, completeLogin } = useAuth();
+  const { state: auth, completeLogin, verifyOtp } = useAuth();
   const { otpExpiresAt, resendAvailableAt, from } = readState(location.state);
 
   return (
@@ -34,6 +34,7 @@ export function OtpPage() {
         <p>{OTP_TEXT.pageLead}</p>
         <OtpForm
           client={apiClient}
+          {...(verifyOtp === undefined ? {} : { verify: verifyOtp })}
           ready={auth.status !== 'initializing'}
           otpExpiresAt={otpExpiresAt}
           resendAvailableAt={resendAvailableAt}

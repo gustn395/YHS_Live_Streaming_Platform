@@ -8,7 +8,7 @@
 
 ```text
 frontend/
-  src/main.tsx                 진입점. 미연결 어댑터만 조립한다
+  src/main.tsx                 진입점. 운영 인증 어댑터를 조립한다(FE-05부터 실제 어댑터, FE-D045)
   src/app/                     라우터·Provider 조립, 앱 단일 API Client, 화면(pages/)
   src/features/auth/           인증 상태·Provider·가드·세대 관리·어댑터
   src/shared/api/              API Client, 오류 정규화, 요청 옵션·URL 검증
@@ -39,17 +39,20 @@ frontend/
 | `--color-warning-bg` | `#FFFAEB` | `#2A2410` |
 | `--color-focus` | `#6D28D9` | `#C4B5FD` |
 | 간격·모서리·글꼴 | 4·8·12·16·24·32px, 8px, `system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif` | 같음 |
-| 인증 어댑터 | 인터페이스 + 미연결 어댑터(운영·일반 개발) + 가안 Mock(테스트 전용) | [FE-D005](decisions.md#1-확정-결정) |
-| 인증 상태 | Context + useReducer, Discriminated Union 3가지 상태 + initError, 순수 Reducer. 로그인 성공은 `LOGIN_SUCCEEDED`(세대+1, sessionScope 같은 세대, principal `memberId`·`role`·`accessTokenExpiresAt`). 새로고침 뒤 복원 없음 | [FE-D009](decisions.md#1-확정-결정), [FE-D034](decisions.md#1-확정-결정) |
+| 인증 어댑터 | 인터페이스 + 실제 어댑터(운영, FE-05) + 가안 Mock(테스트 전용). 앱 시작 복원은 `/me` → 401이면 Refresh 1회 → `/me` | [FE-D005](decisions.md#1-확정-결정), [FE-D045](decisions.md#1-확정-결정) |
+| 인증 상태 | Context + useReducer, Discriminated Union 3가지 상태 + initError, 순수 Reducer. 미인증 사유에 `reauthRequired` 추가(sessionStorage 비민감 표시로 탭 안에서 유지). 로그인 성공은 `LOGIN_SUCCEEDED`(세대+1, sessionScope 같은 세대). principal은 `memberId`·`role`(같은 회원의 새 세션·role 변경은 세대 유지) | [FE-D009](decisions.md#1-확정-결정), [FE-D034](decisions.md#1-확정-결정), [FE-D049](decisions.md#1-확정-결정), [FE-D050](decisions.md#1-확정-결정) |
+| 탭 간 조정·동기화 (FE-05) | 인증 쿠키를 바꾸는 요청(`/me`·Refresh·로그아웃·OTP 확인)의 Web Locks 공통 잠금(보유 25초·대기 30초, 미지원 환경은 Refresh 없음) + 같은 탭 single-flight. BroadcastChannel 로그아웃·로그인 알림, 탭 재활성화 `/me` 확인(최소 60초) | [FE-D046](decisions.md#1-확정-결정), [FE-D051](decisions.md#1-확정-결정) |
+| 만료 대응·로그아웃 (FE-05) | session 범위 401 → Refresh 1회 → GET만 1회 재요청, 실패 유형별 처리, Refresh 결과 불명은 재호출 없이 `/me`로만 확인. `/app` 로그아웃 버튼(204일 때만 미인증). 인증된 사용자의 `/signup`·`/signup/complete`는 `/app`으로 | [FE-D047](decisions.md#1-확정-결정), [FE-D048](decisions.md#1-확정-결정), [FE-D052](decisions.md#1-확정-결정), [FE-D053](decisions.md#1-확정-결정) |
 | 로그인·OTP 화면 (FE-04) | `/login`: 빈 값만 검사하는 로그인 폼, Google 시작 버튼, `?error=` 고정 문구 안내. `/login/otp`: 화면 지역 상태(만료 시각·재발송 대기), 입력 칸 하나·문자열 OTP, 확인·재발송, 코드별 오류 처리, 성공 뒤 `from` 또는 `/app` | [FE-D035](decisions.md#1-확정-결정)~[FE-D038](decisions.md#1-확정-결정) |
 | 로컬 E2E (FE-04, 실행 기록은 regression-log) | Playwright(Chromium, CI 제외), `infrastructure/docker/e2e/compose.yml`(`yhs-e2e`), Mailpit API로 OTP 확인, `down -v` 초기화 | [FE-D039](decisions.md#1-확정-결정) |
-| 401·오류 처리 | 요청별 인증 영향 범위 필수 지정, 인증 세대·초기화 요청 ID, 선택적 취소 | [FE-D010](decisions.md#1-확정-결정), [FE-D011](decisions.md#1-확정-결정) |
+| 401·오류 처리 | 요청별 인증 영향 범위 필수 지정, 인증 세대·초기화 요청 ID, 선택적 취소, 단계별 세대 비교(이미 전달된 요청·Set-Cookie는 취소 불가) | [FE-D010](decisions.md#1-확정-결정), [FE-D011](decisions.md#1-확정-결정), [FE-D050](decisions.md#1-확정-결정) |
 | 라우팅 | React Router v7 data 모드, 공개·인증 필요 레이아웃, Auth Guard, 라우팅 오류 전용 `errorElement` | [FE-D012](decisions.md#1-확정-결정) |
 
 ## 2. As-Is
 
-2026-11-27, 브랜치 `feature/26-frontend-login-otp` 작업 트리 기준(기준 커밋 8953906, 커밋 전). FE-01(#14) 이후 FE-03(#23)에서 바뀐 것은
+2026-11-29, 브랜치 `feature/35-frontend-auth-lifecycle` 작업 트리 기준(기준 커밋 56fe9d6, 커밋 전). FE-01(#14) 이후 FE-03(#23)에서 바뀐 것은
 CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#26)에서 바뀐 것은 로그인 성공 전환·로그인·OTP 화면·공용 마감 대기·로컬 E2E다.
+FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 복구·공통 인증 잠금·탭 간 알림·재인증 필요·로그아웃·가입 화면 리다이렉트다.
 
 - 빌드: Vite 8.3.8 + TypeScript 6.0.3, React 19.3.1, React Router 7.18.5(data 모드), Axios 1.21.1. 의존성 버전·선정 근거는
   [regression-log.md](regression-log.md). Node `^24.15.0`(`engines`), `.nvmrc` 24.
@@ -68,14 +71,16 @@ CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#
   고정 태그, `127.0.0.1` 15432·16379·11025·18025, 볼륨 선언 없음 — postgres·redis 이미지가 익명 볼륨을 선언해 초기화는 `down -v`, 비밀번호 `${E2E_POSTGRES_PASSWORD:?}`,
   healthcheck 2초 간격).
 - E2E CI: `.github/workflows/e2e-ci.yml`(Gate `e2e-ci`, 처음에는 필수 체크 아님 [FE-U12](decisions.md#2-미결)). 구성·판정·로그·Cleanup의 원본은
-  [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 2~3장이다. GitHub 실행(L3·L4)은 아직 하지 않았다.
+  [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 2~3장이다. GitHub 실행 기록은 같은 문서 6장이다.
 - API Client(`src/shared/api/apiClient.ts`): `createApiClient()`가 Axios 인스턴스를 감싼다. 인스턴스 보안 기본값 `AXIOS_SECURITY_DEFAULTS`
   (`baseURL: '/api'`, `allowAbsoluteUrls: false`, `withXSRFToken: false`, XSRF 쿠키·헤더 이름 빈 값, `withCredentials: false`, XHR 어댑터),
   `clarifyTimeoutError`. 요청 옵션은 `ApiRequest`(method·path·authScope 필수, timeoutMs·signal·data·params)뿐이다. 경로 검증
   `toApiPath`, Timeout 검증 `resolveTimeoutMs`(기본 10000ms, 1~60000 정수), 오류 `ApiError.failure`(`http`(+ `retryAfterSeconds`)·`invalid-response`·
   `network`·`timeout`·`csrf-unavailable`·`canceled`), `parseRetryAfterSeconds`(1 이상 안전 정수 초만), 응답 형식 검증은 선택 인자 `parse(data, status)`(응답 상태 코드도 받음, 동기·비동기, 실패는 `invalid-response`이되 세대가 바뀌었으면 `canceled`, 파싱 뒤 세대를 다시 확인).
   ProblemDetail 판별은 `Content-Type`의 미디어 타입(매개변수 앞)이 정확히 `application/problem+json`일 때만. session 요청은 시작 세대를 기억해 세대가 바뀌면 결과를
-  `canceled`로 버리고, 401 `AUTH_UNAUTHENTICATED`이면 `AuthBridge.reportSessionLost(세대)`만 호출한다(이동 없음).
+  `canceled`로 버린다. session 요청이 401 `AUTH_UNAUTHENTICATED`를 받으면 `AuthBridge.recoverSession(세대)`를 한 번 기다리고(이동 없음), 결과가 `usable`이고 세대가
+  같으면 GET만 1회 다시 보낸다(내부 `send(…, retried)`, 재요청의 401은 다시 복구하지 않음). GET이 아니면 다시 보내지 않고 `session-renewed` 실패로 끝내며,
+  `unavailable`이면 원래 401로 끝낸다. `none`·`initialization` 범위는 복구를 요청하지 않는다([FE-D047](decisions.md#1-확정-결정)).
 - CSRF(`src/shared/api/csrfToken.ts` + `apiClient.ts`): POST·PUT·PATCH·DELETE이면 `instance.getUri`로 만든 최종 URL을
   `isCsrfTargetAllowed`(같은 출처·`/api/`)로 확인하고(아니면 `ApiRequestError`), `createCsrfTokenSource`의 `obtain`으로 토큰을 받아
   `X-XSRF-TOKEN`을 내부에서 붙인다. `obtain`은 쿠키를 읽고, 없거나 복구가 필요하면 `GET /api/v1/auth/csrf`를 single-flight로 호출한다
@@ -84,7 +89,8 @@ CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#
   발급은 시작할 때 번호를 기억해 성공하면 그 번호까지 복구로 본다. 진행 중 발급이 최신 번호를 덮지 못하면 그 발급 뒤에 새 발급을 이어 붙인다.
   실패한 발급은 복구 요구를 남긴다. 세대가 바뀐 응답도 `markInvalid`를 먼저 거친 뒤 `canceled`로 버린다(재전송 없음).
 - 오류 표시 분류(`errorPresentation.ts`): forbidden(403, CSRF 제외)·retry-later(503 `AUTH_SESSION_STORE_UNAVAILABLE`)·common(`csrf-unavailable` 포함)·
-  caller·csrf-retry(403 `AUTH_CSRF_INVALID`)·silent. `classifyInitFailure`는 `csrf-unavailable`을 `unexpected` initError로 둔다.
+  caller(`session-renewed` 포함)·csrf-retry(403 `AUTH_CSRF_INVALID`)·silent. `classifyInitFailure`는 `csrf-unavailable`·`session-renewed`를 `unexpected` initError로,
+  `AuthInitFailure`(실제 어댑터의 `refresh-unknown`·`lock-timeout`)는 그 initError로 둔다.
 - 회원가입(`src/features/signup/`): `signupValidation.ts`(Backend 규칙 재현 범위는 [FE-D031](decisions.md#1-확정-결정), 비밀번호 길이 상수는 [FE-D033](decisions.md#1-확정-결정)(MB-D026), `javaStrip`·
   `normalizeUsername`·필드별 검증, 이메일은 마지막 `@` 기준·local part의 따옴표 조각과 그 안의 백슬래시 이스케이프 허용), `signupApi.ts`(`submitSignup`, 상태 201과 본문을 함께 검사),
   `SignupForm.tsx`(React state, blur·재검사·제출 시 전체, 서버 오류 코드별 고정 문구, 코드별 안내는 계약 상태와 함께(중복 409, 유출 400), CSRF가 아닌 403도 화면에 머물러 공통 배너([FE-D032](decisions.md#1-확정-결정)), 동기 플래그로 제출 1건, 언마운트 시 요청 취소·타이머 정리, 비밀번호 토글은 글자 "표시" 고정·`aria-pressed`·눌림 스타일 `togglePressed`).
@@ -109,30 +115,69 @@ CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#
   401·400 같은 문구, 403 DISABLED 안내, 그 밖의 403·5xx·형식 오류 공통 문구로 화면 유지, 429 `Retry-After` 대기, 503 안내, 입력 유지, 처리 중 1건,
   `ready=false`면 제출 없음, 언마운트 때 요청 취소), `loginText.ts`(고정 문구), `googleLoginError.ts`(6개 코드 고정 문구·그 밖은 일반 문구).
   의존 방향은 login → otp 한쪽이다(`OtpRequired`·`parseOtpRequired`).
-- OTP(`src/features/otp/`): `otpApi.ts`(`verifyOtp` 문자열 code·200 `LoginSuccessResponse` 검사 → `LoginPrincipal`(memberId·role·accessTokenExpiresAt ms),
-  시각 형식 검사(규칙은 test-spec FE-T031),
+- OTP(`src/features/otp/`): `otpApi.ts`(`verifyOtp`는 `features/auth/memberAuthApi`의 `verifyOtpCode`에 맡김: 문자열 code·200 `LoginSuccessResponse` 검사 →
+  `LoginPrincipal`(= `AuthPrincipal`, memberId·role). `accessTokenExpiresAt`은 시각 형식만 검사하고 버린다(규칙은 test-spec FE-T031, 시각 파서는 `shared/time/isoInstant.ts`),
+  의존 방향은 otp → auth 한쪽,
   `resendOtp` 본문 없음, `parseOtpRequired` 로그인·재발송 공용, 재발송 간격 `RESEND_INTERVAL_SECONDS` 60초), `OtpForm.tsx`(입력 칸 하나·숫자만 4자리·`maxLength` 없음,
   4자리일 때만 확인, 확인·재발송 배타(`pendingRef`), 남은 시간 분:초와 재발송 대기 초를 `useCountdown`으로 1초마다 갱신, 코드별 처리와 다시 시작 사유 `onRestart`,
   확인 429는 확인 버튼만·재발송 429는 재발송 대기로 막음, `onVerified`가 false면 반영 실패 안내·진행 중 해제([FE-D042](decisions.md#1-확정-결정) (1)),
-  언마운트 때 요청 취소·타이머 정리), `otpText.ts`(고정 문구, 다시 시작 사유 목록 `OTP_RESTART_REASONS`와 타입·`isOtpRestartReason`).
+  언마운트 때 요청 취소·타이머 정리, 확인 함수 `verify`를 받으면 그것으로 확인하고 없으면 `verifyOtp`로 직접 보냄), `otpText.ts`(고정 문구, 다시 시작 사유 목록 `OTP_RESTART_REASONS`와 타입·`isOtpRestartReason`).
 - 스타일: `src/styles/tokens.css`(1장 토큰 표, `prefers-color-scheme: dark`)를 `main.tsx`에서 불러오고, 화면은 CSS Modules를 쓴다.
   `index.html`에 `color-scheme` meta.
-- 인증(`src/features/auth/`): 순수 Reducer `authReducer`, `AuthProvider`(Context + useReducer, 초기화 Deadline 15000ms, 요청 ID별
+- 인증(`src/features/auth/`): 순수 Reducer `authReducer`, `AuthProvider`(Context + useReducer, 초기화 Deadline 60000ms(FE-05에서 15000ms에서 변경), 요청 ID별
   AbortController, StrictMode에서 이전 초기화 취소, 진행 중인 재시도가 있으면 `retry`를 동기적으로 무시, 초기화가 결과로 끝난 뒤에는
   adapter가 바뀌어도 재초기화하지 않음 — 초기화 중 adapter·deadlineMs가 바뀌면 커밋 시점(layout effect)에 기록한 설정 토큰과 다른 이전 요청의 결과를 버리고
   새 설정으로 다시 시작, Suspense 숨김에도 진행 중 초기화를 유지, [FE-D016](decisions.md#1-확정-결정)), `createSessionScope`(세대·세대별 AbortController·세션 상실 중복 방지, 리스너 1개),
   `classifyInitFailure`, `unavailableAuthAdapter`(네트워크 없음, 항상 미인증), `RequireAuth`, `safeRedirect`.
   로그인 성공은 Context의 `completeLogin(principal)`이 반영한다([FE-D034](decisions.md#1-확정-결정)): 초기화가 결과로 끝나기 전이면 false,
   아니면 `scope.markAuthenticated(현재 세대)`로 이전 세대 session 요청을 취소한 뒤 Reducer `LOGIN_SUCCEEDED`(`unauthenticated`·`authenticated`에서
-  세대 +1, 다른 세대·`initializing`은 무시). 새로고침 뒤 복원·로그아웃 이벤트는 없다([FE-U02](decisions.md#2-미결)).
-- 로그인·OTP 화면(`src/app/pages/`): `LoginPage.tsx`(`?from=`을 safeRedirect로 검사, 세션 상실·다시 시작 사유·Google 오류 안내, `?error=`와 다시 시작 사유는
+  세대 +1, 다른 세대·`initializing`은 무시).
+- 인증 생명주기(FE-05, [FE-D045](decisions.md#1-확정-결정)~[FE-D053](decisions.md#1-확정-결정)):
+  - 상태: 미인증 사유 `initial`·`sessionLost`·`reauthRequired`·`signedOut`·`accountDisabled`. `SESSION_LOST`는 사유를 받고(생략하면 sessionLost) 세대 +1,
+    `PRINCIPAL_UPDATED`는 세대 유지(memberId 비교는 Provider). 초기화 결과 미인증도 사유(`reauthRequired`·`accountDisabled`)를
+    가질 수 있다. `sessionScope.endSession(세대, 사유)`가 인증 상태에서만 세대를 올리고 리스너에 (세대, 사유)를 알린다(`reportSessionLost`는 sessionLost).
+  - `authMarkers.ts`: 재인증 필요 표시(sessionStorage `yhs.auth.reauthRequired`=`1`, 탭별)와 Refresh 진행 중·결과 불명 표시(localStorage
+    `yhs.auth.refreshState`=`pending`|`unknown`, 같은 출처 탭 공유). 값은 고정 문자열뿐이다. 읽기 예외·저장소 없음·모르는 값은 모두 "표시 있음", 진행 중 표시를 쓰지
+    못하면 Refresh를 보내지 않는다. 결과 불명을 공유 저장소에 쓰지 못하면 그 탭의 메모리로 막고, 썼다면 다른 탭이 지운 것을 따른다. 재인증 필요 표시는 쓰기 실패 때도
+    탭 메모리로 유지하지만 새로고침 뒤에는 유지하지 못한다. 한계(FE-D049 (4)): sessionStorage를 **읽을 수 없는** 환경에서는 표시가 늘 "있음"이라
+    로그인한 뒤에도 표시를 지울 수 없고, 새로고침할 때마다 자동 복원 없이 다시 로그인해야 하며, 미인증 상태에서 다른 탭 로그인 알림으로 복원하지 않는다.
+    localStorage를 읽을 수 없으면 Refresh를 하지 않아 Access 만료 뒤 재인증 필요가 된다.
+  - `authLock.ts`: Web Locks 래퍼(`yhs-auth` exclusive, 대기 30초·보유 25초, steal·ifAvailable 미사용). 잠금을 쥔 절차는 `HeldLock`을 넘겨 안쪽 호출이 다시 얻지 않는다.
+    결과는 acquired·wait-timeout·aborted·unsupported.
+  - `memberAuthApi.ts`: `fetchMe`(initialization 범위), `refreshSession`·`logoutRequest`(204만)·`verifyOtpCode`(none 범위), principal 파서(memberId 양의 안전 정수·role 비지
+    않은 문자열, `/me`의 다른 회원 정보는 버림).
+  - `refreshCoordinator.ts`: 같은 세대의 확인은 Promise 하나를 공유. 잠금 안에서 `/me` → 401이면 결과 불명·진행 중 표시 확인(있으면 재인증 필요) → 진행 중 표시 →
+    Refresh → 성공이면 표시 해제, Refresh 응답의 memberId가 기대와 다르면 재인증 필요, 같으면 `/me` → principal. `allowRefresh: false`(로그인 알림 확인)면
+    `/me` 401에서 Refresh 없이 일시 장애로 끝난다. Refresh 실패: 401 `AUTH_REFRESH_INVALID`→세션 상실(`sessionLost`, 알림), 403 DISABLED→계정 사용 중지(알림), 403 CSRF·429·
+    그 밖 4xx·`csrf-unavailable`→일시 장애(표시 해제), 5xx·timeout·network·canceled(보유 상한 abort)·형식 오류→결과 불명(표시 `unknown`). Refresh 전·성공 뒤 `/me` 실패는
+    일시 장애(403 DISABLED만 계정 사용 중지). memberId가 다르면 재인증 필요. 잠금 획득 뒤·Refresh 직전·반환 직전에 세대를 비교한다. Web Locks가 없으면 잠금 없이 `/me`만
+    하고 401이면 재인증 필요. 한계: 보유 상한 abort가 Refresh 요청을 보내기 전(CSRF 확보 중)에 일어나도 결과 불명으로 본다.
+  - `authChannel.ts`: BroadcastChannel `yhs-auth`. 메시지는 `{type, id, sender}`(+세션 상실 `reason`)뿐이고, 자기 탭 메시지 무시·같은 id 한 번(최근 100개)·받은
+    메시지를 다시 보내지 않음·형식이 다르면 무시·`close`로 정리. 없으면 아무것도 하지 않는다.
+  - `memberAuthAdapter.ts`(+`authInitFailure.ts`): 운영 어댑터. `initialize`는 재인증 필요 표시가 있으면 요청 없이 `reauthRequired`, 아니면 확인 절차 결과를 초기화
+    결과로 바꾼다(세션 종료는 미인증+세션 상실 알림, 계정 사용 중지는 `accountDisabled`+알림, 재인증 필요는 표시를 남기고 `reauthRequired`, 결과 불명·잠금 대기 초과는
+    `AuthInitFailure`, 그 밖 일시 장애는 원래 `ApiError`). `lifecycle`(attach·check·post·markers·verifyOtp·logout)을 Provider에 준다. OTP 확인·로그아웃은 잠금 안,
+    Web Locks가 없으면 잠금 없이 보낸다. 잠금 대기 초과는 요청 없이 `timeout` 실패.
+  - `AuthProvider`(lifecycle이 있을 때): 브리지 `recoverSession`이 확인 절차를 돌려 인증 상태에 반영한다(같은 회원이면 principal만 갱신·`usable`, 세션 종료·계정
+    사용 중지는 `endSession`+알림, 재인증 필요는 표시+`endSession`, 결과 불명·일시 장애·취소는 상태 유지). 이때 session 요청은 원래 401로 끝나므로, 일시 장애·결과 불명
+    원인은 화면까지 전달되지 않는다(현재 session 범위 화면이 없어 영향 없음, 후속 화면 작업에서 다룸). 같은 회원의 role 변경만 `PRINCIPAL_UPDATED`(memberId 다름은 확인 절차가
+    재인증 필요로 돌려줌). 채널: 로그아웃 → `signedOut`, 세션 상실 → 그 사유(미인증 탭은 변화 없음), 로그인 → 인증 탭은 `/me`만 확인(재인증 필요 표시와 무관),
+    미인증 탭은 재인증 필요 표시가 있으면 무시, 없으면 `/me`만 확인 뒤 `LOGIN_SUCCEEDED`. `visibilitychange`(visible, 마지막 확인 뒤 60초 이상)와
+    `pageshow`(persisted)에 인증 상태면 재확인(401이면 Refresh 절차). `logout()`은 진행 중이면 `busy`, 생명주기가 없거나 미인증이면 `failed`, 204면 결과 불명 표시 해제·`endSession(signedOut)`·로그아웃 알림, 실패면 `failed`(상태 유지).
+    `completeLogin`은 두 표시를 지우고 로그인 알림을 보낸다. Context에 `logout`·`verifyOtp`(lifecycle이 있을 때만)를 더했다. lifecycle이 없는 어댑터(테스트 가안)는
+    401이면 FE-04처럼 세션 상실만 한다.
+  - `LogoutButton.tsx`(+`logoutText.ts`): 진행 중 비활성·동기 플래그, `signedOut`이면 `/login` replace, `failed`면 `role="alert"` 안내. `RedirectIfAuthenticated.tsx`:
+    인증이면 `/app` replace, 초기화 중(오류 없음)이면 로딩, 그 밖은 자식 화면.
+  - 앱 조립: `src/app/authAdapter.ts`의 `createAppAuthAdapter()`(앱 단일 Client + `navigator.locks`(없으면 미지원 규칙) + 브라우저 BroadcastChannel)를 `main.tsx`가 쓴다.
+    `unavailableAuthAdapter`는 테스트에서만 쓴다.
+- 로그인·OTP 화면(`src/app/pages/`): `LoginPage.tsx`(`?from=`을 safeRedirect로 검사, 미인증 사유(initial 제외)별 안내·다시 시작 사유·Google 오류 안내, `?error=`와 다시 시작 사유는
   처음 값으로 문구를 정한 뒤 `error` 쿼리와 history state를 replace로 지움(`from` 유지, FE-D038·FE-D042 (2)), 성공하면 `/login/otp`로
   `{otpExpiresAt, resendAvailableAt(지금 + RESEND_INTERVAL_SECONDS), from}` state를 넘겨 이동, Google 시작 `<a href>`),
-  `loginPageText.ts`, `loginFlowState.ts`(두 화면 사이 history state 타입 `OtpPageState`·`LoginPageState`, `loginPath(from)`), `OtpPage.tsx`(state 모양 확인·`from` 재검사, 성공하면 `completeLogin`이 true일 때만 `from ?? '/app'`으로 replace(false면 이동 없음),
+  `loginPageText.ts`, `loginFlowState.ts`(두 화면 사이 history state 타입 `OtpPageState`·`LoginPageState`, `loginPath(from)`), `OtpPage.tsx`(state 모양 확인·`from` 재검사, Context의 `verifyOtp`가 있으면 OtpForm에 넘겨 잠금 안에서 확인, 성공하면 `completeLogin`이 true일 때만 `from ?? '/app'`으로 replace(false면 이동 없음),
   재발송하면 history state를 새 값으로 replace, 다시 시작이면 `/login?from=`으로 replace하고 사유 state, 처음부터 다시 로그인 링크는 `from`을 유지). history state는 브라우저가 새로고침에도 유지하므로 일반 로그인 뒤 새로고침해도 저장된
   만료 시각·재발송 가능 시각을 그대로 쓴다(마감 시각이라 새로고침으로 늘어나지 않음).
-- 라우팅(`src/app/router.tsx`): `/`(공개, 가입 링크), `/login`(로그인), `/login/otp`(OTP, 일반·Google 공용), `/signup`·`/signup/complete`(공개, FE-U10),
-  `/forbidden`, `RequireAuth` 아래 `/app`, `*`(404),
+- 라우팅(`src/app/router.tsx`): `/`(공개, 가입 링크), `/login`(로그인), `/login/otp`(OTP, 일반·Google 공용), `/signup`·`/signup/complete`(공개, `RedirectIfAuthenticated`로 감쌈, FE-D053),
+  `/forbidden`, `RequireAuth` 아래 `/app`(`ProtectedHome`에 `LogoutButton`), `*`(404),
   루트 `errorElement`(`RouteError`, 오류 상세 미노출).
 - 빌드 검사: `scripts/forbidTestModules.ts`(Vite build 플러그인, `enforce: 'pre'`, `src/test`·`*.test.*`·`msw` 모듈 load 시 실패. `?raw`·`?url` 포함),
   `scripts/checkDist.ts`(dist에서 가안 표지·경로 검색).
@@ -141,7 +186,7 @@ CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#
 ## 3. 공개 API
 
 - 다른 모듈이 import하는 공개 API는 없다. frontend 안에서 화면 코드가 쓰는 진입점은 `app/apiClient.ts`의 `apiClient`, `features/auth`의
-  `useAuth`(`completeLogin` 포함)·`RequireAuth`, `features/signup`의 `SignupForm`·`features/login`의 `LoginForm`·`features/otp`의 `OtpForm`(client 주입),
+  `useAuth`(`completeLogin`·`logout`·`verifyOtp` 포함)·`RequireAuth`·`RedirectIfAuthenticated`·`LogoutButton`, `features/signup`의 `SignupForm`·`features/login`의 `LoginForm`·`features/otp`의 `OtpForm`(client 주입),
 `shared/api`의 `ApiRequest`·`ApiError`·`presentApiFailure`, `shared/time`의 마감 대기 함수다.
 
 ## 4. 다른 모듈 의존
@@ -149,11 +194,13 @@ CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#
 | 대상 | 의존 내용 | 근거 |
 | --- | --- | --- |
 | Backend 공통 오류 응답 | ProblemDetail + `code`·`errors[]`, 401 `AUTH_UNAUTHENTICATED`, 503 `AUTH_SESSION_STORE_UNAVAILABLE` ([docs/global/module.md](../global/module.md)) | [G-D003](../policy.md#3-공통-결정-이력), [G-D007](../policy.md#3-공통-결정-이력) |
-| Backend 인증 계약 | 로그인·OTP·Google 로그인: `POST /api/v1/auth/login`·`/otp/resend`·`/otp/verify`, `GET /api/v1/auth/oauth2/authorization/google`, 실패 이동 `/login?error=`·성공 이동 `/login/otp`(요청·응답·오류 코드는 [member module.md](../member/module.md) API 표). 앱 시작 때 인증 확인(현재 회원 조회)은 계약이 없어 어댑터 뒤에 둔다 | [FE-D034](decisions.md#1-확정-결정)~[FE-D038](decisions.md#1-확정-결정), [FE-U02](decisions.md#2-미결) |
+| Backend 인증 계약 | 로그인·OTP·Google 로그인: `POST /api/v1/auth/login`·`/otp/resend`·`/otp/verify`, `GET /api/v1/auth/oauth2/authorization/google`, 실패 이동 `/login?error=`·성공 이동 `/login/otp`. 인증 복원·만료 대응·로그아웃(FE-05): `GET /api/v1/members/me`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`(요청·응답·오류 코드는 [member module.md](../member/module.md) API 표) | [FE-D034](decisions.md#1-확정-결정)~[FE-D038](decisions.md#1-확정-결정), [FE-D045](decisions.md#1-확정-결정)~[FE-D052](decisions.md#1-확정-결정) |
 | Backend CSRF | `GET /api/v1/auth/csrf`(204), `XSRF-TOKEN` 쿠키·`X-XSRF-TOKEN` 헤더, 403 `AUTH_CSRF_INVALID` | [G-D014](../policy.md#3-공통-결정-이력) |
 | Backend 회원가입 | `POST /api/v1/auth/signup` 요청·응답·오류 코드([member module.md](../member/module.md) API 표), 검증 규칙(MB-D004·D005·D008) | [FE-D022](decisions.md#1-확정-결정), [FE-D031](decisions.md#1-확정-결정) |
 
 ## 5. 데이터 모델
 
-- 서버 데이터 모델은 없다. 클라이언트 전역 상태는 인증 상태 `AuthState<P>` 하나이고, 회원 정보 `P`의 필드는 Backend 계약(FE-U02) 전이라
-  정하지 않았다([FE-D009](decisions.md#1-확정-결정)).
+- 서버 데이터 모델은 없다. 클라이언트 전역 상태는 인증 상태 `AuthState<P>` 하나이고, 운영 principal `P`는 `AuthPrincipal`(`memberId`·`role`)이다
+  ([FE-D050](decisions.md#1-확정-결정)).
+- 브라우저 저장소의 인증 표시(값은 고정 문자열, Token·회원 정보 없음): sessionStorage `yhs.auth.reauthRequired`(재인증 필요, 탭별, [FE-D049](decisions.md#1-확정-결정)),
+  localStorage `yhs.auth.refreshState`(Refresh 진행 중·결과 불명, 같은 출처 탭 공유, [FE-D048](decisions.md#1-확정-결정) (5)). 2장 As-Is의 `authMarkers.ts` 참조.

@@ -46,7 +46,7 @@ describe('sessionScope', () => {
     scope.reportSessionLost(1);
     scope.reportSessionLost(1);
     expect(onLost).toHaveBeenCalledTimes(1);
-    expect(onLost).toHaveBeenCalledWith(1);
+    expect(onLost).toHaveBeenCalledWith(1, 'sessionLost');
     expect(scope.currentEpoch()).toBe(2);
     expect(scope.isAuthenticated()).toBe(false);
     expect(signal.aborted).toBe(true);
@@ -69,6 +69,26 @@ describe('sessionScope', () => {
     scope.reportSessionLost(1);
     expect(onLost).not.toHaveBeenCalled();
     expect(scope.currentEpoch()).toBe(2);
+  });
+
+  // FE-T046: 세션 종료 사유(FE-D049·FE-D051·FE-D052). 모두 세대를 올려 이전 세대 session 요청을 abort한다
+  it.each(['reauthRequired', 'signedOut', 'accountDisabled'] as const)('인증 상태에서 %s로 끝내면 세대 +1과 사유를 알린다', (reason) => {
+    const { scope, onLost } = scopeWithListener();
+    scope.markAuthenticated(0);
+    const signal = scope.sessionSignal(1);
+    expect(scope.endSession(1, reason)).toBe(true);
+    expect(onLost).toHaveBeenCalledWith(1, reason);
+    expect(scope.currentEpoch()).toBe(2);
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('미인증이거나 세대가 다르면 endSession은 아무것도 하지 않는다', () => {
+    const { scope, onLost } = scopeWithListener();
+    expect(scope.endSession(0, 'signedOut')).toBe(false);
+    scope.markAuthenticated(0);
+    expect(scope.endSession(0, 'signedOut')).toBe(false);
+    expect(onLost).not.toHaveBeenCalled();
+    expect(scope.currentEpoch()).toBe(1);
   });
 
   it('리스너는 하나만 구독한다(StrictMode 재구독은 해제 뒤에만)', () => {

@@ -34,8 +34,12 @@ export interface AuthBridge {
   currentEpoch(): number;
   /** 그 세대의 session 요청이 쓸 signal. 세대가 바뀌면 abort된다. */
   sessionSignal(epoch: number): AbortSignal;
-  /** session 요청이 401 AUTH_UNAUTHENTICATED를 받았다. 현재 상태와 세대 확인은 받는 쪽이 한다. */
-  reportSessionLost(epoch: number): void;
+  /**
+   * session 요청이 401 AUTH_UNAUTHENTICATED를 받았다. 인증 확인 절차(Refresh 포함)를 한 번 요청한다(FE-D047).
+   * 같은 인증 주체로 계속 쓸 수 있으면 'usable'. 그 밖(세션 종료·재인증 필요·일시 장애·결과 불명)은 받는 쪽이 상태를 정하고
+   * 'unavailable'을 돌려준다. 세대 확인은 받는 쪽과 Client가 모두 한다.
+   */
+  recoverSession(epoch: number): Promise<'usable' | 'unavailable'>;
 }
 
 export interface ApiClient {
@@ -107,76 +111,91 @@ export function createApiClient(): ApiClient {
       };
     },
 
-    async request<T>(request: ApiRequest, parse?: ResponseParser<T>): Promise<T> {
-      const path = toApiPath(request.path);
-      const timeout = resolveTimeoutMs(request.timeoutMs);
-
-      // session 요청은 시작 세대를 기억하고 그 세대의 signal을 함께 쓴다(FE-D011).
-      let session: { bridge: AuthBridge; epoch: number } | null = null;
-      if (request.authScope === 'session') {
-        if (bridge === null) throw new ApiRequestError('session 요청에는 AuthBridge 연결이 필요하다');
-        session = { bridge, epoch: bridge.currentEpoch() };
-      }
-      const isStale = () => session !== null && session.bridge.currentEpoch() !== session.epoch;
-
-      const combined = combineSignals([request.signal, session?.bridge.sessionSignal(session.epoch)]);
-      let headers: Record<string, string> | undefined;
-      try {
-        headers = await csrfHeaders(request, path, combined.signal);
-      } catch (error) {
-        combined.release();
-        if (error instanceof ApiRequestError) throw error;
-        // 토큰을 기다리는 동안 세대가 바뀌었으면 보내지 않고 취소로 끝낸다(FE-D011).
-        if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error });
-        throw error;
-      }
-      if (isStale()) {
-        combined.release();
-        throw new ApiError({ kind: 'canceled' });
-      }
-      let status: number;
-      let data: unknown;
-      try {
-        const response = await instance.request({
-          method: request.method,
-          url: path,
-          timeout,
-          data: request.data,
-          ...(headers === undefined ? {} : { headers }),
-          ...(request.params === undefined ? {} : { params: request.params }),
-          ...(combined.signal === undefined ? {} : { signal: combined.signal }),
-        });
-        status = response.status;
-        data = response.data;
-      } catch (error) {
-        const failure = toFailure(error);
-        // 원래 요청은 다시 보내지 않는다. 다음 상태 변경 요청 전에만 토큰을 다시 거친다(FE-D021, FE-D031).
-        // CSRF 토큰은 인증 세대와 따로 산다. 세대가 바뀐 응답이어도 보낸 토큰이 아직 쿠키에 있으면 복구 정보를 남기고,
-        // 쿠키가 이미 바뀌었으면 markInvalid가 무시한다. 응답 자체는 아래에서 canceled로 버린다.
-        if (isCsrfInvalid(failure)) csrf.markInvalid(headers?.[CSRF_HEADER_NAME] ?? null);
-        if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error });
-        if (session !== null && isUnauthenticated(failure)) {
-          // Interceptor는 이동하지 않는다. 상태 갱신만 알리고 이동은 가드가 맡는다(FE-D010).
-          session.bridge.reportSessionLost(session.epoch);
-        }
-        throw new ApiError(failure, { cause: error });
-      } finally {
-        combined.release();
-      }
-      if (isStale()) throw new ApiError({ kind: 'canceled' });
-      if (!parse) return data as T;
-      let parsed: T;
-      try {
-        // 비동기 parse도 기다려 형식 오류를 invalid-response로 바꾼다.
-        parsed = await parse(data, status);
-      } catch (error) {
-        // 이미 버릴 오래된 세대의 응답이면 형식 오류가 아니라 취소다(FE-D011).
-        if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error });
-        throw new ApiError({ kind: 'invalid-response', status }, { cause: error });
-      }
-      // 파싱하는 동안 세대가 바뀌었으면 결과를 버린다.
-      if (isStale()) throw new ApiError({ kind: 'canceled' });
-      return parsed;
+    request<T>(request: ApiRequest, parse?: ResponseParser<T>): Promise<T> {
+      return send(request, parse, false);
     },
   };
+
+  /** retried는 자동 재요청인지다. 자동 재요청은 다시 복구하지 않는다(최대 1회, FE-D047). */
+  async function send<T>(request: ApiRequest, parse: ResponseParser<T> | undefined, retried: boolean): Promise<T> {
+    const path = toApiPath(request.path);
+    const timeout = resolveTimeoutMs(request.timeoutMs);
+
+    // session 요청은 시작 세대를 기억하고 그 세대의 signal을 함께 쓴다(FE-D011).
+    let session: { bridge: AuthBridge; epoch: number } | null = null;
+    if (request.authScope === 'session') {
+      if (bridge === null) throw new ApiRequestError('session 요청에는 AuthBridge 연결이 필요하다');
+      session = { bridge, epoch: bridge.currentEpoch() };
+    }
+    const isStale = () => session !== null && session.bridge.currentEpoch() !== session.epoch;
+
+    const combined = combineSignals([request.signal, session?.bridge.sessionSignal(session.epoch)]);
+    let headers: Record<string, string> | undefined;
+    try {
+      headers = await csrfHeaders(request, path, combined.signal);
+    } catch (error) {
+      combined.release();
+      if (error instanceof ApiRequestError) throw error;
+      // 토큰을 기다리는 동안 세대가 바뀌었으면 보내지 않고 취소로 끝낸다(FE-D011).
+      if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error });
+      throw error;
+    }
+    if (isStale()) {
+      combined.release();
+      throw new ApiError({ kind: 'canceled' });
+    }
+    let status = 0;
+    let data: unknown;
+    let unauthenticated: { failure: ApiFailure; cause: unknown } | null = null;
+    try {
+      const response = await instance.request({
+        method: request.method,
+        url: path,
+        timeout,
+        data: request.data,
+        ...(headers === undefined ? {} : { headers }),
+        ...(request.params === undefined ? {} : { params: request.params }),
+        ...(combined.signal === undefined ? {} : { signal: combined.signal }),
+      });
+      status = response.status;
+      data = response.data;
+    } catch (error) {
+      const failure = toFailure(error);
+      // 원래 요청은 다시 보내지 않는다. 다음 상태 변경 요청 전에만 토큰을 다시 거친다(FE-D021, FE-D031).
+      // CSRF 토큰은 인증 세대와 따로 산다. 세대가 바뀐 응답이어도 보낸 토큰이 아직 쿠키에 있으면 복구 정보를 남기고,
+      // 쿠키가 이미 바뀌었으면 markInvalid가 무시한다. 응답 자체는 아래에서 canceled로 버린다.
+      if (isCsrfInvalid(failure)) csrf.markInvalid(headers?.[CSRF_HEADER_NAME] ?? null);
+      if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error });
+      // session 범위의 401만 자동 복구 대상이다. none·initialization(공개 인증 요청, 인증 확인용 /me)은 그대로 실패한다.
+      if (session === null || !isUnauthenticated(failure) || retried) throw new ApiError(failure, { cause: error });
+      unauthenticated = { failure, cause: error };
+    } finally {
+      combined.release();
+    }
+    if (unauthenticated !== null && session !== null) {
+      // Interceptor는 이동하지 않는다. 상태 갱신은 받는 쪽이 하고 이동은 가드가 맡는다(FE-D010).
+      const outcome = await session.bridge.recoverSession(session.epoch);
+      if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: unauthenticated.cause });
+      if (outcome === 'usable') {
+        if (request.method === 'get') return send(request, parse, true);
+        // 상태 변경 요청은 인증을 갱신했어도 다시 보내지 않는다(FE-D047). 다시 시도 안내용 실패다.
+        throw new ApiError({ kind: 'session-renewed' }, { cause: unauthenticated.cause });
+      }
+      throw new ApiError(unauthenticated.failure, { cause: unauthenticated.cause });
+    }
+    if (isStale()) throw new ApiError({ kind: 'canceled' });
+    if (!parse) return data as T;
+    let parsed: T;
+    try {
+      // 비동기 parse도 기다려 형식 오류를 invalid-response로 바꾼다.
+      parsed = await parse(data, status);
+    } catch (error) {
+      // 이미 버릴 오래된 세대의 응답이면 형식 오류가 아니라 취소다(FE-D011).
+      if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error });
+      throw new ApiError({ kind: 'invalid-response', status }, { cause: error });
+    }
+    // 파싱하는 동안 세대가 바뀌었으면 결과를 버린다.
+    if (isStale()) throw new ApiError({ kind: 'canceled' });
+    return parsed;
+  }
 }

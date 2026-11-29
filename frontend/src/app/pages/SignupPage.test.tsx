@@ -50,6 +50,8 @@ describe('가입 완료 흐름', () => {
     signupSucceeds();
     const user = userEvent.setup();
     const router = renderAt(['/', '/signup'], 1);
+    // 초기화가 끝나야 가입 화면이 보인다(초기화 중 로딩, FE-D053)
+    await screen.findByRole('heading', { name: '회원가입' });
     await signUp(user);
     expect(await screen.findByRole('heading', { name: '가입 신청이 완료됐습니다' })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/signup/complete');
@@ -61,6 +63,8 @@ describe('가입 완료 흐름', () => {
     signupSucceeds();
     const user = userEvent.setup();
     const router = renderAt(['/', '/signup'], 1);
+    // 초기화가 끝나야 가입 화면이 보인다(초기화 중 로딩, FE-D053)
+    await screen.findByRole('heading', { name: '회원가입' });
     await signUp(user);
     await screen.findByRole('heading', { name: '가입 신청이 완료됐습니다' });
     await router.navigate(-1);
@@ -82,24 +86,35 @@ describe('가입 완료 흐름', () => {
   });
 });
 
-// FE-T027: 가입은 인증 상태를 바꾸지 않는다(FE-D009)
+// FE-T027: 가입은 인증 상태를 바꾸지 않는다(FE-D009). 인증된 사용자는 가입 화면에 오지 않는다(FE-D053, FE-T050)
 describe('인증 상태', () => {
-  it('인증된 상태에서 가입해도 인증 상태와 주체가 그대로다', async () => {
+  it('미인증 상태에서 가입해도 인증 상태가 그대로다', async () => {
     signupSucceeds();
-    server.use(http.get(`*/api${PROVISIONAL_ME_PATH}`, () => HttpResponse.json({ memberId: 'm-1' })));
     const client = createApiClient();
     const router = createMemoryRouter(appRoutes, { initialEntries: ['/signup'] });
     const user = userEvent.setup();
     render(
-      <AuthProvider adapter={createProvisionalAuthAdapter(client)} client={client}>
+      <AuthProvider adapter={unavailableAuthAdapter} client={client}>
         <AuthProbe />
         <RouterProvider router={router} />
       </AuthProvider>,
     );
-    await waitFor(() => expect(screen.getByTestId('auth')).toHaveTextContent('authenticated:m-1'));
+    await screen.findByRole('heading', { name: '회원가입' });
     await signUp(user);
     await screen.findByRole('heading', { name: '가입 신청이 완료됐습니다' });
-    expect(screen.getByTestId('auth')).toHaveTextContent('authenticated:m-1');
+    expect(screen.getByTestId('auth')).toHaveTextContent('unauthenticated');
+  });
+
+  it('인증된 상태로 /signup에 오면 가입 화면 대신 /app으로 간다', async () => {
+    server.use(http.get(`*/api${PROVISIONAL_ME_PATH}`, () => HttpResponse.json({ memberId: 'm-1' })));
+    const client = createApiClient();
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/signup'] });
+    render(
+      <AuthProvider adapter={createProvisionalAuthAdapter(client)} client={client}>
+        <RouterProvider router={router} />
+      </AuthProvider>,
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app'));
   });
 });
 

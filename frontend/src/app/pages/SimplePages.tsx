@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { LogoutButton } from '../../features/auth/LogoutButton';
 
 // FE-01 가드 검증용 최소 화면이다(Issue #11 범위). 실제 화면은 이후 FE 작업에서 만든다. 로그인 화면은 FE-04의 LoginPage다.
 
@@ -16,6 +17,8 @@ export function ProtectedHome() {
     <main>
       <h1>내 화면</h1>
       <p>로그인한 사용자 화면은 준비 중입니다.</p>
+      {/* 로그아웃(FE-D052). 공통 Header 레이아웃은 만들지 않는다 */}
+      <LogoutButton />
     </main>
   );
 }

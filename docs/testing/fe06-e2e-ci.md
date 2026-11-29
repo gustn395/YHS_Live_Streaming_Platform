@@ -2,7 +2,7 @@
 
 - Issue: #32 · 브랜치: `feature/32-frontend-e2e-ci` · 기준 커밋: `origin/main` `b8b789c`
 - 작성일: 2026-11-28
-- 상태: **구현·L1·L2·로컬 E2E 회귀·S6 반영 완료. L3·L4 전. 필수 체크 전환과 이월 검증은 FE-U12**
+- 상태: **완료(PR #34 Squash Merge `56fe9d6`, main push FULL 정상 동작 사용자 확인). 필수 체크 전환과 이월 검증은 FE-U12**
 - 범위: GitHub Actions에서 PostgreSQL·Redis·Mailpit·Backend·Frontend를 띄워 Playwright E2E를 실행하는 Workflow와 Gate,
   공용 변경 감지·Gate의 E2E 영역 추가, 검증과 Ruleset 필수 체크 전환 조건. E2E 실행 범위·태그·HIBP 스텁 사용·결과물은
   [frontend decisions.md](../frontend/decisions.md) FE-D044가 원본이다. 기존 Backend·Frontend CI 공통 결정은
@@ -124,9 +124,11 @@ FE-U12다. Q14의 전환 조건을 모두 채운 뒤 사용자가 웹 UI에서 �
 | 2026-11-28 | L1·L2(로컬, 구현 브랜치 작업 트리) | 통과. 결과는 [frontend regression-log](../frontend/regression-log.md) FE-06 절 |
 | 2026-11-28 | 로컬 회귀(로컬 절차 Full, CI 방식 Full·PR 범위, 단언 3곳 출력) | 통과. 결과는 같은 절 |
 | 2026-11-28 | S6 반영 로컬 모의(대기 시간, 실패 단계, 볼륨 확인) | 통과. 익명 볼륨 2개에 프로젝트 라벨이 없음을 확인(라벨 검사만으로는 잔존을 못 잡음). 결과는 같은 절 |
+| 2026-11-28 | L3(구현 PR #34) | PR이 Squash Merge됨(`56fe9d6`). `e2e-ci` NORMAL의 개별 테스트 결과·단계별 시간·스텁 호출 수·Cleanup 세부는 이 문서에 옮겨 적지 않았다(실행 로그 미대조) |
+| 2026-11-29 | L4(main push `56fe9d6`, FULL) | 정상 동작. 근거는 사용자의 직접 확인이다. 개별 테스트 결과·실행 시간·스텁 호출 수·Cleanup 세부는 실행 로그로 대조하지 않아 적지 않는다 |
 
-- L3·L4는 아직 실행하지 않았다. 실행 결과는 Issue #32 댓글과 작업 상태 기록에 먼저 남긴다(Q15 (5)). Q15 이월 항목과 필수 체크
-  전환은 FE-U12에서 확인한다.
+- Q15 이월 항목(docs-only SKIPPED, E2E 전용 경로, FALLBACK, FAILED, `workflow_dispatch` FULL)은 실행하지 않았다. 필수 체크 전환과 함께
+  FE-U12에서 확인한다.
 
 ## 7. 변경 이력
 
@@ -137,3 +139,4 @@ FE-U12다. Q14의 전환 조건을 모두 채운 뒤 사용자가 웹 UI에서 �
 | 2026-11-28 | 2~6장 작성(구현) |
 | 2026-11-28 | S6 리뷰 반영: Q8 본문의 `bootJar`를 Q4 정정에 맞춤, Q10 문구를 승인 원문("등 안전한 요약")에 맞춤, 2장 Step 시간·Action SHA 중복 제거, 기동 대기·실패 진단·Cleanup 볼륨 확인 설명 추가 |
 | 2026-11-28 | Q15 추가(원격 검증 간소화·완료 기준 변경), Q12·Q13·Q14 부분 변경 표시, 4장 검증 표를 Q15 기준으로 바꿈 |
+| 2026-11-29 | 상태를 완료로, 6장에 L3·L4 기록(L4는 사용자 확인 근거). FE-05(Issue #35) 문서 변경 때 함께 반영 |

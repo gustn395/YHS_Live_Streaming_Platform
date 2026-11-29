@@ -74,13 +74,27 @@ describe('OTP 입력', () => {
     await user.type(input(), '0420');
     await user.click(verifyButton());
     await waitFor(() =>
-      expect(onVerified).toHaveBeenCalledWith({ memberId: 7, role: 'USER', accessTokenExpiresAt: Date.parse(SUCCESS.accessTokenExpiresAt) }),
+      expect(onVerified).toHaveBeenCalledWith({ memberId: 7, role: 'USER' }),
     );
     expect(bodies).toEqual(['{"code":"0420"}']);
   });
 });
 
 // FE-T036: OTP 확인 결과(FE-D037, FE-D040 (2))
+// FE-T051: 실제 어댑터가 주는 확인 함수(공통 잠금 안, FE-D046)가 있으면 그것으로 확인한다
+describe('주입한 확인 함수', () => {
+  it('verify를 넘기면 그 함수로 확인하고 직접 보내지 않는다', async () => {
+    const bodies = respond(VERIFY, 200, SUCCESS, {});
+    const verify = vi.fn(async () => ({ memberId: 7, role: 'USER' }));
+    const { user, onVerified } = renderForm({ verify });
+    await user.type(input(), '0420');
+    await user.click(verifyButton());
+    await waitFor(() => expect(onVerified).toHaveBeenCalledWith({ memberId: 7, role: 'USER' }));
+    expect(verify).toHaveBeenCalledWith('0420', expect.any(AbortSignal));
+    expect(bodies).toEqual([]);
+  });
+});
+
 describe('OTP 확인 실패', () => {
   it('일치하지 않으면 입력을 지우고 포커스하며 남은 횟수는 말하지 않는다', async () => {
     respond(VERIFY, 401, { code: 'AUTH_OTP_MISMATCH' });
