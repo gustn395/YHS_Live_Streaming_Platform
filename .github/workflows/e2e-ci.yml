@@ -1,7 +1,7 @@
 # E2E CI: 변경 감지 → (E2E 대상이면) PostgreSQL·Redis·Mailpit·HIBP 스텁·Backend·Frontend preview 기동 → Playwright → 최종 Gate
 # 정책과 검증 기록: docs/testing/fe06-e2e-ci.md(Q1~Q14), docs/frontend/decisions.md FE-D044, test-spec FE-T041
 #
-# - 실행 범위: PR은 @slow 제외(E2E-01·02), main push·수동 실행은 전체(E2E-01~03). 필수 테스트 집합은 실행 전 목록으로 계산한다.
+# - 실행 범위: PR은 @slow 제외, main push·수동 실행(workflow_dispatch)은 전체. 필수 테스트 집합은 실행 전 --list 목록으로 계산한다.
 # - Gate e2e-ci는 처음에 Ruleset 필수 체크가 아니다(전환은 FE-U12, 사용자가 Settings에서 한다).
 # - 비밀 값은 실행마다 새로 만들고 곧바로 마스킹한 뒤 GITHUB_ENV로만 넘긴다. Repository Secret·운영 비밀을 쓰지 않는다.
 #   값·환경변수 전체를 출력하지 않고 set -x를 쓰지 않는다.

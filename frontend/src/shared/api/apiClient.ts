@@ -40,7 +40,16 @@ export interface AuthBridge {
    * 'unavailable'을 돌려준다. 세대 확인은 받는 쪽과 Client가 모두 한다.
    */
   recoverSession(epoch: number): Promise<'usable' | 'unavailable'>;
+  /**
+   * 인증 쿠키 공통 잠금 안에서 send를 실행한다(FE-D046·FE-D061). `authCookieLock` 요청만 쓴다. lockSignal은 보유 상한에
+   * abort되고, Web Locks가 없는 환경(FE-D046 미지원 예외)은 lockSignal 없이 실행한다. 대기 초과는 timeout, 대기 중 취소는
+   * canceled를 모두 beforeSend로 던진다. 잠금 안에서 인증 상태도 다시 확인한다. 없으면 잠금 요청을 보내지 않는다.
+   */
+  runWithAuthLock?<T>(send: AuthLockedSend<T>, signal: AbortSignal | undefined): Promise<T>;
 }
+
+/** 인증 쿠키 잠금 안에서 실행할 전송. lockSignal은 보유 상한 signal이고, Web Locks 미지원이면 undefined다(FE-D061). */
+export type AuthLockedSend<T> = (lockSignal: AbortSignal | undefined) => Promise<T>;
 
 export interface ApiClient {
   /** 실패는 ApiError(서버·전송), 요청 전 검증 실패는 ApiRequestError로 reject한다. */
@@ -57,6 +66,20 @@ export function parseRetryAfterSeconds(value: unknown): number | undefined {
   if (typeof value !== 'string' || !/^\d+$/.test(value.trim())) return undefined;
   const seconds = Number(value.trim());
   return Number.isSafeInteger(seconds) && seconds >= 1 ? seconds : undefined;
+}
+
+/** 전송 결과. recoverable401은 자동 복구 대상인 session 범위 401이다(FE-D047). */
+interface Transmitted {
+  status: number;
+  data: unknown;
+  recoverable401: { failure: ApiFailure; cause: unknown } | null;
+}
+
+/** 잠금 보유 상한으로 끊겼는지. 공통 잠금은 상한 초과 때 TimeoutError를 이유로 넣는다(authLock). */
+function isHoldTimeout(lockSignal: AbortSignal | undefined): boolean {
+  if (lockSignal?.aborted !== true) return false;
+  const reason: unknown = lockSignal.reason;
+  return reason instanceof DOMException && reason.name === 'TimeoutError';
 }
 
 /** promise를 기다리되 signal이 취소되면 'aborted'로 먼저 끝낸다. promise 자체는 취소하지 않는다. */
@@ -141,58 +164,95 @@ export function createApiClient(): ApiClient {
     const path = toApiPath(request.path);
     const timeout = resolveTimeoutMs(request.timeoutMs);
 
+    if (request.authCookieLock && request.authScope !== 'session') {
+      throw new ApiRequestError('authCookieLock은 session 범위 요청에서만 쓴다');
+    }
     // session 요청은 시작 세대를 기억하고 그 세대의 signal을 함께 쓴다(FE-D011).
     let session: { bridge: AuthBridge; epoch: number } | null = null;
     if (request.authScope === 'session') {
       if (bridge === null) throw new ApiRequestError('session 요청에는 AuthBridge 연결이 필요하다');
       session = { bridge, epoch: bridge.currentEpoch() };
     }
+    // 잠금 메서드가 없는 브리지로 잠금 요청을 잠금 없이 보내지 않는다(FE-D061). Web Locks 미지원은 브리지가 처리한다.
+    const runWithAuthLock = request.authCookieLock ? session?.bridge.runWithAuthLock?.bind(session.bridge) : undefined;
+    if (request.authCookieLock && runWithAuthLock === undefined) {
+      throw new ApiRequestError('authCookieLock 요청에는 AuthBridge.runWithAuthLock이 필요하다');
+    }
     const isStale = () => session !== null && session.bridge.currentEpoch() !== session.epoch;
 
-    const combined = combineSignals([request.signal, session?.bridge.sessionSignal(session.epoch)]);
-    let headers: Record<string, string> | undefined;
-    try {
-      headers = await csrfHeaders(request, path, combined.signal);
-    } catch (error) {
-      combined.release();
-      if (error instanceof ApiRequestError) throw error;
-      // 토큰을 기다리는 동안 세대가 바뀌었으면 보내지 않고 취소로 끝낸다(FE-D011). 모두 전송 전 실패다(beforeSend).
-      if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error, beforeSend: true });
-      if (error instanceof ApiError) throw new ApiError(error.failure, { cause: error, beforeSend: true });
-      throw error;
+    /**
+     * CSRF 읽기부터 응답 수신까지. 잠금 요청이면 이 함수 전체가 잠금 안에서 돈다. lockSignal은 보유 상한이다:
+     * 전송 전에 끊기면 timeout·beforeSend, 전송 시작 뒤에 끊기면 timeout(결과 불명). 세대 변경·호출자 취소는 canceled다.
+     */
+    const transmit = async (lockSignal: AbortSignal | undefined): Promise<Transmitted> => {
+      // 보유 상한은 잠금이 넣은 이유(TimeoutError)로만 판정한다. 대기 signal 취소가 전파된 abort는 취소다(세대 증가 전에 abort가 먼저 온다).
+      const holdExpired = () => isHoldTimeout(lockSignal) && !isStale() && request.signal?.aborted !== true;
+      // 잠금을 기다리는 동안 세대가 바뀌었거나 취소됐으면 보내지 않는다(전송 직전 검사, FE-D061).
+      if (request.authCookieLock && (isStale() || request.signal?.aborted === true)) {
+        throw new ApiError({ kind: 'canceled' }, { beforeSend: true });
+      }
+      const combined = combineSignals([request.signal, session?.bridge.sessionSignal(session.epoch), lockSignal]);
+      let headers: Record<string, string> | undefined;
+      try {
+        headers = await csrfHeaders(request, path, combined.signal);
+      } catch (error) {
+        combined.release();
+        if (error instanceof ApiRequestError) throw error;
+        // 토큰을 기다리는 동안 세대가 바뀌었으면 보내지 않고 취소로 끝낸다(FE-D011). 모두 전송 전 실패다(beforeSend).
+        if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error, beforeSend: true });
+        if (holdExpired()) throw new ApiError({ kind: 'timeout' }, { cause: error, beforeSend: true });
+        if (error instanceof ApiError) throw new ApiError(error.failure, { cause: error, beforeSend: true });
+        throw error;
+      }
+      if (isStale()) {
+        combined.release();
+        throw new ApiError({ kind: 'canceled' }, { beforeSend: true });
+      }
+      if (holdExpired()) {
+        combined.release();
+        throw new ApiError({ kind: 'timeout' }, { beforeSend: true });
+      }
+      try {
+        const response = await instance.request({
+          method: request.method,
+          url: path,
+          timeout,
+          data: request.data,
+          ...(headers === undefined ? {} : { headers }),
+          ...(request.params === undefined ? {} : { params: request.params }),
+          ...(combined.signal === undefined ? {} : { signal: combined.signal }),
+        });
+        return { status: response.status, data: response.data, recoverable401: null };
+      } catch (error) {
+        const failure = toFailure(error);
+        // 원래 요청은 다시 보내지 않는다. 다음 상태 변경 요청 전에만 토큰을 다시 거친다(FE-D021, FE-D031).
+        // CSRF 토큰은 인증 세대와 따로 산다. 세대가 바뀐 응답이어도 보낸 토큰이 아직 쿠키에 있으면 복구 정보를 남기고,
+        // 쿠키가 이미 바뀌었으면 markInvalid가 무시한다. 응답 자체는 아래에서 canceled로 버린다.
+        if (isCsrfInvalid(failure)) csrf.markInvalid(headers?.[CSRF_HEADER_NAME] ?? null);
+        if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error });
+        // 잠금 보유 상한으로 끊긴 전송은 서버 반영 여부를 모른다(FE-D058 (4)의 결과 불명).
+        if (holdExpired()) throw new ApiError({ kind: 'timeout' }, { cause: error });
+        // session 범위의 401만 자동 복구 대상이다. none·initialization(공개 인증 요청, 인증 확인용 /me)은 그대로 실패한다.
+        if (session === null || !isUnauthenticated(failure) || retried) throw new ApiError(failure, { cause: error });
+        return { status: 0, data: undefined, recoverable401: { failure, cause: error } };
+      } finally {
+        combined.release();
+      }
+    };
+
+    let transmitted: Transmitted;
+    if (runWithAuthLock !== undefined && session !== null) {
+      // 잠금 대기는 호출자 취소·세대 변경으로 끊는다. 401 복구는 잠금을 놓은 뒤 아래에서 한다(교착 방지, FE-D061).
+      const lockWait = combineSignals([request.signal, session.bridge.sessionSignal(session.epoch)]);
+      try {
+        transmitted = await runWithAuthLock(transmit, lockWait.signal);
+      } finally {
+        lockWait.release();
+      }
+    } else {
+      transmitted = await transmit(undefined);
     }
-    if (isStale()) {
-      combined.release();
-      throw new ApiError({ kind: 'canceled' }, { beforeSend: true });
-    }
-    let status = 0;
-    let data: unknown;
-    let unauthenticated: { failure: ApiFailure; cause: unknown } | null = null;
-    try {
-      const response = await instance.request({
-        method: request.method,
-        url: path,
-        timeout,
-        data: request.data,
-        ...(headers === undefined ? {} : { headers }),
-        ...(request.params === undefined ? {} : { params: request.params }),
-        ...(combined.signal === undefined ? {} : { signal: combined.signal }),
-      });
-      status = response.status;
-      data = response.data;
-    } catch (error) {
-      const failure = toFailure(error);
-      // 원래 요청은 다시 보내지 않는다. 다음 상태 변경 요청 전에만 토큰을 다시 거친다(FE-D021, FE-D031).
-      // CSRF 토큰은 인증 세대와 따로 산다. 세대가 바뀐 응답이어도 보낸 토큰이 아직 쿠키에 있으면 복구 정보를 남기고,
-      // 쿠키가 이미 바뀌었으면 markInvalid가 무시한다. 응답 자체는 아래에서 canceled로 버린다.
-      if (isCsrfInvalid(failure)) csrf.markInvalid(headers?.[CSRF_HEADER_NAME] ?? null);
-      if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error });
-      // session 범위의 401만 자동 복구 대상이다. none·initialization(공개 인증 요청, 인증 확인용 /me)은 그대로 실패한다.
-      if (session === null || !isUnauthenticated(failure) || retried) throw new ApiError(failure, { cause: error });
-      unauthenticated = { failure, cause: error };
-    } finally {
-      combined.release();
-    }
+    const { status, data, recoverable401: unauthenticated } = transmitted;
     if (unauthenticated !== null && session !== null) {
       // Interceptor는 이동하지 않는다. 상태 갱신은 받는 쪽이 하고 이동은 가드가 맡는다(FE-D010).
       // 복구 절차는 공유하되, 이 요청의 기다림만 호출자 signal이나 세대 변경으로 끊을 수 있다(복구 자체는 계속된다).

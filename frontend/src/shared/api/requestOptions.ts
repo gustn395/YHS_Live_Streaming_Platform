@@ -18,6 +18,11 @@ export interface ApiRequest {
   signal?: AbortSignal;
   data?: unknown;
   params?: Readonly<Record<string, QueryValue>>;
+  /**
+   * 인증 쿠키를 바꿀 수 있는 화면 요청(FE-D061). session 범위에서만 쓴다. CSRF 읽기부터 응답 수신까지만 브리지의
+   * `runWithAuthLock` 안에서 하고, 401 복구는 잠금을 놓은 뒤 한다. 브리지에 잠금 메서드가 없으면 보내지 않는다.
+   */
+  authCookieLock?: true;
 }
 
 /** 요청을 보내기 전에 잡은 호출 코드의 잘못. 서버 응답 오류(ApiError)와 구분한다. */

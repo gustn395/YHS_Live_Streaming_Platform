@@ -17,6 +17,8 @@ interface Dependencies {
   locks: Pick<LockManager, 'request'> | undefined;
   Channel?: typeof BroadcastChannel | undefined;
   markers?: AuthMarkers;
+  /** 잠금 대기 상한(ms). 테스트만 바꾼다. 기본은 FE-D046 (4)의 30초. */
+  lockWaitMs?: number;
 }
 
 /**
@@ -29,7 +31,7 @@ export function createMemberAuthAdapter(dependencies: Dependencies): AuthAdapter
   const { client, locks, Channel, markers = createAuthMarkers() } = dependencies;
   // Channel을 넘기지 않으면 브라우저의 BroadcastChannel을 쓴다(테스트는 가짜를 넘긴다).
   const hasChannelOption = 'Channel' in dependencies;
-  const lock = createAuthLock({ locks });
+  const lock = createAuthLock(dependencies.lockWaitMs === undefined ? { locks } : { locks, waitMs: dependencies.lockWaitMs });
   let scope: { currentEpoch(): number } | null = null;
   let channel: AuthChannelHandle | null = null;
   const coordinator = createRefreshCoordinator({ client, lock, markers, currentEpoch: () => scope?.currentEpoch() ?? 0 });
@@ -66,6 +68,20 @@ export function createMemberAuthAdapter(dependencies: Dependencies): AuthAdapter
     post,
     markers,
     verifyOtp: (code, signal) => exclusive((s) => verifyOtpCode(client, code, s), signal),
+    async runExclusive(fn, signal) {
+      const outcome = await lock.run((held) => fn(held.signal), signal === undefined ? {} : { signal });
+      switch (outcome.status) {
+        case 'acquired':
+          return outcome.value;
+        case 'unsupported':
+          return fn(undefined);
+        case 'aborted':
+          throw new ApiError({ kind: 'canceled' }, { beforeSend: true });
+        case 'wait-timeout':
+          // 대기 초과와 잠금 획득 예외(authLock이 같은 결과로 돌려줌)다. 요청을 보내지 않았다(FE-D046 (4)의 일시 장애).
+          throw new ApiError({ kind: 'timeout' }, { beforeSend: true });
+      }
+    },
     async logout(signal): Promise<LogoutOutcome> {
       try {
         await exclusive((s) => logoutRequest(client, s), signal);

@@ -14,7 +14,7 @@ function renderButton(logout: () => Promise<LogoutResult>) {
     { initialEntries: ['/app'] },
   );
   render(
-    <AuthContext value={{ state: { status: 'authenticated', epoch: 1, principal: {} }, retry: vi.fn(), completeLogin: vi.fn(), logout }}>
+    <AuthContext value={{ state: { status: 'authenticated', epoch: 1, principal: {} }, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin: vi.fn(), logout }}>
       <RouterProvider router={router} />
     </AuthContext>,
   );

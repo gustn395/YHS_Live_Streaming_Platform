@@ -8,7 +8,7 @@ import { LoginPage } from './LoginPage';
 function renderWithReason(reason: UnauthenticatedReason) {
   const router = createMemoryRouter([{ path: '/login', element: <LoginPage /> }], { initialEntries: ['/login'] });
   render(
-    <AuthContext value={{ state: { status: 'unauthenticated', epoch: 2, reason }, retry: vi.fn(), completeLogin: vi.fn(), logout: vi.fn(async () => 'busy' as const) }}>
+    <AuthContext value={{ state: { status: 'unauthenticated', epoch: 2, reason }, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin: vi.fn(), logout: vi.fn(async () => 'busy' as const) }}>
       <RouterProvider router={router} />
     </AuthContext>,
   );

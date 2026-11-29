@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { AuthState } from './authState';
+import type { AuthState, ReportedSessionEnd } from './authState';
 import type { AuthPrincipal } from './memberAuthApi';
 
 /** signedOut: 서버가 204로 세션을 끝냈다. failed: 503·network·timeout 등(인증 유지) 또는 로그아웃할 수 없는 어댑터. busy: 이미 진행 중. */
@@ -17,6 +17,12 @@ export interface AuthContextValue {
   completeLogin: (principal: unknown) => boolean;
   /** 로그아웃(FE-D052). 진행 중이면 다시 실행하지 않는다. */
   logout: () => Promise<LogoutResult>;
+  /**
+   * 화면 요청(회원 프로필)이 받은 응답으로 인증을 끝낸다(FE-D057 (3)). epoch는 그 요청을 시작한 세대다. 인증 상태이고 세대가
+   * 같을 때만 끝내고 true. accountDisabled는 확정 세션 상실로 다른 탭에 알리고(FE-D051), reauthRequired는 재인증 필요
+   * 표시를 남기며 알리지 않는다(FE-D049). 서버 로그아웃은 보내지 않는다. 인증 데이터를 저장하는 진입점이 아니다.
+   */
+  reportSessionEnd: (epoch: number, reason: ReportedSessionEnd) => boolean;
   /** 공통 잠금 안의 OTP 확인(FE-D046). 실제 어댑터일 때만 있다. 없으면 화면이 직접 보낸다. */
   verifyOtp?: (code: string, signal?: AbortSignal) => Promise<AuthPrincipal>;
 }

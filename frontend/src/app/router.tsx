@@ -1,7 +1,9 @@
 import { createBrowserRouter, Outlet, type RouteObject } from 'react-router';
 import { RedirectIfAuthenticated } from '../features/auth/RedirectIfAuthenticated';
 import { RequireAuth } from '../features/auth/RequireAuth';
+import { AppLayout } from './layout/AppLayout';
 import { LoginPage } from './pages/LoginPage';
+import { MyInfoPage } from './pages/MyInfoPage';
 import { OtpPage } from './pages/OtpPage';
 import { RouteError } from './pages/RouteError';
 import { SignupCompletePage } from './pages/SignupCompletePage';
@@ -29,8 +31,19 @@ export const appRoutes: RouteObject[] = [
           { path: 'forbidden', element: <Forbidden /> },
         ],
       },
-      // 인증 필요 레이아웃
-      { element: <RequireAuth />, children: [{ path: 'app', element: <ProtectedHome /> }] },
+      // 인증 필요 레이아웃: 앱 레이아웃(Header·공유 회원 프로필) 아래에 둔다(FE-D055)
+      {
+        element: <RequireAuth />,
+        children: [
+          {
+            element: <AppLayout />,
+            children: [
+              { path: 'app', element: <ProtectedHome /> },
+              { path: 'app/me', element: <MyInfoPage /> },
+            ],
+          },
+        ],
+      },
       { path: '*', element: <NotFound /> },
     ],
   },

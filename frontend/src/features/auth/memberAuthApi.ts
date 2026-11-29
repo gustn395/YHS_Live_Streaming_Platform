@@ -7,6 +7,13 @@ export interface AuthPrincipal {
   role: string;
 }
 
+/** 인증 상태의 principal(타입은 어댑터가 정함, FE-D050)에서 memberId를 꺼낸다. 모양이 다르면 null. */
+export function principalMemberId(principal: unknown): number | null {
+  if (typeof principal !== 'object' || principal === null) return null;
+  const { memberId } = principal as { memberId?: unknown };
+  return typeof memberId === 'number' ? memberId : null;
+}
+
 function parsePrincipalFields(body: Record<string, unknown>): AuthPrincipal {
   const { memberId, role } = body;
   if (typeof memberId !== 'number' || !Number.isSafeInteger(memberId) || memberId < 1) throw new Error('memberId 형식 오류');

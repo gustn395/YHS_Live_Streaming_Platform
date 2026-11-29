@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
-import type { ApiClient, AuthBridge } from '../../shared/api/apiClient';
+import type { ApiClient, AuthBridge, AuthLockedSend } from '../../shared/api/apiClient';
+import { ApiError } from '../../shared/api/apiError';
 import type { AuthAdapter } from './authAdapter';
 import type { AuthMessage } from './authChannel';
 import { AuthContext, type AuthContextValue, type LogoutResult } from './authContext';
-import { authReducer, initialAuthState, type AuthState, type SessionEndReason } from './authState';
+import { authReducer, initialAuthState, type AuthState, type ReportedSessionEnd, type SessionEndReason } from './authState';
 import { classifyInitFailure } from './classifyInitFailure';
 import type { AuthPrincipal } from './memberAuthApi';
 import type { CheckResult } from './refreshCoordinator';
@@ -188,6 +189,15 @@ export function AuthProvider<P>({
         return (await checkInUse(epoch, true)) ? 'usable' : 'unavailable';
       },
     };
+    // 화면 요청의 인증 쿠키 잠금(FE-D061). 생명주기가 없는 어댑터에는 두지 않는다(잠금 요청은 보내지 않는다).
+    if (lifecycle) {
+      bridge.runWithAuthLock = <T,>(send: AuthLockedSend<T>, signal: AbortSignal | undefined) =>
+        lifecycle.runExclusive(async (lockSignal) => {
+          // 잠금을 기다리는 동안 인증이 끝났으면 보내지 않는다. 세대 비교는 공통 Client가 한다.
+          if (!scope.isAuthenticated()) throw new ApiError({ kind: 'canceled' }, { beforeSend: true });
+          return send(lockSignal);
+        }, signal);
+    }
     return client.attachAuthBridge(bridge);
   }, [client, scope, lifecycle, checkInUse]);
 
@@ -351,11 +361,30 @@ export function AuthProvider<P>({
     }
   }, [lifecycle, scope]);
 
+  const reportSessionEnd = useCallback(
+    (epoch: number, reason: ReportedSessionEnd): boolean => {
+      // 이전 세대의 응답·오류로 현재 세션을 끝내지 않는다(FE-D057 (3)).
+      if (!scope.isAuthenticated() || scope.currentEpoch() !== epoch) return false;
+      if (reason === 'reauthRequired') {
+        lifecycle?.markers.setReauthRequired();
+        return scope.endSession(epoch, 'reauthRequired');
+      }
+      const ended = scope.endSession(epoch, 'accountDisabled');
+      // `/me` 403과 같은 세션 종료 확정이다: 결과 불명 표시를 지우고(FE-D048 (5)) 다른 탭에도 알린다(FE-D051 (1)).
+      if (ended) {
+        lifecycle?.markers.clearRefreshState();
+        lifecycle?.post({ type: 'session-lost', reason: 'accountDisabled' });
+      }
+      return ended;
+    },
+    [scope, lifecycle],
+  );
+
   const verifyOtp = useMemo(() => (lifecycle ? (code: string, signal?: AbortSignal) => lifecycle.verifyOtp(code, signal) : undefined), [lifecycle]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ state, retry, completeLogin, logout, ...(verifyOtp === undefined ? {} : { verifyOtp }) }),
-    [state, retry, completeLogin, logout, verifyOtp],
+    () => ({ state, retry, completeLogin, logout, reportSessionEnd, ...(verifyOtp === undefined ? {} : { verifyOtp }) }),
+    [state, retry, completeLogin, logout, reportSessionEnd, verifyOtp],
   );
   return <AuthContext value={value}>{children}</AuthContext>;
 }

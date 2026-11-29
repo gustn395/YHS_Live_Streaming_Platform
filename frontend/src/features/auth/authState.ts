@@ -22,6 +22,8 @@ export type InitError =
  */
 export type SessionEndReason = 'sessionLost' | 'reauthRequired' | 'signedOut' | 'accountDisabled';
 export type UnauthenticatedReason = 'initial' | SessionEndReason;
+/** 화면 요청이 받은 응답으로 알리는 종료 사유(FE-D057 (3)). */
+export type ReportedSessionEnd = Extract<SessionEndReason, 'accountDisabled' | 'reauthRequired'>;
 
 /** 회원 정보 P의 모양은 어댑터가 정한다(운영은 memberId·role, FE-D050). */
 export type AuthState<P> =
