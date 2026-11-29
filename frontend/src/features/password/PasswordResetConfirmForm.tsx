@@ -33,6 +33,8 @@ export function PasswordResetConfirmForm({ client, token, onSuccess, onTokenSpen
   const [values, setValues] = useState<Record<Field, string>>({ newPassword: '', confirm: '' });
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [submitting, setSubmitting] = useState(false);
+  // 제출 실패 오류 요약(FE-D028). 실패할 때마다 늘려 새 alert 요소로 다시 알리고, 칸 오류가 모두 사라지면 숨긴다
+  const [summaryKey, setSummaryKey] = useState(0);
   const submittingRef = useRef(false);
   const aliveRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
@@ -55,6 +57,7 @@ export function PasswordResetConfirmForm({ client, token, onSuccess, onTokenSpen
 
   const showErrors = (next: Partial<Record<Field, string>>) => {
     setErrors(next);
+    setSummaryKey((key) => key + 1);
     focusFirst(next);
   };
 
@@ -141,6 +144,11 @@ export function PasswordResetConfirmForm({ client, token, onSuccess, onTokenSpen
 
   return (
     <form className={styles.form} noValidate onSubmit={(event) => void submit(event)} aria-busy={submitting}>
+      {summaryKey > 0 && (errors.newPassword !== undefined || errors.confirm !== undefined) && (
+        <div key={summaryKey} role="alert" className={`${styles.banner} ${styles.bannerError}`}>
+          {PASSWORD_TEXT.fieldSummary}
+        </div>
+      )}
       <FormBanner banner={banner} bannerKey={bannerKey} />
       <PasswordField
         id="password-reset-new"

@@ -42,14 +42,14 @@ function setup(options: { recover?: AuthBridge['recoverSession'] } = {}) {
     logout: async () => 'busy',
     reportSessionEnd,
   };
-  render(
+  const view = render(
     <AuthContext value={auth}>
       <MemberProfileProvider client={client}>
         <PasswordChangeForm client={client} username="tester01" onSuccess={onSuccess} onNotAllowed={onNotAllowed} />
       </MemberProfileProvider>
     </AuthContext>,
   );
-  return { reportSessionEnd, onSuccess, user: userEvent.setup() };
+  return { reportSessionEnd, onSuccess, user: userEvent.setup(), unmount: view.unmount };
 }
 
 async function fillAndSubmit(user: ReturnType<typeof userEvent.setup>) {
@@ -85,6 +85,28 @@ describe('비밀번호 변경 세대 처리', () => {
     const { user, reportSessionEnd } = setup();
     await fillAndSubmit(user);
     await waitFor(() => expect(reportSessionEnd).toHaveBeenCalledWith(1, 'accountDisabled'));
+  });
+
+  it('같은 세대여도 화면을 떠난 뒤 온 성공 응답으로는 onSuccess를 부르지 않는다', async () => {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    server.use(
+      http.put(CHANGE, async () => {
+        calls += 1;
+        await gate;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user, onSuccess, unmount } = setup();
+    await fillAndSubmit(user);
+    await waitFor(() => expect(calls).toBe(1));
+    unmount();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 
   it('204면 onSuccess를 한 번 부른다', async () => {

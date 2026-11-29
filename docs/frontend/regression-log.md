@@ -678,3 +678,18 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D063~FE-D070](deci
 | 비밀 정보 검사 | 변경·새 파일 35개에서 긴 토큰·키 형태, 비밀 이름 대입, 실제 이메일, 개인 키 머리줄 검색 | 실제 비밀값 0. 걸린 것은 테스트용 가짜 토큰 상수·화면 문구·테스트 비밀번호 문자열·예시 이메일 |
 | 로컬 E2E 6회차(최종, S6 반영 코드) | `down -v` 뒤 기동, Full → `down -v` 뒤 기동, PR(`--grep-invert @slow`) | **Full 11 통과(4.3m) / PR 7 통과(43.4s)**. `hibp_stub_check --min-ok 11` ok 13·unexpected 0, `--min-ok 7` ok 7·unexpected 0 |
 | 정리(최종) | Frontend·Backend·스텁 종료, `down -v`, 결과물 삭제 | `yhs-e2e` 컨테이너 0·볼륨 0, 포트 18080·5173·18099 닫힘, `yhs-e2e/test-results`·스텁 통계·임시 로그 없음 |
+
+#### Phase 5 CodeRabbit 1차·PR CI 실패 — 커밋 3e7a9f9 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| PR CI e2e-ci(PR 범위) | GitHub Actions(사용자 전달) | 6 통과·E2E-07 1 실패 → `e2e_report` 필수 누락, Gate `e2e-ci` FAILED. 공개 로그는 Allowlist 줄만 보였고 오류 원문은 가려짐 |
+| CodeRabbit 1·3 RED·GREEN | 제출 실패 오류 요약(`role="alert"`, FE-D028) 단언 추가 → 관련 Vitest | 6건 실패(요약 없음) → 세 폼에 요약 구현 뒤 8파일 137건 통과 |
+| CodeRabbit 2 근거 | 대기 중 언마운트 → 204 → `onSuccess` 미호출 테스트 추가 | 현재 코드에서 바로 통과(언마운트 때 `ownerRef`가 null이라 이미 막힘). 코드 변경 없음 |
+| E2E-07 재현(S4) | `down -v` 뒤 기동, `--grep "E2E-07" --repeat-each 20` | 18 통과·2 실패(약 10%) |
+| E2E-07 원인(S4) | 임시 진단 테스트(요청 출처·잠금 상태 기록, 원인 확인 뒤 삭제) 15회 | 실패 회차: Page B의 앱 레이아웃 회원 프로필 `GET /me`(FE-D056)가 쿠키 삭제 뒤 나가 401 → B가 먼저 Refresh, 테스트는 이를 A의 Refresh로 붙잡음. 성공 회차는 조회가 삭제보다 먼저 끝남. FE-07부터 있던 테스트 경쟁 조건(제품 결함 아님). E2E-05도 같은 형태. 진단 중 가입 IP 제한(10분 20회, MB-D027) 429가 한 번 나 환경을 다시 기동함 |
+| E2E-05·07 수정(사용자 Q1=a) | 쿠키 삭제 전 해당 Page의 Header 닉네임 표시(프로필 조회 완료) 대기 | `down -v` 뒤 E2E-07 15회 통과, 다시 `down -v` 뒤 E2E-05·07 각 8회 통과(E2E-07 누적 23/23) |
+| S6(Phase 5 반영분) | Standards·Spec 하위 리뷰 | 문서 표준 위반 0, 명세 누락·범위 초과 0. 반영: test-spec FE-T064~066에 오류 요약 합격 조건, E2E-07 주석의 재현율 중복 기록 제거. 보류: 오류 요약 공통 컴포넌트화(리팩토링 금지 조건), `banner [title]` 선택자(E2E-04·05와 같은 기존 방식) |
+| S5(Phase 5 반영 뒤) | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 59파일 966건 통과 / 성공·checkDist 통과 / 0 |
+| S10(Phase 5 반영분) | 보안 리뷰 1회 | 후보 0건 |
+| 로컬 E2E 7회차(Phase 5 최종) | `down -v` 뒤 기동, Full → `down -v` 뒤 기동, PR(`--grep-invert @slow`), 로컬 SMTP 조건은 위와 같음 | **Full 11 통과(4.3m) / PR 7 통과(43.2s)**. `hibp_stub_check --min-ok 11` ok 13·unexpected 0, `--min-ok 7` ok 7·unexpected 0. 정리: 컨테이너 0·볼륨 0·포트 닫힘·결과물 삭제 |

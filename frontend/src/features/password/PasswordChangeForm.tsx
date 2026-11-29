@@ -39,6 +39,8 @@ export function PasswordChangeForm({ client, username, onSuccess, onNotAllowed }
   const [values, setValues] = useState<Record<Field, string>>(EMPTY);
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [submitting, setSubmitting] = useState(false);
+  // 제출 실패 오류 요약(FE-D028). 실패할 때마다 늘려 새 alert 요소로 다시 알리고, 칸 오류가 모두 사라지면 숨긴다
+  const [summaryKey, setSummaryKey] = useState(0);
   const submittingRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const inputs = useRef<Partial<Record<Field, HTMLInputElement | null>>>({});
@@ -62,6 +64,7 @@ export function PasswordChangeForm({ client, username, onSuccess, onNotAllowed }
 
   const showErrors = (next: Partial<Record<Field, string>>) => {
     setErrors(next);
+    setSummaryKey((key) => key + 1);
     const first = FIELDS.find((field) => next[field] !== undefined);
     if (first !== undefined) inputs.current[first]?.focus();
   };
@@ -188,6 +191,11 @@ export function PasswordChangeForm({ client, username, onSuccess, onNotAllowed }
 
   return (
     <form className={styles.form} noValidate onSubmit={(event) => void submit(event)} aria-busy={submitting}>
+      {summaryKey > 0 && FIELDS.some((name) => errors[name] !== undefined) && (
+        <div key={summaryKey} role="alert" className={`${styles.banner} ${styles.bannerError}`}>
+          {PASSWORD_TEXT.fieldSummary}
+        </div>
+      )}
       <FormBanner banner={banner} bannerKey={bannerKey} />
       {field('current', 'password-change-current', PASSWORD_TEXT.currentPassword, PASSWORD_TEXT.showCurrent, 'current-password')}
       {field('next', 'password-change-new', PASSWORD_TEXT.newPassword, PASSWORD_TEXT.showNew, 'new-password', PASSWORD_TEXT.lengthHint)}

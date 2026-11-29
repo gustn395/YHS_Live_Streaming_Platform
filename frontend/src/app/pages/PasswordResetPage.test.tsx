@@ -158,6 +158,7 @@ describe('확정 요청과 결과(FE-T064)', () => {
     await screen.findByLabelText(PASSWORD_TEXT.newPassword);
     await user.click(submit());
     expect(screen.getByText(MESSAGES.passwordRequired)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(PASSWORD_TEXT.fieldSummary); // 제출 실패 오류 요약(FE-D028)
     expect(newPassword()).toHaveFocus();
     await user.type(newPassword(), NEW_PASSWORD);
     await user.type(confirmPassword(), `${NEW_PASSWORD}x`);

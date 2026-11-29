@@ -166,6 +166,7 @@ describe('변경 요청과 결과(FE-T066)', () => {
     await screen.findByLabelText(PASSWORD_TEXT.currentPassword);
     await user.click(submit());
     expect(screen.getByText(PASSWORD_TEXT.currentRequired)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(PASSWORD_TEXT.fieldSummary); // 제출 실패 오류 요약(FE-D028)
     expect(current()).toHaveFocus();
     await fill(user, { current: 'short', next: 'tester01!!!!', confirm: 'x' });
     await user.click(submit());
@@ -198,6 +199,7 @@ describe('변경 요청과 결과(FE-T066)', () => {
     await fill(user);
     await user.click(submit());
     expect(await screen.findByText(PASSWORD_TEXT.currentMismatch)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(PASSWORD_TEXT.fieldSummary);
     expect(current()).toHaveValue('');
     expect(current()).toHaveFocus();
     expect(next()).toHaveValue(NEXT);

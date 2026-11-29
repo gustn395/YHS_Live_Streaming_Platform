@@ -16,6 +16,8 @@ export const PASSWORD_TEXT = {
   showNewConfirm: '새 비밀번호 확인 표시',
   show: '표시',
   lengthHint: `${PASSWORD_MIN}~${PASSWORD_MAX}자, 공백도 쓸 수 있습니다`,
+  /** 제출 실패 오류 요약(FE-D028). 개수를 넣지 않은 고정 문구라 입력 중에 바뀌지 않는다. */
+  fieldSummary: '입력값을 확인해 주세요. 표시된 항목을 고친 뒤 다시 시도해 주세요.',
   currentRequired: '현재 비밀번호를 입력해 주세요.',
   currentLength: `현재 비밀번호는 ${PASSWORD_MIN}~${PASSWORD_MAX}자입니다.`,
 

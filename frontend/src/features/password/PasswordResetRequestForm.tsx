@@ -21,6 +21,8 @@ export function PasswordResetRequestForm({ client }: { client: ApiClient }) {
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [accepted, setAccepted] = useState(false);
+  // 제출 실패 오류 요약(FE-D028). 실패할 때마다 늘려 새 alert 요소로 다시 알리고, 칸 오류가 사라지면 함께 숨긴다
+  const [summaryKey, setSummaryKey] = useState(0);
   const submittingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -31,6 +33,7 @@ export function PasswordResetRequestForm({ client }: { client: ApiClient }) {
 
   const showFieldError = (message: string) => {
     setFieldError(message);
+    setSummaryKey((key) => key + 1);
     inputRef.current?.focus();
   };
 
@@ -99,6 +102,11 @@ export function PasswordResetRequestForm({ client }: { client: ApiClient }) {
   return (
     <form className={styles.form} noValidate onSubmit={(event) => void submit(event)} aria-busy={submitting}>
       <p>{PASSWORD_TEXT.requestIntro}</p>
+      {summaryKey > 0 && fieldError !== null && (
+        <div key={summaryKey} role="alert" className={`${styles.banner} ${styles.bannerError}`}>
+          {PASSWORD_TEXT.fieldSummary}
+        </div>
+      )}
       <FormBanner banner={banner} bannerKey={bannerKey} />
       {accepted && (
         <div role="status" className={`${styles.banner} ${styles.bannerWarning}`}>

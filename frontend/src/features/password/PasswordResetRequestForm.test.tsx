@@ -62,6 +62,7 @@ describe('재설정 요청 입력과 202', () => {
     const { user } = renderForm();
     await user.click(submit());
     expect(screen.getByText(MESSAGES.emailRequired)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(PASSWORD_TEXT.fieldSummary); // 제출 실패 오류 요약(FE-D028)
     expect(email()).toHaveFocus();
     await user.type(email(), 'nope');
     await user.click(submit());
@@ -90,7 +91,19 @@ describe('실패 분류', () => {
     await user.type(email(), 'a@b.c');
     await user.click(submit());
     expect(await screen.findByText('올바른 형식의 이메일 주소여야 합니다')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(PASSWORD_TEXT.fieldSummary);
     expect(email()).toHaveFocus();
+  });
+
+  it('오류를 고치면 요약을 끄고, 다시 실패하면 다시 알린다', async () => {
+    respond(202);
+    const { user } = renderForm();
+    await user.click(submit());
+    expect(screen.getByRole('alert')).toHaveTextContent(PASSWORD_TEXT.fieldSummary);
+    await user.type(email(), 'a');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(submit());
+    expect(screen.getByRole('alert')).toHaveTextContent(PASSWORD_TEXT.fieldSummary);
   });
 
   it.each<[string, number, Record<string, unknown> | null, string]>([

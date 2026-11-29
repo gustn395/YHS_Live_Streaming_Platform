@@ -19,6 +19,9 @@ test('E2E-04 로그인 뒤 새로고침하면 인증이 복원된다(Refresh 없
 
 test('E2E-05 Access 쿠키를 지우고 새로고침하면 Refresh로 복원된다', async ({ page, context }) => {
   await logInToApp(page);
+  // 앱 레이아웃의 회원 프로필 조회(FE-D056)가 끝난 뒤(Header 닉네임 표시) 쿠키를 지운다. 제목만 보고 지우면 늦게 나간 조회가
+  // 401을 받아 새로고침 전에 Refresh를 시작할 수 있다(FE-08 S4, E2E-07과 같은 경쟁 조건)
+  await expect(page.getByRole('banner').locator('[title]')).toBeVisible();
   // 실제 15분 만료가 아니라, 같은 401 AUTH_UNAUTHENTICATED 응답으로 FE 복구 경로를 확인한다(FE-D054 (1))
   await context.clearCookies({ name: ACCESS_COOKIE });
   const counts = countAuthRequests(page);
@@ -48,6 +51,10 @@ test('E2E-07 같은 브라우저의 두 탭이 동시에 복원해도 Refresh는
   const pageB = await context.newPage();
   await pageB.goto('/app');
   await expect(pageB.getByRole('heading', { name: '내 화면' })).toBeVisible();
+  // 두 Page 모두 앱 레이아웃의 회원 프로필 조회(FE-D056)가 끝난 뒤(Header 닉네임 표시) 쿠키를 지운다. 제목만 보고 지우면
+  // Page B의 늦은 조회가 401을 받아 B가 먼저 Refresh를 시작해, 붙잡은 Refresh가 A의 것이 아니게 된다(원인·재현 기록은 regression-log FE-08 Phase 5)
+  await expect(pageA.getByRole('banner').locator('[title]')).toBeVisible();
+  await expect(pageB.getByRole('banner').locator('[title]')).toBeVisible();
   await context.clearCookies({ name: ACCESS_COOKIE });
 
   // Page A의 Refresh를 붙잡아 공통 잠금을 쥔 상태로 둔다. 실패·Timeout 때도 finally에서 놓아준다.
