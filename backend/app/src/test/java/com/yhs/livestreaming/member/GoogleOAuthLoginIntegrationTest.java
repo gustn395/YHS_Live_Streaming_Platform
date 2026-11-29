@@ -507,6 +507,28 @@ class GoogleOAuthLoginIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT id FROM members", Long.class)).isEqualTo(id);
     }
 
+    // ----- MB-T103 GOOGLE 재로그인 이전 세션 폐기(MB-D041) -----
+
+    @Test
+    void googleReLoginRevokesThePreviousSessionOfThisBrowser() throws Exception { // MB-T103(GOOGLE)
+        Cookie challenge = cookie(callback(start(), ALICE).getResponse(), MemberAuthCookies.OTP_CHALLENGE);
+        MockHttpServletResponse first = verifyOtp(challenge, mail.lastCodeFor(ALICE.email()));
+        Cookie previousAccess = cookie(first, AuthCookieNames.ACCESS_TOKEN);
+        Cookie previousRefresh = cookie(first, MemberAuthCookies.REFRESH_TOKEN);
+
+        Cookie again = cookie(callback(start(), ALICE).getResponse(), MemberAuthCookies.OTP_CHALLENGE);
+        MockHttpServletResponse second = mockMvc.perform(post("/api/v1/auth/otp/verify").with(RealCsrf.token(csrf))
+                        .cookie(again, previousAccess, previousRefresh).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"" + mail.lastCodeFor(ALICE.email()) + "\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse();
+
+        mockMvc.perform(get("/test/protected/me").cookie(previousAccess)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/test/protected/me").cookie(cookie(second, AuthCookieNames.ACCESS_TOKEN)))
+                .andExpect(status().isOk());
+        assertThat(redis.keys("auth:session:*")).hasSize(1);
+        assertThat(redis.keys("auth:refresh:*")).hasSize(1);
+    }
+
     // ----- MB-T051 비노출 -----
 
     @Test

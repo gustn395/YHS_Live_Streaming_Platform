@@ -3,12 +3,15 @@ package com.yhs.livestreaming.member.out;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
 import com.yhs.livestreaming.global.security.jwt.IssuedAccessToken;
 import com.yhs.livestreaming.member.app.MemberErrorCode;
 import com.yhs.livestreaming.member.app.admin.AdminMemberChangeService;
 import com.yhs.livestreaming.member.app.login.LoginCompletionService;
+import com.yhs.livestreaming.member.app.login.PreviousSession;
+import com.yhs.livestreaming.member.app.login.PreviousSessionRevoker;
 import com.yhs.livestreaming.member.app.otp.VerifiedOtp;
 import com.yhs.livestreaming.member.app.password.CredentialFingerprint;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
@@ -34,6 +37,7 @@ import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -91,7 +95,7 @@ class LoginCompletionAdminRacePersistenceTest {
         return new LoginCompletionService(members, sessions, (memberId, role, sessionId, expiresAt) -> {
             issuedRoles.put(sessionId, role);
             return new IssuedAccessToken("jwt", expiresAt);
-        }, Clock.systemUTC(), googleAccounts);
+        }, Clock.systemUTC(), googleAccounts, new PreviousSessionRevoker(sessions));
     }
 
     private AdminMemberChangeService admin() {
@@ -119,6 +123,60 @@ class LoginCompletionAdminRacePersistenceTest {
     private static VerifiedOtp verified(long memberId, boolean google) {
         return google ? new VerifiedOtp(memberId, "g@example.com", null)
                 : new VerifiedOtp(memberId, "tester01@example.com", CredentialFingerprint.of("hash-l"));
+    }
+
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
+    /**
+     * MB-T102(실제 PostgreSQL, MB-D041 ②): 이전 세션 폐기는 로그인 완료 트랜잭션이 실제로 끝난 뒤에만 일어난다. 다른 연결에서
+     * 회원 행을 {@code FOR UPDATE NOWAIT}로 잡아 본다: 세션 저장 중(트랜잭션 안)에는 실패하고, 이전 세션 폐기 때는 성공해야 한다.
+     * 이 서비스와 호출자에 바깥 트랜잭션이 없어 잠금 트랜잭션의 정상 반환이 곧 커밋이다.
+     */
+    @Test
+    void previousSessionIsRevokedOnlyAfterTheCompletionTransactionCommitted() throws Exception {
+        long target = localMember();
+        String previousSid = "P".repeat(43);
+        sessions.live.put(previousSid, target);
+        List<Boolean> lockFreeAtCreate = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<Boolean> lockFreeAtRevoke = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<Boolean> txActiveAtRevoke = new java.util.concurrent.CopyOnWriteArrayList<>();
+        ExecutorService probe = Executors.newSingleThreadExecutor();
+        try {
+            sessions.onCreate = sid -> lockFreeAtCreate.add(rowLockFree(probe, target));
+            sessions.onSessionRevoke = sid -> {
+                txActiveAtRevoke.add(
+                        org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+                lockFreeAtRevoke.add(rowLockFree(probe, target));
+            };
+
+            completion().complete(verified(target, false),
+                    new PreviousSession(new AuthenticatedMember(target, "USER", previousSid), null));
+        } finally {
+            probe.shutdownNow();
+        }
+
+        assertThat(lockFreeAtCreate).containsExactly(false); // 탐침이 잠긴 행을 알아본다
+        assertThat(txActiveAtRevoke).containsExactly(false);
+        assertThat(lockFreeAtRevoke).containsExactly(true);
+        assertThat(sessions.live).doesNotContainKey(previousSid).containsKey(sessions.created.get(0));
+    }
+
+    private boolean rowLockFree(ExecutorService probe, long memberId) {
+        org.springframework.transaction.support.TransactionTemplate tx =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        try {
+            return probe.submit(() -> {
+                try {
+                    return tx.execute(status -> jdbc.queryForObject(
+                            "SELECT id FROM members WHERE id = ? FOR UPDATE NOWAIT", Long.class, memberId) != null);
+                } catch (DataAccessException ex) {
+                    return false;
+                }
+            }).get(10, TimeUnit.SECONDS);
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     @Test
@@ -156,7 +214,7 @@ class LoginCompletionAdminRacePersistenceTest {
         sessions.blockNextCreate();
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            Future<?> login = pool.submit(() -> completion().complete(verified(target, google)));
+            Future<?> login = pool.submit(() -> completion().complete(verified(target, google), PreviousSession.NONE));
             assertThat(sessions.createEntered.await(10, TimeUnit.SECONDS)).isTrue(); // 완료가 회원 행 잠금을 쥔 채 저장 중
 
             Future<?> change = pool.submit(() -> roleChange
@@ -186,7 +244,7 @@ class LoginCompletionAdminRacePersistenceTest {
                     : admin().changeStatus(admin, target, AccountStatus.DISABLED, "정지"));
             assertThat(sessions.revokeEntered.await(10, TimeUnit.SECONDS)).isTrue(); // 변경이 잠금을 쥔 채 Redis 단계
 
-            login = pool.submit(() -> completion().complete(verified(target, google)));
+            login = pool.submit(() -> completion().complete(verified(target, google), PreviousSession.NONE));
             assertThatThrownBy(() -> login.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
 
             sessions.releaseRevoke.countDown();
@@ -221,6 +279,8 @@ class LoginCompletionAdminRacePersistenceTest {
         final CountDownLatch releaseRevoke = new CountDownLatch(1);
         private volatile boolean blockCreate;
         private volatile boolean blockRevoke;
+        volatile java.util.function.Consumer<String> onCreate = sid -> { };
+        volatile java.util.function.Consumer<String> onSessionRevoke = sid -> { };
 
         void blockNextCreate() {
             blockCreate = true;
@@ -241,6 +301,7 @@ class LoginCompletionAdminRacePersistenceTest {
                 createEntered.countDown();
                 await(releaseCreate);
             }
+            onCreate.accept(session.sessionId());
             live.put(session.sessionId(), session.memberId());
             created.add(session.sessionId());
             return CreateResult.CREATED;
@@ -270,6 +331,7 @@ class LoginCompletionAdminRacePersistenceTest {
 
         @Override
         public RevokeResult revoke(String sessionId, long memberId) {
+            onSessionRevoke.accept(sessionId);
             return live.remove(sessionId, memberId) ? RevokeResult.REVOKED : RevokeResult.NOT_FOUND;
         }
 

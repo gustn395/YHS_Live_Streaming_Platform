@@ -31,6 +31,8 @@ class FakeLoginSessions implements LoginSessionStore {
     final Map<String, Refresh> refreshes = new HashMap<>();
     final List<RefreshRotation> rotations = new ArrayList<>();
     final List<String> revoked = new ArrayList<>();
+    /** 성공·실패와 관계없이 {@link #revoke} 호출 순서(재시도 여부 확인용). */
+    final List<String> revokeAttempts = new ArrayList<>();
     final Deque<RotateResult> forcedRotateResults = new ArrayDeque<>();
     final Set<String> failRevokeFor = new HashSet<>();
     RuntimeException findFailure;
@@ -88,6 +90,7 @@ class FakeLoginSessions implements LoginSessionStore {
 
     @Override
     public RevokeResult revoke(String sessionId, long memberId) {
+        revokeAttempts.add(sessionId);
         if (revokeFailure != null) {
             throw revokeFailure;
         }

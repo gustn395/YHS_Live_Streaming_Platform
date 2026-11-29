@@ -273,6 +273,9 @@ class RedisLoginSessionRotationTest extends RedisTestSupport {
 
         assertThat(store.revoke(SID, 7L)).isEqualTo(RevokeResult.MEMBER_MISMATCH);
         assertThat(redisTemplate.hasKey("auth:session:" + SID)).isTrue();
+        // MB-T104(MB-D041): 소유자가 다르면 그 회원의 Refresh 키와 색인도 그대로다
+        assertThat(redisTemplate.hasKey("auth:refresh:" + HASH_1)).isTrue();
+        assertThat(redisTemplate.opsForSet().isMember("auth:member:" + MEMBER + ":sessions", SID)).isTrue();
 
         assertThat(store.revoke(SID, MEMBER)).isEqualTo(RevokeResult.REVOKED);
         assertThat(redisTemplate.hasKey("auth:session:" + SID)).isFalse();

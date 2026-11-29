@@ -48,6 +48,9 @@ import org.slf4j.LoggerFactory;
  * 회원의 다른 세션은 건드리지 않는다. 보상이 실패해도 WARN만 남기고(sid·토큰 미기록) 처음 예외를 그대로 던진다. 남는 위험: 결과를
  * 확인하지 못한 Redis 명령이 보상 폐기보다 늦게 실행되면 쿠키 없는 세션이 절대 만료까지 남을 수 있다(토큰은 응답으로 나가지 않아
  * 쓸 수 없다).
+ *
+ * <p>이전 세션 폐기(MB-D041): 잠금 트랜잭션이 정상으로 끝난 뒤(커밋 완료, 이 서비스와 호출자에는 바깥 트랜잭션이 없다) 요청
+ * 쿠키가 증명하는 이전 sid를 {@link PreviousSessionRevoker}로 폐기한다. 실패해도 로그인은 성공이고 쿠키는 그 뒤에 쓴다.
  */
 public class LoginCompletionService {
 
@@ -60,24 +63,27 @@ public class LoginCompletionService {
     private final AccessTokenIssuer accessTokens;
     private final Clock clock;
     private final GoogleAccountRepository googleAccounts;
+    private final PreviousSessionRevoker previousSessions;
 
     public LoginCompletionService(MemberRepository members, LoginSessionStore sessions,
-                                  AccessTokenIssuer accessTokens, Clock clock, GoogleAccountRepository googleAccounts) {
+                                  AccessTokenIssuer accessTokens, Clock clock, GoogleAccountRepository googleAccounts,
+                                  PreviousSessionRevoker previousSessions) {
         this.members = members;
         this.sessions = sessions;
         this.accessTokens = accessTokens;
         this.clock = clock;
         this.googleAccounts = googleAccounts;
+        this.previousSessions = previousSessions;
     }
 
-    public CompletedLogin complete(VerifiedOtp verified) {
+    public CompletedLogin complete(VerifiedOtp verified, PreviousSession previous) {
         Instant now = clock.instant();
         long memberId = verified.memberId();
         Member member = loginAllowed(members.findById(memberId), now);
         if (member.getAccountType() == AccountType.GOOGLE) {
             String deliveryEmail = verified.deliveryEmail();
             confirmGoogle(member, deliveryEmail, now);
-            return completeLocked(memberId, now, locked -> completeGoogle(locked, deliveryEmail, now));
+            return completeLocked(memberId, now, locked -> completeGoogle(locked, deliveryEmail, now), previous);
         }
         requireSameCredential(member, verified);
         if (member.getAccountStatus() == AccountStatus.PENDING) {
@@ -91,18 +97,20 @@ public class LoginCompletionService {
                 }
             }
         }
-        return completeLocked(memberId, now, locked -> completeLocal(locked, verified, now));
+        return completeLocked(memberId, now, locked -> completeLocal(locked, verified, now), previous);
     }
 
     /**
      * 회원 행 잠금 트랜잭션에서 {@code recheck}로 다시 확인한 회원에게 세션을 저장하고, 트랜잭션이 예외로 끝나면 저장했을 수 있는
-     * 새 세션을 보상 폐기한다(MB-D040 ③).
+     * 새 세션을 보상 폐기한다(MB-D040 ③). 트랜잭션이 정상으로 끝나면(커밋 완료) 요청 쿠키가 증명하는 이전 세션을 best-effort로
+     * 폐기한다(MB-D041 ②). 실패 경로에서는 이전 세션을 건드리지 않는다.
      */
     private CompletedLogin completeLocked(long memberId, Instant now,
-                                          Function<Optional<Member>, Member> recheck) {
+                                          Function<Optional<Member>, Member> recheck, PreviousSession previous) {
         List<String> candidates = new ArrayList<>();
+        IssuedSession issued;
         try {
-            return members.withLockedMember(memberId, locked -> {
+            issued = members.withLockedMember(memberId, locked -> {
                 Member member = recheck.apply(locked);
                 return issueSession(member.getId(), member.getRole().name(), now, candidates);
             });
@@ -110,6 +118,12 @@ public class LoginCompletionService {
             compensate(candidates, memberId);
             throw ex;
         }
+        previousSessions.revokeQuietly(previous, issued.sessionId());
+        return issued.login();
+    }
+
+    /** 잠금 트랜잭션에서 저장한 새 세션: 응답에 쓸 로그인 결과와 이전 세션 폐기에서 뺄 새 sid. */
+    private record IssuedSession(CompletedLogin login, String sessionId) {
     }
 
     private void compensate(List<String> candidates, long memberId) {
@@ -188,7 +202,7 @@ public class LoginCompletionService {
         return member;
     }
 
-    private CompletedLogin issueSession(long memberId, String role, Instant now, List<String> candidates) {
+    private IssuedSession issueSession(long memberId, String role, Instant now, List<String> candidates) {
         Instant expiresAt = now.plus(SESSION_TTL);
         for (int attempt = 0; attempt < 2; attempt++) {
             String sessionId = RandomTokens.newToken();
@@ -198,7 +212,8 @@ public class LoginCompletionService {
             CreateResult result = sessions.create(
                     new NewLoginSession(sessionId, memberId, RandomTokens.sha256Hex(refreshToken), expiresAt));
             if (result == CreateResult.CREATED) {
-                return new CompletedLogin(memberId, role, accessToken, refreshToken, expiresAt);
+                return new IssuedSession(new CompletedLogin(memberId, role, accessToken, refreshToken, expiresAt),
+                        sessionId);
             }
             candidates.remove(sessionId); // 명시적 충돌: 아무것도 쓰지 않았다. 그 sid의 기존 세션은 지우지 않는다
         }
