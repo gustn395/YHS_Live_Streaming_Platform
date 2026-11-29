@@ -5,6 +5,9 @@ import { AppLayout } from './layout/AppLayout';
 import { LoginPage } from './pages/LoginPage';
 import { MyInfoPage } from './pages/MyInfoPage';
 import { OtpPage } from './pages/OtpPage';
+import { PasswordChangePage } from './pages/PasswordChangePage';
+import { PasswordResetPage } from './pages/PasswordResetPage';
+import { PasswordResetRequestPage } from './pages/PasswordResetRequestPage';
 import { RouteError } from './pages/RouteError';
 import { SignupCompletePage } from './pages/SignupCompletePage';
 import { SignupPage } from './pages/SignupPage';
@@ -28,6 +31,9 @@ export const appRoutes: RouteObject[] = [
           // 공개 경로다. 인증된 사용자는 /app으로 보낸다(FE-D053)
           { path: 'signup', element: <RedirectIfAuthenticated><SignupPage /></RedirectIfAuthenticated> },
           { path: 'signup/complete', element: <RedirectIfAuthenticated><SignupCompletePage /></RedirectIfAuthenticated> },
+          // 비밀번호 재설정(FE-D063). 인증 상태와 관계없이 보인다. 확정 화면 경로는 메일 링크 형식(MB-D034)과 같다
+          { path: 'password-reset/request', element: <PasswordResetRequestPage /> },
+          { path: 'password-reset', element: <PasswordResetPage /> },
           { path: 'forbidden', element: <Forbidden /> },
         ],
       },
@@ -40,6 +46,7 @@ export const appRoutes: RouteObject[] = [
             children: [
               { path: 'app', element: <ProtectedHome /> },
               { path: 'app/me', element: <MyInfoPage /> },
+              { path: 'app/me/password', element: <PasswordChangePage /> },
             ],
           },
         ],

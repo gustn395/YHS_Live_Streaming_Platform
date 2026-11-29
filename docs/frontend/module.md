@@ -12,6 +12,7 @@ frontend/
   src/app/                     라우터·Provider 조립, 앱 단일 API Client, 화면(pages/), 앱 레이아웃(layout/)
   src/features/auth/           인증 상태·Provider·가드·세대 관리·어댑터
   src/features/profile/        회원 프로필 공유 Context·내 정보 API·닉네임 수정(FE-07)
+  src/features/password/       비밀번호 재설정 요청·확정·변경 폼, API·실패 분류·검증·재설정 토큰 읽기(FE-08)
   src/shared/api/              API Client, 오류 정규화, 요청 옵션·URL 검증
   src/test/                    테스트 전용(setup, MSW server, 가안 어댑터, lint 규칙 테스트)
   scripts/                     빌드 검사(모듈 그래프·dist 표지)
@@ -45,6 +46,7 @@ frontend/
 | 탭 간 조정·동기화 (FE-05) | 인증 쿠키를 바꾸는 요청(`/me`·Refresh·로그아웃·OTP 확인)의 Web Locks 공통 잠금(보유 25초·대기 30초, 미지원 환경은 Refresh 없음) + 같은 탭 single-flight. BroadcastChannel 로그아웃·로그인 알림, 탭 재활성화 `/me` 확인(최소 60초) | [FE-D046](decisions.md#1-확정-결정), [FE-D051](decisions.md#1-확정-결정) |
 | 만료 대응·로그아웃 (FE-05) | session 범위 401 → Refresh 1회 → GET만 1회 재요청, 실패 유형별 처리, Refresh 결과 불명은 재호출 없이 `/me`로만 확인. 로그아웃 버튼(204일 때만 미인증, FE-07부터 앱 레이아웃 Header에만 둠). 인증된 사용자의 `/signup`·`/signup/complete`는 `/app`으로 | [FE-D047](decisions.md#1-확정-결정), [FE-D048](decisions.md#1-확정-결정), [FE-D052](decisions.md#1-확정-결정), [FE-D053](decisions.md#1-확정-결정) |
 | 앱 레이아웃·내 정보 (FE-07) | 인증 필요 영역에만 앱 레이아웃(Header: 서비스 이름·내 정보·닉네임·로그아웃), `/app` 홈, `/app/me` 내 정보 화면(계정 유형별 표시·닉네임 인라인 수정). 회원 프로필은 앱 레이아웃 범위 공유 Context(`session` 범위 GET, PATCH 응답으로 갱신, 메모리만), 응답 반영·렌더링 두 시점의 세대·`memberId` 검사. 다른 탭 변경은 실시간으로 맞추지 않음(한계) | [FE-D055](decisions.md#1-확정-결정)~[FE-D058](decisions.md#1-확정-결정) |
+| 비밀번호 변경·재설정 (FE-08) | 공개 `/password-reset/request`(로그인 화면 링크, 202 같은 안내)·`/password-reset`(fragment 토큰을 메모리에만 두고 주소에서 제거, 유지·폐기 기준, 성공 뒤 `/login`, 인증 상태 불변), 인증 필요 `/app/me/password`(LOCAL만 링크, GOOGLE 안내, 성공 뒤 `/app/me`). 새 비밀번호·확인 칸과 가입 검증 재사용, 현재 비밀번호 10~30자, 결과 불명 구분, 429 메모리 대기. 변경 PUT만 `session` 범위·쿠키 잠금 | [FE-D063](decisions.md#1-확정-결정)~[FE-D070](decisions.md#1-확정-결정) |
 | 로그인·OTP 화면 (FE-04) | `/login`: 빈 값만 검사하는 로그인 폼, Google 시작 버튼, `?error=` 고정 문구 안내. `/login/otp`: 화면 지역 상태(만료 시각·재발송 대기), 입력 칸 하나·문자열 OTP, 확인·재발송, 코드별 오류 처리, 성공 뒤 `from` 또는 `/app` | [FE-D035](decisions.md#1-확정-결정)~[FE-D038](decisions.md#1-확정-결정) |
 | 로컬 E2E (FE-04, 실행 기록은 regression-log) | Playwright(Chromium, CI 제외), `infrastructure/docker/e2e/compose.yml`(`yhs-e2e`), Mailpit API로 OTP 확인, `down -v` 초기화 | [FE-D039](decisions.md#1-확정-결정) |
 | 401·오류 처리 | 요청별 인증 영향 범위 필수 지정, 인증 세대·초기화 요청 ID, 선택적 취소, 단계별 세대 비교(이미 전달된 요청·Set-Cookie는 취소 불가) | [FE-D010](decisions.md#1-확정-결정), [FE-D011](decisions.md#1-확정-결정), [FE-D050](decisions.md#1-확정-결정) |
@@ -52,10 +54,11 @@ frontend/
 
 ## 2. As-Is
 
-2026-11-29, 브랜치 `feature/40-frontend-my-info-layout` 커밋 24b1cf9 + 작업 트리(CodeRabbit 1차 반영, 커밋 전) 기준. FE-01(#14) 이후 FE-03(#23)에서 바뀐 것은
+2026-11-29, 브랜치 `feature/45-frontend-password`(기준 main 0efb8a4) 작업 트리(커밋 전) 기준. FE-01(#14) 이후 FE-03(#23)에서 바뀐 것은
 CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#26)에서 바뀐 것은 로그인 성공 전환·로그인·OTP 화면·공용 마감 대기·로컬 E2E다.
 FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 복구·공통 인증 잠금·탭 간 알림·재인증 필요·로그아웃·가입 화면 리다이렉트다.
 FE-07(#40)에서 바뀐 것은 앱 레이아웃·내 정보 화면·공유 회원 프로필·화면 요청의 세션 종료 보고(`reportSessionEnd`)·화면 요청의 인증 쿠키 잠금(FE-D061)이다.
+FE-08(#45)에서 바뀐 것은 비밀번호 재설정 요청·확정 화면과 비밀번호 변경 화면, 로그인·내 정보 화면의 진입 링크와 성공 안내다.
 
 - 빌드: Vite 8.3.8 + TypeScript 6.0.3, React 19.3.1, React Router 7.18.5(data 모드), Axios 1.21.1. 의존성 버전·선정 근거는
   [regression-log.md](regression-log.md). Node `^24.15.0`(`engines`), `.nvmrc` 24.
@@ -205,8 +208,30 @@ FE-07(#40)에서 바뀐 것은 앱 레이아웃·내 정보 화면·공유 회�
   - `src/app/layout/AppLayout.tsx`(+CSS·`layoutText.ts`): `MemberProfileProvider`(앱 단일 Client) + Header(서비스 이름·`내 정보`·닉네임 말줄임·`LogoutButton`) + `Outlet`.
     `src/app/pages/MyInfoPage.tsx`(+CSS): 표시 항목 `dl`, 조회 중 `status`, 실패 `alert`+`다시 시도`.
   - 한계: 세대가 바뀌기 전에 서버에 전달된 PATCH는 취소되지 않는다. 다른 탭의 닉네임 변경은 새로고침·레이아웃 재마운트 때 반영된다.
+- 비밀번호 변경·재설정(FE-08, FE-D063~FE-D070), `src/features/password/`:
+  - `passwordApi.ts`: `requestPasswordReset`(POST `/auth/password-reset` `{email}`, none, 202만 성공)·`confirmPasswordReset`(POST `/auth/password-reset/confirm`
+    `{token,newPassword}`, none, 204만)·`changePassword`(PUT `/members/me/password` `{currentPassword,newPassword}`, session·`authCookieLock`, 204만). 그 밖의 2xx는
+    파서가 던져 `invalid-response`가 된다. 값은 원문 그대로 보낸다.
+  - `passwordOutcome.ts`: `classifyPasswordFailure(api, error)`가 `classifyFormFailure`를 바탕으로 API별 의미를 정한다. transport는 `beforeSend`면 `notSent`,
+    아니면 `unknown`(`invalid-response` 포함), 503은 API별 허용 코드만 `retryLater`(그 밖은 `unknown`), 5xx는 `unknown`, 400·403·409 코드는 해당 API에서만 의미를 갖는다.
+    `ApiRequestError`는 `notSent`. 토큰·입력값 처리는 폼이 한다(FE-D048과 별개).
+  - `passwordValidation.ts`: 현재 비밀번호(필수, NFC code point 10~30, trim 없음)와 새 비밀번호(`validatePassword` 재사용, 재설정은 아이디 `''`). 길이 상수는
+    `signupValidation`의 `PASSWORD_MIN`·`PASSWORD_MAX`(export만 추가).
+  - `resetToken.ts`: `readResetToken(hash)`(순수, `token=` 하나·Base64url 43자만 토큰, 키 없음은 누락, 그 밖은 형식 오류, 디코딩 없음)·`clearResetFragment()`
+    (`history.replaceState(history.state, '', pathname+search)`, fragment가 없으면 아무것도 안 함).
+  - `PasswordField.tsx`(가입 화면 CSS·표시 토글 방식), `PasswordResetRequestForm.tsx`, `PasswordResetConfirmForm.tsx`, `PasswordChangeForm.tsx`, `passwordText.ts`.
+    세 폼 공통: 동기 플래그로 1건, 처리 중 입력 `readOnly`, 실패 칸 포커스, `useRetryBlock`(429 마감 시각, 저장 안 함), 언마운트 때 abort, 자동 재전송 없음.
+    확정 폼은 살아 있는지(`aliveRef`)와 abort를 응답 반영 전에 보고, 토큰 무효·결과 불명은 화면에 알려 토큰을 버리게 한다. 변경 폼은 제출 때 시작 주체
+    (`{epoch, memberId}`)를 기록해 응답 반영·이동 전에 현재 주체와 비교하고, 403 DISABLED는 시작 세대로 `reportSessionEnd`, 결과 불명은 세 칸을 비운다.
+  - `src/app/pages/PasswordResetRequestPage.tsx`, `PasswordResetPage.tsx`(토큰은 `useState` 초기화에서 순수하게 읽고 Effect에서 주소 정리, `hashchange`로 같은
+    경로의 새 토큰을 받으면 폼을 `key`로 새로 만듦, 토큰을 쓸 수 없게 되면 토큰 없는 안내 상태로 바꿈, 성공 뒤 `/login` replace와 `LoginPageState`
+    `passwordReset` 안내), `PasswordChangePage.tsx`(공유 프로필로 로딩·실패·GOOGLE 분기, 주체별 `key`, 성공 뒤 `/app/me` replace와 `myInfoFlowState.ts` 안내).
+    `LoginPage.tsx`는 `비밀번호를 잊으셨나요?` 링크와 재설정 안내(status, 한 번 보인 뒤 지움), `MyInfoPage.tsx`는 LOCAL만 `비밀번호 변경` 링크와 변경 안내.
+  - 한계: 재설정 확정 뒤 이 탭이 재설정한 회원이었다면 인증 상태는 다음 인증 요청의 401·Refresh 실패로 정리된다(FE-D065). 서버에 이미 전달된 요청은
+    abort로 취소되지 않는다.
 - 라우팅(`src/app/router.tsx`): `/`(공개, 가입 링크), `/login`(로그인), `/login/otp`(OTP, 일반·Google 공용), `/signup`·`/signup/complete`(공개, `RedirectIfAuthenticated`로 감쌈, FE-D053),
-  `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보 링크)·`/app/me`(`MyInfoPage`), `*`(404),
+  `/password-reset/request`·`/password-reset`(공개, FE-D063),
+  `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보 링크)·`/app/me`(`MyInfoPage`)·`/app/me/password`(`PasswordChangePage`), `*`(404),
   루트 `errorElement`(`RouteError`, 오류 상세 미노출).
 - 빌드 검사: `scripts/forbidTestModules.ts`(Vite build 플러그인, `enforce: 'pre'`, `src/test`·`*.test.*`·`msw` 모듈 load 시 실패. `?raw`·`?url` 포함),
   `scripts/checkDist.ts`(dist에서 가안 표지·경로 검색).

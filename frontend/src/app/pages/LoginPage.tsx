@@ -5,21 +5,29 @@ import { useAuth } from '../../features/auth/useAuth';
 import { googleLoginErrorMessage } from '../../features/login/googleLoginError';
 import { LoginForm } from '../../features/login/LoginForm';
 import { RESEND_INTERVAL_SECONDS } from '../../features/otp/otpApi';
-import { isOtpRestartReason, type OtpRestartReason } from '../../features/otp/otpText';
+import { isOtpRestartReason } from '../../features/otp/otpText';
+import { PASSWORD_TEXT } from '../../features/password/passwordText';
 import { deadlineAfter } from '../../shared/time/deadline';
 import formStyles from '../../shared/ui/AuthForm.module.css';
 import { FormBanner } from '../../shared/ui/FormBanner';
-import { errorBanner } from '../../shared/ui/formFeedback';
+import { errorBanner, statusBanner, type Banner } from '../../shared/ui/formFeedback';
 import { apiClient } from '../apiClient';
 import styles from './AuthLayout.module.css';
-import type { LoginPageState, OtpPageState } from './loginFlowState';
+import { PASSWORD_RESET_NOTICE, type LoginPageState, type OtpPageState } from './loginFlowState';
 import { GOOGLE_LOGIN_START, LOGIN_PAGE_OR, LOGIN_PAGE_TEXT } from './loginPageText';
 
 /** history state는 조작될 수 있으므로 정해진 사유만 받는다. */
-function noticeOf(raw: unknown): OtpRestartReason | null {
+function noticeOf(raw: unknown): LoginPageState['notice'] | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const notice = (raw as Partial<Record<keyof LoginPageState, unknown>>).notice;
+  if (notice === PASSWORD_RESET_NOTICE) return notice;
   return isOtpRestartReason(notice) ? notice : null;
+}
+
+/** 재설정 성공은 안내(status), 다시 시작 사유는 오류(alert)다. */
+function noticeBanner(notice: LoginPageState['notice'] | null): Banner | null {
+  if (notice === null) return null;
+  return notice === PASSWORD_RESET_NOTICE ? statusBanner(PASSWORD_TEXT.resetDone) : errorBanner(LOGIN_PAGE_TEXT[notice]);
 }
 
 export function LoginPage() {
@@ -50,7 +58,7 @@ export function LoginPage() {
       <div className={styles.card}>
         <h1 className={styles.title}>로그인</h1>
         {auth.status === 'unauthenticated' && auth.reason !== 'initial' && <p role="status">{LOGIN_PAGE_TEXT[auth.reason]}</p>}
-        <FormBanner banner={notice === null ? null : errorBanner(LOGIN_PAGE_TEXT[notice])} bannerKey={0} />
+        <FormBanner banner={noticeBanner(notice)} bannerKey={0} />
         <FormBanner banner={googleError === null ? null : errorBanner(googleError)} bannerKey={0} />
         <LoginForm
           client={apiClient}
@@ -68,6 +76,9 @@ export function LoginPage() {
         <a className={formStyles.secondary} href={GOOGLE_LOGIN_START}>
           Google로 로그인
         </a>
+        <p className={styles.footer}>
+          <Link to="/password-reset/request">{PASSWORD_TEXT.forgotPassword}</Link>
+        </p>
         <p className={styles.footer}>
           계정이 없나요? <Link to="/signup">회원가입</Link>
         </p>

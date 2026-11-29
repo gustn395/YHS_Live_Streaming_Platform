@@ -9,9 +9,15 @@ export const REFRESH_COOKIE = '__Secure-yhs_rt';
 /** 새 계정을 만들고 `/app`까지 로그인한다(일반 로그인 → 이메일 OTP). 테스트마다 계정을 하나 만든다(HIBP 스텁 최소 호출 수). */
 export async function logInToApp(page: Page): Promise<TestAccount> {
   const account = await createAccount();
+  await logIn(page, account);
+  return account;
+}
+
+/** 주어진 계정으로 `/app`까지 로그인한다. 비밀번호를 바꾼 뒤에는 account에 새 비밀번호를 넣어 부른다. */
+export async function logIn(page: Page, account: TestAccount): Promise<void> {
   await page.goto('/login?from=%2Fapp');
   await page.getByLabel('아이디').fill(account.username);
-  await page.getByLabel('비밀번호').fill(account.password);
+  await page.getByLabel('비밀번호', { exact: true }).fill(account.password);
   const before = await messageIds(account.email);
   await page.getByRole('button', { name: '로그인', exact: true }).click();
   await expect(page.getByRole('heading', { name: '인증 번호 확인' })).toBeVisible();
@@ -19,7 +25,6 @@ export async function logInToApp(page: Page): Promise<TestAccount> {
   await page.getByLabel('인증 번호').fill(otp);
   await page.getByRole('button', { name: '확인', exact: true }).click();
   await expect(page.getByRole('heading', { name: '내 화면' })).toBeVisible();
-  return account;
 }
 
 /** 페이지가 보낸 인증 API 요청 수를 경로별로 센다(메서드 포함). */
