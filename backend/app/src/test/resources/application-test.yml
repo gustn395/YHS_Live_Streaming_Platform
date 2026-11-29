@@ -13,6 +13,9 @@ member:
     hmac-key-id: test-otp-1
     mail:
       from: no-reply@example.com
+  password-reset:
+    # 테스트용 재설정 링크 출처(MB-D034). 통합 테스트는 메일 대역으로 링크만 확인한다.
+    link-base-url: https://app.test
   cleanup:
     # 테스트에서는 만료 PENDING 정리 배치를 자동으로 돌리지 않는다(MB-D030). 서비스는 테스트가 직접 호출한다.
     enabled: false

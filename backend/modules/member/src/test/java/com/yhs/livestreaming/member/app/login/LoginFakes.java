@@ -33,11 +33,16 @@ final class LoginFakes {
         final Map<Long, Member> byId = new HashMap<>();
         final List<String> rehashed = new ArrayList<>();
         RuntimeException rehashFailure;
+        int rehashRows = 1;
+        int lockCalls;
+        boolean locked;
         RuntimeException findFailure;
         Runnable onFind;
         int activateRows = -1; // -1: 실제처럼 PENDING·만료 전이면 1
         int activateCalls;
         Runnable onActivate;
+        final List<Boolean> lockedAtActivate = new ArrayList<>();
+        Runnable onLockedRead;
 
         void add(Member member) {
             byUsername.put(member.getUsername(), member);
@@ -85,13 +90,16 @@ final class LoginFakes {
             if (rehashFailure != null) {
                 throw rehashFailure;
             }
-            rehashed.add(newHash);
-            return 1;
+            if (rehashRows == 1) {
+                rehashed.add(newHash);
+            }
+            return rehashRows;
         }
 
         @Override
         public int activatePending(long id, Instant createdAfter, Instant now) {
             activateCalls++;
+            lockedAtActivate.add(locked);
             Member member = byId.get(id);
             if (onActivate != null) {
                 onActivate.run();
@@ -106,6 +114,25 @@ final class LoginFakes {
                 return 1;
             }
             return 0;
+        }
+
+        @Override
+        public java.util.Optional<com.yhs.livestreaming.member.domain.Member> findLocalByEmail(String email) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public <T> T withLockedMember(long id, java.util.function.Function<Optional<Member>, T> work) {
+            lockCalls++;
+            if (onLockedRead != null) {
+                onLockedRead.run();
+            }
+            locked = true;
+            try {
+                return work.apply(findById(id));
+            } finally {
+                locked = false;
+            }
         }
 
         @Override
@@ -157,6 +184,12 @@ final class LoginFakes {
             int count = failures.merge(username, 1, Integer::sum);
             return count >= 10 ? new FailureOutcome(true, Duration.ofMinutes(15))
                     : new FailureOutcome(false, Duration.ZERO);
+        }
+
+        @Override
+        public void clear(String username) {
+            failures.remove(username);
+            blocked = null;
         }
 
         @Override

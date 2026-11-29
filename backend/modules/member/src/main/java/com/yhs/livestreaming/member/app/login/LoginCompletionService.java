@@ -1,5 +1,7 @@
 package com.yhs.livestreaming.member.app.login;
 
+import java.util.Optional;
+import com.yhs.livestreaming.member.app.password.CredentialFingerprint;
 import com.yhs.livestreaming.global.auth.LoginSessionStoreUnavailableException;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
@@ -57,17 +59,42 @@ public class LoginCompletionService {
         Member member = loginAllowed(members.findById(memberId), now);
         if (member.getAccountType() == AccountType.GOOGLE) {
             member = confirmGoogle(member, verified.deliveryEmail(), now);
-        } else if (member.getAccountStatus() == AccountStatus.PENDING) {
+            return issueSession(member.getId(), member.getRole().name(), now);
+        }
+        requireSameCredential(member, verified);
+        if (member.getAccountStatus() == AccountStatus.PENDING) {
+            // 활성화는 잠금 밖에서 따로 커밋한다(만료 전 PENDING 조건부 UPDATE). OTP로 이메일 소유가 확인됐으므로 뒤의 세션
+            // 저장이 실패해도 활성화는 남는다(다시 로그인하면 된다, MB-D035 ③)
             int rows = members.activatePending(memberId, now.minus(Member.PENDING_TTL), now);
             if (rows != 1) {
                 Member reloaded = loginAllowed(members.findById(memberId), now);
                 if (reloaded.getAccountStatus() != AccountStatus.ACTIVE) {
                     throw rejected(MemberErrorCode.LOGIN_FAILED);
                 }
-                member = reloaded;
             }
         }
+        return members.withLockedMember(memberId, locked -> completeLocal(locked, verified, now));
+    }
+
+    /**
+     * LOCAL(MB-D035 ③): 회원 행 배타 잠금으로 다시 읽은 값만 믿는다. LOCAL·ACTIVE이고 현재 해시의 지문이 Challenge 지문과 같을
+     * 때만 세션을 저장한다. 활성화가 먼저 커밋돼 ACTIVE가 된 뒤 비밀번호가 재설정됐어도 여기서 거부된다. 비밀번호 변경·재설정의
+     * UPDATE는 이 트랜잭션이 끝날 때까지 기다리므로, 여기서 만든 세션은 변경 쪽 자격 Lua가 색인으로 찾아 폐기한다.
+     */
+    private CompletedLogin completeLocal(Optional<Member> locked, VerifiedOtp verified, Instant now) {
+        Member member = loginAllowed(locked, now);
+        if (member.getAccountType() != AccountType.LOCAL || member.getAccountStatus() != AccountStatus.ACTIVE) {
+            throw rejected(MemberErrorCode.LOGIN_FAILED);
+        }
+        requireSameCredential(member, verified);
         return issueSession(member.getId(), member.getRole().name(), now);
+    }
+
+    private static void requireSameCredential(Member member, VerifiedOtp verified) {
+        String expected = verified.credentialFingerprint();
+        if (expected == null || !expected.equals(CredentialFingerprint.of(member.getPasswordHash()))) {
+            throw rejected(MemberErrorCode.LOGIN_FAILED);
+        }
     }
 
     /**
@@ -116,7 +143,7 @@ public class LoginCompletionService {
         throw new LoginSessionStoreUnavailableException("로그인 세션 키 충돌이 반복됐다", null);
     }
 
-    private static Member loginAllowed(java.util.Optional<Member> found, Instant now) {
+    private static Member loginAllowed(Optional<Member> found, Instant now) {
         Member member = found.orElseThrow(() -> rejected(MemberErrorCode.LOGIN_FAILED));
         if (member.getAccountStatus() == AccountStatus.DISABLED) {
             throw rejected(MemberErrorCode.ACCOUNT_DISABLED);

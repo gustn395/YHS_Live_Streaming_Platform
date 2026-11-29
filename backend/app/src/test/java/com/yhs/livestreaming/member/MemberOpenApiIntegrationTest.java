@@ -26,6 +26,29 @@ class MemberOpenApiIntegrationTest {
     private MockMvc mockMvc;
 
     @Test
+    void passwordChangeSpecDocumentsActualResponses() throws Exception { // MB-T082
+        String change = "$.paths['/api/v1/members/me/password'].put";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(change + ".tags[0]").value("Member"))
+                // 쿠키와 CSRF가 모두 필요하다: 요구사항 객체 하나(MemberOpenApiConfig)
+                .andExpect(jsonPath(change + ".security.length()").value(1))
+                .andExpect(jsonPath(change + ".security[0].accessTokenCookie").exists())
+                .andExpect(jsonPath(change + ".security[0].csrfHeader").exists())
+                .andExpect(jsonPath(change + ".responses['204']").exists())
+                .andExpect(jsonPath(change + ".responses['204'].content").doesNotExist())
+                .andExpect(jsonPath(change + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(change + ".responses['401']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(change + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(change + ".responses['409']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(change + ".responses['429']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(change + ".responses['503']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(change + ".parameters").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.PasswordChangeRequest.properties.currentPassword").exists())
+                .andExpect(jsonPath("$.components.schemas.PasswordChangeRequest.properties.newPassword").exists());
+    }
+
+    @Test
     void myProfileSpecsDocumentActualResponses() throws Exception { // MB-T060
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())

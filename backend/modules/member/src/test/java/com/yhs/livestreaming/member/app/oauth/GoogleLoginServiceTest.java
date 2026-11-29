@@ -28,7 +28,7 @@ class GoogleLoginServiceTest {
 
     private final FakeGoogleAccounts accounts = new FakeGoogleAccounts();
     private final List<String> otpStarted = new ArrayList<>();
-    private final GoogleLoginService service = new GoogleLoginService(accounts, (member, deliveryEmail) -> {
+    private final GoogleLoginService service = new GoogleLoginService(accounts, (member, deliveryEmail, fingerprint) -> {
         otpStarted.add(member.getId() + ":" + deliveryEmail);
         return new LoginChallenge("challenge", NOW.plusSeconds(300), NOW.plusSeconds(600));
     }, Clock.fixed(NOW, ZoneOffset.UTC), () -> "123456");

@@ -48,6 +48,16 @@ class RedisOtpChallengeStoreTest extends RedisTestSupport {
     }
 
     @Test
+    void issueStoresCredentialFingerprintAndFindReturnsIt() { // MB-T081(MB-D035 ②)
+        NewOtpChallenge base = challenge("ch-1", "hmac-1");
+        store.issueForLogin(new NewOtpChallenge(base.challengeId(), base.memberId(), base.otpHmac(), base.codeDigest(),
+                base.keyId(), base.otpExpiresAt(), base.challengeExpiresAt(), base.deliveryEmail(), "fp-1"), now);
+
+        assertThat(template.opsForHash().get("auth:otp:challenge:ch-1", "credFp")).isEqualTo("fp-1");
+        assertThat(store.find("ch-1")).hasValueSatisfying(s -> assertThat(s.credentialFingerprint()).isEqualTo("fp-1"));
+    }
+
+    @Test
     void issueStoresChallengeHashPointerCountersAndInterval() {
         OtpStoreResult result = store.issueForLogin(challenge("ch-1", "hmac-1"), now);
 
@@ -405,7 +415,7 @@ class RedisOtpChallengeStoreTest extends RedisTestSupport {
 
     private NewOtpChallenge challenge(String id, String hmac) {
         return new NewOtpChallenge(id, MEMBER, hmac, "digest-" + hmac, KEY_ID, now.plusSeconds(300), now.plusSeconds(600),
-                "deliver@example.com");
+                "deliver@example.com", "");
     }
 
     private OtpChallengeSnapshot snapshot(String id, int version) {

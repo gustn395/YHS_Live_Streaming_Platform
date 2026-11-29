@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.member.app;
 
+import java.util.function.Function;
 import com.yhs.livestreaming.member.domain.Member;
 import java.time.Instant;
 import java.util.Collection;
@@ -33,6 +34,9 @@ public interface MemberRepository {
 
     Optional<Member> findById(long id);
 
+    /** 재설정 요청(MB-D034): LOCAL 회원을 이메일(정규화 값)로 찾는다. LOCAL 이메일은 유일하다(MB-D008). */
+    Optional<Member> findLocalByEmail(String email);
+
     /**
      * 비밀번호 재해시(MB-D006): 저장된 해시가 {@code expectedHash}일 때만 바꾼다(짧은 트랜잭션 하나).
      *
@@ -46,6 +50,13 @@ public interface MemberRepository {
      * @return 바뀐 행 수(0이면 상태를 다시 확인해야 한다)
      */
     int activatePending(long id, Instant createdAfter, Instant now);
+
+    /**
+     * 자격 변경 직렬화(MB-D035): 한 트랜잭션에서 회원 행을 배타 잠금({@code SELECT … FOR UPDATE})으로 읽어 {@code work}에
+     * 넘기고, {@code work}가 끝나면 커밋한다({@code work}가 던지면 롤백). {@code work} 안의 이 저장소 쓰기는 같은 트랜잭션에
+     * 참여한다. 같은 회원의 비밀번호 UPDATE·다른 잠금 조회는 이 트랜잭션이 끝날 때까지 기다린다.
+     */
+    <T> T withLockedMember(long id, Function<Optional<Member>, T> work);
 
     /** 여러 회원을 한 번에 조회한다(MB-D029). 없는 ID는 결과에서 빠진다. */
     List<Member> findAllByIds(Collection<Long> ids);

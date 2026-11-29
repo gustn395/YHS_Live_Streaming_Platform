@@ -53,7 +53,7 @@ class OtpServiceTest {
 
     @Test
     void startStoresOnlyHmacWithFiveAndTenMinuteExpiriesAndMailsTheCode() {
-        LoginChallenge challenge = service.startForLogin(member, member.getEmail());
+        LoginChallenge challenge = service.startForLogin(member, member.getEmail(), "fp");
 
         NewOtpChallenge stored = store.issued.get(0);
         assertThat(stored.otpHmac()).isEqualTo(codes.hmac(stored.challengeId(), 1, "1234")).doesNotContain("1234");
@@ -91,7 +91,7 @@ class OtpServiceTest {
     void issueLimitIsTooManyRequestsWithoutMail() {
         store.next = new OtpStoreResult(Status.INTERVAL_LIMITED, 0, 0, Duration.ofSeconds(42));
 
-        assertThatThrownBy(() -> service.startForLogin(member, member.getEmail()))
+        assertThatThrownBy(() -> service.startForLogin(member, member.getEmail(), "fp"))
                 .isInstanceOfSatisfying(TooManyRequestsException.class, ex -> {
                     assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.OTP_RATE_LIMITED);
                     assertThat(ex.retryAfter()).isEqualTo(Duration.ofSeconds(42));
@@ -103,7 +103,7 @@ class OtpServiceTest {
     void loginMailFailureCompensatesThatVersionAndHidesDetails(CapturedOutput output) {
         mailFailure = new IllegalStateException("smtp said no to tester@example.com about 1234");
 
-        assertThat(failure(() -> service.startForLogin(member, member.getEmail())).errorCode())
+        assertThat(failure(() -> service.startForLogin(member, member.getEmail(), "fp")).errorCode())
                 .isEqualTo(MemberErrorCode.OTP_DELIVERY_UNAVAILABLE);
         assertThat(store.compensated).containsExactly(store.issued.get(0).challengeId() + "#1#LOGIN");
         assertThat(output).doesNotContain("tester@example.com").doesNotContain("1234").doesNotContain("smtp said");
@@ -143,7 +143,7 @@ class OtpServiceTest {
 
     @Test
     void otpBecomesUsableOnlyAfterSmtpAcceptedTheMail() { // MB-D016
-        LoginChallenge challenge = service.startForLogin(member, member.getEmail());
+        LoginChallenge challenge = service.startForLogin(member, member.getEmail(), "fp");
 
         assertThat(confirmedAtSend).containsExactly(0); // SMTP 호출 동안 OTP는 확인 전 상태
         assertThat(store.confirmed).containsExactly(challenge.challengeId() + "#1"); // 발송이 끝난 뒤 확인
@@ -153,7 +153,7 @@ class OtpServiceTest {
     void failedDeliveryIsNeverConfirmed() {
         mailFailure = new IllegalStateException("timeout");
 
-        failure(() -> service.startForLogin(member, member.getEmail()));
+        failure(() -> service.startForLogin(member, member.getEmail(), "fp"));
 
         assertThat(store.confirmed).isEmpty();
     }
@@ -162,7 +162,7 @@ class OtpServiceTest {
     void confirmationThatNoLongerMatchesIsTreatedAsDeliveryFailure() {
         store.confirmResult = false;
 
-        assertThat(failure(() -> service.startForLogin(member, member.getEmail())).errorCode())
+        assertThat(failure(() -> service.startForLogin(member, member.getEmail(), "fp")).errorCode())
                 .isEqualTo(MemberErrorCode.OTP_DELIVERY_UNAVAILABLE);
     }
 
@@ -186,7 +186,7 @@ class OtpServiceTest {
         store.compensationFailure = new com.yhs.livestreaming.global.auth.LoginSessionStoreUnavailableException(
                 "redis down", null);
 
-        assertThat(failure(() -> service.startForLogin(member, member.getEmail())).errorCode())
+        assertThat(failure(() -> service.startForLogin(member, member.getEmail(), "fp")).errorCode())
                 .isEqualTo(MemberErrorCode.OTP_DELIVERY_UNAVAILABLE);
         assertThat(output).contains("compensated=false");
     }
@@ -203,12 +203,28 @@ class OtpServiceTest {
     }
 
     @Test
+    void startStoresTheCredentialFingerprint() { // MB-T081
+        service.startForLogin(member, member.getEmail(), "fp-of-hash");
+
+        assertThat(store.issued.get(0).credentialFingerprint()).isEqualTo("fp-of-hash");
+    }
+
+    @Test
+    void verifyReturnsTheChallengeFingerprint() { // MB-T081
+        store.snapshot = new OtpChallengeSnapshot("c", 42L, 2, "otp-key-1", NOW.plusSeconds(30),
+                NOW.plusSeconds(500), java.util.List.of(), "tester@example.com", "fp-1");
+        store.next = new OtpStoreResult(Status.OK, 2, 42L, Duration.ZERO);
+
+        assertThat(service.verify("c", "0420").credentialFingerprint()).isEqualTo("fp-1");
+    }
+
+    @Test
     void verifyComputesHmacWithTheCurrentVersionAndReturnsMember() {
         store.snapshot = new OtpChallengeSnapshot("c", 42L, 2, "otp-key-1", NOW.plusSeconds(30),
                 NOW.plusSeconds(500), "", "tester@example.com");
         store.next = new OtpStoreResult(Status.OK, 2, 42L, Duration.ZERO);
 
-        assertThat(service.verify("c", "0420")).isEqualTo(new VerifiedOtp(42L, "tester@example.com"));
+        assertThat(service.verify("c", "0420")).isEqualTo(new VerifiedOtp(42L, "tester@example.com", null));
         assertThat(store.verified).containsExactly(codes.hmac("c", 2, "0420"));
     }
 
@@ -265,7 +281,7 @@ class OtpServiceTest {
 
     @Test
     void startMailsAndBindsTheGivenDeliveryEmail() { // MB-T053, MB-D025
-        service.startForLogin(member, "google-now@example.com");
+        service.startForLogin(member, "google-now@example.com", "");
 
         assertThat(sent.get(0)[0]).isEqualTo("google-now@example.com");
         assertThat(store.issued.get(0).deliveryEmail()).isEqualTo("google-now@example.com");

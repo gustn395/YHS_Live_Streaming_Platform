@@ -70,6 +70,16 @@ final class ProfileFakes {
         }
 
         @Override
+        public java.util.Optional<com.yhs.livestreaming.member.domain.Member> findLocalByEmail(String email) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public <T> T withLockedMember(long id, java.util.function.Function<java.util.Optional<com.yhs.livestreaming.member.domain.Member>, T> work) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public int updateNicknameOfActive(long id, String nickname, Instant now) {
             nicknameUpdateCalls++;
             if (beforeNicknameUpdate != null) {

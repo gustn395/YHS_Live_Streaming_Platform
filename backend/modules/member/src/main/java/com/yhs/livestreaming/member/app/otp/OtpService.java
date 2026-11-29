@@ -56,7 +56,7 @@ public class OtpService implements OtpChallengeStarter {
     }
 
     @Override
-    public LoginChallenge startForLogin(Member member, String deliveryEmail) {
+    public LoginChallenge startForLogin(Member member, String deliveryEmail, String credentialFingerprint) {
         if (deliveryEmail == null || deliveryEmail.isBlank()) {
             throw new IllegalArgumentException("OTP 수신 주소가 비어 있다");
         }
@@ -68,7 +68,7 @@ public class OtpService implements OtpChallengeStarter {
             String code = codes.newCode();
             OtpStoreResult result = store.issueForLogin(new NewOtpChallenge(challengeId, member.getId(),
                     codes.hmac(challengeId, 1, code), codes.digest(challengeId, code), codes.keyId(), otpExpiresAt,
-                    challengeExpiresAt, deliveryEmail), now);
+                    challengeExpiresAt, deliveryEmail, credentialFingerprint), now);
             switch (result.status()) {
                 case OK -> {
                     deliver(member, deliveryEmail, code, otpExpiresAt, challengeId, result.version(),
@@ -112,7 +112,7 @@ public class OtpService implements OtpChallengeStarter {
         OtpStoreResult result = store.verify(current, codes.hmac(challengeId, current.version(), code),
                 clock.instant());
         return switch (result.status()) {
-            case OK -> new VerifiedOtp(result.memberId(), current.deliveryEmail());
+            case OK -> new VerifiedOtp(result.memberId(), current.deliveryEmail(), current.credentialFingerprint());
             case MISMATCH -> throw rejected(MemberErrorCode.OTP_MISMATCH, MemberErrorCode.OTP_MISMATCH.detail());
             case EXPIRED -> throw rejected(MemberErrorCode.OTP_EXPIRED, MemberErrorCode.OTP_EXPIRED.detail());
             case EXHAUSTED -> throw rejected(MemberErrorCode.OTP_EXPIRED, MemberErrorCode.OTP_EXHAUSTED_DETAIL);

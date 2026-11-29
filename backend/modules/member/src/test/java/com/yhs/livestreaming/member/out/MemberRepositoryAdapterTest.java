@@ -218,6 +218,20 @@ class MemberRepositoryAdapterTest {
                 disabled.getId())).isEqualTo(before);
     }
 
+    @Test
+    void findLocalByEmailFindsOnlyTheLocalMemberWithThatEmail() { // MB-T075(MB-D034 ①)
+        Member saved = repository.save(local("tester01", "same@example.com"));
+        jdbc.update("""
+                INSERT INTO members (email, email_verified, nickname, role, account_type, account_status,
+                                     created_at, updated_at)
+                VALUES ('same@example.com', true, 'g', 'USER', 'GOOGLE', 'ACTIVE', now(), now())
+                """);
+
+        assertThat(repository.findLocalByEmail("same@example.com")).hasValueSatisfying(m ->
+                assertThat(m.getId()).isEqualTo(saved.getId()));
+        assertThat(repository.findLocalByEmail("other@example.com")).isEmpty();
+    }
+
     private static Member local(String username, String email) {
         return Member.registerLocal(username, "pbkdf2-sha256$test-hash", email, "닉네임");
     }

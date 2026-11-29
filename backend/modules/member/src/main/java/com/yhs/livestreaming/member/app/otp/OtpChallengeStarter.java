@@ -7,7 +7,8 @@ import com.yhs.livestreaming.member.domain.Member;
 public interface OtpChallengeStarter {
 
     /**
-     * @param deliveryEmail OTP를 보낼 주소. Challenge에 묶여 재발송도 이 주소로 간다(MB-D025)
+     * @param deliveryEmail         OTP를 보낼 주소. Challenge에 묶여 재발송도 이 주소로 간다(MB-D025)
+     * @param credentialFingerprint 1차 인증에서 검증한 비밀번호 해시의 지문(MB-D035 ②). GOOGLE은 빈 문자열
      */
-    LoginChallenge startForLogin(Member member, String deliveryEmail);
+    LoginChallenge startForLogin(Member member, String deliveryEmail, String credentialFingerprint);
 }

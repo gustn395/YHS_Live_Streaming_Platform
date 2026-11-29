@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.member.out.mail;
 
+import com.yhs.livestreaming.member.app.credential.PasswordResetMailSender;
 import com.yhs.livestreaming.member.app.otp.OtpMailSender;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -17,5 +18,11 @@ public class MemberMailConfig {
     @Bean
     OtpMailSender smtpOtpMailSender(JavaMailSender javaMailSender, MemberOtpMailProperties properties) {
         return new SmtpOtpMailSender(javaMailSender, properties);
+    }
+
+    @Bean
+    PasswordResetMailSender smtpPasswordResetMailSender(JavaMailSender javaMailSender,
+                                                        MemberOtpMailProperties properties) {
+        return new SmtpPasswordResetMailSender(javaMailSender, properties);
     }
 }

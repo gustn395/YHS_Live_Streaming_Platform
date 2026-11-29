@@ -22,6 +22,9 @@ public class MemberPublicEndpoints implements PublicEndpointContributor {
                 PublicEndpoint.of(HttpMethod.POST, "/api/v1/auth/otp/resend"),
                 // Refresh·로그아웃은 Access가 없거나 만료돼도 호출한다(MB-D020, MB-D022)
                 PublicEndpoint.of(HttpMethod.POST, "/api/v1/auth/refresh"),
-                PublicEndpoint.of(HttpMethod.POST, "/api/v1/auth/logout"));
+                PublicEndpoint.of(HttpMethod.POST, "/api/v1/auth/logout"),
+                // 비밀번호 재설정은 로그인 전에 쓴다(MB-D034)
+                PublicEndpoint.of(HttpMethod.POST, "/api/v1/auth/password-reset"),
+                PublicEndpoint.of(HttpMethod.POST, "/api/v1/auth/password-reset/confirm"));
     }
 }

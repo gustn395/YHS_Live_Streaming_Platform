@@ -20,8 +20,10 @@ import org.springframework.stereotype.Component;
  * Redis 로그인 세션 저장소(MB-D014, MB-D021, MB-D022, G-D007). global {@link LoginSessionVerifier}의 구현이기도 하다.
  *
  * <ul>
- *     <li>{@code auth:session:{sid}} HASH: memberId, refreshHash(현재 Refresh 해시), expiresAt(epoch ms). 절대 만료
- *     시각에 사라진다.</li>
+ *     <li>{@code auth:session:{sid}} HASH: memberId, refreshHash(현재 Refresh 해시), expiresAt(epoch ms), fmt(형식 표지
+ *     {@value #SESSION_FORMAT}, 없으면 무효, MB-D032). 절대 만료 시각에 사라진다.</li>
+ *     <li>{@code auth:member:{memberId}:sessions} SET: 회원별 세션 색인(MB-D032). 생성 때 세션보다 먼저 등록하고 폐기 뒤
+ *     뺀다. TTL은 가장 늦은 세션 만료 시각까지 늘리기만 한다.</li>
  *     <li>{@code auth:refresh:{sha256}} HASH: sid, memberId, expiresAt. 같은 절대 만료 시각. 교체된 이전 해시 키도 만료까지
  *     남는다: 세션의 현재 해시와 다르면 사용된(USED) 토큰이다(별도 상태 값 없음).</li>
  *     <li>저장은 {@code session_create.lua}(두 키가 모두 없을 때만), 교체는 {@code refresh_rotate.lua}, 폐기는
@@ -34,6 +36,8 @@ public class RedisLoginSessionStore implements LoginSessionStore, LoginSessionVe
 
     static final String SESSION_PREFIX = "auth:session:";
     static final String REFRESH_PREFIX = "auth:refresh:";
+    /** 세션 형식 표지(MB-D032). session_create.lua가 쓰는 값과 같다. */
+    static final String SESSION_FORMAT = "2";
     private static final DefaultRedisScript<Long> CREATE = RedisLuaScripts.load("session_create", Long.class);
     private static final DefaultRedisScript<Long> ROTATE = RedisLuaScripts.load("refresh_rotate", Long.class);
     private static final DefaultRedisScript<Long> REVOKE = RedisLuaScripts.load("session_revoke", Long.class);
@@ -55,7 +59,8 @@ public class RedisLoginSessionStore implements LoginSessionStore, LoginSessionVe
         Long result;
         try {
             result = redis.execute(CREATE,
-                    List.of(SESSION_PREFIX + session.sessionId(), REFRESH_PREFIX + session.refreshTokenHash()),
+                    List.of(SESSION_PREFIX + session.sessionId(), REFRESH_PREFIX + session.refreshTokenHash(),
+                            RedisKeys.memberSessions(session.memberId())),
                     Long.toString(session.memberId()), session.refreshTokenHash(), session.sessionId(), expiresAt);
         } catch (DataAccessException ex) {
             throw unavailable(ex);
@@ -64,7 +69,15 @@ public class RedisLoginSessionStore implements LoginSessionStore, LoginSessionVe
             // 결과를 확인하지 못하면 저장됐다고 보지 않는다(인증 쿠키 미발급).
             throw new LoginSessionStoreUnavailableException("로그인 세션 저장 결과를 확인할 수 없다", null);
         }
-        return result == 1L ? CreateResult.CREATED : CreateResult.COLLISION;
+        // 코드는 session_create.lua 머리말과 같다. 색인 키 자료형 오류(-2)·모르는 값은 저장 실패로 본다(인증 쿠키 미발급).
+        long code = result;
+        if (code == 1L) {
+            return CreateResult.CREATED;
+        }
+        if (code == 0L) {
+            return CreateResult.COLLISION;
+        }
+        throw new LoginSessionStoreUnavailableException("로그인 세션 저장 결과를 해석할 수 없다", null);
     }
 
     @Override
@@ -103,7 +116,7 @@ public class RedisLoginSessionStore implements LoginSessionStore, LoginSessionVe
         try {
             result = redis.execute(ROTATE,
                     List.of(SESSION_PREFIX + rotation.sessionId(), REFRESH_PREFIX + rotation.currentHash(),
-                            REFRESH_PREFIX + rotation.newHash()),
+                            REFRESH_PREFIX + rotation.newHash(), RedisKeys.memberSessions(rotation.memberId())),
                     rotation.sessionId(), Long.toString(rotation.memberId()), rotation.currentHash(),
                     rotation.newHash(), Long.toString(clock.millis()),
                     Long.toString(rotation.expiresAt().toEpochMilli()), REFRESH_PREFIX);
@@ -136,7 +149,8 @@ public class RedisLoginSessionStore implements LoginSessionStore, LoginSessionVe
     public RevokeResult revoke(String sessionId, long memberId) {
         Long result;
         try {
-            result = redis.execute(REVOKE, List.of(SESSION_PREFIX + sessionId), Long.toString(memberId), sessionId,
+            result = redis.execute(REVOKE, List.of(SESSION_PREFIX + sessionId, RedisKeys.memberSessions(memberId)),
+                    Long.toString(memberId), sessionId,
                     REFRESH_PREFIX);
         } catch (DataAccessException ex) {
             throw unavailable(ex);
@@ -160,13 +174,15 @@ public class RedisLoginSessionStore implements LoginSessionStore, LoginSessionVe
 
     @Override
     public LoginSessionStatus verify(String sessionId, long memberId) {
-        Object owner;
+        List<Object> fields;
         try {
-            owner = redis.opsForHash().get(SESSION_PREFIX + sessionId, "memberId");
+            fields = redis.opsForHash().multiGet(SESSION_PREFIX + sessionId, List.of("memberId", "fmt"));
         } catch (DataAccessException ex) {
             throw unavailable(ex);
         }
-        if (owner == null) {
+        Object owner = fields.get(0);
+        // 형식 표지가 없는 세션(BE-09 이전 발급)은 없는 세션으로 본다(MB-D032)
+        if (owner == null || !SESSION_FORMAT.equals(fields.get(1))) {
             return LoginSessionStatus.NOT_FOUND;
         }
         return Long.toString(memberId).equals(owner) ? LoginSessionStatus.ACTIVE : LoginSessionStatus.MEMBER_MISMATCH;

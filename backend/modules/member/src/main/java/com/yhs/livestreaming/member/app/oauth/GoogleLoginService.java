@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.member.app.oauth;
 
+import com.yhs.livestreaming.member.app.password.CredentialFingerprint;
 import com.yhs.livestreaming.member.app.otp.LoginChallenge;
 import com.yhs.livestreaming.member.app.otp.OtpChallengeStarter;
 import com.yhs.livestreaming.member.domain.AccountStatus;
@@ -42,7 +43,7 @@ public class GoogleLoginService {
         if (member.getAccountStatus() == AccountStatus.DISABLED) {
             throw new OAuthLoginException(OAuthFailure.ACCOUNT_DISABLED);
         }
-        return otp.startForLogin(member, email);
+        return otp.startForLogin(member, email, CredentialFingerprint.of(null)); // GOOGLE은 비밀번호 없음
     }
 
     private Member resolve(GoogleIdentity identity, String email) {

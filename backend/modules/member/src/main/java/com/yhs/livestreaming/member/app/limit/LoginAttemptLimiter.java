@@ -18,6 +18,9 @@ public interface LoginAttemptLimiter {
     /** 1차 인증 성공: 카운터를 지운다. 그 사이 다른 요청이 차단을 만들었으면 남은 시간을 돌려주고 지우지 않는다. */
     Optional<Duration> recordSuccess(String username);
 
+    /** 비밀번호 재설정 성공(MB-D034): 그 username의 실패 카운터와 차단 키를 모두 지운다. */
+    void clear(String username);
+
     record FailureOutcome(boolean blocked, Duration retryAfter) {
     }
 }

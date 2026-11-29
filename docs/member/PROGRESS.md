@@ -17,7 +17,8 @@
 | MB-W13 | Swagger Spec 대조(각 작업과 병행) | — | 진행 중 |
 | MB-W14 | 회원가입 IP 제한(10분 20회)·비밀번호 길이(10~30자) 정책 변경(BE-06, MB-D026·D027) | #24 | 완료(PR #25) |
 | MB-W15 | 내 정보 조회·닉네임 수정 API, 모듈 간 회원 조회 공개 인터페이스, 모듈 경계 검사(BE-07, MB-D028·D029, G-D015) | #27 | 완료(PR #28) |
-| MB-W16 | 만료 PENDING 회원 정리 배치·LOCAL 가입 시 즉시 회수(BE-08, MB-D030·D031, G-D016) | #30 | 진행 중 |
+| MB-W16 | 만료 PENDING 회원 정리 배치·LOCAL 가입 시 즉시 회수(BE-08, MB-D030·D031, G-D016) | #30 | 완료(PR #33) |
+| MB-W17 | 비밀번호 변경·재설정, 회원별 세션 색인·전체 폐기, 자격 변경 정합성(BE-09, MB-D032~D035) | #36 | 진행 중 |
 
 ## 2. 차단 요소
 
@@ -27,9 +28,10 @@
 - ~~[G-U02](../policy.md#4-공통-미결) CSRF 방식 미결~~ — 해소([G-D014](../policy.md#3-공통-결정-이력), 2026-11-26).
 - Frontend 협의 안건(Issue #13에서 FE 코드는 고치지 않음): FE-D014·FE-U04(XSRF 헤더 사용과 `GET /api/v1/auth/csrf` 호출, G-D014), FE-U02(쿠키 이름·오류 코드, MB-D011~D013), FE-U08(`status=OTP_REQUIRED`, MB-D015).
 - 외부 공개 전 결정: [MB-U06](decisions.md#2-미결) 신뢰 프록시·클라이언트 IP, [MB-U04](decisions.md#2-미결) 키 교체·복구.
-- 범위 밖 미결(BE-04 구현을 막지 않음): [MB-U07](decisions.md#2-미결) 모든 기기 로그아웃·회원별 세션 색인·정지 시 즉시 폐기. 회원 정지 기능 구현 때 결정.
+- 범위 밖 미결(BE-04 구현을 막지 않음): [MB-U07](decisions.md#2-미결) 모든 기기 로그아웃·회원별 세션 색인·정지 시 즉시 폐기. 색인·전체 폐기와 비밀번호 변경·재설정 시 폐기는 BE-09(MB-D032~D035)에서 부분 확정, 나머지는 BE-10에서 결정.
 - Frontend 협의 안건: FE-U02(Refresh 호출 시점·FE-D007과의 관계, `AUTH_REFRESH_INVALID`, MB-D020~D022). Issue #17에서 FE 문서·코드는 고치지 않는다.
 - 범위 밖 미결(BE-05 구현을 막지 않음): [MB-U08](decisions.md#2-미결) 기존 LOCAL 회원의 Google 계정 연결.
 - Frontend 협의 안건: FE-U02(Google 로그인 시작 링크, OTP 입력·실패 화면 경로와 `?error=` 코드, MB-D024). Issue #21에서 FE 문서·코드는 고치지 않는다.
 - Frontend 전달 안건: 가입 비밀번호 길이·오류 문구, 로그인 화면 길이 검사 없음(MB-D026), 가입 IP 제한·`Retry-After`(MB-D027). Issue #24에서 FE 문서·코드는 고치지 않는다. 반영 위치: FE-03(PR #20), Merge 순서 #24 → FE-03.
 - Frontend 전달 안건: 현재 회원 조회 `GET /api/v1/members/me`·닉네임 수정(MB-D028), FE-U02(실제 Auth Adapter). Issue #27에서 FE 문서·코드는 고치지 않는다.
+- Frontend 전달 안건: 비밀번호 변경 화면(`PUT /api/v1/members/me/password`, 오류 코드), 재설정 요청·확정 화면(`/password-reset#token=`, 항상 202, 토큰 무효 400), 배포 시 기존 세션 무효로 전원 재로그인(MB-D032~D034). Issue #36에서 FE 문서·코드는 고치지 않는다.

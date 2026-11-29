@@ -7,7 +7,11 @@ public enum RateLimitScope {
     OTP("otp"),
     REFRESH("refresh"),
     /** Google 로그인 시작(MB-D024). 콜백은 LOGIN 범위를 함께 쓴다. */
-    OAUTH_START("oauth-start");
+    OAUTH_START("oauth-start"),
+    /** 비밀번호 재설정 요청(MB-D034). */
+    PASSWORD_RESET("password-reset"),
+    /** 비밀번호 재설정 확정(MB-D034). */
+    PASSWORD_RESET_CONFIRM("password-reset-confirm");
 
     private final String key;
 

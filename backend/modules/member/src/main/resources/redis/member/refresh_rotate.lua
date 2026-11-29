@@ -2,6 +2,7 @@
 -- KEYS[1] = auth:session:{sid}, KEYS[2] = auth:refresh:{제출 해시}, KEYS[3] = auth:refresh:{새 해시}
 -- ARGV[1] = sid, ARGV[2] = memberId, ARGV[3] = 제출 해시, ARGV[4] = 새 해시, ARGV[5] = 지금(epoch ms),
 -- ARGV[6] = 조회 때 확인한 절대 만료 시각(epoch ms), ARGV[7] = Refresh 키 접두사(auth:refresh:)
+-- KEYS[4] = auth:member:{memberId}:sessions(색인, MB-D032). 형식 표지 fmt=2가 없는 세션(BE-09 이전)은 무효다.
 -- 반환: 1 교체함, 0 무효(아무것도 쓰지 않음), 2 재사용 탐지(세션 폐기), 3 새 해시 충돌(아무것도 쓰지 않음)
 --
 -- Lua는 원자적이지만 Rollback은 없다. 그래서 확인할 수 있는 조건(자료형, 필드, 관계, 만료, 현재 해시, 충돌)을 모두
@@ -19,8 +20,8 @@ end
 if redis.call('TYPE', KEYS[1])['ok'] ~= 'hash' then
     return 0
 end
-local session = redis.call('HMGET', KEYS[1], 'memberId', 'refreshHash', 'expiresAt')
-if session[1] ~= ARGV[2] or not session[2] or session[3] ~= ARGV[6] then
+local session = redis.call('HMGET', KEYS[1], 'memberId', 'refreshHash', 'expiresAt', 'fmt')
+if session[1] ~= ARGV[2] or not session[2] or session[3] ~= ARGV[6] or session[4] ~= '2' then
     return 0
 end
 if tonumber(session[3]) == nil or tonumber(session[3]) <= tonumber(ARGV[5]) then
@@ -33,6 +34,9 @@ if session[2] ~= ARGV[3] then
     redis.call('DEL', KEYS[1])
     if redis.call('TYPE', currentKey)['ok'] == 'hash' and redis.call('HGET', currentKey, 'sid') == ARGV[1] then
         redis.call('DEL', currentKey)
+    end
+    if redis.call('TYPE', KEYS[4])['ok'] == 'set' then
+        redis.call('SREM', KEYS[4], ARGV[1])
     end
     return 2
 end

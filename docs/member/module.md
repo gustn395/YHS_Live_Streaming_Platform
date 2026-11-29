@@ -10,12 +10,13 @@
 - Refresh·로그아웃(MB-W09~W10, Issue #17): Refresh 쿠키 → 해시 조회 → 재사용 탐지 → 회원 재확인 → 같은 sid로 Rotation, 로그아웃은 Access sid·Refresh 해시로 찾은 세션 폐기. 정책은 [MB-D020](decisions.md#1-확정-결정)~[MB-D022](decisions.md#1-확정-결정). 구현은 2장 "Refresh·로그아웃".
 - 로그인·OTP·토큰(MB-W05~W08, Issue #13): 1차 인증 → OTP Challenge·이메일 OTP → 로그인 세션·토큰 쿠키 발급. 정책은 [MB-D011](decisions.md#1-확정-결정)~[MB-D019](decisions.md#1-확정-결정), CSRF는 [G-D014](../policy.md#3-공통-결정-이력). 클래스·Redis 키·설정 설계는 구현 계획에서 정하고 구현 뒤 2장 As-Is에 적는다.
 - `LoginSessionVerifier`(global 포트, G-D006·G-D007)는 member가 Redis 로그인 세션으로 구현한다.
+- 비밀번호 변경·재설정과 회원별 세션 색인(MB-W17, Issue #36): 정책은 [MB-D032](decisions.md#1-확정-결정)~[MB-D035](decisions.md#1-확정-결정). 변경·재설정은 트랜잭션 안에서 조건부 해시 UPDATE → Redis 자격 Lua 1회 → 커밋/롤백, LOCAL 로그인 완료는 회원 행 배타 잠금 + 자격 지문 비교 뒤 세션 저장. 이 두 경로는 아래 "로그인·OTP"의 "트랜잭션은 두지 않는다" 원칙의 예외다(Redis 호출 동안 DB 연결을 잡음). 재설정 메일은 member 전용 실행기에서 보낸다. 구현은 2장 "비밀번호 변경·재설정 (BE-09)".
 - 비밀번호 재해시: `Pbkdf2PasswordHasher.needsRehash()`가 반복 횟수·키 ID 변경을 판정한다. 실제 재해시는 로그인 성공 시점(BE-03)에 한다([MB-D006](decisions.md#1-확정-결정)).
 - OpenAPI cookie 보안 스킴(`__Host-yhs_at`, [MB-D013](decisions.md#1-확정-결정))은 MB-W05에서 정의한다([docs/global/module.md](../global/module.md) 1장).
 
 ## 2. As-Is
 
-2026-11-27, 브랜치 `feature/21-member-google-oidc` 기준(회원가입은 #10, 로그인·OTP·토큰은 #13, Refresh·로그아웃은 #17, Google 로그인은 #21).
+2026-11-29, 브랜치 `feature/36-member-password-reset` 기준(회원가입은 #10, 로그인·OTP·토큰은 #13, Refresh·로그아웃은 #17, Google 로그인은 #21, 비밀번호 변경·재설정·세션 색인은 #36).
 
 - 빌드: [modules/member/build.gradle.kts](../../backend/modules/member/build.gradle.kts) — global, springdoc(Spec 어노테이션), `spring-boot-starter-data-redis`, `spring-boot-starter-mail`, `spring-boot-starter-security-oauth2-client`(Google OIDC). 테스트: data-jpa-test, data-redis-test, Testcontainers PostgreSQL·Redis(GenericContainer)·Mailpit·JUnit, Flyway, PostgreSQL 드라이버.
 - 패키지와 클래스
@@ -29,15 +30,16 @@
 | `app.otp` | `OtpService`, `LoginChallenge`, `OtpChallengeStarter`, `OtpCodes`, `MemberOtpProperties`, `OtpChallengeStore`(포트), `OtpMailSender`(포트), `MemberLookup`, `NewOtpChallenge`, `OtpChallengeSnapshot`, `OtpStoreResult`, `OtpResent` | OTP 발급·재발송·검증, 발송 실패 보상([MB-D015](decisions.md#1-확정-결정)·[MB-D016](decisions.md#1-확정-결정)) |
 | `app.oauth` | `GoogleLoginService`, `GoogleIdentity`, `GoogleNickname`, `GoogleAccountRepository`(포트), `GoogleLinkConflictException`, `OAuthStateStore`(포트), `OAuthFailure`, `OAuthLoginException` | Google 1차 인증 뒤 GOOGLE 회원 확인·자동 가입·재생성과 OTP 시작(아래 "Google 로그인") |
 | `app.limit` | `MemberLimitProperties`, `RequestRateLimiter`(포트), `LoginAttemptLimiter`(포트), `RateLimitScope` | 제한 수치·포트([MB-D017](decisions.md#1-확정-결정)·[MB-D018](decisions.md#1-확정-결정)·[MB-D027](decisions.md#1-확정-결정)) |
+| `app.credential` | `PasswordChangeService`, `PasswordResetService`, `NewPasswordCheck`, `NewPasswordRejectedException`, `CredentialChangeStore`(포트), `PasswordChangeAttemptLimiter`(포트), `PasswordResetTokenStore`(포트), `PasswordResetMailSender`(포트), `PasswordResetDispatcher`(포트), `MemberPasswordResetProperties`, `MemberCredentialConfig` | 비밀번호 변경·재설정([MB-D033](decisions.md#1-확정-결정)~[MB-D035](decisions.md#1-확정-결정)). 아래 "비밀번호 변경·재설정 (BE-09)" |
 | `app.session` | `LoginSessionStore`(포트: create·findRefresh·rotate·revoke), `NewLoginSession`, `RefreshTokenRecord`, `RefreshRotation`, `RandomTokens`, `MemberAccessTokenRoles` | 세션·Refresh 저장·교체·폐기 계약, 256비트 난수·SHA-256, JWT `role` 허용 값 |
 | `app.profile` | `MemberProfileService`, `MemberProfile`, `MemberQueryService`(공개 인터페이스 구현, package-private) | 내 정보 조회·닉네임 수정과 매 요청 상태 재확인([MB-D028](decisions.md#1-확정-결정)), 다른 모듈용 회원 조회 구현([MB-D029](decisions.md#1-확정-결정)) |
 | `app.cleanup` | `PendingMemberCleanupService`, `ExpiredPendingMemberStore`(포트), `MemberCleanupProperties`, `MemberCleanupConfig`, `CleanupResult` | 만료 PENDING 정리 배치([MB-D030](decisions.md#1-확정-결정)) |
 | `app.api` | `MemberQueryApi`, `MemberSummary`, `MemberAccountStatus` | 다른 모듈이 참조할 수 있는 유일한 member 패키지([G-D015](../policy.md#3-공통-결정-이력)) |
 | `app.password` | `DummyPasswordHash` | 없는 username·GOOGLE 로그인의 같은 비용 비교 |
 | `out` | `MemberJpaRepository`, `MemberRepositoryAdapter`, `OAuthAccountJpaRepository`, `GoogleAccountRepositoryAdapter`(트랜잭션 직접, provider·sub UNIQUE 충돌만 동시 가입으로 변환), `HibpPwnedPasswordsClient`, `HibpProperties`, `HibpClientConfig` | HIBP: 아래 "유출 비밀번호 검사". 저장: `saveAndFlush`로 즉시 INSERT하고, `uk_members_username`·`ux_members_local_email` 위반만 409로 바꾼다. 그 밖의 제약 위반은 제약 이름·SQLState만 WARN으로 남기고 원인 없는 `IllegalStateException`(500)으로 던진다(DB 상세에 든 개인정보를 응답·로그에 싣지 않으려고). 로그인용 `findByUsername`·`findById`, 조건부 UPDATE 2개(재해시: 기존 해시 조건, 활성화: PENDING·`created_at > now-24h` 조건, 둘 다 짧은 트랜잭션 하나) |
-| `out.redis` | `RedisLoginSessionStore`(+`LoginSessionVerifier` 구현), `RedisOtpChallengeStore`, `RedisOAuthStateStore`, `RedisLoginAttemptLimiter`, `RedisRequestRateLimiter`, `RedisLuaScripts`, `RedisKeys` | 아래 "Redis 키·Lua". Redis 오류는 인증 흐름 503 `AUTH_SESSION_STORE_UNAVAILABLE`, 요청 제한 503 `COMMON_RATE_LIMIT_UNAVAILABLE` |
-| `out.mail` | `SmtpOtpMailSender`, `MemberOtpMailProperties`, `MemberMailConfig`, `OtpDeliveryException` | SMTP 동기 발송, 실패는 원인·주소·OTP 없는 예외 |
-| `in` | `ApiV1AuthController`, `ApiV1AuthSpec`, `ApiV1MemberController`·`ApiV1MemberSpec`(내 정보, `dto/MemberProfileResponse`·`NicknameUpdateRequest`), `AuthCookieWriter`, `MemberAuthCookies`(Refresh·Challenge 쿠키 이름·Refresh Path), `ClientIp`, `dto/SignupRequest`·`SignupResponse`·`LoginRequest`·`OtpVerifyRequest`·`OtpRequiredResponse`·`LoginSuccessResponse`, `ValidSignupPassword`, `SignupPasswordValidator`, `MemberPublicEndpoints`, Google: `MemberOAuthSecurityConfig`, `MemberOAuthProperties`, `OAuthCookieAuthorizationRequestRepository`, `GoogleLoginSuccessHandler`, `GoogleLoginFailureHandler`, `OAuthRateLimitFilter`, `OAuthRedirects` | 가입·로그인·OTP·Refresh·로그아웃 API. IP 제한은 가입·로그인·OTP·Refresh에서 서비스보다 먼저 건다(로그아웃은 IP 제한 없음, MB-D022). 쿠키 발급·삭제는 `AuthCookieWriter` 한 곳(HttpOnly·Secure·Strict·Domain 없음, Max-Age = 만료까지 남은 초 올림). 공개 경로(Access 인증 없이 호출, 모두 CSRF 필요): signup·login·otp/verify·otp/resend·refresh·logout |
+| `out.redis` | `RedisLoginSessionStore`(+`LoginSessionVerifier` 구현), `RedisOtpChallengeStore`, `RedisOAuthStateStore`, `RedisLoginAttemptLimiter`, `RedisRequestRateLimiter`, `RedisCredentialChangeStore`, `RedisPasswordChangeAttemptLimiter`, `RedisPasswordResetTokenStore`, `RedisLuaScripts`, `RedisKeys` | 아래 "Redis 키·Lua". Redis 오류는 인증 흐름 503 `AUTH_SESSION_STORE_UNAVAILABLE`, 요청 제한 503 `COMMON_RATE_LIMIT_UNAVAILABLE` |
+| `out.mail` | `SmtpOtpMailSender`, `SmtpPasswordResetMailSender`, `MemberOtpMailProperties`, `MemberMailConfig`, `OtpDeliveryException` | SMTP 발송(OTP는 동기, 재설정 링크는 실행기에서), 실패는 원인·주소·OTP·링크 없는 예외 |
+| `in` | `ApiV1AuthController`, `ApiV1AuthSpec`, `ApiV1MemberController`·`ApiV1MemberSpec`(내 정보·비밀번호 변경, `dto/MemberProfileResponse`·`NicknameUpdateRequest`·`PasswordChangeRequest`), `dto/PasswordResetRequest`·`PasswordResetConfirmRequest`, `NewPasswordProblems`(새 비밀번호 정책 위반 → 400 `errors[]`, 두 컨트롤러의 `@ExceptionHandler`), `AuthCookieWriter`, `MemberAuthCookies`(Refresh·Challenge 쿠키 이름·Refresh Path), `ClientIp`, `dto/SignupRequest`·`SignupResponse`·`LoginRequest`·`OtpVerifyRequest`·`OtpRequiredResponse`·`LoginSuccessResponse`, `ValidSignupPassword`, `SignupPasswordValidator`, `MemberPublicEndpoints`, Google: `MemberOAuthSecurityConfig`, `MemberOAuthProperties`, `OAuthCookieAuthorizationRequestRepository`, `GoogleLoginSuccessHandler`, `GoogleLoginFailureHandler`, `OAuthRateLimitFilter`, `OAuthRedirects` | 가입·로그인·OTP·Refresh·로그아웃 API. IP 제한은 가입·로그인·OTP·Refresh에서 서비스보다 먼저 건다(로그아웃은 IP 제한 없음, MB-D022). 쿠키 발급·삭제는 `AuthCookieWriter` 한 곳(HttpOnly·Secure·Strict·Domain 없음, Max-Age = 만료까지 남은 초 올림). 공개 경로(Access 인증 없이 호출, 모두 CSRF 필요): signup·login·otp/verify·otp/resend·refresh·logout·password-reset·password-reset/confirm |
 
 - 비밀번호 해시 포맷: `pbkdf2-sha256$v1$nfc$i=<반복 횟수>$k=<키 ID>$<Salt Base64>$<해시 Base64>`. Salt 16바이트(SecureRandom), PBKDF2 출력 256비트, 최종 HMAC-SHA256(pepper) 256비트, Base64는 패딩 없음. 검증은 `MessageDigest.isEqual`(일정 시간). 포맷 오류·키 ID 불일치는 불일치로 처리한다.
 - 비밀번호 정책([MB-D026](decisions.md#1-확정-결정)): NFC 뒤 code point 10~30자(가입 검증기에서만 검사하고 로그인은 길이를 보지 않아 이전 15~64자 비밀번호도 로그인 가능). 문맥 단어 판정은 "소문자 → 글자·숫자만 → 끝 숫자 제거"한 핵심어가 username·서비스 이름(`yhslivestreaming`·`yhslive`·`livestreaming`·`yhs`)의 핵심어와 같으면(뒤집은 경우 포함) 거부한다. 끝 숫자는 code point 단위로 뗀다. 또 글자·숫자만 남긴 값(끝 숫자를 떼기 전)이 username과 같거나 뒤집어 같으면 거부한다(숫자·밑줄만인 username 대비). 대소문자는 구분하지 않는다.
@@ -49,13 +51,13 @@
 
 ### 로그인·OTP (BE-03)
 
-- 결정: [MB-D011](decisions.md#1-확정-결정)~[MB-D019](decisions.md#1-확정-결정), CSRF [G-D014](../policy.md#3-공통-결정-이력). 트랜잭션은 두지 않는다(해시·Redis·메일 동안 DB 연결을 잡지 않음). DB 쓰기는 조건부 UPDATE 2개뿐이다.
+- 결정: [MB-D011](decisions.md#1-확정-결정)~[MB-D019](decisions.md#1-확정-결정), CSRF [G-D014](../policy.md#3-공통-결정-이력). 트랜잭션은 두지 않는다(해시·Redis·메일 동안 DB 연결을 잡지 않음). DB 쓰기는 조건부 UPDATE 2개뿐이다. 예외: LOCAL 로그인 완료의 세션 저장 단계와 비밀번호 변경·재설정은 회원 행 잠금 트랜잭션 안에서 Redis를 부른다([MB-D035](decisions.md#1-확정-결정), 아래 "비밀번호 변경·재설정 (BE-09)").
 - 1차 인증(`LoginService`): 차단 확인(차단 중이면 비밀번호 검증 없음) → username 조회(LOCAL·해시 있음만) → 비밀번호 비교(없으면 `DummyPasswordHash`) → 불일치·PENDING 만료면 실패 기록(10번째부터 429) → DISABLED 403(초기화·OTP 없음) → 실패 카운터 초기화(그 사이 차단이 생겼으면 429) → 재해시 → OTP 시작.
 - 재해시(MB-D006 세부): 비밀번호 원문은 1차 인증 요청 안에만 있으므로 1차 인증 성공(일치 + 로그인 가능 상태 확인) 뒤에 한다. `needsRehash`일 때 트랜잭션 밖에서 해시하고 기존 해시를 조건으로 UPDATE한다. 실패하면 기존 해시를 두고 로그인을 계속하며 회원 ID·예외 종류만 WARN으로 남긴다.
 - OTP(`OtpService`): 4자리, HMAC(`challengeId:version:code`, OTP 키)만 저장. 새 로그인은 `otp_issue.lua`(60초·시간당 5·24시간 20·실패 합산 10 검사 → 카운터 증가 → 이전 Challenge 삭제 → 새 Challenge·포인터). 재발송은 현재 version을 읽어 version+1 HMAC을 만들고 `otp_resend.lua`가 같은 version일 때만 반영한다(최근에 보냈거나 보내려 한 4자리 지문 최대 2개(`sentDigest`·`prevSentDigest`)와 같은 숫자는 다시 뽑음. 지문은 version에 묶이지 않은 HMAC(`challengeId:code`)이고 검증에는 쓰지 않으며, 실패한 메일도 전달됐을 수 있어 지우지 않는다). 검증은 현재 version으로 HMAC을 만들어 `otp_verify.lua`가 같은 version일 때만 비교한다(다르면 실패로 세지 않고 401 `AUTH_OTP_EXPIRED` "새 인증 번호 발송" 안내).
 - 발송 성공 확인: 새로 저장한 OTP는 `confirmed=0`이라 검증할 수 없고, SMTP 발송이 성공한 뒤 `otp_confirm_delivered.lua`가 같은 version일 때만 `confirmed=1`로 바꾼다. 확인 반영이 안 되면(version 변경) 503, Redis 장애면 503이며 그 OTP는 끝까지 쓸 수 없다. 그래서 SMTP 타임아웃(실제로는 전달됐을 수 있음)과 보상 실패가 겹쳐도 발송 결과를 모르는 OTP로 로그인할 수 없다.
 - 메일 발송 실패: 저장 뒤 동기 발송이 실패하면 `otp_delivery_failed.lua`가 같은 version일 때만 보상한다(로그인: Challenge·포인터 삭제, 재발송: 그 OTP 무효). 카운터·60초는 되돌리지 않는다. 보상이 저장소 장애로 실패해도 응답은 503 `MEMBER_OTP_DELIVERY_UNAVAILABLE`이다(남는 상태: 쿠키 없는 Challenge 또는 받지 못한 OTP, 둘 다 쓸 수 없음). 재발송 경합에서 진 요청의 `Retry-After`는 설정한 발급 간격이다.
-- 로그인 완료(`LoginCompletionService`): Challenge 소비 뒤 회원 재조회(없음·PENDING 만료 401, DISABLED 403) → PENDING이면 조건부 활성화(0행이면 재조회해 ACTIVE일 때만 계속) → Session ID·Refresh 생성 → Access 서명 → `session_create.lua`(충돌이면 새 값으로 1회 더) → 쿠키·CSRF 갱신. Challenge 쿠키는 OTP 확인 직후(완료 처리 전) 지운다. 그래서 완료 처리가 401·403·503으로 끝나도 쓸모없는 Challenge 쿠키가 남지 않는다. Redis 어댑터의 만료 판단은 주입한 `Clock`을 쓴다. 중간 실패 때 남는 상태: Challenge 소비됨(다시 로그인), 활성화는 OTP로 이메일 소유가 확인된 뒤라 유지, 응답 전송 실패 시 세션은 클라이언트가 모르는 채 7일 TTL로 사라짐.
+- 로그인 완료(`LoginCompletionService`): Challenge 소비 뒤 회원 재조회(없음·PENDING 만료 401, DISABLED 403) → LOCAL은 자격 지문 확인(Challenge `credFp` = 현재 해시의 SHA-256, 다르거나 없으면 401) → PENDING이면 조건부 활성화(잠금 밖 별도 커밋, 0행이면 재조회해 ACTIVE일 때만 계속) → LOCAL은 `withLockedMember`(`SELECT … FOR UPDATE`)로 다시 읽어 LOCAL·ACTIVE·지문을 재확인 → Session ID·Refresh 생성 → Access 서명 → `session_create.lua`(충돌이면 새 값으로 1회 더) → 커밋 → 쿠키·CSRF 갱신. GOOGLE은 잠금 없이 기존대로다. Challenge 쿠키는 OTP 확인 직후(완료 처리 전) 지운다. 그래서 완료 처리가 401·403·503으로 끝나도 쓸모없는 Challenge 쿠키가 남지 않는다. Redis 어댑터의 만료 판단은 주입한 `Clock`을 쓴다. 중간 실패 때 남는 상태: Challenge 소비됨(다시 로그인), 활성화는 OTP로 이메일 소유가 확인된 뒤라 유지, 응답 전송 실패 시 세션은 클라이언트가 모르는 채 7일 TTL로 사라짐.
 - 오류 코드: `AUTH_LOGIN_FAILED`(401), `AUTH_LOGIN_TEMPORARILY_BLOCKED`(429), `MEMBER_ACCOUNT_DISABLED`(403), `AUTH_OTP_MISMATCH`·`AUTH_OTP_EXPIRED`·`AUTH_OTP_CHALLENGE_INVALID`(401), `AUTH_OTP_RATE_LIMITED`(429), `MEMBER_OTP_DELIVERY_UNAVAILABLE`(503). 429는 모두 `Retry-After`.
 - 클라이언트 IP: `getRemoteAddr()`만(MB-D018, MB-U06).
 - 설정: `member.otp.hmac-key`·`hmac-key-id`(환경변수 `MEMBER_OTP_HMAC_KEY`·`_ID`, 기본값 없음), `member.otp.mail.from`(`MEMBER_OTP_MAIL_FROM`), `member.limits.*`(기본값 = 정책 값. 범위별로 일부만 설정하면 비운 `max`·기간은 그 범위의 기본값, `max` 1 미만이면 기동 실패), `spring.mail.*`(호스트·계정은 환경변수, SMTP 인증·STARTTLS 플래그는 기본값 없는 `MEMBER_SMTP_AUTH`·`MEMBER_SMTP_STARTTLS`). 메일 health는 끈다(app `application.yml`).
@@ -87,7 +89,12 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
 
 | 키 | 자료형 | 내용 | TTL |
 | --- | --- | --- | --- |
-| `auth:session:{sid}` | HASH | memberId, refreshHash(현재 Refresh 해시), expiresAt(ms) | 절대 만료(PEXPIREAT, 7일, Rotation으로 연장 없음) |
+| `auth:session:{sid}` | HASH | memberId, refreshHash(현재 Refresh 해시), expiresAt(ms), fmt(형식 표지 `2`, 없으면 검증·Refresh에서 없는 세션, MB-D032) | 절대 만료(PEXPIREAT, 7일, Rotation으로 연장 없음) |
+| `auth:member:{id}:sessions` | SET | 회원별 세션 색인(sid, MB-D032) | 가장 늦은 세션 절대 만료(늘리기만 함) |
+| `auth:pwreset:{sha256(token)}` | HASH | memberId(재설정 토큰, MB-D034) | 30분 |
+| `auth:pwreset:member:{id}:current` | STRING | 현재 재설정 토큰 해시 | 30분 |
+| `auth:pwreset:member:{id}:last-issued`·`issue:1h`·`issue:24h` | STRING·카운터 | 재설정 발급 간격·발급 수 | 60초·1시간·24시간 |
+| `auth:pwchange:fail:{id}`·`auth:pwchange:block:{id}` | 카운터·STRING | 비밀번호 변경 실패·차단(MB-D033) | 마지막 실패 + 24시간·15분 |
 | `auth:refresh:{sha256(refresh)}` | HASH | sid, memberId, expiresAt. 세션의 현재 해시와 다르면 USED(별도 상태 값 없음) | 같은 절대 만료(이전 해시 키도 만료까지 남음) |
 | `auth:otp:challenge:{challengeId}` | HASH | memberId, version, otpHmac(무효면 빈 값), keyId, attempts, otpExpiresAt, challengeExpiresAt, confirmed(발송 성공 확인 0/1), sentDigest·prevSentDigest(최근 숫자 지문 2개), deliveryEmail(수신 주소) | Challenge 절대 10분 |
 | `auth:oauth:{sha256(쿠키 난수)}` | HASH | state, authorizationUri, clientId, redirectUri, scopes, authorizationRequestUri, `ap.*`(인가 요청 파라미터), `at.*`(nonce·code_verifier 등 속성) | 10분 |
@@ -97,13 +104,15 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
 | `auth:otp:member:{id}:fail:24h` | 카운터 | OTP 검증 실패 합산 | 첫 증가부터 24시간 |
 | `auth:login:fail:{sha256(username)}` | 카운터 | 연속 실패 | 마지막 실패 + 24시간 |
 | `auth:login:block:{sha256(username)}` | STRING | 차단 | 15분(연장 없음) |
-| `ratelimit:{signup\|login\|otp\|refresh\|oauth-start}:{sha256(ip)}` | 카운터 | IP 요청 수(Google 콜백은 login) | 첫 요청부터 10분(가입 20회, MB-D027)·10분·10분·10분·10분 |
+| `ratelimit:{signup\|login\|otp\|refresh\|oauth-start\|password-reset\|password-reset-confirm}:{sha256(ip)}` | 카운터 | IP 요청 수(Google 콜백은 login) | 첫 요청부터 10분(가입 20회, MB-D027, 재설정 요청·확정 각 20회, MB-D034) |
 
 | Lua(`src/main/resources/redis/member`) | 원자 처리 범위 |
 | --- | --- |
-| `session_create` | 두 키가 모두 없을 때만 HSET + PEXPIREAT 2쌍. 모든 확인을 쓰기 전에 끝낸다. 결과를 확인하지 못하면(예외·null) 인증 쿠키를 주지 않는다 |
-| `refresh_rotate` | 첫 쓰기 전에 이전 키 자료형·sid·memberId, 세션 자료형·회원·절대 만료(조회 값과 같고 지나지 않음)·현재 해시, 새 키 충돌을 모두 확인. USED면 세션과 (같은 sid인) 현재 Refresh 키 삭제. 쓰기는 새 Refresh 키(HSET + PEXPIREAT = 세션 만료) → 세션 `refreshHash` 순서라 중간에 멈춰도 새 토큰은 쓰이지 않는다. 세션이 없으면 만들지 않는다 |
-| `session_revoke` | 세션 회원이 같을 때만 세션 삭제 + 현재 Refresh 키(같은 sid일 때만) 삭제. 없으면 0, 다른 회원이면 아무것도 지우지 않음 |
+| `session_create` | 두 키가 모두 없고 색인 키가 SET이거나 없을 때만 쓴다(자료형 오류 -2는 저장 실패). 쓰기는 색인 SADD(TTL은 늘리기만) → 세션 HSET(`fmt=2`) → Refresh 순서라 중간에 멈춰도 색인에 없는 세션이 생기지 않는다. 결과를 확인하지 못하면(예외·null) 인증 쿠키를 주지 않는다 |
+| `refresh_rotate` | 첫 쓰기 전에 이전 키 자료형·sid·memberId, 세션 자료형·회원·절대 만료(조회 값과 같고 지나지 않음)·현재 해시, 새 키 충돌을 모두 확인. USED면 세션과 (같은 sid인) 현재 Refresh 키 삭제. 쓰기는 새 Refresh 키(HSET + PEXPIREAT = 세션 만료) → 세션 `refreshHash` 순서라 중간에 멈춰도 새 토큰은 쓰이지 않는다. 세션이 없으면 만들지 않는다. `fmt=2`가 없는 세션은 무효. 재사용 폐기 뒤 색인에서 뺀다 |
+| `session_revoke` | 세션 회원이 같을 때만 세션 삭제 + 현재 Refresh 키(같은 sid일 때만) 삭제 → 색인에서 뺌. 없으면 0, 다른 회원이면 아무것도 지우지 않음 |
+| `credential_change` | 비밀번호 변경·재설정(MB-D035 ①⑤). 색인·OTP 포인터·재설정 포인터 자료형, 변경이면 남길 세션의 존재·소유·`fmt`, 재설정이면 토큰의 회원·현재 포인터 일치를 첫 쓰기 전에 확인(실패하면 -1·-3·-2, 아무것도 쓰지 않음). 쓰기는 색인의 같은 회원 세션·현재 Refresh 폐기(남길 sid 제외) → 색인 정리 → OTP 포인터·Challenge 삭제 → 재설정 토큰 삭제(재설정은 이것이 소비) 순서 |
+| `password_reset_issue` | 자료형·새 키 충돌·60초 간격·1시간 5·24시간 20을 쓰기 전에 확인(제한이면 0). 카운터 증가 → 간격 → 이전 토큰 삭제 → 새 토큰(30분) → 포인터 |
 | `oauth_save` / `oauth_take` | 임시 상태 저장(DEL·HSET·PEXPIRE) / state가 같을 때만 HGETALL(+소비면 DEL), 자료형이 다르면 없음 |
 | `rate_limit` | INCR → 첫 값이면 PEXPIRE, TTL 없는 키 보정, 초과면 남은 ms |
 | `login_fail` / `login_success` | 차단 중이면 세지 않음 / 차단 키 생성 + 카운터 삭제 / 성공 시 차단 확인 뒤 카운터 삭제 |
@@ -117,6 +126,17 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
 - 요청 생성 실패(잘못된 `base-url` 등)도 확인 불가로 처리하고 예외를 밖으로 내보내지 않는다(예외 메시지에 URL이 들어갈 수 있다).
 - Spring `RestClient`를 쓰지 않는 이유: I/O 예외 메시지에 요청 URL(앞 5자 포함)이 들어간다. JDK HttpClient 내부 로그(`jdk.httpclient.HttpClient.log`, `jdk.internal.httpclient.debug`)는 요청 URI를 출력하므로 운영에서 켜지 않는다.
 - 운영 조건: 서버에서 `api.pwnedpasswords.com:443`으로 나가는 통신이 허용돼야 한다. 막히면 가입이 503이다.
+
+### 비밀번호 변경·재설정 (BE-09)
+
+- 결정: [MB-D032](decisions.md#1-확정-결정)~[MB-D035](decisions.md#1-확정-결정). API는 6장 표.
+- 변경(`PasswordChangeService`): 회원 재조회(없음·PENDING 401, DISABLED 403, 둘 다 요청 세션 폐기 + 컨트롤러가 인증 쿠키 삭제, MB-D028과 같은 처리) → GOOGLE·해시 없음 400 `MEMBER_PASSWORD_CHANGE_NOT_ALLOWED` → 변경 실패 차단 확인(429) → 현재 비밀번호 비교(틀리면 회원 단위 카운터 증가, 400 또는 10번째 429) → 성공 기록 → `NewPasswordCheck`(정책 위반은 `NewPasswordRejectedException` → 400 `errors[]` field=`newPassword`, 유출 400, HIBP 장애 503) → 새 해시 → `withLockedMember`: 잠근 행 해시가 확인 때와 같고 조건부 UPDATE가 1행일 때만(아니면 409) `credential_change`(change, 요청 sid 유지, 없으면 401로 롤백) → 커밋. Redis 장애·결과 미확인은 예외로 롤백(503). 요청 세션의 쿠키·CSRF는 그대로다.
+- 재설정 요청: 컨트롤러가 IP 제한 뒤 `PasswordResetService.submit` → `PasswordResetDispatcher`(member 전용 `ThreadPoolTaskExecutor`, 스레드 1~2·큐 100). 실행기에서 `request`: 이메일 정규화(strip·소문자) → `findLocalByEmail` → ACTIVE·해시 있음만 → 256비트 토큰 → `password_reset_issue`(제한이면 메일 없음) → `SmtpPasswordResetMailSender`. 넘기기 거부·DB·Redis·SMTP 실패는 WARN(예외 종류만)이고 응답은 항상 202다.
+- 재설정 확정(`confirm`): 토큰 형식(43자 Base64url) → 해시로 현재 토큰의 회원 조회 → 회원이 ACTIVE LOCAL이 아니면 토큰 폐기 후 400 → `NewPasswordCheck`(실패해도 토큰 유지) → `withLockedMember`: 잠근 행이 ACTIVE LOCAL이고 해시가 같고 UPDATE 1행일 때만 `credential_change`(reset, 토큰 원자 소비 + 모든 세션 폐기) → 커밋 → 로그인 실패 카운터·차단 삭제(실패는 WARN). 토큰 오류는 모두 400 `MEMBER_PASSWORD_RESET_TOKEN_INVALID`.
+- 링크: `MemberPasswordResetProperties`(`member.password-reset.link-base-url` = `MEMBER_PASSWORD_RESET_LINK_BASE_URL`, 기본값 없음, 경로 없는 https 출처·http는 loopback만, 아니면 기동 실패) → `{출처}/password-reset#token={토큰}`.
+- 제한: `member.limits.password-reset`·`password-reset-confirm`(IP 10분 20회), `password-reset-issue`(60초·5·20), 변경 실패는 `loginFailure` 수치를 같이 쓴다(키는 회원 ID 기준 `auth:pwchange:*`).
+- 로그: 이메일·토큰·토큰 해시·예외 메시지를 남기지 않는다(단위 테스트가 출력 캡처로 확인).
+- 테스트: Redis 어댑터(`RedisLoginSessionIndexTest`, `RedisCredentialChangeStoreTest`, `RedisPasswordResetTokenStoreTest`, `RedisPasswordChangeAttemptLimiterTest`), 영속성(`CredentialLockPersistenceTest`: 잠금 대기·0행·롤백), 단위(`PasswordChangeServiceTest`, `PasswordResetServiceTest`, `LoginCompletionServiceTest`, `LoginServiceTest`), app 통합(`PasswordChangeApiIntegrationTest`, `PasswordResetApiIntegrationTest`, OpenAPI). 통합 테스트는 재설정 작업을 같은 스레드에서 돌린다(`CapturingPasswordResetMailSenderConfiguration`).
 
 ### 내 정보 (BE-07)
 
@@ -173,6 +193,9 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
 | GET | `/api/v1/auth/oauth2/code/google` | 공개(OAuth 체인, state+쿠키, IP 제한=login) | 302 OTP 화면 + `__Host-yhs_otp`, `__Host-yhs_oauth` 삭제(인증 쿠키 없음) | 302 `/login?error=` oauth_failed·oauth_email_unverified·account_disabled·rate_limited·otp_delivery_failed·temporarily_unavailable |
 | GET | `/api/v1/members/me` | 인증(Access 쿠키) | 200 `MemberProfileResponse(memberId, accountType, username(GOOGLE null), email, emailVerified, nickname, role, accountStatus)` | 401 `AUTH_UNAUTHENTICATED`(인증 없음·세션 없음, 또는 회원 없음·PENDING이면 세션 폐기+인증 쿠키 삭제), 403 `MEMBER_ACCOUNT_DISABLED`(세션 폐기+인증 쿠키 삭제), 503 `AUTH_SESSION_STORE_UNAVAILABLE` |
 | PATCH | `/api/v1/members/me` | 인증(Access 쿠키, CSRF) | 200 `MemberProfileResponse`(닉네임만 수정, ACTIVE 조건 UPDATE) | 400 `COMMON_INVALID_INPUT`+`errors[]`(닉네임 MB-D008), 401·403·503은 GET과 같음, 403 `AUTH_CSRF_INVALID` |
+| PUT | `/api/v1/members/me/password` | 인증(Access 쿠키, CSRF) | 204(쿠키·CSRF 그대로, 같은 회원의 다른 세션 폐기) | 400 `MEMBER_CURRENT_PASSWORD_MISMATCH`·`COMMON_INVALID_INPUT`+`errors[]`(newPassword)·`MEMBER_PASSWORD_BREACHED`·`MEMBER_PASSWORD_CHANGE_NOT_ALLOWED`, 401 `AUTH_UNAUTHENTICATED`, 403 `MEMBER_ACCOUNT_DISABLED`·`AUTH_CSRF_INVALID`, 409 `MEMBER_PASSWORD_CHANGE_CONFLICT`, 429 `MEMBER_PASSWORD_CHANGE_TEMPORARILY_BLOCKED`, 503 `AUTH_SESSION_STORE_UNAVAILABLE`·`MEMBER_PASSWORD_CHECK_UNAVAILABLE` |
+| POST | `/api/v1/auth/password-reset` | 공개(CSRF, IP 제한) | 202(본문 없음, 계정 유무와 무관) | 400 `COMMON_INVALID_INPUT`(이메일 형식), 403 `AUTH_CSRF_INVALID`, 429 `COMMON_TOO_MANY_REQUESTS`, 503 `COMMON_RATE_LIMIT_UNAVAILABLE` |
+| POST | `/api/v1/auth/password-reset/confirm` | 공개(CSRF, IP 제한) | 204(모든 세션 폐기, 자동 로그인 없음) | 400 `MEMBER_PASSWORD_RESET_TOKEN_INVALID`·`COMMON_INVALID_INPUT`+`errors[]`(newPassword)·`MEMBER_PASSWORD_BREACHED`, 403 `AUTH_CSRF_INVALID`, 429 `COMMON_TOO_MANY_REQUESTS`, 500 `COMMON_INTERNAL_ERROR`, 503 `AUTH_SESSION_STORE_UNAVAILABLE`·`COMMON_RATE_LIMIT_UNAVAILABLE`·`MEMBER_PASSWORD_CHECK_UNAVAILABLE` |
 | POST | `/api/v1/auth/logout` | 공개(CSRF, IP 제한 없음) | 204 + Access·Refresh·Challenge 쿠키 삭제 + 새 `XSRF-TOKEN` | 403 `AUTH_CSRF_INVALID`, 503 `AUTH_SESSION_STORE_UNAVAILABLE`(쿠키·CSRF 유지) |
 
 - `GET /api/v1/auth/csrf`(CSRF 토큰 초기 발급)는 global이 제공한다([docs/global/module.md](../global/module.md)).

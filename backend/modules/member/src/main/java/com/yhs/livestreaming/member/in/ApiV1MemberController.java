@@ -1,5 +1,11 @@
 package com.yhs.livestreaming.member.in;
 
+import com.yhs.livestreaming.member.app.credential.NewPasswordRejectedException;
+import com.yhs.livestreaming.member.app.credential.PasswordChangeService;
+import com.yhs.livestreaming.member.in.dto.PasswordChangeRequest;
+import org.springframework.http.ProblemDetail;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PutMapping;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.CurrentMember;
 import com.yhs.livestreaming.global.error.BusinessException;
@@ -28,10 +34,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class ApiV1MemberController implements ApiV1MemberSpec {
 
     private final MemberProfileService profileService;
+    private final PasswordChangeService passwordChangeService;
     private final AuthCookieWriter cookies;
 
-    ApiV1MemberController(MemberProfileService profileService, AuthCookieWriter cookies) {
+    ApiV1MemberController(MemberProfileService profileService, PasswordChangeService passwordChangeService,
+                          AuthCookieWriter cookies) {
         this.profileService = profileService;
+        this.passwordChangeService = passwordChangeService;
         this.cookies = cookies;
     }
 
@@ -52,7 +61,25 @@ public class ApiV1MemberController implements ApiV1MemberSpec {
                 clearingCookiesOnRevoke(httpResponse, () -> profileService.changeNickname(me, request.nickname()))));
     }
 
-    private MemberProfile clearingCookiesOnRevoke(HttpServletResponse httpResponse, Supplier<MemberProfile> call) {
+    /** 비밀번호 변경(MB-D033): 성공하면 204이고 이 브라우저의 쿠키·CSRF 토큰은 그대로다. 다른 세션은 서비스가 폐기한다. */
+    @Override
+    @PutMapping("/me/password")
+    public ResponseEntity<Void> changePassword(@CurrentMember AuthenticatedMember me,
+                                               @Valid @RequestBody PasswordChangeRequest request,
+                                               HttpServletResponse httpResponse) {
+        clearingCookiesOnRevoke(httpResponse, () -> {
+            passwordChangeService.change(me, request.currentPassword(), request.newPassword());
+            return null;
+        });
+        return ResponseEntity.noContent().build();
+    }
+
+    @ExceptionHandler(NewPasswordRejectedException.class)
+    ResponseEntity<ProblemDetail> newPasswordRejected(NewPasswordRejectedException ex) {
+        return NewPasswordProblems.of(ex);
+    }
+
+    private <T> T clearingCookiesOnRevoke(HttpServletResponse httpResponse, Supplier<T> call) {
         try {
             return call.get();
         } catch (BusinessException ex) {

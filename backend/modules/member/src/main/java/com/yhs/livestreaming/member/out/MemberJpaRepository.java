@@ -1,5 +1,7 @@
 package com.yhs.livestreaming.member.out;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import com.yhs.livestreaming.member.domain.AccountStatus;
 import com.yhs.livestreaming.member.domain.AccountType;
 import com.yhs.livestreaming.member.domain.Member;
@@ -60,6 +62,13 @@ interface MemberJpaRepository extends JpaRepository<Member, Long> {
                                @Param("expiredAtOrBefore") Instant expiredAtOrBefore);
 
     Optional<Member> findByUsername(String username);
+
+    Optional<Member> findByEmailAndAccountType(String email, AccountType accountType);
+
+    /** 자격 변경 직렬화용 배타 잠금 조회(MB-D035). 트랜잭션 안에서만 부른다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select m from Member m where m.id = :id")
+    Optional<Member> findByIdForUpdate(@Param("id") long id);
 
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
