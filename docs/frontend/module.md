@@ -79,7 +79,8 @@ FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 �
   `network`·`timeout`·`csrf-unavailable`·`canceled`), `parseRetryAfterSeconds`(1 이상 안전 정수 초만), 응답 형식 검증은 선택 인자 `parse(data, status)`(응답 상태 코드도 받음, 동기·비동기, 실패는 `invalid-response`이되 세대가 바뀌었으면 `canceled`, 파싱 뒤 세대를 다시 확인).
   ProblemDetail 판별은 `Content-Type`의 미디어 타입(매개변수 앞)이 정확히 `application/problem+json`일 때만. session 요청은 시작 세대를 기억해 세대가 바뀌면 결과를
   `canceled`로 버린다. session 요청이 401 `AUTH_UNAUTHENTICATED`를 받으면 `AuthBridge.recoverSession(세대)`를 한 번 기다리고(이동 없음), 결과가 `usable`이고 세대가
-  같으면 GET만 1회 다시 보낸다(내부 `send(…, retried)`, 재요청의 401은 다시 복구하지 않음). GET이 아니면 다시 보내지 않고 `session-renewed` 실패로 끝내며,
+  같으면 GET만 1회 다시 보낸다(내부 `send(…, retried)`, 재요청의 401은 다시 복구하지 않음). 복구 절차는 공유하되, 그 요청의 기다림은 호출자 signal이 취소되면
+  바로 `canceled`로 끝난다(`untilAborted`). GET이 아니면 다시 보내지 않고 `session-renewed` 실패로 끝내며,
   `unavailable`이면 원래 401로 끝낸다. `none`·`initialization` 범위는 복구를 요청하지 않는다([FE-D047](decisions.md#1-확정-결정)).
 - CSRF(`src/shared/api/csrfToken.ts` + `apiClient.ts`): POST·PUT·PATCH·DELETE이면 `instance.getUri`로 만든 최종 URL을
   `isCsrfTargetAllowed`(같은 출처·`/api/`)로 확인하고(아니면 `ApiRequestError`), `createCsrfTokenSource`의 `obtain`으로 토큰을 받아
@@ -146,12 +147,15 @@ FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 �
     결과는 acquired·wait-timeout·aborted·unsupported.
   - `memberAuthApi.ts`: `fetchMe`(initialization 범위), `refreshSession`·`logoutRequest`(204만)·`verifyOtpCode`(none 범위), principal 파서(memberId 양의 안전 정수·role 비지
     않은 문자열, `/me`의 다른 회원 정보는 버림).
-  - `refreshCoordinator.ts`: 같은 세대의 확인은 Promise 하나를 공유. 잠금 안에서 `/me` → 401이면 결과 불명·진행 중 표시 확인(있으면 재인증 필요) → 진행 중 표시 →
+  - `refreshCoordinator.ts`: 같은 세대·같은 종류(Refresh 허용 여부)의 확인은 Promise 하나를 공유한다. Refresh를 허용하지 않는 확인은 진행 중인 허용 확인 결과를 써도 되지만,
+    Refresh가 필요한 확인은 진행 중인 `/me` 전용 확인을 재사용하지 않고 그것이 끝난 뒤 이어서 실행한다. 잠금 안에서 `/me` → 401이면 결과 불명·진행 중 표시 확인(있으면 재인증 필요) → 진행 중 표시 →
     Refresh → 성공이면 표시 해제, Refresh 응답의 memberId가 기대와 다르면 재인증 필요, 같으면 `/me` → principal. `allowRefresh: false`(로그인 알림 확인)면
-    `/me` 401에서 Refresh 없이 일시 장애로 끝난다. Refresh 실패: 401 `AUTH_REFRESH_INVALID`→세션 상실(`sessionLost`, 알림), 403 DISABLED→계정 사용 중지(알림), 403 CSRF·429·
-    그 밖 4xx·`csrf-unavailable`→일시 장애(표시 해제), 5xx·timeout·network·canceled(보유 상한 abort)·형식 오류→결과 불명(표시 `unknown`). Refresh 전·성공 뒤 `/me` 실패는
+    `/me` 401에서 Refresh 없이 일시 장애로 끝난다. Refresh 실패는 `classifyRefreshFailure`가 [FE-D048](decisions.md#1-확정-결정) (4) 분류대로 세션 상실(`sessionLost`, 알림)·
+    계정 사용 중지(알림)·일시 장애(표시 해제)·결과 불명(표시 `unknown`)으로 나눈다. 결정에 적히지 않은 응답의 처리: 그 밖 4xx는 일시 장애, 전송 전 실패(`ApiError.beforeSend`·
+    요청 검증 실패 `ApiRequestError`)는 일시 장애, 그 밖의 예상 밖 예외는 결과 불명. Refresh 전·성공 뒤 `/me` 실패는
     일시 장애(403 DISABLED만 계정 사용 중지). memberId가 다르면 재인증 필요. 잠금 획득 뒤·Refresh 직전·반환 직전에 세대를 비교한다. Web Locks가 없으면 잠금 없이 `/me`만
-    하고 401이면 재인증 필요. 한계: 보유 상한 abort가 Refresh 요청을 보내기 전(CSRF 확보 중)에 일어나도 결과 불명으로 본다.
+    하고 401이면 재인증 필요. 전송 전 실패 구분: 공통 Client가 CSRF 토큰 확보 실패와 전송 전 취소를 `ApiError.beforeSend=true`로 표시하고, 확인 절차는 이를 결과 불명이 아닌
+    일시 장애로 본다.
   - `authChannel.ts`: BroadcastChannel `yhs-auth`. 메시지는 `{type, id, sender}`(+세션 상실 `reason`)뿐이고, 자기 탭 메시지 무시·같은 id 한 번(최근 100개)·받은
     메시지를 다시 보내지 않음·형식이 다르면 무시·`close`로 정리. 없으면 아무것도 하지 않는다.
   - `memberAuthAdapter.ts`(+`authInitFailure.ts`): 운영 어댑터. `initialize`는 재인증 필요 표시가 있으면 요청 없이 `reauthRequired`, 아니면 확인 절차 결과를 초기화
@@ -162,7 +166,8 @@ FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 �
     사용 중지는 `endSession`+알림, 재인증 필요는 표시+`endSession`, 결과 불명·일시 장애·취소는 상태 유지). 이때 session 요청은 원래 401로 끝나므로, 일시 장애·결과 불명
     원인은 화면까지 전달되지 않는다(현재 session 범위 화면이 없어 영향 없음, 후속 화면 작업에서 다룸). 같은 회원의 role 변경만 `PRINCIPAL_UPDATED`(memberId 다름은 확인 절차가
     재인증 필요로 돌려줌). 채널: 로그아웃 → `signedOut`, 세션 상실 → 그 사유(미인증 탭은 변화 없음), 로그인 → 인증 탭은 `/me`만 확인(재인증 필요 표시와 무관),
-    미인증 탭은 재인증 필요 표시가 있으면 무시, 없으면 `/me`만 확인 뒤 `LOGIN_SUCCEEDED`. `visibilitychange`(visible, 마지막 확인 뒤 60초 이상)와
+    미인증 탭은 재인증 필요 표시가 있으면 무시, 없으면 `/me`만 확인 뒤 `LOGIN_SUCCEEDED`(확인 결과가 쿠키 삭제 확정(`/me` 403)이면 세션 상실 알림을 보내고, 확인 도중
+    로그아웃·세션 상실 알림을 받았으면 결과를 버린다 — 미인증 탭은 세대가 오르지 않으므로 알림 번호로 구분). `visibilitychange`(visible, 마지막 확인 뒤 60초 이상)와
     `pageshow`(persisted)에 인증 상태면 재확인(401이면 Refresh 절차). `logout()`은 진행 중이면 `busy`, 생명주기가 없거나 미인증이면 `failed`, 204면 결과 불명 표시 해제·`endSession(signedOut)`·로그아웃 알림, 실패면 `failed`(상태 유지).
     `completeLogin`은 두 표시를 지우고 로그인 알림을 보낸다. Context에 `logout`·`verifyOtp`(lifecycle이 있을 때만)를 더했다. lifecycle이 없는 어댑터(테스트 가안)는
     401이면 FE-04처럼 세션 상실만 한다.

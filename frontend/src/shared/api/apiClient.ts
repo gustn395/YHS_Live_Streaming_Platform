@@ -59,6 +59,26 @@ export function parseRetryAfterSeconds(value: unknown): number | undefined {
   return Number.isSafeInteger(seconds) && seconds >= 1 ? seconds : undefined;
 }
 
+/** promise를 기다리되 signal이 취소되면 'aborted'로 먼저 끝낸다. promise 자체는 취소하지 않는다. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T | 'aborted'> {
+  if (signal === undefined) return promise;
+  if (signal.aborted) return Promise.resolve('aborted');
+  return new Promise<T | 'aborted'>((resolve, reject) => {
+    const onAbort = () => resolve('aborted');
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error instanceof Error ? error : new Error(String(error), { cause: error }));
+      },
+    );
+  });
+}
+
 function toFailure(error: unknown): ApiFailure {
   if (axios.isCancel(error)) return { kind: 'canceled' };
   if (!axios.isAxiosError(error)) return { kind: 'network' };
@@ -136,13 +156,14 @@ export function createApiClient(): ApiClient {
     } catch (error) {
       combined.release();
       if (error instanceof ApiRequestError) throw error;
-      // 토큰을 기다리는 동안 세대가 바뀌었으면 보내지 않고 취소로 끝낸다(FE-D011).
-      if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error });
+      // 토큰을 기다리는 동안 세대가 바뀌었으면 보내지 않고 취소로 끝낸다(FE-D011). 모두 전송 전 실패다(beforeSend).
+      if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: error, beforeSend: true });
+      if (error instanceof ApiError) throw new ApiError(error.failure, { cause: error, beforeSend: true });
       throw error;
     }
     if (isStale()) {
       combined.release();
-      throw new ApiError({ kind: 'canceled' });
+      throw new ApiError({ kind: 'canceled' }, { beforeSend: true });
     }
     let status = 0;
     let data: unknown;
@@ -174,8 +195,9 @@ export function createApiClient(): ApiClient {
     }
     if (unauthenticated !== null && session !== null) {
       // Interceptor는 이동하지 않는다. 상태 갱신은 받는 쪽이 하고 이동은 가드가 맡는다(FE-D010).
-      const outcome = await session.bridge.recoverSession(session.epoch);
-      if (isStale()) throw new ApiError({ kind: 'canceled' }, { cause: unauthenticated.cause });
+      // 복구 절차는 공유하되, 이 요청의 기다림만 호출자 signal로 끊을 수 있다(복구 자체는 계속된다).
+      const outcome = await untilAborted(session.bridge.recoverSession(session.epoch), request.signal);
+      if (outcome === 'aborted' || isStale()) throw new ApiError({ kind: 'canceled' }, { cause: unauthenticated.cause });
       if (outcome === 'usable') {
         if (request.method === 'get') return send(request, parse, true);
         // 상태 변경 요청은 인증을 갱신했어도 다시 보내지 않는다(FE-D047). 다시 시도 안내용 실패다.

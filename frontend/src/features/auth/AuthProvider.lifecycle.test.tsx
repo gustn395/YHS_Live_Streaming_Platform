@@ -251,6 +251,42 @@ describe('AuthProvider 인증 생명주기', () => {
       expect(stateText()).toBe('unauth:initial:0');
     });
 
+    it('로그인 알림: 미인증 탭의 /me가 403 DISABLED(쿠키 삭제 확정)면 세션 상실 알림을 보낸다(CodeRabbit)', async () => {
+      let meCalls = 0;
+      server.use(
+        http.get(ME, () => (meCalls++ === 0 ? problem(401, 'AUTH_UNAUTHENTICATED') : problem(403, 'MEMBER_ACCOUNT_DISABLED'))),
+        http.post(REFRESH, () => problem(401, 'AUTH_REFRESH_INVALID')),
+      );
+      const { fake } = renderLifecycle();
+      await waitFor(() => expect(stateText()).toBe('unauth:initial:0'));
+      const before = fake.posted.length;
+      fromOtherTab(fake, { type: 'login' });
+      await waitFor(() => expect(fake.posted.slice(before)).toMatchObject([{ type: 'session-lost', reason: 'accountDisabled' }]));
+    });
+
+    it('로그인 알림 확인 중 로그아웃 알림이 오면 늦은 /me 200으로 인증하지 않는다(Web Locks 미지원, CodeRabbit)', async () => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((r) => (release = r));
+      let meCalls = 0;
+      server.use(
+        http.get(ME, async () => {
+          meCalls += 1;
+          // 첫 /me는 재인증 표시를 남기지 않는 미인증(계정 사용 중지)으로 끝낸다
+          if (meCalls === 1) return problem(403, 'MEMBER_ACCOUNT_DISABLED');
+          await gate;
+          return HttpResponse.json(profile());
+        }),
+      );
+      const { fake } = renderLifecycle({ locks: false });
+      await waitFor(() => expect(stateText()).toBe('unauth:accountDisabled:0'));
+      fromOtherTab(fake, { type: 'login' });
+      await waitFor(() => expect(meCalls).toBe(2));
+      fromOtherTab(fake, { type: 'logout' });
+      release();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(stateText()).toMatch(/^unauth:/);
+    });
+
     it('언마운트하면 채널을 닫는다', async () => {
       server.use(http.get(ME, () => HttpResponse.json(profile())));
       const { fake, view } = renderLifecycle();

@@ -1,8 +1,10 @@
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { server } from '../../test/msw/server';
 import { createFakeLocks } from '../../test/fakeLocks';
-import { createApiClient } from '../../shared/api/apiClient';
+import { createApiClient, type ApiClient } from '../../shared/api/apiClient';
+import { ApiError } from '../../shared/api/apiError';
+import { ApiRequestError } from '../../shared/api/requestOptions';
 import { createAuthLock } from './authLock';
 import { createAuthMarkers, REFRESH_STATE_KEY } from './authMarkers';
 import { createRefreshCoordinator, type CheckResult } from './refreshCoordinator';
@@ -231,6 +233,87 @@ describe('인증 확인 절차 실패·결과 불명(FE-T044)', () => {
     const { coordinator } = setup();
     await expect(coordinator.check({ epoch: 0, allowRefresh: false })).resolves.toEqual({ type: 'transient', failure: expect.objectContaining({ kind: 'http', status: 401 }) });
     expect(calls.refresh).toBe(0);
+  });
+
+  it('Refresh 허용 확인은 진행 중인 Refresh 불허 확인 결과를 재사용하지 않고 뒤이어 실행한다(CodeRabbit)', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    let meCalls = 0;
+    let refreshCalls = 0;
+    server.use(
+      http.get(ME, async () => {
+        meCalls += 1;
+        if (meCalls === 1) await gate;
+        return meCalls <= 2 ? unauth() : ok();
+      }),
+      http.post(REFRESH, () => {
+        refreshCalls += 1;
+        return HttpResponse.json(LOGIN_SUCCESS);
+      }),
+    );
+    const { coordinator } = setup();
+    const weak = coordinator.check({ epoch: 0, allowRefresh: false });
+    const strong = coordinator.check({ epoch: 0 });
+    const weakAgain = coordinator.check({ epoch: 0, allowRefresh: false });
+    expect(strong).not.toBe(weak);
+    release();
+    await expect(weak).resolves.toMatchObject({ type: 'transient' });
+    await expect(strong).resolves.toEqual({ type: 'authenticated', principal: { memberId: 7, role: 'USER' } });
+    await weakAgain;
+    expect(refreshCalls).toBe(1);
+  });
+
+  it('Refresh 전송 전 CSRF 확보 실패는 결과 불명이 아니라 일시 장애다(CodeRabbit)', async () => {
+    document.cookie = 'XSRF-TOKEN=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+    let refreshCalls = 0;
+    server.use(
+      http.get(ME, () => unauth()),
+      http.get('*/api/v1/auth/csrf', () => HttpResponse.error()),
+      http.post(REFRESH, () => {
+        refreshCalls += 1;
+        return HttpResponse.json(LOGIN_SUCCESS);
+      }),
+    );
+    const { coordinator, markers } = setup();
+    await expect(coordinator.check({ epoch: 0 })).resolves.toMatchObject({ type: 'transient' });
+    expect(refreshCalls).toBe(0);
+    expect(markers.refreshBlocked()).toBe(false);
+  });
+
+  it.each<[string, Error, CheckResult['type']]>([
+    ['요청 검증 실패(ApiRequestError, 전송 전)', new ApiRequestError('bad path'), 'transient'],
+    ['예상 밖 예외(서버 상태 미확인)', new Error('boom'), 'refreshUnknown'],
+  ])('Refresh가 ApiError가 아닌 %s로 끝나면 %s', async (_name, thrown, expected) => {
+    const client: ApiClient = {
+      attachAuthBridge: () => () => undefined,
+      request: (req) => {
+        if (req.path === '/v1/members/me') return Promise.reject(new ApiError({ kind: 'http', status: 401, problem: { code: 'AUTH_UNAUTHENTICATED', fieldErrors: [] } }));
+        return Promise.reject(thrown);
+      },
+    };
+    const markers = createAuthMarkers();
+    const coordinator = createRefreshCoordinator({ client, lock: createAuthLock({ locks: createFakeLocks() }), markers, currentEpoch: () => 0 });
+    await expect(coordinator.check({ epoch: 0 })).resolves.toMatchObject({ type: expected });
+    expect(markers.refreshBlocked()).toBe(expected === 'refreshUnknown');
+  });
+
+  it('앞선 /me 전용 확인이 거부돼도 Refresh 확인은 이어서 실행한다', async () => {
+    let calls = 0;
+    const client: ApiClient = {
+      attachAuthBridge: () => () => undefined,
+      request: () => {
+        calls += 1;
+        return Promise.resolve({ memberId: 7, role: 'USER' } as never);
+      },
+    };
+    const lock = { supported: true, run: vi.fn() } as unknown as ReturnType<typeof createAuthLock>;
+    vi.mocked(lock.run).mockRejectedValueOnce(new Error('first failed')).mockImplementation(async (fn) => ({ status: 'acquired', value: await fn({ signal: new AbortController().signal }) }));
+    const coordinator = createRefreshCoordinator({ client, lock, markers: createAuthMarkers(), currentEpoch: () => 0 });
+    const weak = coordinator.check({ epoch: 0, allowRefresh: false });
+    const strong = coordinator.check({ epoch: 0 });
+    await expect(weak).rejects.toThrow('first failed');
+    await expect(strong).resolves.toMatchObject({ type: 'authenticated' });
+    expect(calls).toBe(1);
   });
 
   it('memberId가 같고 role만 다르면 인증(principal 갱신은 호출자)', async () => {

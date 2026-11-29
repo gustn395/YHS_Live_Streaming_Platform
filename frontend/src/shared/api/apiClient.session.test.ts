@@ -179,6 +179,19 @@ describe('자동 복구', () => {
     expect(calls.count).toBe(1);
   });
 
+  it('복구를 기다리는 동안 호출자 signal이 취소되면 그 요청만 바로 canceled로 끝난다(CodeRabbit)', async () => {
+    counting('get', [unauthorized]);
+    const client = createApiClient();
+    const fake = fakeBridge(4);
+    vi.mocked(fake.bridge.recoverSession).mockImplementation(() => new Promise(() => undefined));
+    client.attachAuthBridge(fake.bridge);
+    const controller = new AbortController();
+    const pending = client.request({ method: 'get', path: '/v1/items', authScope: 'session', signal: controller.signal });
+    await vi.waitFor(() => expect(fake.bridge.recoverSession).toHaveBeenCalled());
+    controller.abort();
+    expect(await failureOf(pending)).toEqual({ kind: 'canceled' });
+  });
+
   it('복구하는 동안 세대가 바뀌었으면 다시 보내지 않고 canceled', async () => {
     const calls = counting('get', [unauthorized, () => HttpResponse.json({ ok: true })]);
     const client = createApiClient();

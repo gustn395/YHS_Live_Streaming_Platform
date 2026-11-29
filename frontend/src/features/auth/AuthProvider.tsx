@@ -123,11 +123,19 @@ export function AuthProvider<P>({
   /** 재활성화 확인: 401이면 Refresh 절차까지 한다(FE-D051 (2)). */
   const recheck = useCallback(() => void checkInUse(scope.currentEpoch(), true), [checkInUse, scope]);
 
+  // 미인증 탭은 세대가 오르지 않으므로, 확인 도중 온 로그아웃·세션 상실 알림을 이 번호로 따로 센다.
+  const endNoticeSeqRef = useRef(0);
+
   /** 미인증(재인증 필요 아님) 탭이 다른 탭 로그인을 알게 됐을 때 `/me`로만 확인해 연다(FE-D051 (1)). */
   const adoptOtherTabLogin = useCallback(async () => {
     if (!lifecycle || !initDoneRef.current || lifecycle.markers.isReauthRequired()) return;
     const epoch = scope.currentEpoch();
+    const noticeSeq = endNoticeSeqRef.current;
     const result = await lifecycle.check({ epoch, allowRefresh: false });
+    // 서버가 인증 쿠키를 지운 확정 응답(`/me` 403)이면 다른 탭에도 알린다(FE-D051 (1)).
+    if (result.type === 'unauthenticated' && result.broadcast) lifecycle.post({ type: 'session-lost', reason: result.reason });
+    // 확인 도중 로그아웃·세션 상실 알림이 왔으면 늦게 도착한 `/me` 결과로 인증하지 않는다(Web Locks 미지원 경로 포함).
+    if (endNoticeSeqRef.current !== noticeSeq) return;
     if (result.type !== 'authenticated' || scope.currentEpoch() !== epoch || scope.isAuthenticated()) return;
     if (!scope.markAuthenticated(epoch)) return;
     dispatch({ type: 'LOGIN_SUCCEEDED', epoch, principal: result.principal as P });
@@ -139,9 +147,11 @@ export function AuthProvider<P>({
       const epoch = scope.currentEpoch();
       switch (message.type) {
         case 'logout':
+          endNoticeSeqRef.current += 1;
           scope.endSession(epoch, 'signedOut');
           return;
         case 'session-lost':
+          endNoticeSeqRef.current += 1;
           // 재인증 필요 탭은 미인증이라 endSession이 아무것도 하지 않고, 표시도 지우지 않는다.
           scope.endSession(epoch, message.reason);
           return;

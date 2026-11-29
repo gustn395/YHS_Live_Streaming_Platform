@@ -34,10 +34,16 @@ export type ApiFailure =
 export class ApiError extends Error {
   override readonly name = 'ApiError';
   readonly failure: ApiFailure;
+  /**
+   * 요청을 서버로 보내기 전에 끝났는지(CSRF 토큰 확보 실패·전송 전 취소 등). 서버 상태가 바뀌지 않았음이 확정된 실패다.
+   * Refresh 결과 불명 판정에서 전송 전 실패를 구분하는 데 쓴다(FE-D048 (4)).
+   */
+  readonly beforeSend: boolean;
 
-  constructor(failure: ApiFailure, options?: { cause?: unknown }) {
-    super(`API 요청 실패: ${failure.kind}`, options);
+  constructor(failure: ApiFailure, options?: { cause?: unknown; beforeSend?: boolean }) {
+    super(`API 요청 실패: ${failure.kind}`, options?.cause === undefined ? undefined : { cause: options.cause });
     this.failure = failure;
+    this.beforeSend = options?.beforeSend ?? false;
   }
 }
 

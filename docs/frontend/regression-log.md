@@ -516,6 +516,24 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D045~FE-D054](deci
 
 - 미실행: GitHub CI(구현 PR 뒤), vite preview(4173) 방식 로컬 실행(CI 방식은 PR CI가 확인), 실제 HIBP 호출(이번 변경과 무관, 로컬 기본 절차의 실제 HIBP는 실행하지 않음), Safari·Firefox 수동 확인.
 - 기록: S4 원인 정리를 처음 보고할 때 eli5(E1) 설명을 먼저 만들지 않았고, ⑤ 요청 단계에서 사후 보완했다(재실행 없음).
+
+### 2026-11-29 FE-05(Issue #35) CodeRabbit 리뷰 반영 — 기준 커밋 a86ae5b + 작업 트리(커밋 전)
+
+CodeRabbit 인라인 6건·범위 밖 1건·nitpick 1건, 모두 현재 코드에서 유효해 반영했다(S8). 이어서 반영분만 S6(Standards·Spec) 재리뷰와 S10을 했다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | coordinator(Refresh 허용 확인의 재사용 금지, 전송 전 CSRF 확보 실패), apiClient(복구 대기 중 호출자 취소), Provider(미인증 탭 `/me` 403 알림, Web Locks 미지원 로그아웃 경쟁) 테스트 5건 | 5건 실패. 로그아웃 경쟁 테스트는 처음에 준비 단계가 틀려(재인증 표시가 탭 메모리에 남음) 다른 이유로 실패 → 첫 `/me`를 403으로 바꿔 의도한 이유(늦은 `/me` 200으로 인증됨)로 실패하는 것을 확인 |
+| GREEN | `ApiError.beforeSend`, `untilAborted`, inflight 키 `세대:refresh\|me`와 이어 실행, `adoptOtherTabLogin`의 세션 상실 알림·`endNoticeSeqRef` | 통과(auth·api 382건) |
+| S6 재리뷰 반영 | 이어 실행이 앞선 확인 거부에도 진행, `ApiRequestError`만 전송 전 실패·그 밖 예외는 결과 불명, 쓰지 않는 `csrf-unavailable` 분기 정리, test-spec 테스트 파일 근거·module 분류 중복(FE-D048 참조로 축약) | RED 2건(예상 밖 예외, 거부 전파) → GREEN |
+| 문서 | module(분류·single-flight·복구 대기·로그인 알림), test-spec(FE-T015 운영 어댑터 기준, FE-T044·045·048, 테스트 파일 근거), PROGRESS(결과 수치 제거) | — |
+| S10 | 반영분 보안 리뷰(하위 작업) | 신뢰도 8 이상 후보 0건 |
+| S5 | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 734건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| 로컬 E2E 4회차(CodeRabbit 반영 코드) | Full 8 → PR 7 | 통과(116초 / 44초) |
+| 로컬 E2E 5회차(최종 코드) | 시작 전 `down -v` → Full 8 → PR 7(HIBP 스텁, dev 서버, 메일 환경변수) | **Full 8 통과(111초) / PR 7 통과(41초)**. Backend 기동 22초. 스텁 `ok 15·unexpected 0`(`--min-ok 15` 통과). 컨테이너·볼륨 0, 포트 닫힘, 임시 폴더·trace 삭제 |
+| main 병합 시뮬레이션 | `git merge-tree --write-tree` (HEAD·작업 트리 vs `origin/main` f098089, BE-09) | 충돌 없음(실제 병합하지 않음) |
+
+- 미실행: GitHub CI(PR에서 확인. CI는 BE-09가 병합된 main 기준으로 실행됨), `coderabbit review --agent`(CLI 미설치, 사용자 지시).
 - 관찰: 이 PC는 Backend 메일 발송의 역방향 DNS 조회가 느려 로컬 E2E에 위 메일 환경변수가 필요했다. CI(Linux 러너)에는 해당하지 않는다고 보며 확인하지 않았다. test-spec 3장 절차 반영 여부는 후속 판단.
 
 ### 2026-11-28 FE-06(Issue #32) CodeRabbit 리뷰 반영 — 기준 커밋 ae0ac44 + 작업 트리(커밋 전)

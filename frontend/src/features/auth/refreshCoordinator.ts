@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../shared/api/apiClient';
 import { isApiError, type ApiFailure } from '../../shared/api/apiError';
 import { isCsrfInvalid, isUnauthenticated } from '../../shared/api/authErrorCodes';
+import { ApiRequestError } from '../../shared/api/requestOptions';
 import type { AuthLock, HeldLock } from './authLock';
 import type { AuthMarkers } from './authMarkers';
 import { fetchMe, refreshSession, type AuthPrincipal } from './memberAuthApi';
@@ -46,6 +47,7 @@ interface Dependencies {
   currentEpoch: () => number;
 }
 
+const noop = (): void => undefined;
 const failureOf = (error: unknown): ApiFailure => (isApiError(error) ? error.failure : { kind: 'network' });
 const codeOf = (failure: ApiFailure) => (failure.kind === 'http' ? failure.problem?.code : undefined);
 
@@ -62,9 +64,8 @@ function classifyRefreshFailure(failure: ApiFailure): 'ended' | 'disabled' | 'tr
     if (failure.status >= 500) return 'unknown';
     return 'transient';
   }
-  // 요청을 보내지 않은 실패(CSRF 쿠키 확보 실패)는 결과가 확정돼 있다.
-  if (failure.kind === 'csrf-unavailable') return 'transient';
-  // timeout·network·canceled(보유 상한 abort 포함)·2xx 형식 오류
+  // 전송 전 실패(CSRF 확보 실패 포함)는 호출부가 beforeSend로 먼저 거른다.
+  // 전송 뒤 timeout·network·canceled(보유 상한 abort 포함)·2xx 형식 오류
   return 'unknown';
 }
 
@@ -74,7 +75,8 @@ function classifyRefreshFailure(failure: ApiFailure): 'ended' | 'disabled' | 'tr
  * 세대를 비교한다(FE-D050). Web Locks가 없으면 `/me`만 하고 Refresh하지 않는다(FE-D046 (5)).
  */
 export function createRefreshCoordinator({ client, lock, markers, currentEpoch }: Dependencies): RefreshCoordinator {
-  const inflight = new Map<number, Promise<CheckResult>>();
+  // 키: `${세대}:${refresh|me}`. 같은 세대·같은 종류의 확인만 Promise를 공유한다.
+  const inflight = new Map<string, Promise<CheckResult>>();
 
   const principalResult = (principal: AuthPrincipal, expected: number | undefined): CheckResult =>
     expected !== undefined && principal.memberId !== expected
@@ -118,6 +120,12 @@ export function createRefreshCoordinator({ client, lock, markers, currentEpoch }
     try {
       refreshed = await refreshSession(client, held.signal);
     } catch (error) {
+      // 전송 전 실패(CSRF 토큰 확보 실패·전송 전 취소, 요청 검증 실패)는 서버 상태가 바뀌지 않았으므로 결과 불명이 아니다.
+      // 그 밖의 예상 밖 예외는 서버 상태를 확인하지 못했으므로 아래에서 결과 불명으로 본다.
+      if (error instanceof ApiRequestError || (isApiError(error) && error.beforeSend)) {
+        markers.clearRefreshState();
+        return { type: 'transient', failure: failureOf(error) };
+      }
       switch (classifyRefreshFailure(failureOf(error))) {
         case 'ended':
           markers.clearRefreshState();
@@ -176,12 +184,21 @@ export function createRefreshCoordinator({ client, lock, markers, currentEpoch }
 
   return {
     check(options) {
-      const existing = inflight.get(options.epoch);
+      const refreshing = options.allowRefresh !== false;
+      const keyOf = (allow: boolean) => `${options.epoch}:${allow ? 'refresh' : 'me'}`;
+      const key = keyOf(refreshing);
+      const existing = inflight.get(key) ?? (refreshing ? undefined : inflight.get(keyOf(true)));
+      // Refresh를 허용하지 않는 확인은 같은 세대의 Refresh 허용 확인 결과를 써도 된다. 반대는 안 된다.
       if (existing) return existing;
-      const promise = run(options).finally(() => {
-        if (inflight.get(options.epoch) === promise) inflight.delete(options.epoch);
-      });
-      inflight.set(options.epoch, promise);
+      // Refresh가 필요한 확인은 진행 중인 `/me` 전용 확인이 끝난 뒤 이어서 실행한다(그 결과를 재사용하지 않음, 잠금 순서 유지).
+      const before = refreshing ? inflight.get(keyOf(false)) : undefined;
+      // 앞선 확인이 거부돼도 이어서 실행한다.
+      const promise = (before ? before.then(noop, noop) : Promise.resolve())
+        .then(() => run(options))
+        .finally(() => {
+          if (inflight.get(key) === promise) inflight.delete(key);
+        });
+      inflight.set(key, promise);
       return promise;
     },
   };
