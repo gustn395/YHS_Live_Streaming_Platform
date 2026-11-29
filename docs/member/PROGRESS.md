@@ -13,14 +13,15 @@
 | MB-W05~W08 | JWT·쿠키·CSRF·Redis 기반, 로그인 1차 인증, OTP, 토큰 발급(BE-03). 가입 IP Rate Limit(MB-D018)·로그인 재해시 포함 | #13 | 완료(PR #15) |
 | MB-W09~W10 | Refresh Rotation, 로그아웃(BE-04). CSRF 세션 인증 전략 수정(GL-T018) 포함 | #17 | 완료(PR #19) |
 | MB-W11 | Google OIDC(BE-05): 이메일 OTP 연계, GOOGLE 회원 자동 가입 | #21 | 완료(PR #22) |
-| MB-W12 | React 인증 화면(FE 번호 체계) | — | 대기 |
-| MB-W13 | Swagger Spec 대조(각 작업과 병행) | — | 진행 중 |
+| MB-W12 | React 인증 화면(FE 번호 체계) | — | 이관 완료(FE-W03~W05, [frontend PROGRESS](../frontend/PROGRESS.md#1-작업-상태)) |
+| MB-W13 | Swagger Spec 대조(각 작업과 병행) | — | 종료(상시 규칙으로 전환: [member AGENTS.md](../../backend/modules/member/AGENTS.md) 5장) |
 | MB-W14 | 회원가입 IP 제한(10분 20회)·비밀번호 길이(10~30자) 정책 변경(BE-06, MB-D026·D027) | #24 | 완료(PR #25) |
 | MB-W15 | 내 정보 조회·닉네임 수정 API, 모듈 간 회원 조회 공개 인터페이스, 모듈 경계 검사(BE-07, MB-D028·D029, G-D015) | #27 | 완료(PR #28) |
 | MB-W16 | 만료 PENDING 회원 정리 배치·LOCAL 가입 시 즉시 회수(BE-08, MB-D030·D031, G-D016) | #30 | 완료(PR #33) |
 | MB-W17 | 비밀번호 변경·재설정, 회원별 세션 색인·전체 폐기, 자격 변경 정합성(BE-09, MB-D032~D035) | #36 | 완료(PR #37) |
 | MB-W18 | 관리자 회원 조회·정지·역할 변경, 관리자 변경 직렬화·감사 이력, 모든 기기 로그아웃, GOOGLE 로그인 완료 잠금(BE-10, MB-D036~D040, G-D017) | #39 | 완료(PR #41) |
-| MB-W19 | OTP 로그인 완료 때 이전 로그인 세션 폐기(BE-11, MB-D041) | #43 | 진행 중(구현·테스트 완료, 리뷰·커밋 전) |
+| MB-W19 | OTP 로그인 완료 때 이전 로그인 세션 폐기(BE-11, MB-D041) | #43 | 완료(PR #44) |
+| MB-W20 | 설정 검증 보완(로그인 실패·OTP 발급 제한·고정 창 기간·OAuth 포트), 인덱스 검토, 문서 정비, 최종 회귀(BE-12, MB-D042·MB-D043) | #46 | 진행 중 |
 
 ## 2. 차단 요소
 
@@ -37,9 +38,9 @@
 - Frontend 전달 안건: 가입 비밀번호 길이·오류 문구, 로그인 화면 길이 검사 없음(MB-D026), 가입 IP 제한·`Retry-After`(MB-D027). Issue #24에서 FE 문서·코드는 고치지 않는다. 반영 위치: FE-03(PR #20), Merge 순서 #24 → FE-03.
 - Frontend 전달 안건: 현재 회원 조회 `GET /api/v1/members/me`·닉네임 수정(MB-D028), FE-U02(실제 Auth Adapter). Issue #27에서 FE 문서·코드는 고치지 않는다.
 - Frontend 전달 안건: 비밀번호 변경 화면(`PUT /api/v1/members/me/password`, 오류 코드), 재설정 요청·확정 화면(`/password-reset#token=`, 항상 202, 토큰 무효 400), 배포 시 기존 세션 무효로 전원 재로그인(MB-D032~D034). Issue #36에서 FE 문서·코드는 고치지 않는다.
-- 후속 과제(PR #37 CodeRabbit 대응에서 발견, 이번 PR에서 고치지 않음): `member.limits.otp-issue`·`login-failure`는 일부 필드만 설정하면 나머지가 null·0으로 바인딩된다(`ResetIssue`처럼 필드별 기본값·범위 검사 필요). `MemberOAuthProperties`는 공개 출처의 포트 범위(1~65535)를 검사하지 않는다.
+- ~~후속 과제(PR #37 CodeRabbit 대응에서 발견): `member.limits.otp-issue`·`login-failure` 부분 바인딩, `MemberOAuthProperties` 포트 범위 미검사~~ — 해소(MB-W20, Issue #46, MB-T106~MB-T109).
 - 배포 전 확인(BE-10, [MB-D036](decisions.md#1-확정-결정) ⑤): 관리자 목록 검색어(이메일 포함)는 GET 쿼리 문자열이다. 운영 Caddy·Tomcat access log에서 `/api/v1/admin/**` 쿼리 문자열을 제외·마스킹하고, 운영에서 SQL bind 로그를 켜지 않는다. 현재 저장소 설정에는 SQL bind 로그·Tomcat access log가 없고 운영 Caddy 설정이 없다.
-- 승인 대기(BE-10, [MB-D036](decisions.md#1-확정-결정) ③): 관리자 목록 username·email 접두 검색 인덱스. Issue #39에서는 추가하지 않는다(사용자 결정 2026-11-29). 테스트 PostgreSQL(50,000행, `en_US.utf8`) EXPLAIN에서 Seq Scan이었다(근거: [module.md](module.md) 2장 "관리자 회원 관리"). 추가 여부는 사용자 승인 뒤 정한다.
+- ~~승인 대기(BE-10): 관리자 목록 username·email 접두 검색 인덱스~~ — 결정([MB-D043](decisions.md#1-확정-결정), Issue #46): 두지 않는다. 다시 검토할 조건: 회원 수가 측정 규모(50,000행)를 크게 넘거나, 관리자 목록·COUNT 응답이 느리다는 실측 근거(느린 쿼리 로그·응답 시간)가 생길 때.
 - 후속 검토(BE-10, [MB-D037](decisions.md#1-확정-결정) ⑤): 회원 탈퇴·개인정보 삭제 정책을 정할 때 감사 이력 `member_admin_actions`의 FK·보존 기간.
 - Frontend 전달 안건: 모든 기기 로그아웃(`POST /api/v1/members/me/sessions/revoke-all`, 204·쿠키 삭제·CSRF 재생성, [MB-D039](decisions.md#1-확정-결정)). 관리자 화면은 JSP 단계(시점 미정)이고 Issue #39에서 FE·JSP 코드는 만들지 않는다.
 - Frontend 전달 안건: OTP 로그인 완료 때 요청 쿠키가 증명하는 이전 로그인 세션이 서버에서 폐기된다([MB-D041](decisions.md#1-확정-결정)). 응답·쿠키 계약은 그대로라 FE 코드 변경은 없다. 다른 탭 Refresh와의 경합은 FE-D046 인증 쿠키 공통 잠금이 줄인다(잔존 위험은 MB-D041 ⑤). Issue #43에서 FE 문서·코드는 고치지 않는다.

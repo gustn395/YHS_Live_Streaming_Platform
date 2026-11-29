@@ -86,6 +86,18 @@ class ExpiredPendingCleanupPersistenceTest {
         jdbc.update("DELETE FROM members");
     }
 
+    @Test
+    void oauthAccountsHaveAMemberIdIndexForForeignKeyChecks() { // MB-T110, MB-D043: 회원 행 삭제마다 FK 확인이 쓴다
+        List<String> definitions = jdbc.queryForList(
+                "select indexdef from pg_indexes where tablename = 'member_oauth_accounts'", String.class);
+
+        assertThat(definitions).anySatisfy(definition -> assertThat(definition)
+                .contains("ix_member_oauth_accounts_member_id").endsWith("USING btree (member_id)"));
+        assertThat(jdbc.queryForList("select indexdef from pg_indexes where tablename = 'members'", String.class))
+                .as("관리자 접두 검색 인덱스(pattern_ops)는 두지 않는다(MB-D043)")
+                .noneMatch(definition -> definition.contains("_pattern_ops"));
+    }
+
     // ----- 배치 -----
 
     @Test

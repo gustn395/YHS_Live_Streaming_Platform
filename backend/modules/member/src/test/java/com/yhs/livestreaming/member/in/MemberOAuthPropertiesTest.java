@@ -64,6 +64,20 @@ class MemberOAuthPropertiesTest {
     }
 
     @Test
+    void publicBaseUrlPortMustBeOmittedOrBetweenOneAnd65535() { // MB-T109: java.net.URI는 포트 범위를 검사하지 않는다
+        for (String bad : new String[] {"https://app.example.com:0", "https://app.example.com:65536",
+                "https://app.example.com:70000", "http://localhost:99999"}) {
+            runner.withPropertyValues("member.oauth.public-base-url=" + bad, VALID[1], VALID[2])
+                    .run(context -> assertThat(context).as(bad).hasFailed());
+        }
+        for (String ok : new String[] {"https://app.example.com", "https://app.example.com:1",
+                "https://app.example.com:65535", "http://localhost:8080"}) {
+            runner.withPropertyValues("member.oauth.public-base-url=" + ok, VALID[1], VALID[2])
+                    .run(context -> assertThat(context).as(ok).hasNotFailed());
+        }
+    }
+
+    @Test
     void googleEndpointsMustBeHttpsOrLoopbackHttp() { // Token Endpoint에는 Client Secret이 실린다
         for (String key : new String[] {"authorization-uri", "token-uri", "jwk-set-uri"}) {
             for (String bad : new String[] {"http://oauth.example.com/x", "ftp://oauth.example.com/x", "/relative",

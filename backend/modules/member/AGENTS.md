@@ -29,7 +29,10 @@ member 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](../..
 ## 5. 모듈 경계와 개발 규칙
 
 - 모듈 경계·패키지 규칙은 [루트 AGENTS.md](../../../AGENTS.md)와 [backend/README.md 5장](../../README.md#5-모듈과-패키지-규칙)이
-  원본이다. member 전용으로 확정된 규칙은 아직 없다.
+  원본이다. member 전용 규칙은 아래와 같다.
+- API 계약(경로·요청·응답·오류·인증 요구)을 추가하거나 바꾸면 Controller와 Swagger Spec 인터페이스(`ApiV1*Spec`)가 서로
+  맞는지 확인하고, 관련 Swagger Spec 대조 테스트(`*OpenApiIntegrationTest`)를 같은 작업에서 작성·갱신한다(MB-W13 종료 뒤
+  상시 규칙).
 
 ## 6. 미정 규칙 상태
 
