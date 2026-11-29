@@ -79,7 +79,7 @@ FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 �
   `network`·`timeout`·`csrf-unavailable`·`canceled`), `parseRetryAfterSeconds`(1 이상 안전 정수 초만), 응답 형식 검증은 선택 인자 `parse(data, status)`(응답 상태 코드도 받음, 동기·비동기, 실패는 `invalid-response`이되 세대가 바뀌었으면 `canceled`, 파싱 뒤 세대를 다시 확인).
   ProblemDetail 판별은 `Content-Type`의 미디어 타입(매개변수 앞)이 정확히 `application/problem+json`일 때만. session 요청은 시작 세대를 기억해 세대가 바뀌면 결과를
   `canceled`로 버린다. session 요청이 401 `AUTH_UNAUTHENTICATED`를 받으면 `AuthBridge.recoverSession(세대)`를 한 번 기다리고(이동 없음), 결과가 `usable`이고 세대가
-  같으면 GET만 1회 다시 보낸다(내부 `send(…, retried)`, 재요청의 401은 다시 복구하지 않음). 복구 절차는 공유하되, 그 요청의 기다림은 호출자 signal이 취소되면
+  같으면 GET만 1회 다시 보낸다(내부 `send(…, retried)`, 재요청의 401은 다시 복구하지 않음). 복구 절차는 공유하되, 그 요청의 기다림은 호출자 signal이 취소되거나 세대가 바뀌면
   바로 `canceled`로 끝난다(`untilAborted`). GET이 아니면 다시 보내지 않고 `session-renewed` 실패로 끝내며,
   `unavailable`이면 원래 401로 끝낸다. `none`·`initialization` 범위는 복구를 요청하지 않는다([FE-D047](decisions.md#1-확정-결정)).
 - CSRF(`src/shared/api/csrfToken.ts` + `apiClient.ts`): POST·PUT·PATCH·DELETE이면 `instance.getUri`로 만든 최종 URL을
@@ -167,7 +167,7 @@ FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 �
     원인은 화면까지 전달되지 않는다(현재 session 범위 화면이 없어 영향 없음, 후속 화면 작업에서 다룸). 같은 회원의 role 변경만 `PRINCIPAL_UPDATED`(memberId 다름은 확인 절차가
     재인증 필요로 돌려줌). 채널: 로그아웃 → `signedOut`, 세션 상실 → 그 사유(미인증 탭은 변화 없음), 로그인 → 인증 탭은 `/me`만 확인(재인증 필요 표시와 무관),
     미인증 탭은 재인증 필요 표시가 있으면 무시, 없으면 `/me`만 확인 뒤 `LOGIN_SUCCEEDED`(확인 결과가 쿠키 삭제 확정(`/me` 403)이면 세션 상실 알림을 보내고, 확인 도중
-    로그아웃·세션 상실 알림을 받았으면 결과를 버린다 — 미인증 탭은 세대가 오르지 않으므로 알림 번호로 구분). `visibilitychange`(visible, 마지막 확인 뒤 60초 이상)와
+    로그아웃·세션 상실 알림을 받았으면 결과를 버린다 — 미인증 탭은 세대가 오르지 않으므로 알림 번호로 구분. 앱 시작 확인도 같은 번호로, 도중에 알림을 받았으면 늦은 인증 결과 대신 미인증(`initial`)으로 끝내고, 그 뒤 로그인 알림도 받았으면 `/me`로 다시 확인한다). `visibilitychange`(visible, 마지막 확인 뒤 60초 이상)와
     `pageshow`(persisted)에 인증 상태면 재확인(401이면 Refresh 절차). `logout()`은 진행 중이면 `busy`, 생명주기가 없거나 미인증이면 `failed`, 204면 결과 불명 표시 해제·`endSession(signedOut)`·로그아웃 알림, 실패면 `failed`(상태 유지).
     `completeLogin`은 두 표시를 지우고 로그인 알림을 보낸다. Context에 `logout`·`verifyOtp`(lifecycle이 있을 때만)를 더했다. lifecycle이 없는 어댑터(테스트 가안)는
     401이면 FE-04처럼 세션 상실만 한다.

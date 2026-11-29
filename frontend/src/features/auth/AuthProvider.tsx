@@ -125,6 +125,8 @@ export function AuthProvider<P>({
 
   // 미인증 탭은 세대가 오르지 않으므로, 확인 도중 온 로그아웃·세션 상실 알림을 이 번호로 따로 센다.
   const endNoticeSeqRef = useRef(0);
+  // 초기화 중에는 로그인 알림을 처리하지 않는다. 마지막 종료 알림 뒤에 로그인 알림이 왔는지만 기억해 초기화가 끝난 뒤 확인한다.
+  const loginAfterEndNoticeRef = useRef(false);
 
   /** 미인증(재인증 필요 아님) 탭이 다른 탭 로그인을 알게 됐을 때 `/me`로만 확인해 연다(FE-D051 (1)). */
   const adoptOtherTabLogin = useCallback(async () => {
@@ -148,16 +150,19 @@ export function AuthProvider<P>({
       switch (message.type) {
         case 'logout':
           endNoticeSeqRef.current += 1;
+          loginAfterEndNoticeRef.current = false;
           scope.endSession(epoch, 'signedOut');
           return;
         case 'session-lost':
           endNoticeSeqRef.current += 1;
+          loginAfterEndNoticeRef.current = false;
           // 재인증 필요 탭은 미인증이라 endSession이 아무것도 하지 않고, 표시도 지우지 않는다.
           scope.endSession(epoch, message.reason);
           return;
         case 'login':
           // 인증 탭은 `/me`로 주체를 맞춘다. 재인증 필요 표시는 미인증 탭의 자동 복원만 막는다(FE-D049 (4), FE-D051 (1)).
-          if (scope.isAuthenticated()) void checkInUse(epoch, false);
+          if (!initDoneRef.current) loginAfterEndNoticeRef.current = true;
+          else if (scope.isAuthenticated()) void checkInUse(epoch, false);
           else void adoptOtherTabLogin();
           return;
       }
@@ -231,6 +236,7 @@ export function AuthProvider<P>({
       seqRef.current += 1;
       const id = seqRef.current;
       const epoch = scope.currentEpoch();
+      const noticeSeq = endNoticeSeqRef.current;
       const controller = new AbortController();
       const isActive = () => activeRef.current?.id === id && committedConfigRef.current === initConfig;
       const finish = () => {
@@ -252,6 +258,14 @@ export function AuthProvider<P>({
       adapter.initialize({ signal: controller.signal, epoch }).then(
         (result) => {
           if (!finish()) return; // 취소·Deadline 뒤 늦게 온 결과는 반영하지 않는다
+          // 확인 도중 로그아웃·세션 상실 알림이 왔으면 늦게 도착한 인증 결과로 복원하지 않는다(Web Locks 미지원 경로 포함).
+          if (result.authenticated && endNoticeSeqRef.current !== noticeSeq) {
+            initDoneRef.current = true;
+            dispatch({ type: 'INIT_SUCCEEDED', requestId: id, epoch, result: { authenticated: false } });
+            // 종료 알림 뒤 다른 탭이 다시 로그인했으면 늦은 결과 대신 `/me`로 새로 확인한다(FE-D051 (1)).
+            if (loginAfterEndNoticeRef.current) void adoptOtherTabLogin();
+            return;
+          }
           if (result.authenticated && !scope.markAuthenticated(epoch)) {
             // 시작 세대가 바뀌었다(현재 구조에서는 도달하지 않는다). 로딩에 남지 않도록 오류로 끝낸다.
             dispatch({ type: 'INIT_FAILED', requestId: id, epoch, error: { kind: 'unexpected' } });
@@ -275,7 +289,7 @@ export function AuthProvider<P>({
         },
       );
     },
-    [initConfig, cancelActive],
+    [initConfig, cancelActive, adoptOtherTabLogin],
   );
 
   useEffect(() => {

@@ -536,6 +536,25 @@ CodeRabbit 인라인 6건·범위 밖 1건·nitpick 1건, 모두 현재 코드�
 - 미실행: GitHub CI(PR에서 확인. CI는 BE-09가 병합된 main 기준으로 실행됨), `coderabbit review --agent`(CLI 미설치, 사용자 지시).
 - 관찰: 이 PC는 Backend 메일 발송의 역방향 DNS 조회가 느려 로컬 E2E에 위 메일 환경변수가 필요했다. CI(Linux 러너)에는 해당하지 않는다고 보며 확인하지 않았다. test-spec 3장 절차 반영 여부는 후속 판단.
 
+### 2026-11-29 FE-05(Issue #35) CodeRabbit 2차 리뷰 반영 — 기준 커밋 c2623a9 + 작업 트리(커밋 전)
+
+CodeRabbit 인라인 4건, 모두 현재 코드에서 유효해 반영했다(S8). 이어서 반영분만 S6(Standards·Spec) 재리뷰와 S10을 했다. 모두 Claude가 실행했고 Backend는 실행하지 않았다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | Provider(앱 시작 확인 중 로그아웃 알림 뒤 늦은 `/me` 200, Web Locks 미지원), apiClient(복구 대기 중 세대 변경) 테스트 2건 | 2건 실패(늦은 결과로 `auth:7:USER:1`, 복구가 끝나지 않아 3초 시간 초과) |
+| GREEN | `startInit`의 종료 알림 번호(`endNoticeSeqRef`) 비교, 복구 대기에 호출자 signal과 `sessionSignal(epoch)` 결합 | 통과(두 파일 47건) |
+| S5 | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 736건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| S6 재리뷰 반영 | 시작 중 로그아웃 뒤 재로그인이면 미인증으로 남는 회귀(Spec), 세션 상실 경우 테스트 누락, 미인증 사유를 `initial`로 고정 확인, 복구 대기 타입·이름 정리(Standards) | RED 1건(재로그인 뒤 `unauth:initial:0`) → GREEN. 반영 안 함: 두 곳 확인의 헬퍼 추출(최소 변경), 사유를 알림 사유로 바꾸기(인증된 적 없는 탭은 FE-D051의 미인증 탭과 같게 `initial`) |
+| 문서 | test-spec(FE-T041 PR 7건·전체 8건, 3장 기본 명령과 CI PR 범위 구분, FE-T045·FE-T048, 집계), module(복구 대기·앱 시작 알림 번호) | — |
+| S5(재리뷰 반영 뒤) | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 738건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| S10 | 반영분 보안 리뷰(하위 작업) | 신뢰도 8 이상 후보 0건 |
+| 로컬 E2E 6회차(최종 코드) | Full 8 → PR 7(HIBP 스텁, dev 서버, 메일 환경변수) | **Full 8 통과(1.9분) / PR 7 통과(42.7초)**. Backend 기동 20초. 스텁 `ok 15·unexpected 0`(`--min-ok 15` 통과). 컨테이너·볼륨 0, 포트 닫힘, 임시 폴더 삭제 |
+
+- 미실행: GitHub CI(PR에서 확인), `coderabbit review --agent`(CLI 미설치, 사용자 지시).
+- 차이 정리: [FE-D044](decisions.md#1-확정-결정) (2)의 실행 범위 문장(PR E2E-01·02, 전체 01~03)이 [FE-D054](decisions.md#1-확정-결정) (1)로 E2E-04~08이 더해진 뒤의 실제 범위(PR 7건, 전체 8건)와 달라, 사용자 결정(Q2=a)으로 FE-D044 (2)에 반영 문장을 덧붙였다(새 ID 없음, 규칙 변경 없음).
+- Gate: check_skills가 S6·S10 앞 S5 Skill 호출 기록 없음(순서 위반 2건)을 보고했다. S5 명령은 S6 전에 실행했고(736건 통과) 반영 뒤 S5도 마쳤으므로, 사용자 결정(Q1=a)으로 충족으로 인정했다.
+
 ### 2026-11-28 FE-06(Issue #32) CodeRabbit 리뷰 반영 — 기준 커밋 ae0ac44 + 작업 트리(커밋 전)
 
 인라인 2건을 지금 코드와 실제 데이터로 확인했다(S8). Docker·Backend는 실행하지 않았다.

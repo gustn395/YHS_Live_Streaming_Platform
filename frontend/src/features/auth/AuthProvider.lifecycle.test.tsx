@@ -287,6 +287,50 @@ describe('AuthProvider 인증 생명주기', () => {
       expect(stateText()).toMatch(/^unauth:/);
     });
 
+    it.each([
+      ['로그아웃', { type: 'logout' }],
+      ['세션 상실', { type: 'session-lost', reason: 'sessionLost' }],
+    ])('앱 시작 확인 중 %s 알림이 오면 늦은 /me 200으로 인증하지 않는다(Web Locks 미지원, CodeRabbit)', async (_name, notice) => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((r) => (release = r));
+      let meCalls = 0;
+      server.use(
+        http.get(ME, async () => {
+          meCalls += 1;
+          await gate;
+          return HttpResponse.json(profile());
+        }),
+      );
+      const { fake } = renderLifecycle({ locks: false });
+      await waitFor(() => expect(meCalls).toBe(1));
+      fromOtherTab(fake, notice);
+      release();
+      // 인증된 적이 없는 탭이므로 다른 미인증 탭처럼 사유는 initial이다(FE-D051)
+      await waitFor(() => expect(stateText()).toBe('unauth:initial:0'));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(stateText()).toBe('unauth:initial:0');
+    });
+
+    it('앱 시작 확인 중 로그아웃 뒤 로그인 알림이 오면 늦은 결과 대신 /me로 다시 확인해 연다(Web Locks 미지원)', async () => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((r) => (release = r));
+      let meCalls = 0;
+      server.use(
+        http.get(ME, async () => {
+          meCalls += 1;
+          if (meCalls === 1) await gate;
+          return HttpResponse.json(profile(8));
+        }),
+      );
+      const { fake } = renderLifecycle({ locks: false });
+      await waitFor(() => expect(meCalls).toBe(1));
+      fromOtherTab(fake, { type: 'logout' });
+      fromOtherTab(fake, { type: 'login' });
+      release();
+      await waitFor(() => expect(stateText()).toBe('auth:8:USER:1'));
+      expect(meCalls).toBe(2);
+    });
+
     it('언마운트하면 채널을 닫는다', async () => {
       server.use(http.get(ME, () => HttpResponse.json(profile())));
       const { fake, view } = renderLifecycle();

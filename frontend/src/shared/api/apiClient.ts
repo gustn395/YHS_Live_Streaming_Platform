@@ -195,8 +195,14 @@ export function createApiClient(): ApiClient {
     }
     if (unauthenticated !== null && session !== null) {
       // Interceptor는 이동하지 않는다. 상태 갱신은 받는 쪽이 하고 이동은 가드가 맡는다(FE-D010).
-      // 복구 절차는 공유하되, 이 요청의 기다림만 호출자 signal로 끊을 수 있다(복구 자체는 계속된다).
-      const outcome = await untilAborted(session.bridge.recoverSession(session.epoch), request.signal);
+      // 복구 절차는 공유하되, 이 요청의 기다림만 호출자 signal이나 세대 변경으로 끊을 수 있다(복구 자체는 계속된다).
+      const recoveryWait = combineSignals([request.signal, session.bridge.sessionSignal(session.epoch)]);
+      let outcome: Awaited<ReturnType<AuthBridge['recoverSession']>> | 'aborted';
+      try {
+        outcome = await untilAborted(session.bridge.recoverSession(session.epoch), recoveryWait.signal);
+      } finally {
+        recoveryWait.release();
+      }
       if (outcome === 'aborted' || isStale()) throw new ApiError({ kind: 'canceled' }, { cause: unauthenticated.cause });
       if (outcome === 'usable') {
         if (request.method === 'get') return send(request, parse, true);
