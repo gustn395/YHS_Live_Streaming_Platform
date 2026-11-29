@@ -641,3 +641,10 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D055~FE-D059](deci
 | S6(CR3) | Standards·Spec 하위 리뷰 | 규칙 위반 0·Spec 지적 0. 판단 사항 중 테스트 구조(두 경우 분리, 제목의 작업 이력 제거) 반영 → 7건 통과. 공용 헬퍼로 묶기(여러 파일 리팩토링)·해제 순서 통일(`endSession` 성공 뒤 해제가 이전 세대 보고에 더 안전)은 보류 |
 | S5 재검증·S10(CR3) | lint / typecheck / `npx vitest run` / build, 보안 리뷰 | 0 / 0 / 51파일 829건 통과 / 성공·checkDist 통과, S10 후보 0건 |
 | S5 최종·로컬 E2E 5회차(CR3) | `down -v` 뒤 기동, Full 9 → PR 7(HIBP 스텁) | **9 통과(121s 실측) / 7 통과(44s 실측)**, `hibp_stub_check --min-ok 16` ok 16·unexpected 0, `yhs-e2e` 컨테이너·볼륨 0 |
+
+#### Phase 5 CodeRabbit 3차(CR4, 문서만) — 커밋 e4730c2 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| CR4 유효성 | FE-D060 (1)·`memberProfileApi.ts` 45행 파서·`memberProfileApi.test.ts`(GOOGLE username 있음 거부, LOCAL 빈 문자열 허용)와 FE-T060 대조 | 유효: FE-T060이 "LOCAL만 username을 검사"로 GOOGLE null 조건을 빠뜨림 → FE-T060 문장만 FE-D060 (1)과 같게 고침(GOOGLE null, LOCAL 문자열·빈 문자열 포함). 제품·테스트 코드 변경 없음 |
+| 검증(축소, 사용자 승인) | `git diff --check`, 변경 파일·diff 확인 | 오류 없음, 변경은 test-spec·regression-log뿐. lint·typecheck·Vitest·build·E2E·HIBP·Docker·Backend build는 이번 회차 미실행(문서만 변경, 사용자 승인 생략). 직전 실행 결과는 CR3 행 그대로 |
