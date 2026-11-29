@@ -13,52 +13,93 @@ public record MemberLimitProperties(Window signup, Window login, Window otp, Win
                                     Window passwordResetConfirm, ResetIssue passwordResetIssue) {
 
     public MemberLimitProperties {
-        // 범위별 설정 객체가 없으면 기본값, 있으면 비운 max·기간만 그 범위의 기본값으로 채운다(설정한 값은 유지)
-        signup = withDefaults(signup, new Window(20, Duration.ofMinutes(10))); // MB-D027
-        login = withDefaults(login, new Window(30, Duration.ofMinutes(10)));
-        otp = withDefaults(otp, new Window(30, Duration.ofMinutes(10)));
-        refresh = withDefaults(refresh, new Window(120, Duration.ofMinutes(10))); // MB-D020
-        oauthStart = withDefaults(oauthStart, new Window(30, Duration.ofMinutes(10))); // MB-D024
-        loginFailure = loginFailure != null ? loginFailure
-                : new LoginFailure(10, Duration.ofHours(24), Duration.ofMinutes(15));
-        otpIssue = otpIssue != null ? otpIssue : new OtpIssue(Duration.ofSeconds(60), 5, 20, 10, 5);
-        passwordReset = withDefaults(passwordReset, new Window(20, Duration.ofMinutes(10))); // MB-D034
-        passwordResetConfirm = withDefaults(passwordResetConfirm, new Window(20, Duration.ofMinutes(10))); // MB-D034
+        // 범위별 설정 객체가 없으면 기본값, 있으면 비운 필드만 그 범위의 기본값으로 채운다(설정한 값은 유지).
+        // 설정한 값이 범위를 벗어나면 기동에 실패한다: 횟수는 1 이상, 기간은 1ms 이상(Redis에는 밀리초로 넘어간다)
+        signup = withDefaults("signup", signup, new Window(20, Duration.ofMinutes(10))); // MB-D027
+        login = withDefaults("login", login, new Window(30, Duration.ofMinutes(10)));
+        otp = withDefaults("otp", otp, new Window(30, Duration.ofMinutes(10)));
+        refresh = withDefaults("refresh", refresh, new Window(120, Duration.ofMinutes(10))); // MB-D020
+        oauthStart = withDefaults("oauth-start", oauthStart, new Window(30, Duration.ofMinutes(10))); // MB-D024
+        loginFailure = withDefaults(loginFailure, new LoginFailure(10, Duration.ofHours(24), Duration.ofMinutes(15)));
+        otpIssue = withDefaults(otpIssue, new OtpIssue(Duration.ofSeconds(60), 5, 20, 10, 5));
+        passwordReset = withDefaults("password-reset", passwordReset, new Window(20, Duration.ofMinutes(10))); // MB-D034
+        passwordResetConfirm = withDefaults("password-reset-confirm", passwordResetConfirm,
+                new Window(20, Duration.ofMinutes(10))); // MB-D034
         passwordResetIssue = withDefaults(passwordResetIssue, new ResetIssue(Duration.ofSeconds(60), 5, 20)); // MB-D034
     }
 
-    /** 비운 값(max·기간)만 그 범위의 기본값으로 채운다. 설정한 max가 1 미만이면 기동에 실패한다(전부 차단 방지). */
-    private static Window withDefaults(Window configured, Window defaults) {
+    /** IP 고정 창: 비운 max·기간만 그 범위의 기본값으로 채운다. max가 1 미만이면 전부 차단, 기간이 1ms 미만이면 창이 없다. */
+    private static Window withDefaults(String scope, Window configured, Window defaults) {
         if (configured == null) {
             return defaults;
         }
-        Integer max = configured.max() != null ? configured.max() : defaults.max();
-        if (max < 1) {
-            throw new IllegalArgumentException("member.limits.*.max는 1 이상이어야 한다");
-        }
-        Duration window = configured.window() != null ? configured.window() : defaults.window();
+        String prefix = "member.limits." + scope;
+        int max = requireCount(prefix + ".max", orDefault(configured.max(), defaults.max()));
+        Duration window = requireDuration(prefix + ".window", orDefault(configured.window(), defaults.window()));
         return new Window(max, window);
+    }
+
+    /** 로그인·비밀번호 변경 실패 제한(MB-D017, MB-D033): 일부만 설정하면 0·null이 들어가 첫 실패부터 차단되는 것을 막는다. */
+    private static LoginFailure withDefaults(LoginFailure configured, LoginFailure defaults) {
+        if (configured == null) {
+            return defaults;
+        }
+        String prefix = "member.limits.login-failure";
+        return new LoginFailure(
+                requireCount(prefix + ".max-failures", orDefault(configured.maxFailures(), defaults.maxFailures())),
+                requireDuration(prefix + ".counter-ttl", orDefault(configured.counterTtl(), defaults.counterTtl())),
+                requireDuration(prefix + ".block", orDefault(configured.block(), defaults.block())));
+    }
+
+    /** 회원 단위 OTP 제한(MB-D017): 비운 필드만 기본값으로 채운다. */
+    private static OtpIssue withDefaults(OtpIssue configured, OtpIssue defaults) {
+        if (configured == null) {
+            return defaults;
+        }
+        String prefix = "member.limits.otp-issue";
+        return new OtpIssue(
+                requireDuration(prefix + ".interval", orDefault(configured.interval(), defaults.interval())),
+                requireCount(prefix + ".hourly-max", orDefault(configured.hourlyMax(), defaults.hourlyMax())),
+                requireCount(prefix + ".daily-max", orDefault(configured.dailyMax(), defaults.dailyMax())),
+                requireCount(prefix + ".daily-failure-max",
+                        orDefault(configured.dailyFailureMax(), defaults.dailyFailureMax())),
+                requireCount(prefix + ".attempts-per-otp",
+                        orDefault(configured.attemptsPerOtp(), defaults.attemptsPerOtp())));
     }
 
     /**
      * 재설정 발급 제한도 비운 필드만 기본값으로 채운다(일부만 설정하면 null·0이 들어가 메일이 조용히 멈추는 것을 막는다).
-     * 최대값이 1 미만이거나 간격이 0 이하면 기동에 실패한다.
      */
     private static ResetIssue withDefaults(ResetIssue configured, ResetIssue defaults) {
         if (configured == null) {
             return defaults;
         }
-        Duration interval = configured.interval() != null ? configured.interval() : defaults.interval();
-        Integer hourlyMax = configured.hourlyMax() != null ? configured.hourlyMax() : defaults.hourlyMax();
-        Integer dailyMax = configured.dailyMax() != null ? configured.dailyMax() : defaults.dailyMax();
-        if (interval.isNegative() || interval.isZero()) {
-            throw new IllegalArgumentException("member.limits.password-reset-issue.interval은 0보다 커야 한다");
-        }
-        if (hourlyMax < 1 || dailyMax < 1) {
-            throw new IllegalArgumentException("member.limits.password-reset-issue.*-max는 1 이상이어야 한다");
-        }
-        return new ResetIssue(interval, hourlyMax, dailyMax);
+        String prefix = "member.limits.password-reset-issue";
+        return new ResetIssue(
+                requireDuration(prefix + ".interval", orDefault(configured.interval(), defaults.interval())),
+                requireCount(prefix + ".hourly-max", orDefault(configured.hourlyMax(), defaults.hourlyMax())),
+                requireCount(prefix + ".daily-max", orDefault(configured.dailyMax(), defaults.dailyMax())));
     }
+
+    private static <T> T orDefault(T configured, T fallback) {
+        return configured != null ? configured : fallback;
+    }
+
+    private static int requireCount(String name, int value) {
+        if (value < 1) {
+            throw new IllegalArgumentException(name + "는 1 이상이어야 한다");
+        }
+        return value;
+    }
+
+    private static Duration requireDuration(String name, Duration value) {
+        if (value.compareTo(MIN_DURATION) < 0) {
+            throw new IllegalArgumentException(name + "는 1ms 이상이어야 한다");
+        }
+        return value;
+    }
+
+    private static final Duration MIN_DURATION = Duration.ofMillis(1);
 
     public static MemberLimitProperties defaults() {
         return new MemberLimitProperties(null, null, null, null, null, null, null, null, null, null);
@@ -83,14 +124,19 @@ public record MemberLimitProperties(Window signup, Window login, Window otp, Win
     public record Window(Integer max, Duration window) {
     }
 
-    /** 로그인 실패: 연속 {@code maxFailures}번째 실패에 {@code block} 동안 차단, 카운터는 마지막 실패 + {@code counterTtl}. */
-    public record LoginFailure(int maxFailures, Duration counterTtl, Duration block) {
+    /**
+     * 로그인 실패: 연속 {@code maxFailures}번째 실패에 {@code block} 동안 차단, 카운터는 마지막 실패 + {@code counterTtl}.
+     * 설정에서 빠진 필드가 null로 바인딩되도록 래퍼 타입이고, 비운 필드는 기본값으로 채운다.
+     */
+    public record LoginFailure(Integer maxFailures, Duration counterTtl, Duration block) {
     }
 
     /**
      * 회원 단위 OTP: 발급 간격, 시간당·24시간 발급 수(새 로그인 + 재발송), 24시간 검증 실패 합산, OTP당 시도 수.
+     * 설정에서 빠진 필드가 null로 바인딩되도록 래퍼 타입이고, 비운 필드는 기본값으로 채운다.
      */
-    public record OtpIssue(Duration interval, int hourlyMax, int dailyMax, int dailyFailureMax, int attemptsPerOtp) {
+    public record OtpIssue(Duration interval, Integer hourlyMax, Integer dailyMax, Integer dailyFailureMax,
+                           Integer attemptsPerOtp) {
     }
 
     /**
