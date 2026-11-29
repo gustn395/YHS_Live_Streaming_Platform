@@ -1,26 +1,30 @@
 package com.yhs.livestreaming.member.in;
 
-import com.yhs.livestreaming.member.app.credential.NewPasswordRejectedException;
-import com.yhs.livestreaming.member.app.credential.PasswordChangeService;
-import com.yhs.livestreaming.member.in.dto.PasswordChangeRequest;
-import org.springframework.http.ProblemDetail;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.PutMapping;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.CurrentMember;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
+import com.yhs.livestreaming.global.security.csrf.CsrfTokenRenewer;
 import com.yhs.livestreaming.member.app.MemberErrorCode;
+import com.yhs.livestreaming.member.app.credential.NewPasswordRejectedException;
+import com.yhs.livestreaming.member.app.credential.PasswordChangeService;
+import com.yhs.livestreaming.member.app.login.LogoutAllService;
 import com.yhs.livestreaming.member.app.profile.MemberProfile;
 import com.yhs.livestreaming.member.app.profile.MemberProfileService;
 import com.yhs.livestreaming.member.in.dto.MemberProfileResponse;
 import com.yhs.livestreaming.member.in.dto.NicknameUpdateRequest;
+import com.yhs.livestreaming.member.in.dto.PasswordChangeRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.util.function.Supplier;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -35,13 +39,18 @@ public class ApiV1MemberController implements ApiV1MemberSpec {
 
     private final MemberProfileService profileService;
     private final PasswordChangeService passwordChangeService;
+    private final LogoutAllService logoutAllService;
     private final AuthCookieWriter cookies;
+    private final CsrfTokenRenewer csrfTokenRenewer;
 
     ApiV1MemberController(MemberProfileService profileService, PasswordChangeService passwordChangeService,
-                          AuthCookieWriter cookies) {
+                          LogoutAllService logoutAllService, AuthCookieWriter cookies,
+                          CsrfTokenRenewer csrfTokenRenewer) {
         this.profileService = profileService;
         this.passwordChangeService = passwordChangeService;
+        this.logoutAllService = logoutAllService;
         this.cookies = cookies;
+        this.csrfTokenRenewer = csrfTokenRenewer;
     }
 
     @Override
@@ -71,6 +80,20 @@ public class ApiV1MemberController implements ApiV1MemberSpec {
             passwordChangeService.change(me, request.currentPassword(), request.newPassword());
             return null;
         });
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * 모든 기기 로그아웃(MB-D039): 이 브라우저를 포함한 모든 로그인 세션과 진행 중 OTP Challenge를 폐기하고, 인증 쿠키를 지우고 CSRF
+     * 토큰을 새로 만든다(로그아웃과 같음, MB-D022·G-D014). 폐기에 실패하면 예외(503)로 끝나 쿠키·CSRF 토큰이 그대로 남는다.
+     */
+    @Override
+    @PostMapping("/me/sessions/revoke-all")
+    public ResponseEntity<Void> logoutAll(@CurrentMember AuthenticatedMember me, HttpServletRequest httpRequest,
+                                          HttpServletResponse httpResponse) {
+        logoutAllService.logoutAll(me);
+        cookies.clearAll(httpResponse);
+        csrfTokenRenewer.renew(httpRequest, httpResponse);
         return ResponseEntity.noContent().build();
     }
 

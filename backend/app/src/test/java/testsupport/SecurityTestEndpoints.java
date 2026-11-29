@@ -40,6 +40,12 @@ public class SecurityTestEndpoints {
     @RestController
     public static class TestController {
 
+        /** G-D017 확인용: 관리자 경로 아래의 테스트 전용 엔드포인트. */
+        @GetMapping("/api/v1/admin/__security-probe")
+        String adminProbe() {
+            return "admin";
+        }
+
         @GetMapping("/test/protected")
         String protectedResource() {
             return "protected";

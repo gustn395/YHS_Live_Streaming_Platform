@@ -24,6 +24,8 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  * <ul>
  *     <li>stateless: 세션을 만들지 않는다. 폼 로그인·HTTP Basic·로그아웃 필터는 쓰지 않는다.</li>
  *     <li>공개 경로: {@code /actuator/health}와 각 모듈이 {@link PublicEndpointContributor}로 등록한 경로. 나머지는 인증 필요.</li>
+ *     <li>관리자 경로 {@code /api/v1/admin/**}: {@code ROLE_ADMIN}만(G-D017). 공개 경로 뒤·나머지 인증 앞에 두며, 공개 경로와 겹치지
+ *     않는다. global은 경로와 역할 이름 문자열만 알고 도메인 모듈 타입에 의존하지 않는다.</li>
  *     <li>CSRF: SPA 이중 제출({@code XSRF-TOKEN} 쿠키 + {@code X-XSRF-TOKEN} 헤더)로 켠다(G-D014). 쿠키 인증은 이 보호가
  *     켜진 상태에서만 쓴다(G-D005).</li>
  *     <li>401·403은 ProblemDetail로 응답한다(G-D003).</li>
@@ -32,6 +34,11 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  */
 @Configuration(proxyBeanMethods = false)
 public class GlobalSecurityConfig {
+
+    /** 관리자 경로(G-D017). */
+    static final String ADMIN_PATHS = "/api/v1/admin/**";
+    /** 관리자 역할 이름(G-D017). 인증 필터가 Access Token {@code role}로 {@code ROLE_<role>} 권한을 부여한다. */
+    static final String ADMIN_ROLE = "ADMIN";
 
     @Bean
     SecurityFilterChain globalSecurityFilterChain(
@@ -71,6 +78,7 @@ public class GlobalSecurityConfig {
                     for (PublicEndpoint endpoint : publicEndpoints) {
                         authorize.requestMatchers(endpoint.method(), endpoint.pattern()).permitAll();
                     }
+                    authorize.requestMatchers(ADMIN_PATHS).hasRole(ADMIN_ROLE);
                     authorize.anyRequest().authenticated();
                 });
         return http.build();

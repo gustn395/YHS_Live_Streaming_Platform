@@ -7,14 +7,14 @@ import com.yhs.livestreaming.global.auth.LoginSessionStoreUnavailableException;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.security.jwt.IssuedAccessToken;
 import com.yhs.livestreaming.member.app.MemberErrorCode;
-import com.yhs.livestreaming.member.app.session.LoginSessionStore.CreateResult;
 import com.yhs.livestreaming.member.app.oauth.FakeGoogleAccounts;
-import com.yhs.livestreaming.member.app.password.CredentialFingerprint;
 import com.yhs.livestreaming.member.app.otp.VerifiedOtp;
+import com.yhs.livestreaming.member.app.password.CredentialFingerprint;
+import com.yhs.livestreaming.member.app.session.LoginSessionStore.CreateResult;
 import com.yhs.livestreaming.member.app.session.NewLoginSession;
-import com.yhs.livestreaming.member.domain.Member;
-import org.springframework.test.util.ReflectionTestUtils;
 import com.yhs.livestreaming.member.domain.AccountStatus;
+import com.yhs.livestreaming.member.domain.Member;
+import com.yhs.livestreaming.member.domain.MemberRole;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,6 +24,8 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.TransactionSystemException;
 
 /**
  * MB-T022·MB-T027·MB-T030(서비스): OTP 성공 뒤 상태 재확인 → 조건부 활성화 → 세션·Refresh 저장 → Access 발급(MB-D011, MB-D014).
@@ -139,13 +141,22 @@ class LoginCompletionServiceTest {
     }
 
     @Test
-    void googleCompletionDoesNotTakeTheMemberRowLock() { // MB-D035 ③: GOOGLE 경로는 그대로
+    void googleCompletionStoresTheSessionWhileHoldingTheMemberRowLock() { // MB-T097(MB-D040 ①: MB-D035 ③ GOOGLE 부분 변경)
         google(5L, AccountStatus.ACTIVE, "g@example.com", NOW.minus(Duration.ofDays(1)));
+        List<Boolean> lockedAtCreate = new ArrayList<>();
+        LoginCompletionService locking = new LoginCompletionService(members, new FakeLoginSessions() {
+            @Override
+            public CreateResult create(NewLoginSession session) {
+                lockedAtCreate.add(members.locked);
+                return CreateResult.CREATED;
+            }
+        }, (memberId, role, sessionId, sessionExpiresAt) -> new IssuedAccessToken("jwt", NOW.plusSeconds(900)),
+                Clock.fixed(NOW, ZoneOffset.UTC), googleAccounts);
 
-        service.complete(new VerifiedOtp(5L, "g@example.com", null));
+        locking.complete(new VerifiedOtp(5L, "g@example.com", null));
 
-        assertThat(members.lockCalls).isZero();
-        assertThat(stored).hasSize(1);
+        assertThat(members.lockCalls).isEqualTo(1);
+        assertThat(lockedAtCreate).containsExactly(true);
     }
 
     @Test
@@ -338,5 +349,132 @@ class LoginCompletionServiceTest {
             return ex;
         }
         throw new AssertionError("예외가 나야 한다");
+    }
+
+    // ----- MB-D040: GOOGLE 로그인 완료 잠금 재확인, 커밋 실패 보상 -----
+
+    @Test
+    void googleMemberDisabledBeforeTheLockGetsNoSession() { // MB-T097
+        google(5L, AccountStatus.ACTIVE, "g@example.com", NOW.minus(Duration.ofDays(1)));
+        members.onLockedRead = () -> ReflectionTestUtils.setField(members.byId.get(5L), "accountStatus",
+                AccountStatus.DISABLED);
+
+        assertThatThrownBy(() -> service.complete(new VerifiedOtp(5L, "g@example.com", null)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED));
+        assertThat(stored).isEmpty();
+    }
+
+    @Test
+    void googleEmailThatNoLongerMatchesTheDeliveryAddressIsRefused() { // MB-T097
+        google(5L, AccountStatus.ACTIVE, "g@example.com", NOW.minus(Duration.ofDays(1)));
+        members.onLockedRead = () -> ReflectionTestUtils.setField(members.byId.get(5L), "email", "other@example.com");
+
+        assertThatThrownBy(() -> service.complete(new VerifiedOtp(5L, "g@example.com", null)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.LOGIN_FAILED));
+        assertThat(stored).isEmpty();
+    }
+
+    @Test
+    void theRoleReadUnderTheLockIsUsedForTheToken() { // MB-T097: 최신 role(LOCAL·GOOGLE)
+        google(5L, AccountStatus.ACTIVE, "g@example.com", NOW.minus(Duration.ofDays(1)));
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.ACTIVE, NOW));
+        members.onLockedRead = () -> {
+            ReflectionTestUtils.setField(members.byId.get(5L), "role", MemberRole.ADMIN);
+            ReflectionTestUtils.setField(members.byId.get(1L), "role", MemberRole.ADMIN);
+        };
+
+        assertThat(service.complete(new VerifiedOtp(5L, "g@example.com", null)).role()).isEqualTo("ADMIN");
+        assertThat(service.complete(local(1L)).role()).isEqualTo("ADMIN");
+        assertThat(issuedFor).allSatisfy(entry -> assertThat(entry).contains(":ADMIN:"));
+    }
+
+    @Test
+    void googleActivationSurvivesASessionStoreFailure() { // MB-T097: 활성화·이메일 갱신은 별도 커밋
+        google(5L, AccountStatus.PENDING, "old@example.com", NOW.minus(Duration.ofHours(1)));
+        storeFailure = new LoginSessionStoreUnavailableException("down", null);
+
+        assertThatThrownBy(() -> service.complete(new VerifiedOtp(5L, "new@example.com", null)))
+                .isInstanceOf(LoginSessionStoreUnavailableException.class);
+        assertThat(members.byId.get(5L).getAccountStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(googleAccounts.calls).contains("activate:new@example.com");
+    }
+
+    /** 세션을 실제로 저장하는(보상 폐기를 확인할 수 있는) 대역과 서비스. */
+    private final FakeLoginSessions recording = new FakeLoginSessions() {
+        @Override
+        public CreateResult create(NewLoginSession session) {
+            if (!createResults.isEmpty() && createResults.peek() == CreateResult.COLLISION) {
+                return createResults.pop();
+            }
+            put(session.sessionId(), session.memberId(), session.refreshTokenHash(), session.expiresAt());
+            stored.add(session);
+            if (storeFailure != null) {
+                throw storeFailure; // 저장은 됐지만 결과를 확인하지 못함
+            }
+            return CreateResult.CREATED;
+        }
+    };
+    private final LoginCompletionService compensating = new LoginCompletionService(members, recording,
+            (memberId, role, sessionId, sessionExpiresAt) -> new IssuedAccessToken("jwt-" + sessionId,
+                    NOW.plusSeconds(900)), Clock.fixed(NOW, ZoneOffset.UTC), googleAccounts);
+
+    @Test
+    void commitFailureRevokesTheNewSessionAndKeepsTheOriginalException() { // MB-T098(LOCAL·GOOGLE)
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.ACTIVE, NOW));
+        google(5L, AccountStatus.ACTIVE, "g@example.com", NOW.minus(Duration.ofDays(1)));
+        recording.put("E".repeat(43), 1L, "e".repeat(64), NOW.plusSeconds(600)); // 같은 회원의 다른 기존 세션
+        members.commitFailure = new TransactionSystemException("commit");
+
+        assertThatThrownBy(() -> compensating.complete(local(1L))).isSameAs(members.commitFailure);
+        assertThatThrownBy(() -> compensating.complete(new VerifiedOtp(5L, "g@example.com", null)))
+                .isSameAs(members.commitFailure);
+
+        assertThat(stored).hasSize(2);
+        assertThat(recording.revoked).containsExactly(stored.get(0).sessionId(), stored.get(1).sessionId());
+        assertThat(recording.sessions).containsOnlyKeys("E".repeat(43));
+    }
+
+    @Test
+    void unknownSessionCreateResultIsCompensated() { // MB-T098: 결과 미확인이어도 보상 대상을 잃지 않음
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.ACTIVE, NOW));
+        storeFailure = new LoginSessionStoreUnavailableException("timeout", null);
+
+        assertThatThrownBy(() -> compensating.complete(local(1L))).isSameAs(storeFailure);
+
+        assertThat(recording.revoked).containsExactly(stored.get(0).sessionId());
+        assertThat(recording.sessions).isEmpty();
+    }
+
+    @Test
+    void explicitCollisionsAreNeverCompensated() { // MB-T098: 명시적 충돌이면 기존 세션을 지우지 않음
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.ACTIVE, NOW));
+        createResults.add(CreateResult.COLLISION);
+        createResults.add(CreateResult.COLLISION);
+
+        assertThatThrownBy(() -> compensating.complete(local(1L)))
+                .isInstanceOf(LoginSessionStoreUnavailableException.class);
+
+        assertThat(recording.revoked).isEmpty();
+    }
+
+    @Test
+    void compensationFailureKeepsTheOriginalException() { // MB-T098
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.ACTIVE, NOW));
+        members.commitFailure = new TransactionSystemException("commit");
+        recording.revokeFailure = new LoginSessionStoreUnavailableException("down", null);
+
+        assertThatThrownBy(() -> compensating.complete(local(1L))).isSameAs(members.commitFailure);
+    }
+
+    @Test
+    void rejectionsBeforeTheSessionIsCreatedNeedNoCompensation() { // MB-T098
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.DISABLED, NOW));
+
+        assertThatThrownBy(() -> compensating.complete(local(1L))).isInstanceOf(BusinessException.class);
+
+        assertThat(stored).isEmpty();
+        assertThat(recording.revoked).isEmpty();
     }
 }

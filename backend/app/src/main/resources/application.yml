@@ -55,6 +55,9 @@ member:
   # 링크는 {MEMBER_PASSWORD_RESET_LINK_BASE_URL}/password-reset#token=… 이다.
   password-reset:
     link-base-url: ${MEMBER_PASSWORD_RESET_LINK_BASE_URL}
+  # 관리자 상태·역할 변경 트랜잭션의 DB 잠금 대기 상한(MB-D037). 넘으면 409 MEMBER_ADMIN_CHANGE_CONFLICT.
+  admin:
+    lock-timeout: ${MEMBER_ADMIN_LOCK_TIMEOUT:3s}
   oauth:
     public-base-url: ${MEMBER_OAUTH_PUBLIC_BASE_URL}
     google:

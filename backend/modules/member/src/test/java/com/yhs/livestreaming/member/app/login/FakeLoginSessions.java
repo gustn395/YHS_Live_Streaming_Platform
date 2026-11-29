@@ -34,6 +34,7 @@ class FakeLoginSessions implements LoginSessionStore {
     final Deque<RotateResult> forcedRotateResults = new ArrayDeque<>();
     final Set<String> failRevokeFor = new HashSet<>();
     RuntimeException findFailure;
+    RuntimeException revokeFailure;
     RuntimeException rotateFailure;
 
     void put(String sid, long memberId, String refreshHash, Instant expiresAt) {
@@ -87,6 +88,9 @@ class FakeLoginSessions implements LoginSessionStore {
 
     @Override
     public RevokeResult revoke(String sessionId, long memberId) {
+        if (revokeFailure != null) {
+            throw revokeFailure;
+        }
         if (failRevokeFor.contains(sessionId)) {
             throw new com.yhs.livestreaming.global.auth.LoginSessionStoreUnavailableException("injected", null);
         }

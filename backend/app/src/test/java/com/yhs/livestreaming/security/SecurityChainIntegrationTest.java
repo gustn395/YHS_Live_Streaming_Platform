@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.security;
 
+import static testsupport.TestAuthentications.admin;
 import static testsupport.TestAuthentications.member;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -122,5 +123,45 @@ class SecurityChainIntegrationTest {
         mockMvc.perform(get("/test/public/me"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTH_UNAUTHENTICATED"));
+    }
+
+    @Test
+    void adminPathRequiresAuthentication() throws Exception { // GL-T021
+        mockMvc.perform(get("/api/v1/admin/__security-probe"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_UNAUTHENTICATED"));
+    }
+
+    @Test
+    void adminPathDeniesMembersWithoutTheAdminRole() throws Exception { // GL-T021
+        mockMvc.perform(get("/api/v1/admin/__security-probe").with(member(42L)))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("AUTH_ACCESS_DENIED"));
+    }
+
+    @Test
+    void adminPathAllowsTheAdminRole() throws Exception { // GL-T021
+        mockMvc.perform(get("/api/v1/admin/__security-probe").with(admin(1L)))
+                .andExpect(status().isOk())
+                .andExpect(content().string("admin"));
+    }
+
+    @Test
+    void noPublicEndpointOverlapsTheAdminPath() { // GL-T021: 공개 경로 규칙이 관리자 규칙보다 앞이므로 겹치면 안 된다
+        org.springframework.web.util.pattern.PathPatternParser parser =
+                org.springframework.web.util.pattern.PathPatternParser.defaultInstance;
+        org.springframework.http.server.PathContainer adminPath =
+                org.springframework.http.server.PathContainer.parsePath("/api/v1/admin/members");
+        java.util.List<String> patterns = applicationContext
+                .getBeansOfType(com.yhs.livestreaming.global.security.PublicEndpointContributor.class).values().stream()
+                .flatMap(contributor -> contributor.publicEndpoints().stream())
+                .map(com.yhs.livestreaming.global.security.PublicEndpoint::pattern).toList();
+
+        assertThat(patterns).isNotEmpty();
+        assertThat(patterns).allSatisfy(pattern -> {
+            assertThat(pattern).doesNotStartWith("/api/v1/admin");
+            assertThat(parser.parse(pattern).matches(adminPath)).isFalse();
+        });
     }
 }

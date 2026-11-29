@@ -81,4 +81,53 @@ class MemberOpenApiIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.NicknameUpdateRequest.properties.username")
                         .doesNotExist());
     }
+
+    @Test
+    void adminAndLogoutAllSpecsDocumentActualResponses() throws Exception { // MB-T099
+        String list = "$.paths['/api/v1/admin/members'].get";
+        String one = "$.paths['/api/v1/admin/members/{memberId}'].get";
+        String status = "$.paths['/api/v1/admin/members/{memberId}/status'].put";
+        String role = "$.paths['/api/v1/admin/members/{memberId}/role'].put";
+        String logoutAll = "$.paths['/api/v1/members/me/sessions/revoke-all'].post";
+        var result = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk());
+        for (String read : new String[] {list, one}) {
+            result.andExpect(jsonPath(read + ".tags[0]").value("Admin Member"))
+                    .andExpect(jsonPath(read + ".security.length()").value(1))
+                    .andExpect(jsonPath(read + ".security[0].accessTokenCookie").exists())
+                    .andExpect(jsonPath(read + ".security[0].csrfHeader").doesNotExist())
+                    .andExpect(jsonPath(read + ".responses['200']").exists())
+                    .andExpect(jsonPath(read + ".responses['401']" + PROBLEM).value(PROBLEM_REF))
+                    .andExpect(jsonPath(read + ".responses['403']" + PROBLEM).value(PROBLEM_REF));
+        }
+        result.andExpect(jsonPath(list + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'username')]").exists())
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'status')]").exists())
+                .andExpect(jsonPath(one + ".responses['404']" + PROBLEM).value(PROBLEM_REF));
+        for (String change : new String[] {status, role}) {
+            // 쿠키와 CSRF가 모두 필요하다: 요구사항 객체 하나(MemberOpenApiConfig)
+            result.andExpect(jsonPath(change + ".tags[0]").value("Admin Member"))
+                    .andExpect(jsonPath(change + ".security.length()").value(1))
+                    .andExpect(jsonPath(change + ".security[0].accessTokenCookie").exists())
+                    .andExpect(jsonPath(change + ".security[0].csrfHeader").exists())
+                    .andExpect(jsonPath(change + ".responses['200']").exists());
+            for (String code : new String[] {"400", "401", "403", "404", "409", "500", "503"}) {
+                result.andExpect(jsonPath(change + ".responses['" + code + "']" + PROBLEM).value(PROBLEM_REF));
+            }
+        }
+        result.andExpect(jsonPath(logoutAll + ".tags[0]").value("Member"))
+                .andExpect(jsonPath(logoutAll + ".security.length()").value(1))
+                .andExpect(jsonPath(logoutAll + ".security[0].accessTokenCookie").exists())
+                .andExpect(jsonPath(logoutAll + ".security[0].csrfHeader").exists())
+                .andExpect(jsonPath(logoutAll + ".responses['204']").exists())
+                .andExpect(jsonPath(logoutAll + ".responses['401']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(logoutAll + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(logoutAll + ".responses['503']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(logoutAll + ".parameters").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.AdminMemberResponse.properties.email").exists())
+                .andExpect(jsonPath("$.components.schemas.AdminMemberResponse.properties.createdAt").exists())
+                .andExpect(jsonPath("$.components.schemas.AdminMemberResponse.properties.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.AdminMemberPageResponse.properties.totalElements").exists())
+                .andExpect(jsonPath("$.components.schemas.AdminStatusChangeRequest.properties.reason").exists())
+                .andExpect(jsonPath("$.components.schemas.AdminRoleChangeRequest.properties.role").exists());
+    }
 }
