@@ -76,6 +76,15 @@ public class RedisLoginAttemptLimiter implements LoginAttemptLimiter {
         return blocked > 0 ? Optional.of(Duration.ofMillis(blocked)) : Optional.empty();
     }
 
+    @Override
+    public void clear(String username) {
+        try {
+            redis.delete(List.of(RedisKeys.loginFailure(username), RedisKeys.loginBlock(username)));
+        } catch (DataAccessException ex) {
+            throw unavailable(ex);
+        }
+    }
+
     private static LoginSessionStoreUnavailableException unavailable(DataAccessException ex) {
         return new LoginSessionStoreUnavailableException("로그인 제한 저장소를 사용할 수 없다", ex);
     }

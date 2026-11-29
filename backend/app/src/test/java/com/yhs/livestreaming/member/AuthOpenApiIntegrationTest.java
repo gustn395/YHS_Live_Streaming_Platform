@@ -102,4 +102,33 @@ class AuthOpenApiIntegrationTest {
                 .andExpect(jsonPath(logout + ".responses['200']").doesNotExist())
                 .andExpect(jsonPath(logout + ".parameters[?(@.in == 'cookie')].name", hasItem("__Secure-yhs_rt")));
     }
+
+    @Test
+    void passwordResetSpecsDocumentActualResponses() throws Exception { // MB-T082
+        String request = "$.paths['/api/v1/auth/password-reset'].post";
+        String confirm = "$.paths['/api/v1/auth/password-reset/confirm'].post";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(request + ".tags[0]").value("Authentication"))
+                .andExpect(jsonPath(request + ".security[0].csrfHeader").exists())
+                .andExpect(jsonPath(request + ".responses['202']").exists())
+                .andExpect(jsonPath(request + ".responses['202'].content").doesNotExist())
+                .andExpect(jsonPath(request + ".responses['200']").doesNotExist())
+                .andExpect(jsonPath(request + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(request + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(request + ".responses['429'].headers['Retry-After']").exists())
+                .andExpect(jsonPath(request + ".responses['503']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(confirm + ".tags[0]").value("Authentication"))
+                .andExpect(jsonPath(confirm + ".security[0].csrfHeader").exists())
+                .andExpect(jsonPath(confirm + ".responses['204']").exists())
+                .andExpect(jsonPath(confirm + ".responses['204'].content").doesNotExist())
+                .andExpect(jsonPath(confirm + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(confirm + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(confirm + ".responses['429'].headers['Retry-After']").exists())
+                .andExpect(jsonPath(confirm + ".responses['500']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(confirm + ".responses['503']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath("$.components.schemas.PasswordResetRequest.properties.email").exists())
+                .andExpect(jsonPath("$.components.schemas.PasswordResetConfirmRequest.properties.token").exists())
+                .andExpect(jsonPath("$.components.schemas.PasswordResetConfirmRequest.properties.newPassword").exists());
+    }
 }

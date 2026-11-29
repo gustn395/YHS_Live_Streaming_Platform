@@ -97,7 +97,7 @@ class RedisLoginSessionStoreTest extends RedisTestSupport {
         store.create(new NewLoginSession(SID, 42L, REFRESH_HASH, future()));
 
         Set<String> keys = redisTemplate.keys("*");
-        assertThat(keys).containsExactlyInAnyOrder(SESSION_KEY, REFRESH_KEY);
+        assertThat(keys).containsExactlyInAnyOrder(SESSION_KEY, REFRESH_KEY, "auth:member:42:sessions"); // 색인(MB-D032)
     }
 
     @Test

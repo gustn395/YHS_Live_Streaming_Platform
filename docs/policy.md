@@ -31,6 +31,7 @@
 - Google 로그인은 OIDC 인증을 1차 인증으로만 쓰고 LOCAL과 같이 이메일 OTP를 거친다. 처음 로그인하면 PENDING GOOGLE 회원으로 자동 가입하며 LOCAL 계정과 병합하지 않는다([MB-D023](member/decisions.md#1-확정-결정)~[MB-D025](member/decisions.md#1-확정-결정)).
 - 로그인한 회원은 자기 정보를 조회하고 닉네임만 바꿀 수 있다. 요청마다 계정 상태를 다시 확인해 정지·없는 회원의 세션을 폐기한다. 다른 모듈은 member의 공개 인터페이스로만 회원을 조회하고 이메일·username은 받지 않는다([MB-D028](member/decisions.md#1-확정-결정), [MB-D029](member/decisions.md#1-확정-결정)).
 - 만료 PENDING 회원은 1시간마다 배치로 정리하고, 그 회원이 쥔 username·이메일로 LOCAL 가입하면 그 자리에서 회수한다. 반복 가입은 IP 가입 제한과 24시간 만료로 대응한다([MB-D030](member/decisions.md#1-확정-결정), [MB-D031](member/decisions.md#1-확정-결정)).
+- LOCAL 회원은 현재 비밀번호를 확인해 비밀번호를 바꿀 수 있고(지금 기기만 로그인 유지), 잊었으면 이메일 링크(30분, 1회)로 재설정한다(모든 기기 로그아웃). 재설정 요청은 계정 존재와 관계없이 같은 응답이다. 비밀번호가 바뀌면 이전 비밀번호로 시작한 로그인은 완료되지 않는다([MB-D032](member/decisions.md#1-확정-결정)~[MB-D035](member/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력
 

@@ -12,14 +12,20 @@ import java.time.Instant;
  * @param keyId              OTP HMAC 키 ID
  * @param otpExpiresAt       OTP 만료(발급 + 5분)
  * @param challengeExpiresAt Challenge 절대 만료(발급 + 10분)
+ * @param credentialFingerprint 1차 인증에서 검증한 비밀번호 해시의 지문(MB-D035 ②). GOOGLE은 빈 문자열
  */
 public record NewOtpChallenge(String challengeId, long memberId, String otpHmac, String codeDigest, String keyId,
-                              Instant otpExpiresAt, Instant challengeExpiresAt, String deliveryEmail) {
+                              Instant otpExpiresAt, Instant challengeExpiresAt, String deliveryEmail,
+                              String credentialFingerprint) {
+
+    public NewOtpChallenge {
+        credentialFingerprint = credentialFingerprint == null ? "" : credentialFingerprint;
+    }
 
     @Override
     public String toString() {
         return "NewOtpChallenge[challengeId=****, memberId=" + memberId + ", otpHmac=****, codeDigest=****, keyId="
                 + keyId + ", otpExpiresAt=" + otpExpiresAt + ", challengeExpiresAt=" + challengeExpiresAt
-                + ", deliveryEmail=****]";
+                + ", deliveryEmail=****, credentialFingerprint=****]";
     }
 }

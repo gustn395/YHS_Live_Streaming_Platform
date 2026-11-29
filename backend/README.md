@@ -74,13 +74,14 @@ main 대상 PR, main push, 수동 실행(`workflow_dispatch`) 때 [`.github/work
 | `AUTH_JWT_KEY`, `AUTH_JWT_KEY_ID` | 없음 | Access Token(JWT HS256) 서명 키(SecureRandom 256bit, Base64)와 키 ID(`kid`). 없거나 형식이 틀리면 기동 실패([MB-D007](../docs/member/decisions.md#1-확정-결정), [MB-D012](../docs/member/decisions.md#1-확정-결정)) |
 | `MEMBER_OTP_HMAC_KEY`, `MEMBER_OTP_HMAC_KEY_ID` | 없음 | OTP HMAC 키(SecureRandom 256bit, Base64)와 키 ID. pepper·JWT 키와 다른 값. 없거나 형식이 틀리면 기동 실패([MB-D015](../docs/member/decisions.md#1-확정-결정)) |
 | `MEMBER_OTP_MAIL_FROM` | 없음 | OTP 메일 보내는 주소. 없으면 기동 실패([MB-D016](../docs/member/decisions.md#1-확정-결정)) |
-| `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `SPRING_DATA_REDIS_PASSWORD`, `SPRING_DATA_REDIS_SSL_ENABLED` | Boot 기본(localhost:6379), 비밀번호 없음 | Redis 접속(로그인 세션·OTP·요청 제한). 쓸 수 없으면 가입·로그인·OTP·세션 검증이 503([MB-D019](../docs/member/decisions.md#1-확정-결정)) |
+| `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `SPRING_DATA_REDIS_PASSWORD`, `SPRING_DATA_REDIS_SSL_ENABLED` | Boot 기본(localhost:6379), 비밀번호 없음 | Redis 접속(로그인 세션·OTP·요청 제한). **Redis 7.0 이상**이어야 한다(세션 색인 TTL에 `PEXPIRETIME`을 쓴다, [MB-D032](../docs/member/decisions.md#1-확정-결정)). 쓸 수 없으면 가입·로그인·OTP·세션 검증이 503([MB-D019](../docs/member/decisions.md#1-확정-결정)) |
 | `MEMBER_REDIS_TIMEOUT`, `MEMBER_REDIS_CONNECT_TIMEOUT` | `2s`, `1s` | Redis 명령·연결 타임아웃 |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | 없음 | OTP 메일 SMTP. 개발은 Mailpit(`localhost:1025`, 계정 없음), 운영은 Gmail SMTP(`smtp.gmail.com:587`, 앱 비밀번호). 호스트가 없으면 기동 실패 |
 | `MEMBER_SMTP_AUTH`, `MEMBER_SMTP_STARTTLS` | 없음(필수) | SMTP 인증·STARTTLS. 개발(Mailpit) `false`, 운영(Gmail) **반드시 `true`**. `STARTTLS=true`면 TLS를 강제한다(`starttls.required`) |
 | `MEMBER_SMTP_CONNECT_TIMEOUT_MS`, `MEMBER_SMTP_READ_TIMEOUT_MS`, `MEMBER_SMTP_WRITE_TIMEOUT_MS` | `3000`, `5000`, `5000` | SMTP 타임아웃(ms). 자동 재시도 없음 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 없음 | Google OIDC 로그인 클라이언트(Google Cloud Console의 웹 애플리케이션). 비어 있으면 기동 실패. 테스트·CI는 실제 값을 쓰지 않는다([MB-D023](../docs/member/decisions.md#1-확정-결정)) |
 | `MEMBER_OAUTH_PUBLIC_BASE_URL` | 없음 | 브라우저가 보는 서비스 출처(경로 없는 `https://호스트[:포트]`, `http`는 `localhost`·`127.0.0.1`·`[::1]`만: `__Host-` 쿠키가 Secure라서). Google 콘솔의 승인된 Redirect URI는 `{이 값}/api/v1/auth/oauth2/code/google`이다. 비었거나 형식이 틀리면 기동 실패([MB-D024](../docs/member/decisions.md#1-확정-결정)) |
+| `MEMBER_PASSWORD_RESET_LINK_BASE_URL` | 없음 | 비밀번호 재설정 메일 링크의 Frontend 출처(경로 없는 `https://호스트[:포트]`, `http`는 `localhost`·`127.0.0.1`·`[::1]`만). 링크는 `{값}/password-reset#token=…`. 없거나 형식이 틀리면 기동 실패([MB-D034](../docs/member/decisions.md#1-확정-결정)) |
 
 요청·로그인·OTP 제한 수치는 `member.limits.*` 설정으로 바꿀 수 있고 기본값이 정책 값이다([MB-D017](../docs/member/decisions.md#1-확정-결정), [MB-D018](../docs/member/decisions.md#1-확정-결정)). 요청 제한의 클라이언트 IP는 `getRemoteAddr()`만 쓴다. 리버스 프록시 뒤에 두면 모든 요청이 프록시 IP로 묶이므로 외부 공개 전에 [MB-U06](../docs/member/decisions.md#2-미결)을 정해야 한다.
 

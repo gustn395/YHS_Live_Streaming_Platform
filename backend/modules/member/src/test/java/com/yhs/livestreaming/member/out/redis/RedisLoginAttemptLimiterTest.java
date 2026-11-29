@@ -33,6 +33,20 @@ class RedisLoginAttemptLimiterTest extends RedisTestSupport {
     }
 
     @Test
+    void clearRemovesBothTheCounterAndAnActiveBlock() { // MB-T077(MB-D034: 재설정 성공 시)
+        RedisLoginAttemptLimiter limiter = limiter();
+        for (int i = 0; i < 10; i++) {
+            limiter.recordFailure("tester01");
+        }
+        assertThat(limiter.blockedFor("tester01")).isPresent();
+
+        limiter.clear("tester01");
+
+        assertThat(limiter.blockedFor("tester01")).isEmpty();
+        assertThat(limiter.recordFailure("tester01").blocked()).isFalse();
+    }
+
+    @Test
     void tenthConsecutiveFailureBlocksForFifteenMinutes() {
         RedisLoginAttemptLimiter limiter = limiter();
         for (int i = 1; i <= 9; i++) {

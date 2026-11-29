@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.member.in;
 
+import com.yhs.livestreaming.member.in.dto.PasswordChangeRequest;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
 import com.yhs.livestreaming.member.in.dto.MemberProfileResponse;
@@ -64,4 +65,33 @@ public interface ApiV1MemberSpec {
     ResponseEntity<MemberProfileResponse> changeNickname(@Parameter(hidden = true) AuthenticatedMember me,
                                                          @RequestBody NicknameUpdateRequest request,
                                                          @Parameter(hidden = true) HttpServletResponse httpResponse);
+
+    @Operation(summary = "비밀번호 변경",
+            description = "LOCAL 회원이 현재 비밀번호를 확인받고 비밀번호를 바꾼다. 성공하면 이 브라우저의 로그인은 유지되고(쿠키·CSRF "
+                    + "토큰 그대로) 같은 회원의 다른 로그인 세션은 모두 폐기된다. 현재 비밀번호를 10번 연속 틀리면 15분 동안 바꿀 수 "
+                    + "없다. 계정 상태 처리는 내 정보 조회와 같다.",
+            security = {@SecurityRequirement(name = ACCESS_SCHEME), @SecurityRequirement(name = CSRF_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "변경됨"),
+            @ApiResponse(responseCode = "400", description = "현재 비밀번호 불일치(code=MEMBER_CURRENT_PASSWORD_MISMATCH), "
+                    + "새 비밀번호 정책 위반(code=COMMON_INVALID_INPUT, errors[] field=newPassword), 유출 비밀번호"
+                    + "(code=MEMBER_PASSWORD_BREACHED), 비밀번호가 없는 계정(code=MEMBER_PASSWORD_CHANGE_NOT_ALLOWED)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료·회원 없음. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403",
+                    description = "CSRF 실패(code=AUTH_CSRF_INVALID) 또는 사용이 중지된 계정(code=MEMBER_ACCOUNT_DISABLED)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "동시에 다른 변경이 먼저 반영됨. code=MEMBER_PASSWORD_CHANGE_CONFLICT",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "429", description = "현재 비밀번호 실패가 많음(Retry-After). "
+                    + "code=MEMBER_PASSWORD_CHANGE_TEMPORARILY_BLOCKED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "인증 저장소 장애(code=AUTH_SESSION_STORE_UNAVAILABLE) 또는 "
+                    + "유출 비밀번호 확인 불가(code=MEMBER_PASSWORD_CHECK_UNAVAILABLE)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<Void> changePassword(@Parameter(hidden = true) AuthenticatedMember me,
+                                        @RequestBody PasswordChangeRequest request,
+                                        @Parameter(hidden = true) HttpServletResponse httpResponse);
 }

@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import com.yhs.livestreaming.member.app.password.CredentialFingerprint;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,10 +38,12 @@ class LoginServiceTest {
     private final LoginFakes.Attempts attempts = new LoginFakes.Attempts();
     private final List<Long> otpStartedFor = new ArrayList<>();
     private final List<String> otpEmails = new ArrayList<>();
+    private final List<String> fingerprints = new ArrayList<>();
     private final DummyPasswordHash dummy = new DummyPasswordHash(hasher, "pw:dummy");
     private final LoginService service = new LoginService(members, hasher, dummy, attempts,
-            (member, deliveryEmail) -> {
+            (member, deliveryEmail, fingerprint) -> {
                 otpStartedFor.add(member.getId());
+                fingerprints.add(fingerprint);
                 otpEmails.add(deliveryEmail);
                 return new LoginChallenge("challenge", NOW.plusSeconds(300), NOW.plusSeconds(600));
             },
@@ -167,6 +170,47 @@ class LoginServiceTest {
         assertThatThrownBy(() -> service.login("tester01", PASSWORD))
                 .isInstanceOf(TooManyRequestsException.class);
         assertThat(otpStartedFor).isEmpty();
+    }
+
+    @Test
+    void challengeCarriesTheFingerprintOfTheVerifiedHash() { // MB-T081(MB-D035 ②)
+        members.add(LoginFakes.member(1L, "tester01", "pw:" + PASSWORD, AccountStatus.ACTIVE, NOW));
+
+        service.login("tester01", PASSWORD);
+
+        assertThat(fingerprints).containsExactly(CredentialFingerprint.of("pw:" + PASSWORD));
+    }
+
+    @Test
+    void appliedRehashMakesTheRehashedValueTheFingerprint() { // MB-T081: 실제 DB에 반영된 해시
+        members.add(LoginFakes.member(1L, "tester01", "pw:" + PASSWORD, AccountStatus.ACTIVE, NOW));
+        hasher.needsRehash = true;
+
+        service.login("tester01", PASSWORD);
+
+        assertThat(fingerprints).containsExactly(CredentialFingerprint.of("pw2:" + PASSWORD));
+    }
+
+    @Test
+    void rehashThatMissedBecauseTheHashChangedKeepsTheVerifiedHashAsFingerprint() { // MB-T081: 0행이면 다시 읽지 않음
+        members.add(LoginFakes.member(1L, "tester01", "pw:" + PASSWORD, AccountStatus.ACTIVE, NOW));
+        hasher.needsRehash = true;
+        members.rehashRows = 0;
+
+        service.login("tester01", PASSWORD);
+
+        assertThat(fingerprints).containsExactly(CredentialFingerprint.of("pw:" + PASSWORD));
+    }
+
+    @Test
+    void failedRehashKeepsTheVerifiedHashAsFingerprint() { // MB-T081
+        members.add(LoginFakes.member(1L, "tester01", "pw:" + PASSWORD, AccountStatus.ACTIVE, NOW));
+        hasher.needsRehash = true;
+        members.rehashFailure = new IllegalStateException("boom");
+
+        service.login("tester01", PASSWORD);
+
+        assertThat(fingerprints).containsExactly(CredentialFingerprint.of("pw:" + PASSWORD));
     }
 
     @Test

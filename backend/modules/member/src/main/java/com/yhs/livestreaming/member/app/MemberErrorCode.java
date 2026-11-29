@@ -29,7 +29,22 @@ public enum MemberErrorCode implements ErrorCode {
     OTP_DELIVERY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "MEMBER_OTP_DELIVERY_UNAVAILABLE",
             "지금은 인증 메일을 보낼 수 없습니다. 잠시 후 다시 시도해 주세요."),
     // Refresh(MB-D020·D021): 쿠키 없음·모르는 토큰·만료·재사용 탐지·회원 없음·PENDING을 한 코드로 응답한다
-    REFRESH_INVALID(HttpStatus.UNAUTHORIZED, "AUTH_REFRESH_INVALID", "로그인이 만료되었습니다. 다시 로그인해 주세요.");
+    REFRESH_INVALID(HttpStatus.UNAUTHORIZED, "AUTH_REFRESH_INVALID", "로그인이 만료되었습니다. 다시 로그인해 주세요."),
+    // 비밀번호 변경(MB-D033): 세션은 정상이고 입력만 틀린 것이라 401이 아니다
+    CURRENT_PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "MEMBER_CURRENT_PASSWORD_MISMATCH", "현재 비밀번호가 올바르지 않습니다."),
+    PASSWORD_CHANGE_TEMPORARILY_BLOCKED(HttpStatus.TOO_MANY_REQUESTS, "MEMBER_PASSWORD_CHANGE_TEMPORARILY_BLOCKED",
+            "현재 비밀번호 확인 실패가 많아 잠시 비밀번호를 바꿀 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    PASSWORD_CHANGE_CONFLICT(HttpStatus.CONFLICT, "MEMBER_PASSWORD_CHANGE_CONFLICT",
+            "비밀번호가 방금 다른 요청으로 바뀌었습니다. 다시 시도해 주세요."),
+    PASSWORD_CHANGE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "MEMBER_PASSWORD_CHANGE_NOT_ALLOWED",
+            "비밀번호로 가입한 계정만 비밀번호를 바꿀 수 있습니다."),
+    // 비밀번호 재설정(MB-D034): 토큰 없음·만료·사용됨·회원 불일치를 한 코드로 응답한다
+    PASSWORD_RESET_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "MEMBER_PASSWORD_RESET_TOKEN_INVALID",
+            "재설정 링크가 만료되었거나 이미 사용되었습니다. 비밀번호 재설정을 다시 요청해 주세요.");
+
+    /** 비밀번호 변경·재설정에서 유출 비밀번호 검사를 할 수 없을 때의 안내(코드는 {@link #PASSWORD_CHECK_UNAVAILABLE}). */
+    public static final String PASSWORD_CHECK_UNAVAILABLE_FOR_CHANGE_DETAIL =
+            "지금은 비밀번호 안전 여부를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.";
 
     /** OTP 시도 횟수를 다 쓴 경우의 안내(코드는 {@link #OTP_EXPIRED}와 같고 문구만 다르다). */
     public static final String OTP_EXHAUSTED_DETAIL = "인증 번호 입력 횟수를 모두 사용했습니다. 인증 번호를 다시 받아 주세요.";

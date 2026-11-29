@@ -128,6 +128,7 @@ class AuthStoreFailureIntegrationTest {
         assertThat(redis.keys("auth:refresh:*")).isEmpty();
         // OTP로 이메일 소유가 확인된 뒤라 활성화는 남는다(설계: 다시 로그인하면 된다)
         assertThat(jdbc.queryForObject("SELECT account_status FROM members", String.class)).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT email_verified FROM members", Boolean.class)).isTrue(); // MB-D035 ③
     }
 
     // ----- Refresh·로그아웃(MB-T039, MB-T041): 장애 시 아무것도 바꾸지 않고 쿠키·CSRF를 유지한다 -----
@@ -425,6 +426,19 @@ class AuthStoreFailureIntegrationTest {
                         throw new DataAccessResourceFailureException("injected db failure");
                     }
                     return real.findById(id);
+                }
+
+                @Override
+                public Optional<Member> findLocalByEmail(String email) {
+                    return real.findLocalByEmail(email);
+                }
+
+                @Override
+                public <T> T withLockedMember(long id, java.util.function.Function<Optional<Member>, T> work) {
+                    if (failSwitch.memberLookup) {
+                        throw new DataAccessResourceFailureException("injected db failure");
+                    }
+                    return real.withLockedMember(id, work);
                 }
 
                 @Override

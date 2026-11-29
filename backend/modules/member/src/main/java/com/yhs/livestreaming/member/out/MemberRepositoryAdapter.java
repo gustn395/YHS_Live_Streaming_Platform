@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.member.out;
 
+import java.util.function.Function;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.member.app.MemberErrorCode;
 import com.yhs.livestreaming.member.app.MemberRepository;
@@ -103,6 +104,16 @@ public class MemberRepositoryAdapter implements MemberRepository {
     @Override
     public Optional<Member> findById(long id) {
         return jpa.findById(id);
+    }
+
+    @Override
+    public Optional<Member> findLocalByEmail(String email) {
+        return jpa.findByEmailAndAccountType(email, AccountType.LOCAL);
+    }
+
+    @Override
+    public <T> T withLockedMember(long id, Function<Optional<Member>, T> work) {
+        return tx.execute(status -> work.apply(jpa.findByIdForUpdate(id)));
     }
 
     @Override

@@ -79,7 +79,7 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
    Backend 변수 이름과 형식의 원본은 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수)이다. E2E 값: DB
    `SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:15432/yhs`, 사용자 `yhs`, 비밀번호 `E2E_POSTGRES_PASSWORD`와 같은 값, Redis `127.0.0.1:16379`,
    메일 `127.0.0.1:11025`(`MEMBER_SMTP_AUTH=false`, `MEMBER_SMTP_STARTTLS=false`), `BACKEND_PORT=18080`, Google은 시작하지 않으므로 ID·Secret에
-   더미 값, `MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`.
+   더미 값, `MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`, `MEMBER_PASSWORD_RESET_LINK_BASE_URL=http://localhost:5173`(비밀번호 재설정 링크 출처, 기본값 없는 필수 값, MB-D034).
 3. 시작 전 정리: `docker compose -p yhs-e2e -f infrastructure/docker/e2e/compose.yml down -v`. 이전 실행의 DB·Redis 익명 볼륨과 Mailpit 메일을
    지운다. 다른 Docker 프로젝트·볼륨은 건드리지 않으며 `docker system prune`은 쓰지 않는다.
 4. 기동: `docker compose -p yhs-e2e -f infrastructure/docker/e2e/compose.yml up -d --wait`(세 서비스 healthy) → Backend

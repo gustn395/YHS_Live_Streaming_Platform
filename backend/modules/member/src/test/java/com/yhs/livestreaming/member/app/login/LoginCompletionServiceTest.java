@@ -9,6 +9,7 @@ import com.yhs.livestreaming.global.security.jwt.IssuedAccessToken;
 import com.yhs.livestreaming.member.app.MemberErrorCode;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore.CreateResult;
 import com.yhs.livestreaming.member.app.oauth.FakeGoogleAccounts;
+import com.yhs.livestreaming.member.app.password.CredentialFingerprint;
 import com.yhs.livestreaming.member.app.otp.VerifiedOtp;
 import com.yhs.livestreaming.member.app.session.NewLoginSession;
 import com.yhs.livestreaming.member.domain.Member;
@@ -51,11 +52,107 @@ class LoginCompletionServiceTest {
         return new IssuedAccessToken("jwt-" + sessionId, NOW.plus(Duration.ofMinutes(15)));
     }, Clock.fixed(NOW, ZoneOffset.UTC), googleAccounts);
 
+    /** LOCAL 회원(해시 "h")을 1차 인증한 Challenge의 검증 결과. */
+    private static VerifiedOtp local(long memberId) {
+        return new VerifiedOtp(memberId, "local@example.com", CredentialFingerprint.of("h"));
+    }
+
+    @Test
+    void localCompletionStoresTheSessionWhileHoldingTheMemberRowLock() { // MB-T081(MB-D035 ③)
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.ACTIVE, NOW));
+        List<Boolean> lockedAtCreate = new ArrayList<>();
+        LoginCompletionService locking = new LoginCompletionService(members, new FakeLoginSessions() {
+            @Override
+            public CreateResult create(NewLoginSession session) {
+                lockedAtCreate.add(members.locked);
+                return CreateResult.CREATED;
+            }
+        }, (memberId, role, sessionId, sessionExpiresAt) -> new IssuedAccessToken("jwt", NOW.plusSeconds(900)),
+                Clock.fixed(NOW, ZoneOffset.UTC), googleAccounts);
+
+        locking.complete(local(1L));
+
+        assertThat(members.lockCalls).isEqualTo(1);
+        assertThat(lockedAtCreate).containsExactly(true);
+    }
+
+    @Test
+    void pendingActivationCommitsBeforeTheLockAndSurvivesASessionStoreFailure() { // MB-T030·MB-D035 ③(S4 Q1=a)
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.PENDING, NOW.minus(Duration.ofHours(2))));
+        storeFailure = new LoginSessionStoreUnavailableException("down", null);
+
+        assertThatThrownBy(() -> service.complete(local(1L))).isInstanceOf(LoginSessionStoreUnavailableException.class);
+
+        assertThat(members.lockedAtActivate).containsExactly(false); // 잠금 트랜잭션 밖(별도 커밋)
+        assertThat(members.byId.get(1L).getAccountStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(members.byId.get(1L).isEmailVerified()).isTrue();
+        assertThat(members.lockCalls).isEqualTo(1);
+    }
+
+    @Test
+    void passwordResetBetweenActivationAndSessionRefusesTheOldCredential() { // MB-T081·MB-D035 ③(S4 Q1=a)
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.PENDING, NOW.minus(Duration.ofHours(2))));
+        members.onActivate = () -> {
+            // 활성화 커밋 직후 ACTIVE가 된 회원의 비밀번호가 재설정됐다
+            ReflectionTestUtils.setField(members.byId.get(1L), "passwordHash", "h-reset");
+        };
+
+        assertThat(failure(() -> service.complete(local(1L))).errorCode()).isEqualTo(MemberErrorCode.LOGIN_FAILED);
+        assertThat(stored).isEmpty();
+        assertThat(issuedFor).isEmpty();
+    }
+
+    @Test
+    void memberDisabledBetweenActivationAndSessionGetsNoSession() { // MB-D035 ③: 잠금 안에서 상태 재확인
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.PENDING, NOW.minus(Duration.ofHours(2))));
+        LoginCompletionService racing = new LoginCompletionService(members, new FakeLoginSessions() {
+            @Override
+            public CreateResult create(NewLoginSession session) {
+                stored.add(session);
+                return CreateResult.CREATED;
+            }
+        }, (memberId, role, sessionId, sessionExpiresAt) -> new IssuedAccessToken("jwt", NOW.plusSeconds(900)),
+                Clock.fixed(NOW, ZoneOffset.UTC), googleAccounts);
+        members.onLockedRead = () -> ReflectionTestUtils.setField(members.byId.get(1L), "accountStatus",
+                AccountStatus.DISABLED);
+
+        assertThat(failure(() -> racing.complete(local(1L))).errorCode()).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED);
+        assertThat(stored).isEmpty();
+    }
+
+    @Test
+    void passwordChangedSinceThePrimaryAuthenticationRefusesTheLogin() { // MB-T081: 지문 불일치
+        members.add(LoginFakes.member(1L, "tester01", "h-new", AccountStatus.ACTIVE, NOW));
+
+        assertThat(failure(() -> service.complete(local(1L))).errorCode()).isEqualTo(MemberErrorCode.LOGIN_FAILED);
+        assertThat(stored).isEmpty();
+        assertThat(issuedFor).isEmpty();
+    }
+
+    @Test
+    void localChallengeWithoutFingerprintIsRefused() { // MB-T081: 지문이 없는 이전 Challenge
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.ACTIVE, NOW));
+
+        assertThat(failure(() -> service.complete(new VerifiedOtp(1L, "local@example.com", null))).errorCode())
+                .isEqualTo(MemberErrorCode.LOGIN_FAILED);
+        assertThat(stored).isEmpty();
+    }
+
+    @Test
+    void googleCompletionDoesNotTakeTheMemberRowLock() { // MB-D035 ③: GOOGLE 경로는 그대로
+        google(5L, AccountStatus.ACTIVE, "g@example.com", NOW.minus(Duration.ofDays(1)));
+
+        service.complete(new VerifiedOtp(5L, "g@example.com", null));
+
+        assertThat(members.lockCalls).isZero();
+        assertThat(stored).hasSize(1);
+    }
+
     @Test
     void activeMemberGetsSessionWithSevenDayAbsoluteExpiryAndHashedRefresh() {
         members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.ACTIVE, NOW.minusSeconds(10)));
 
-        CompletedLogin login = service.complete(new VerifiedOtp(1L, "local@example.com"));
+        CompletedLogin login = service.complete(local(1L));
 
         NewLoginSession session = stored.get(0);
         assertThat(session.memberId()).isEqualTo(1L);
@@ -74,7 +171,7 @@ class LoginCompletionServiceTest {
     void validPendingMemberIsActivatedBeforeTokens() {
         members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.PENDING, NOW.minus(Duration.ofHours(2))));
 
-        service.complete(new VerifiedOtp(1L, "local@example.com"));
+        service.complete(local(1L));
 
         assertThat(members.activateCalls).isEqualTo(1);
         assertThat(members.byId.get(1L).getAccountStatus()).isEqualTo(AccountStatus.ACTIVE);
@@ -86,7 +183,7 @@ class LoginCompletionServiceTest {
     void memberDisabledWhileWaitingForOtpGetsNoTokens() {
         members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.DISABLED, NOW));
 
-        assertThat(failure(() -> service.complete(new VerifiedOtp(1L, "local@example.com"))).errorCode()).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED);
+        assertThat(failure(() -> service.complete(local(1L))).errorCode()).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED);
         assertThat(stored).isEmpty();
     }
 
@@ -94,7 +191,7 @@ class LoginCompletionServiceTest {
     void pendingThatExpiredWhileWaitingGetsGenericFailure() {
         members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.PENDING, NOW.minus(Duration.ofHours(24))));
 
-        assertThat(failure(() -> service.complete(new VerifiedOtp(1L, "local@example.com"))).errorCode()).isEqualTo(MemberErrorCode.LOGIN_FAILED);
+        assertThat(failure(() -> service.complete(local(1L))).errorCode()).isEqualTo(MemberErrorCode.LOGIN_FAILED);
         assertThat(stored).isEmpty();
     }
 
@@ -103,7 +200,7 @@ class LoginCompletionServiceTest {
         members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.PENDING, NOW.minus(Duration.ofHours(2))));
         members.activateRows = 0; // 조건부 UPDATE가 0행: 재조회해도 ACTIVE가 아니면 토큰을 주지 않는다
 
-        assertThat(failure(() -> service.complete(new VerifiedOtp(1L, "local@example.com"))).errorCode()).isEqualTo(MemberErrorCode.LOGIN_FAILED);
+        assertThat(failure(() -> service.complete(local(1L))).errorCode()).isEqualTo(MemberErrorCode.LOGIN_FAILED);
         assertThat(stored).isEmpty();
     }
 
@@ -115,14 +212,14 @@ class LoginCompletionServiceTest {
         members.onActivate = () -> org.springframework.test.util.ReflectionTestUtils.setField(
                 members.byId.get(1L), "accountStatus", AccountStatus.ACTIVE);
 
-        service.complete(new VerifiedOtp(1L, "local@example.com"));
+        service.complete(local(1L));
 
         assertThat(stored).hasSize(1);
     }
 
     @Test
     void missingMemberGetsGenericFailure() {
-        assertThat(failure(() -> service.complete(new VerifiedOtp(99L, "local@example.com"))).errorCode()).isEqualTo(MemberErrorCode.LOGIN_FAILED);
+        assertThat(failure(() -> service.complete(local(99L))).errorCode()).isEqualTo(MemberErrorCode.LOGIN_FAILED);
     }
 
     @Test
@@ -130,7 +227,7 @@ class LoginCompletionServiceTest {
         members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.ACTIVE, NOW));
         createResults.add(CreateResult.COLLISION);
 
-        service.complete(new VerifiedOtp(1L, "local@example.com"));
+        service.complete(local(1L));
 
         assertThat(stored).hasSize(2);
         assertThat(stored.get(0).sessionId()).isNotEqualTo(stored.get(1).sessionId());
@@ -142,10 +239,10 @@ class LoginCompletionServiceTest {
         createResults.add(CreateResult.COLLISION);
         createResults.add(CreateResult.COLLISION);
 
-        assertThatThrownBy(() -> service.complete(new VerifiedOtp(1L, "local@example.com"))).isInstanceOf(LoginSessionStoreUnavailableException.class);
+        assertThatThrownBy(() -> service.complete(local(1L))).isInstanceOf(LoginSessionStoreUnavailableException.class);
 
         storeFailure = new LoginSessionStoreUnavailableException("down", null);
-        assertThatThrownBy(() -> service.complete(new VerifiedOtp(1L, "local@example.com"))).isInstanceOf(LoginSessionStoreUnavailableException.class);
+        assertThatThrownBy(() -> service.complete(local(1L))).isInstanceOf(LoginSessionStoreUnavailableException.class);
     }
 
     // ----- GOOGLE (MB-D025): OTP 최종 성공 때만 이메일을 Challenge의 수신 주소로 갱신 -----
@@ -162,7 +259,7 @@ class LoginCompletionServiceTest {
     void googlePendingIsActivatedWithTheDeliveryEmailAndGetsASession() { // MB-T046
         Member member = google(5L, AccountStatus.PENDING, "old@example.com", NOW.minus(Duration.ofHours(1)));
 
-        CompletedLogin login = service.complete(new VerifiedOtp(5L, "new@example.com"));
+        CompletedLogin login = service.complete(new VerifiedOtp(5L, "new@example.com", null));
 
         assertThat(googleAccounts.calls).containsExactly("activate:new@example.com");
         assertThat(member.getAccountStatus()).isEqualTo(AccountStatus.ACTIVE);
@@ -177,10 +274,10 @@ class LoginCompletionServiceTest {
     void googleActiveWithAChangedEmailIsUpdatedAndSameEmailIsLeftAlone() { // MB-T046
         Member member = google(6L, AccountStatus.ACTIVE, "old@example.com", NOW.minus(Duration.ofDays(3)));
 
-        service.complete(new VerifiedOtp(6L, "old@example.com"));
+        service.complete(new VerifiedOtp(6L, "old@example.com", null));
         assertThat(googleAccounts.calls).isEmpty();
 
-        service.complete(new VerifiedOtp(6L, "new@example.com"));
+        service.complete(new VerifiedOtp(6L, "new@example.com", null));
         assertThat(googleAccounts.calls).containsExactly("email:new@example.com");
         assertThat(member.getEmail()).isEqualTo("new@example.com");
     }
@@ -199,7 +296,7 @@ class LoginCompletionServiceTest {
                     }
                 });
 
-        assertThat(failure(() -> racing.complete(new VerifiedOtp(6L, "new@example.com"))).errorCode())
+        assertThat(failure(() -> racing.complete(new VerifiedOtp(6L, "new@example.com", null))).errorCode())
                 .isEqualTo(MemberErrorCode.ACCOUNT_DISABLED);
         assertThat(member.getEmail()).isEqualTo("old@example.com");
     }
@@ -208,7 +305,7 @@ class LoginCompletionServiceTest {
     void expiredGooglePendingIsRefusedAndKeepsItsEmail() { // MB-T046
         Member member = google(7L, AccountStatus.PENDING, "old@example.com", NOW.minus(Duration.ofHours(25)));
 
-        assertThat(failure(() -> service.complete(new VerifiedOtp(7L, "new@example.com"))).errorCode())
+        assertThat(failure(() -> service.complete(new VerifiedOtp(7L, "new@example.com", null))).errorCode())
                 .isEqualTo(MemberErrorCode.LOGIN_FAILED);
         assertThat(member.getEmail()).isEqualTo("old@example.com");
         assertThat(googleAccounts.calls).isEmpty();
@@ -219,7 +316,7 @@ class LoginCompletionServiceTest {
     void localMemberIgnoresTheDeliveryEmailAndUsesTheLocalActivation() { // MB-T053
         members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.PENDING, NOW.minusSeconds(10)));
 
-        service.complete(new VerifiedOtp(1L, "tester01@example.com"));
+        service.complete(new VerifiedOtp(1L, "tester01@example.com", CredentialFingerprint.of("h")));
 
         assertThat(members.activateCalls).isEqualTo(1);
         assertThat(googleAccounts.calls).isEmpty();

@@ -1,5 +1,11 @@
 package com.yhs.livestreaming.member.in;
 
+import com.yhs.livestreaming.member.app.credential.NewPasswordRejectedException;
+import com.yhs.livestreaming.member.app.credential.PasswordResetService;
+import com.yhs.livestreaming.member.in.dto.PasswordResetConfirmRequest;
+import com.yhs.livestreaming.member.in.dto.PasswordResetRequest;
+import org.springframework.http.ProblemDetail;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.security.csrf.CsrfTokenRenewer;
@@ -53,11 +59,13 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
     private final RequestRateLimiter rateLimiter;
     private final AuthCookieWriter cookies;
     private final CsrfTokenRenewer csrfTokenRenewer;
+    private final PasswordResetService passwordResetService;
 
     ApiV1AuthController(SignupService signupService, LoginService loginService, OtpService otpService,
                         LoginCompletionService loginCompletionService, RefreshService refreshService,
                         LogoutService logoutService, RequestRateLimiter rateLimiter,
-                        AuthCookieWriter cookies, CsrfTokenRenewer csrfTokenRenewer) {
+                        AuthCookieWriter cookies, CsrfTokenRenewer csrfTokenRenewer,
+                        PasswordResetService passwordResetService) {
         this.signupService = signupService;
         this.loginService = loginService;
         this.otpService = otpService;
@@ -67,6 +75,7 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
         this.rateLimiter = rateLimiter;
         this.cookies = cookies;
         this.csrfTokenRenewer = csrfTokenRenewer;
+        this.passwordResetService = passwordResetService;
     }
 
     @Override
@@ -155,6 +164,34 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
         cookies.clearAll(httpResponse);
         csrfTokenRenewer.renew(httpRequest, httpResponse); // 로그아웃은 인증 상태 변경이다(G-D014)
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * 비밀번호 재설정 요청(MB-D034 ①): IP 제한 뒤 작업을 넘기기만 하고 항상 202다. 회원 유무·상태·회원 단위 제한·메일 결과는
+     * 응답에 드러나지 않는다.
+     */
+    @Override
+    @PostMapping("/password-reset")
+    public ResponseEntity<Void> requestPasswordReset(@Valid @RequestBody PasswordResetRequest request,
+                                                     HttpServletRequest httpRequest) {
+        rateLimiter.acquire(RateLimitScope.PASSWORD_RESET, ClientIp.of(httpRequest));
+        passwordResetService.submit(request.email());
+        return ResponseEntity.accepted().build();
+    }
+
+    /** 비밀번호 재설정 확정(MB-D034 ③): 성공하면 204이고 그 회원의 모든 로그인 세션이 폐기된다(자동 로그인 없음). */
+    @Override
+    @PostMapping("/password-reset/confirm")
+    public ResponseEntity<Void> confirmPasswordReset(@Valid @RequestBody PasswordResetConfirmRequest request,
+                                                     HttpServletRequest httpRequest) {
+        rateLimiter.acquire(RateLimitScope.PASSWORD_RESET_CONFIRM, ClientIp.of(httpRequest));
+        passwordResetService.confirm(request.token(), request.newPassword());
+        return ResponseEntity.noContent().build();
+    }
+
+    @ExceptionHandler(NewPasswordRejectedException.class)
+    ResponseEntity<ProblemDetail> newPasswordRejected(NewPasswordRejectedException ex) {
+        return NewPasswordProblems.of(ex);
     }
 
     private static String requireChallenge(String challengeId) {

@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.member.app.login;
 
+import com.yhs.livestreaming.member.app.password.CredentialFingerprint;
 import com.yhs.livestreaming.member.app.otp.LoginChallenge;
 import com.yhs.livestreaming.member.app.otp.OtpChallengeStarter;
 import com.yhs.livestreaming.global.error.BusinessException;
@@ -86,23 +87,30 @@ public class LoginService {
             throw blocked(left);
         });
 
-        rehashIfNeeded(member, rawPassword, now);
-        return otp.startForLogin(member, member.getEmail());
+        String verifiedHash = rehashIfNeeded(member, rawPassword, now);
+        return otp.startForLogin(member, member.getEmail(), CredentialFingerprint.of(verifiedHash));
     }
 
-    /** MB-D006 세부: 비밀번호 일치·로그인 가능 상태 확인 뒤, 기존 해시를 조건으로 바꾼다. 실패해도 로그인은 계속한다. */
-    private void rehashIfNeeded(Member member, String rawPassword, Instant now) {
+    /**
+     * MB-D006 세부: 비밀번호 일치·로그인 가능 상태 확인 뒤, 기존 해시를 조건으로 바꾼다. 실패해도 로그인은 계속한다.
+     *
+     * @return 자격 지문의 기준 해시(MB-D035 ②). 재해시가 1행 반영되면 그 값, 0행(그 사이 다른 변경)이거나 예외면 검증한
+     *         원래 해시다. 0행일 때 다시 읽지 않는다: 다시 읽은 새 해시로 지문을 만들면 이전 비밀번호로 통과한 Challenge가
+     *         새 자격으로 인정된다
+     */
+    private String rehashIfNeeded(Member member, String rawPassword, Instant now) {
         String stored = member.getPasswordHash();
         if (!hasher.needsRehash(stored)) {
-            return;
+            return stored;
         }
         try {
             String rehashed = hasher.hash(rawPassword);
-            members.updatePasswordHash(member.getId(), stored, rehashed, now);
+            return members.updatePasswordHash(member.getId(), stored, rehashed, now) == 1 ? rehashed : stored;
         } catch (RuntimeException ex) {
             // 예외 메시지에는 SQL·해시가 들어 있을 수 있어 종류만 남긴다
             log.warn("비밀번호 재해시 실패(기존 해시 유지, 로그인 계속): memberId={}, cause={}", member.getId(),
                     ex.getClass().getSimpleName());
+            return stored;
         }
     }
 

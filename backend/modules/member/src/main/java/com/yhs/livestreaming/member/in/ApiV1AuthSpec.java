@@ -1,5 +1,7 @@
 package com.yhs.livestreaming.member.in;
 
+import com.yhs.livestreaming.member.in.dto.PasswordResetConfirmRequest;
+import com.yhs.livestreaming.member.in.dto.PasswordResetRequest;
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.member.in.dto.LoginRequest;
@@ -191,4 +193,49 @@ public interface ApiV1AuthSpec {
             @Parameter(in = ParameterIn.COOKIE, name = MemberAuthCookies.REFRESH_TOKEN, description = "Refresh Token") String refreshToken,
             @Parameter(hidden = true) HttpServletRequest httpRequest,
             @Parameter(hidden = true) HttpServletResponse httpResponse);
+
+    @Operation(summary = "비밀번호 재설정 요청",
+            description = "이메일로 비밀번호 재설정 링크를 요청한다. 계정이 있든 없든, 보낼 수 없는 상태든 응답은 항상 같은 202다. "
+                    + "사용 중인 비밀번호 가입 계정(ACTIVE LOCAL)일 때만 30분 동안 한 번 쓸 수 있는 링크를 보내고, 새로 요청하면 "
+                    + "이전 링크는 쓸 수 없다. 같은 계정은 60초에 한 번·1시간 5번·24시간 20번까지만 보낸다(넘어도 응답은 같다).",
+            security = @SecurityRequirement(name = CSRF_SCHEME))
+    @ApiResponses({
+            @ApiResponse(responseCode = "202", description = "접수됨(본문 없음)"),
+            @ApiResponse(responseCode = "400", description = "이메일 형식 오류. code=COMMON_INVALID_INPUT, errors[]",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "CSRF 실패. code=AUTH_CSRF_INVALID",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "429", description = "IP 요청 초과. code=COMMON_TOO_MANY_REQUESTS",
+                    headers = @Header(name = "Retry-After", description = "다시 시도할 수 있을 때까지 초"),
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "요청 제한 저장소 장애. code=COMMON_RATE_LIMIT_UNAVAILABLE",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<Void> requestPasswordReset(@RequestBody PasswordResetRequest request,
+                                              @Parameter(hidden = true) HttpServletRequest httpRequest);
+
+    @Operation(summary = "비밀번호 재설정 확정",
+            description = "재설정 링크의 토큰(URL fragment #token=)과 새 비밀번호로 비밀번호를 바꾼다. 성공하면 그 회원의 모든 "
+                    + "로그인 세션이 폐기되고 자동으로 로그인하지 않는다(다시 로그인). 새 비밀번호가 정책에 맞지 않거나 유출 비밀번호를 "
+                    + "확인할 수 없으면 링크는 그대로 다시 쓸 수 있다.",
+            security = @SecurityRequirement(name = CSRF_SCHEME))
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "변경됨"),
+            @ApiResponse(responseCode = "400", description = "토큰 없음·만료·사용됨(code=MEMBER_PASSWORD_RESET_TOKEN_INVALID), "
+                    + "새 비밀번호 정책 위반(code=COMMON_INVALID_INPUT, errors[] field=newPassword), 유출 비밀번호"
+                    + "(code=MEMBER_PASSWORD_BREACHED)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "CSRF 실패. code=AUTH_CSRF_INVALID",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "429", description = "IP 요청 초과. code=COMMON_TOO_MANY_REQUESTS",
+                    headers = @Header(name = "Retry-After", description = "다시 시도할 수 있을 때까지 초"),
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "500", description = "저장 결과를 확인할 수 없는 서버 오류. code=COMMON_INTERNAL_ERROR",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "인증 저장소 장애(code=AUTH_SESSION_STORE_UNAVAILABLE·"
+                    + "COMMON_RATE_LIMIT_UNAVAILABLE) 또는 유출 비밀번호 확인 불가(code=MEMBER_PASSWORD_CHECK_UNAVAILABLE)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<Void> confirmPasswordReset(@RequestBody PasswordResetConfirmRequest request,
+                                              @Parameter(hidden = true) HttpServletRequest httpRequest);
 }

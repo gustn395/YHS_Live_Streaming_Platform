@@ -32,6 +32,31 @@ final class RedisKeys {
         return OTP_CHALLENGE_PREFIX + challengeId;
     }
 
+    static final String PASSWORD_RESET_PREFIX = "auth:pwreset:";
+
+    /** 재설정 토큰(HASH memberId, 해시만, MB-D034). */
+    static String passwordReset(String tokenHash) {
+        return PASSWORD_RESET_PREFIX + tokenHash;
+    }
+
+    /** 회원의 현재 재설정 토큰 해시 포인터(MB-D034). */
+    static String passwordResetMember(long memberId, String suffix) {
+        return "auth:pwreset:member:" + memberId + ":" + suffix;
+    }
+
+    static String passwordChangeFailure(long memberId) {
+        return "auth:pwchange:fail:" + memberId;
+    }
+
+    static String passwordChangeBlock(long memberId) {
+        return "auth:pwchange:block:" + memberId;
+    }
+
+    /** 회원별 로그인 세션 색인(SET, MB-D032). */
+    static String memberSessions(long memberId) {
+        return "auth:member:" + memberId + ":sessions";
+    }
+
     static String otpMember(long memberId, String suffix) {
         return "auth:otp:member:" + memberId + ":" + suffix;
     }

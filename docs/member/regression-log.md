@@ -113,5 +113,27 @@
 | 2026-11-27 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (#30 S6 반영 뒤 S5) | 성공(exit 0). global 55, member 313, app 157 통과 | |
 | 2026-11-28 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (#30 S10·S7 뒤 최종 S5) | 성공(exit 0). global 55, member 313, app 157 통과(실패·오류·건너뜀 0) | |
 | 2026-11-28 | `.\gradlew.bat :app:build` (#30 Commit 직전) | 성공(exit 0) | |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test --tests "*RedisLoginSessionIndexTest"` (#36 단계 A, 테스트 먼저) | 실패(의도). 6건 중 5(색인 없음·형식 표지 검사 없음). 재사용 탐지 1건은 사전 조건 단언을 더한 뒤 재실행 | |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test` (#36 단계 A 구현 뒤) | 성공. member 319 통과 | 기존 키 목록 단언 1건에 색인 키 추가(예상한 변경) |
+| 2026-11-29 | `.\gradlew.bat :modules:member:compileTestJava` (#36 단계 B·C·D, 테스트 먼저) | 컴파일 실패(의도): 자격 지문·잠금 메서드, 자격 처리 포트·서비스·Lua, 재설정 포트·서비스 없음 | |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test` (#36 단계 B·C·D 구현 뒤) | 성공. member 330 → 355(테스트 데이터 오류 2건 수정 뒤) → 377 통과 | 수정: 문맥 단어 예시(`tester01tester01`은 정책상 문맥 단어 아님 → `yhslivestreaming2026`), Redis 실패 테스트의 잘못된 단언(현재 비밀번호가 맞으면 실패 카운터 초기화가 정상) |
+| 2026-11-29 | `.\gradlew.bat :app:test --tests "*PasswordChangeApiIntegrationTest" ...` (#36 변경 API) | 성공. 6건 | TDD 이탈: 이 통합 테스트는 먼저 썼지만 컨트롤러를 붙이기 전에 RED로 실행하지 않았다 |
+| 2026-11-29 | `.\gradlew.bat :app:test --tests "*PasswordResetApiIntegrationTest"` (#36 재설정 API, 컨트롤러 전) | 실패(의도). 7건 모두(공개 경로 없음 401, 링크 없음) | 컨트롤러 추가 뒤 7건 성공 |
+| 2026-11-29 | `.\gradlew.bat :app:test --tests "*OpenApiIntegrationTest"` (#36 MB-T082) | 성공 | TDD 이탈: Swagger Spec을 쓴 뒤 작성해 RED를 거치지 않았다 |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test :app:test` (#36 전체) | 실패(의도하지 않음). app 172 중 1: `AuthStoreFailureIntegrationTest.sessionCreationFailureIsServiceUnavailableWithoutAuthCookies`(세션 저장 실패 뒤 PENDING으로 되돌아감) | S4: LOCAL 로그인 완료 전체를 행 잠금 트랜잭션으로 감싸 활성화가 함께 롤백. 사용자 결정(Q1=a)으로 활성화를 잠금 밖 별도 커밋, MB-D035 ③ 정정. 기존 기대값(ACTIVE)은 바꾸지 않고 `email_verified` 단언만 더함 |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test --tests "*LoginCompletionServiceTest"` (#36 S4 회귀 테스트, 수정 전) | 실패(의도). 2건(활성화가 잠금 안에서 일어남, 활성화 뒤 재설정을 잡지 못함) | 수정 뒤 성공, `AuthStoreFailureIntegrationTest` 8건 성공 |
+| 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (#36 S5) | 성공(exit 0). global 55, member 380, app 172 통과(실패·오류·건너뜀 0) | |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test --tests "*PasswordResetServiceTest"` (#36 S6 지적 회귀 테스트, 수정 전) | 실패(의도). 1건(회원 단위 제한 때 WARN 로그 없음) | 수정 뒤 성공 |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test :app:test` (#36 S6 반영 중) | 컴파일 실패 1회: `OtpChallengeSnapshot` List 8인자 생성자를 지웠으나 기존 테스트 2곳이 사용(이번 변경 전의 기본 생성자) → 되돌린 뒤 member 380·app 172 성공 | |
+| 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (#36 S6 반영 뒤 S5) | 성공(exit 0). global 55, member 380, app 172 통과 | |
+| 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (#36 S10·S7 뒤 최종 S5) | 성공(exit 0). global 55, member 380, app 172 통과(실패·오류·건너뜀 0) | |
+| 2026-11-29 | `.\gradlew.bat :app:build` (#36 Commit 직전) | 성공(exit 0) | |
+| 2026-11-29 | GitHub Actions `E2E CI / e2e-run`·`e2e-ci` (PR #37, 커밋 03feb01) | 실패. Start Backend에서 "Backend 프로세스가 기동 중 종료됐다", 이어서 Gate 실패 | 가장 유력한 원인: 워크플로 env에 `MEMBER_PASSWORD_RESET_LINK_BASE_URL` 없음(기본값 없는 필수 값). Backend 예외 원문은 미확인. 성공 여부는 Push 뒤 확인 |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test --tests "*MemberPasswordResetPropertiesTest" --tests "*MemberLimitPropertiesTest" --tests "*RedisLoginSessionIndexTest"` (PR #37 대응, 테스트 먼저) | 실패(의도). 6건: 포트 70000·65536·0 통과, 부분 설정 시 `interval=null`·`dailyMax=0`, 최대값 0 허용, 생성 때 죽은 sid 잔존(3건) | |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test` (PR #37 구현 뒤) | 실패 1 → 성공. `pruningDoesNotShortenTheIndexExpiry`: 정리로 빈 SET이 지워져 TTL이 새 세션 만료로 줄어듦 → 정리 전 만료를 기억해 늦은 값 유지로 수정 뒤 member 386 통과 | |
+| 2026-11-29 | `.\gradlew.bat :app:test --tests "*PasswordChangeApiIntegrationTest" --tests "*PasswordResetApiIntegrationTest"` (PR #37 지적 5·6 단언 보강) | 성공. 6·7건 | 현재 구현에서 바로 통과(RED 없음, 검증 범위만 넓힘) |
+| 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (PR #37 대응 S5) | 성공(exit 0). global 55, member 386, app 172 통과 | |
+| 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (PR #37 S6 반영 뒤 S5, S10 뒤 최종 S5 각 1회) | 성공(exit 0). 두 번 모두 global 55, member 386, app 172 통과(실패·오류·건너뜀 0) | S6 반영: 재설정 통합 테스트의 쿠키 배열을 `Browser` record로 |
+| 2026-11-29 | `.\gradlew.bat :app:build` (PR #37 대응 Commit 직전) | 성공(exit 0) | |
 
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음).

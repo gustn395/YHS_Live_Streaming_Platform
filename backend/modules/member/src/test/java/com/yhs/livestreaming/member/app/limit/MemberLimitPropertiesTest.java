@@ -85,6 +85,26 @@ class MemberLimitPropertiesTest {
                 .run(context -> assertThat(context).hasFailed());
     }
 
+    @Test
+    void passwordResetIssueFillsEachMissingFieldWithItsDefault() { // PR #37 CodeRabbit, MB-D034
+        runner.withPropertyValues("member.limits.password-reset-issue.hourly-max=7")
+                .run(context -> assertThat(context.getBean(MemberLimitProperties.class).passwordResetIssue())
+                        .isEqualTo(new MemberLimitProperties.ResetIssue(Duration.ofSeconds(60), 7, 20)));
+        runner.withPropertyValues("member.limits.password-reset-issue.interval=2m")
+                .run(context -> assertThat(context.getBean(MemberLimitProperties.class).passwordResetIssue())
+                        .isEqualTo(new MemberLimitProperties.ResetIssue(Duration.ofMinutes(2), 5, 20)));
+        runner.run(context -> assertThat(context.getBean(MemberLimitProperties.class).passwordResetIssue())
+                .isEqualTo(new MemberLimitProperties.ResetIssue(Duration.ofSeconds(60), 5, 20)));
+    }
+
+    @Test
+    void passwordResetIssueRejectsZeroMaximumsOrNonPositiveInterval() { // 전부 제한·간격 없음으로 조용히 바뀌지 않게
+        for (String bad : new String[] {"member.limits.password-reset-issue.hourly-max=0",
+                "member.limits.password-reset-issue.daily-max=0", "member.limits.password-reset-issue.interval=0s"}) {
+            runner.withPropertyValues(bad).run(context -> assertThat(context).as(bad).hasFailed());
+        }
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(MemberLimitProperties.class)
     static class PropertiesConfig {
