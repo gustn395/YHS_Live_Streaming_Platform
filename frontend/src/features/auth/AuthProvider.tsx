@@ -370,8 +370,11 @@ export function AuthProvider<P>({
         return scope.endSession(epoch, 'reauthRequired');
       }
       const ended = scope.endSession(epoch, 'accountDisabled');
-      // `/me` 403과 같은 확정 응답이라 다른 탭에도 알린다(FE-D051 (1)).
-      if (ended) lifecycle?.post({ type: 'session-lost', reason: 'accountDisabled' });
+      // `/me` 403과 같은 세션 종료 확정이다: 결과 불명 표시를 지우고(FE-D048 (5)) 다른 탭에도 알린다(FE-D051 (1)).
+      if (ended) {
+        lifecycle?.markers.clearRefreshState();
+        lifecycle?.post({ type: 'session-lost', reason: 'accountDisabled' });
+      }
       return ended;
     },
     [scope, lifecycle],

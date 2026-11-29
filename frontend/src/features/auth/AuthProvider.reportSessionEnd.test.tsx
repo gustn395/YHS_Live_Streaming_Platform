@@ -6,7 +6,7 @@ import { server } from '../../test/msw/server';
 import { createFakeLocks } from '../../test/fakeLocks';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createApiClient } from '../../shared/api/apiClient';
-import { REAUTH_KEY } from './authMarkers';
+import { REAUTH_KEY, REFRESH_STATE_KEY } from './authMarkers';
 import { AuthProvider } from './AuthProvider';
 import type { AuthState } from './authState';
 import { createMemberAuthAdapter } from './memberAuthAdapter';
@@ -62,6 +62,33 @@ beforeEach(() => {
 });
 
 describe('reportSessionEnd(FE-T060)', () => {
+  it('accountDisabled(세션 종료 확정)는 결과 불명 표시를 지운다(FE-D048 (5))', async () => {
+    await renderAuthenticated();
+    localStorage.setItem(REFRESH_STATE_KEY, 'unknown');
+    act(() => {
+      auth().reportSessionEnd(1, 'accountDisabled');
+    });
+    expect(localStorage.getItem(REFRESH_STATE_KEY)).toBeNull();
+  });
+
+  it('이전 세대의 accountDisabled 보고는 결과 불명 표시를 지우지 않는다', async () => {
+    await renderAuthenticated();
+    localStorage.setItem(REFRESH_STATE_KEY, 'unknown');
+    act(() => {
+      auth().reportSessionEnd(0, 'accountDisabled');
+    });
+    expect(localStorage.getItem(REFRESH_STATE_KEY)).toBe('unknown');
+  });
+
+  it('reauthRequired는 결과 불명 표시를 지우지 않는다', async () => {
+    await renderAuthenticated();
+    localStorage.setItem(REFRESH_STATE_KEY, 'unknown');
+    act(() => {
+      auth().reportSessionEnd(1, 'reauthRequired');
+    });
+    expect(localStorage.getItem(REFRESH_STATE_KEY)).toBe('unknown');
+  });
+
   it('현재 세대의 accountDisabled는 확정 세션 상실로 끝내고 다른 탭에 세션 상실 알림을 보낸다', async () => {
     const { fake, logoutCalls } = await renderAuthenticated();
     let ended = false;

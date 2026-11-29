@@ -632,3 +632,12 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D055~FE-D059](deci
 | S5 최종(CR 반영분) | lint / typecheck / `npx vitest run` / build | 0 / 0 / 51파일 826건 통과 / 성공·checkDist 통과 |
 | 로컬 E2E 4회차 | 1차 기동 실패: Backend `member.otp.hmac-key가 Base64 형식이 아니다` — 원인은 로컬 실행 스크립트(저장소 밖)에서 Git Bash(MSYS)가 `/`로 시작한 난수 키 환경변수를 Windows 경로로 바꾼 것. 키가 `/`로 시작하지 않게 생성하도록 스크립트만 고침(제품·저장소 변경 없음) | 재기동 뒤 **Full 9 통과(135s 실측) / PR 7 통과(54s 실측)**. `hibp_stub_check --min-ok 16` → ok 16·unexpected 0 |
 | 정리 | Frontend·Backend·스텁 종료, `down -v` | `yhs-e2e` 컨테이너 0·볼륨 0, 스텁 통계 파일 삭제 |
+
+#### Phase 5 CodeRabbit 2차(CR3) — 커밋 e4cf778 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| CR3 RED·GREEN | `reportSessionEnd` 결과 불명 표시 테스트 2건 추가 → `npx vitest run src/features/auth/AuthProvider.reportSessionEnd.test.tsx` | 1건 실패(accountDisabled 뒤 표시가 남음, 나머지 1건은 reauthRequired·이전 세대 유지 확인으로 통과) → `clearRefreshState()` 추가 뒤 통과. features/auth 265 통과, lint·typecheck 0 |
+| S6(CR3) | Standards·Spec 하위 리뷰 | 규칙 위반 0·Spec 지적 0. 판단 사항 중 테스트 구조(두 경우 분리, 제목의 작업 이력 제거) 반영 → 7건 통과. 공용 헬퍼로 묶기(여러 파일 리팩토링)·해제 순서 통일(`endSession` 성공 뒤 해제가 이전 세대 보고에 더 안전)은 보류 |
+| S5 재검증·S10(CR3) | lint / typecheck / `npx vitest run` / build, 보안 리뷰 | 0 / 0 / 51파일 829건 통과 / 성공·checkDist 통과, S10 후보 0건 |
+| S5 최종·로컬 E2E 5회차(CR3) | `down -v` 뒤 기동, Full 9 → PR 7(HIBP 스텁) | **9 통과(121s 실측) / 7 통과(44s 실측)**, `hibp_stub_check --min-ok 16` ok 16·unexpected 0, `yhs-e2e` 컨테이너·볼륨 0 |

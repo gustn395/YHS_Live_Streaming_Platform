@@ -173,7 +173,7 @@ FE-07(#40)에서 바뀐 것은 앱 레이아웃·내 정보 화면·공유 회�
     로그아웃·세션 상실 알림을 받았으면 결과를 버린다 — 미인증 탭은 세대가 오르지 않으므로 알림 번호로 구분. 앱 시작 확인도 같은 번호로, 도중에 알림을 받았으면 늦은 인증 결과 대신 미인증(`initial`)으로 끝낸다. 초기화 중 마지막 종료 알림 뒤에 받은 로그인 알림은 초기 결과가 커밋된 뒤 한 번 처리한다: 인증이면 `/me`로 주체를 맞추고, 미인증이면 위 미인증 탭 규칙대로 `/me`만 확인한다). `visibilitychange`(visible, 마지막 확인 뒤 60초 이상)와
     `pageshow`(persisted)에 인증 상태면 재확인(401이면 Refresh 절차). `logout()`은 진행 중이면 `busy`, 생명주기가 없거나 미인증이면 `failed`, 204면 결과 불명 표시 해제·`endSession(signedOut)`·로그아웃 알림, 실패면 `failed`(상태 유지).
     `completeLogin`은 두 표시를 지우고 로그인 알림을 보낸다. Context에 `logout`·`verifyOtp`(lifecycle이 있을 때만)를 더했다. FE-07에서 `reportSessionEnd(epoch, reason)`을
-    더했다: 인증 상태이고 세대가 같을 때만, `accountDisabled`는 `endSession`+세션 상실 알림, `reauthRequired`는 재인증 표시+`endSession`(알림 없음), 서버 로그아웃 없음. lifecycle이 없는 어댑터(테스트 가안)는
+    더했다: 인증 상태이고 세대가 같을 때만, `accountDisabled`는 `endSession`+결과 불명 표시 해제(FE-D048 (5))+세션 상실 알림, `reauthRequired`는 재인증 표시+`endSession`(알림 없음), 서버 로그아웃 없음. lifecycle이 없는 어댑터(테스트 가안)는
     401이면 FE-04처럼 세션 상실만 한다.
   - `LogoutButton.tsx`(+`logoutText.ts`): 진행 중 비활성·동기 플래그, `signedOut`이면 `/login` replace, `failed`면 `role="alert"` 안내. `RedirectIfAuthenticated.tsx`:
     인증이면 `/app` replace, 초기화 중(오류 없음)이면 로딩, 그 밖은 자식 화면.
