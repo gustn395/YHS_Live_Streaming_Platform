@@ -331,6 +331,72 @@ describe('AuthProvider 인증 생명주기', () => {
       expect(meCalls).toBe(2);
     });
 
+    it('앱 시작 결과가 미인증이어도 확인 중 받은 로그인 알림은 초기화 뒤 /me로 확인해 연다(Web Locks 미지원, CodeRabbit)', async () => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((r) => (release = r));
+      let meCalls = 0;
+      server.use(
+        http.get(ME, async () => {
+          meCalls += 1;
+          if (meCalls === 1) {
+            await gate;
+            // 재인증 필요 표시를 남기지 않는 미인증(계정 사용 중지)으로 끝낸다
+            return problem(403, 'MEMBER_ACCOUNT_DISABLED');
+          }
+          return HttpResponse.json(profile());
+        }),
+      );
+      const { fake } = renderLifecycle({ locks: false });
+      await waitFor(() => expect(meCalls).toBe(1));
+      fromOtherTab(fake, { type: 'login' });
+      release();
+      await waitFor(() => expect(stateText()).toBe('auth:7:USER:1'));
+      expect(meCalls).toBe(2);
+    });
+
+    it('앱 시작 확인 중 종료 알림만 받았으면 초기화 뒤 다시 확인하지 않는다(Web Locks 미지원)', async () => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((r) => (release = r));
+      let meCalls = 0;
+      server.use(
+        http.get(ME, async () => {
+          meCalls += 1;
+          await gate;
+          return problem(401, 'AUTH_UNAUTHENTICATED');
+        }),
+      );
+      const { fake } = renderLifecycle({ locks: false });
+      await waitFor(() => expect(meCalls).toBe(1));
+      fromOtherTab(fake, { type: 'login' });
+      fromOtherTab(fake, { type: 'logout' });
+      release();
+      await waitFor(() => expect(stateText()).toMatch(/^unauth:/));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(meCalls).toBe(1);
+    });
+
+    it('앱 시작 결과가 인증이어도 확인 중 받은 로그인 알림은 초기화 뒤 /me로 주체를 맞춘다(다른 회원이면 재인증 필요)', async () => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((r) => (release = r));
+      let meCalls = 0;
+      server.use(
+        http.get(ME, async () => {
+          meCalls += 1;
+          if (meCalls === 1) {
+            await gate;
+            return HttpResponse.json(profile(7));
+          }
+          return HttpResponse.json(profile(8));
+        }),
+      );
+      const { fake } = renderLifecycle();
+      await waitFor(() => expect(meCalls).toBe(1));
+      fromOtherTab(fake, { type: 'login' });
+      release();
+      await waitFor(() => expect(stateText()).toBe('unauth:reauthRequired:2'));
+      expect(meCalls).toBe(2);
+    });
+
     it('언마운트하면 채널을 닫는다', async () => {
       server.use(http.get(ME, () => HttpResponse.json(profile())));
       const { fake, view } = renderLifecycle();

@@ -143,6 +143,12 @@ export function AuthProvider<P>({
     dispatch({ type: 'LOGIN_SUCCEEDED', epoch, principal: result.principal as P });
   }, [lifecycle, scope]);
 
+  /** 다른 탭 로그인 알림: 인증 탭은 `/me`로 주체를 맞추고(재인증 필요 표시와 무관), 미인증 탭은 `/me`만 확인해 연다(FE-D049 (4), FE-D051 (1)). */
+  const handleOtherTabLogin = useCallback(() => {
+    if (scope.isAuthenticated()) void checkInUse(scope.currentEpoch(), false);
+    else void adoptOtherTabLogin();
+  }, [scope, checkInUse, adoptOtherTabLogin]);
+
   const onChannelMessage = useCallback(
     (message: AuthMessage) => {
       if (!lifecycle) return;
@@ -160,14 +166,12 @@ export function AuthProvider<P>({
           scope.endSession(epoch, message.reason);
           return;
         case 'login':
-          // 인증 탭은 `/me`로 주체를 맞춘다. 재인증 필요 표시는 미인증 탭의 자동 복원만 막는다(FE-D049 (4), FE-D051 (1)).
           if (!initDoneRef.current) loginAfterEndNoticeRef.current = true;
-          else if (scope.isAuthenticated()) void checkInUse(epoch, false);
-          else void adoptOtherTabLogin();
+          else handleOtherTabLogin();
           return;
       }
     },
-    [lifecycle, scope, checkInUse, adoptOtherTabLogin],
+    [lifecycle, scope, handleOtherTabLogin],
   );
 
   // 브리지는 하나만 붙는다. StrictMode의 effect 재실행도 해제 → 연결로 짝을 맞춘다(FE-T014).
@@ -262,8 +266,6 @@ export function AuthProvider<P>({
           if (result.authenticated && endNoticeSeqRef.current !== noticeSeq) {
             initDoneRef.current = true;
             dispatch({ type: 'INIT_SUCCEEDED', requestId: id, epoch, result: { authenticated: false } });
-            // 종료 알림 뒤 다른 탭이 다시 로그인했으면 늦은 결과 대신 `/me`로 새로 확인한다(FE-D051 (1)).
-            if (loginAfterEndNoticeRef.current) void adoptOtherTabLogin();
             return;
           }
           if (result.authenticated && !scope.markAuthenticated(epoch)) {
@@ -289,8 +291,16 @@ export function AuthProvider<P>({
         },
       );
     },
-    [initConfig, cancelActive, adoptOtherTabLogin],
+    [initConfig, cancelActive],
   );
+
+  // 초기화 중 마지막 종료 알림 뒤에 받은 로그인 알림은 초기 결과(인증·미인증)가 커밋된 뒤 한 번 처리한다(FE-D051 (1)).
+  // 커밋 뒤라 인증 탭의 확인은 초기 결과의 principal과 비교한다. 종료 알림만 받았으면 표시가 없어 다시 확인하지 않는다.
+  useEffect(() => {
+    if (state.status === 'initializing' || !loginAfterEndNoticeRef.current) return;
+    loginAfterEndNoticeRef.current = false;
+    handleOtherTabLogin();
+  }, [state.status, handleOtherTabLogin]);
 
   useEffect(() => {
     startInit('INIT_STARTED');

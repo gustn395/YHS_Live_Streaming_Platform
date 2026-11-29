@@ -555,6 +555,24 @@ CodeRabbit 인라인 4건, 모두 현재 코드에서 유효해 반영했다(S8)
 - 차이 정리: [FE-D044](decisions.md#1-확정-결정) (2)의 실행 범위 문장(PR E2E-01·02, 전체 01~03)이 [FE-D054](decisions.md#1-확정-결정) (1)로 E2E-04~08이 더해진 뒤의 실제 범위(PR 7건, 전체 8건)와 달라, 사용자 결정(Q2=a)으로 FE-D044 (2)에 반영 문장을 덧붙였다(새 ID 없음, 규칙 변경 없음).
 - Gate: check_skills가 S6·S10 앞 S5 Skill 호출 기록 없음(순서 위반 2건)을 보고했다. S5 명령은 S6 전에 실행했고(736건 통과) 반영 뒤 S5도 마쳤으므로, 사용자 결정(Q1=a)으로 충족으로 인정했다.
 
+### 2026-11-29 FE-05(Issue #35) CodeRabbit 3차 리뷰 반영 — 기준 커밋 deabd61 + 작업 트리(커밋 전)
+
+CodeRabbit 인라인 2건, 모두 현재 코드·문서에서 유효해 반영했다(S8). 순서는 S5 → S6 → 반영 → S5 → S10. 모두 Claude가 실행했고 Backend는 실행하지 않았다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | Provider: 앱 시작 결과가 미인증·인증일 때 확인 중 받은 로그인 알림, 종료 알림만 받은 경우(Web Locks 미지원 포함) 3건 | 2건 실패(미인증 결과에서 `/me` 재확인 없음, 인증 결과에서 다른 회원 미검출). 종료 알림만은 기존 동작 확인이라 처음부터 통과. 미인증 테스트는 처음에 준비 단계가 틀려(Web Locks 미지원 `/me` 401은 재인증 필요라 알림 무시가 맞음) `/me` 403 계정 사용 중지로 바꿔 의도한 이유로 실패하는 것을 확인 |
+| GREEN | 초기화 중 받은 로그인 알림을 초기 결과 커밋 뒤 effect에서 한 번 처리(`loginAfterEndNoticeRef`) | 통과(auth·api 392건) |
+| S5 | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 741건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| S6 재리뷰 반영 | 로그인 알림 처리 중복을 `handleOtherTabLogin`으로 정리, FE-D051 근거 열에 출처 추가(Standards) | 반영 안 함: `checkInUse` boolean 인자(기존 패턴), module·test-spec 서술(역할이 다른 문서), 초기 결과 커밋 직전 틈의 중복 `/me`·기존 경쟁(Spec, 결정적 재현 테스트 없음, 아래 관찰) |
+| S5(재리뷰 반영 뒤) | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 44파일 741건 통과 / 성공·checkDist 통과 / 오류 없음 |
+| S10 | 반영분 보안 리뷰(하위 작업) | 신뢰도 8 이상 후보 0건 |
+| 로컬 E2E 7회차(최종 코드) | Full 8 → PR 7(HIBP 스텁, dev 서버, 메일 환경변수) | **Full 8 통과(1.9분) / PR 7 통과(42.5초)**. Backend 기동 23초. 스텁 `ok 15·unexpected 0`(`--min-ok 15` 통과). 컨테이너·볼륨 0, 포트 닫힘, 임시 폴더 삭제 |
+
+- 문서: [FE-D051](decisions.md#1-확정-결정) (2)에 BFCache 복원의 60초 간격 예외를 보완(2-5 사용자 보완·FE-T048·코드와 같은 내용, 정책 변경 아님, 새 ID 없음). module·test-spec FE-T048·집계 갱신.
+- 관찰(알려진 한계): `initDoneRef`가 켜진 뒤 초기 결과가 커밋되기 전의 짧은 틈에 로그인 알림이 오면 `/me`를 한 번 더 부를 수 있고(세대·인증 확인으로 무해), 같은 틈에 인증 탭 확인이 이전 principal 없이 돌 수 있다(이번 변경 전부터 있던 경쟁).
+- 미실행: GitHub CI(PR에서 확인), `coderabbit review --agent`(CLI 미설치, 사용자 지시).
+
 ### 2026-11-28 FE-06(Issue #32) CodeRabbit 리뷰 반영 — 기준 커밋 ae0ac44 + 작업 트리(커밋 전)
 
 인라인 2건을 지금 코드와 실제 데이터로 확인했다(S8). Docker·Backend는 실행하지 않았다.
