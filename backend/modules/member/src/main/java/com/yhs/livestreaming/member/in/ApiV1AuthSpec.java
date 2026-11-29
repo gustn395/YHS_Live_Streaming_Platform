@@ -117,7 +117,9 @@ public interface ApiV1AuthSpec {
 
     @Operation(summary = "OTP 확인(로그인 완료)",
             description = "OTP가 맞으면 Access Token(__Host-yhs_at, 15분)·Refresh Token(__Secure-yhs_rt, 7일 절대 만료) 쿠키를 "
-                    + "주고 Challenge 쿠키를 지우며 CSRF 토큰을 새로 발급한다. 가입 후 첫 OTP 성공이면 계정이 ACTIVE가 된다.",
+                    + "주고 Challenge 쿠키를 지우며 CSRF 토큰을 새로 발급한다. 가입 후 첫 OTP 성공이면 계정이 ACTIVE가 된다. "
+                    + "요청에 이 브라우저의 이전 Access·Refresh 쿠키가 있으면 그 이전 로그인 세션을 서버에서 폐기한다"
+                    + "(폐기에 실패해도 로그인은 성공한다).",
             security = @SecurityRequirement(name = CSRF_SCHEME))
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "로그인 완료. Set-Cookie: __Host-yhs_at, __Secure-yhs_rt, XSRF-TOKEN",
@@ -141,6 +143,8 @@ public interface ApiV1AuthSpec {
     })
     ResponseEntity<LoginSuccessResponse> verifyOtp(
             @Parameter(in = ParameterIn.COOKIE, name = MemberAuthCookies.OTP_CHALLENGE, description = "OTP Challenge") String challengeId,
+            @Parameter(hidden = true) AuthenticatedMember accessPrincipal,
+            @Parameter(in = ParameterIn.COOKIE, name = MemberAuthCookies.REFRESH_TOKEN, description = "이전 로그인의 Refresh Token(있으면 그 세션을 폐기)") String previousRefreshToken,
             @RequestBody OtpVerifyRequest request,
             @Parameter(hidden = true) HttpServletRequest httpRequest,
             @Parameter(hidden = true) HttpServletResponse httpResponse);

@@ -55,8 +55,15 @@ public class MemberLoginConfig {
     @Bean
     LoginCompletionService loginCompletionService(MemberRepository members, LoginSessionStore sessions,
                                                   AccessTokenIssuer accessTokenIssuer, Clock clock,
-                                                  GoogleAccountRepository googleAccounts) {
-        return new LoginCompletionService(members, sessions, accessTokenIssuer, clock, googleAccounts);
+                                                  GoogleAccountRepository googleAccounts,
+                                                  PreviousSessionRevoker previousSessionRevoker) {
+        return new LoginCompletionService(members, sessions, accessTokenIssuer, clock, googleAccounts,
+                previousSessionRevoker);
+    }
+
+    @Bean
+    PreviousSessionRevoker previousSessionRevoker(LoginSessionStore sessions) {
+        return new PreviousSessionRevoker(sessions);
     }
 
     @Bean

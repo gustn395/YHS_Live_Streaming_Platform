@@ -150,4 +150,14 @@
 | 2026-11-29 | `./gradlew :modules:member:test --tests "*MemberAdminPropertiesTest" --tests "*AdminMemberChangeServiceTest"` (S6 수용 지적의 회귀 테스트, 수정 전 RED) | 18건 중 2 실패 | `500us` 설정이 기동됨(0ms=무기한 대기), Redis 뒤 reload. 수정 뒤 같은 테스트 + `*LoginCompletionServiceTest`·`*AdminMemberLockPersistenceTest` 통과(3·15·30·8건) |
 | 2026-11-29 18:09 | `./gradlew :modules:global:test :modules:member:test :app:test --rerun --continue` (S6 반영 뒤 S5) | 성공(exit 0). global 55, member 451, app 194 통과 | 실패·건너뜀 0 |
 
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*PreviousSessionRevokerTest"` (#43 S3, 빈 골격 상태 RED) | 13건 중 9 실패 | 폐기 없음·WARN 없음·toString 토큰 노출(기대한 실패). 부정 테스트 4건은 골격에서도 통과. 구현 뒤 13건 통과 |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*LoginCompletionServiceTest"` (#43 MB-T102 RED, 시그니처만 바꾼 상태) | 1 실패 | 성공 경로에서 이전 세션 미폐기(기대한 실패). 구현 뒤 `*LoginCompletionServiceTest`·`*PreviousSessionRevokerTest` 통과 |
+| 2026-11-29 | `./gradlew :app:test --tests "*PreviousSessionRevokeIntegrationTest" --tests "*GoogleOAuthLoginIntegrationTest.googleReLogin*"` (#43 컨트롤러 연결 전 RED) | 7건 중 6 실패 | 이전 Access 200·이전 세션 키 남음(기대한 실패). 연결 뒤 같은 클래스 + `*GoogleOAuthLoginIntegrationTest`·`*OpenApi*` 통과(6·29·12건) |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*LoginCompletionAdminRacePersistenceTest"` (#43 보완 조건 1, 구현 뒤 작성) | 성공(7건) | 변경 검사: 폐기를 잠금 트랜잭션 안으로 옮기면 이 테스트와 `LoginCompletionServiceTest` 2건이 실패(40건 중 3), 원복 뒤 통과 |
+| 2026-11-29 | `./gradlew :modules:member:test --tests "*RedisLoginSessionRotationTest"` (#43 보완 조건 3, 기존 MB-T041 단언 추가) | 성공(18건) | MEMBER_MISMATCH 때 Refresh 키·색인 유지 |
+| 2026-11-29 | `./gradlew :modules:global:test :modules:member:test :app:test` (#43 증분) | 성공(exit 0). global 55, member 468, app 201 통과 | 실패·건너뜀 0. 실제 브라우저 응답 도착 순서는 미검증(MB-D041 ⑥) |
+
+| 2026-11-29 | `./gradlew :modules:global:test :modules:member:test :app:test --rerun --continue` (#43 S6 반영·생성자 주입 뒤, S7 뒤 최종 S5) | 성공(exit 0). global 55, member 468, app 202 통과 | 실패·건너뜀 0. app +1은 OTP 오류 통합 테스트(구현 뒤 작성) |
+| 2026-11-29 | `./gradlew :app:build` (#43 Commit 전) | 성공(exit 0) | WAR 2개 생성 |
+
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음).

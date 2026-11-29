@@ -20,6 +20,7 @@ import com.yhs.livestreaming.member.app.otp.LoginChallenge;
 import com.yhs.livestreaming.member.app.login.LoginCompletionService;
 import com.yhs.livestreaming.member.app.login.LoginService;
 import com.yhs.livestreaming.member.app.login.LogoutService;
+import com.yhs.livestreaming.member.app.login.PreviousSession;
 import com.yhs.livestreaming.member.app.login.RefreshService;
 import com.yhs.livestreaming.member.app.otp.OtpResent;
 import com.yhs.livestreaming.member.app.otp.OtpService;
@@ -114,13 +115,18 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
     @PostMapping("/otp/verify")
     public ResponseEntity<LoginSuccessResponse> verifyOtp(
             @CookieValue(name = MemberAuthCookies.OTP_CHALLENGE, required = false) String challengeId,
+            @AuthenticationPrincipal AuthenticatedMember accessPrincipal,
+            @CookieValue(name = MemberAuthCookies.REFRESH_TOKEN, required = false) String previousRefreshToken,
             @Valid @RequestBody OtpVerifyRequest request,
             HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
         rateLimiter.acquire(RateLimitScope.OTP, ClientIp.of(httpRequest));
         VerifiedOtp verified = otpService.verify(requireChallenge(challengeId), request.code());
         // Challenge는 위에서 소비됐다. 쓸모없어진 쿠키를 먼저 지우고, 아래에서 실패하면 인증 쿠키 없이 다시 로그인하게 한다.
         cookies.clearChallenge(httpResponse);
-        CompletedLogin login = loginCompletionService.complete(verified);
+        // 이 브라우저의 이전 로그인 세션(필터가 확인한 Access 주체·Refresh 쿠키)은 완료 트랜잭션 커밋 뒤, 아래에서 새 쿠키를
+        // 쓰기 전에 best-effort로 폐기된다(MB-D041)
+        CompletedLogin login = loginCompletionService.complete(verified,
+                new PreviousSession(accessPrincipal, previousRefreshToken));
         cookies.writeAccessToken(httpResponse, login.accessToken().value(), login.accessToken().expiresAt());
         cookies.writeRefreshToken(httpResponse, login.refreshToken(), login.sessionExpiresAt());
         // 최종 인증 성공 = 인증 상태 변경: CSRF 토큰을 새로 만든다(G-D014). 1차 인증에서는 하지 않는다.
