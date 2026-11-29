@@ -61,7 +61,8 @@ public class RedisLoginSessionStore implements LoginSessionStore, LoginSessionVe
             result = redis.execute(CREATE,
                     List.of(SESSION_PREFIX + session.sessionId(), REFRESH_PREFIX + session.refreshTokenHash(),
                             RedisKeys.memberSessions(session.memberId())),
-                    Long.toString(session.memberId()), session.refreshTokenHash(), session.sessionId(), expiresAt);
+                    Long.toString(session.memberId()), session.refreshTokenHash(), session.sessionId(), expiresAt,
+                    SESSION_PREFIX);
         } catch (DataAccessException ex) {
             throw unavailable(ex);
         }

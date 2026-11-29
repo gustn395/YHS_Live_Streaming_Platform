@@ -70,6 +70,8 @@ jobs:
       MEMBER_SMTP_STARTTLS: 'false'
       MEMBER_OTP_MAIL_FROM: no-reply@e2e.test
       MEMBER_OAUTH_PUBLIC_BASE_URL: http://localhost:4173
+      # 비밀번호 재설정 링크의 Frontend 출처(MB-D034, 기본값 없는 필수 값). E2E는 vite preview 출처를 쓴다
+      MEMBER_PASSWORD_RESET_LINK_BASE_URL: http://localhost:4173
       BACKEND_PORT: '18080'
       SERVER_ADDRESS: 127.0.0.1
       AUTH_JWT_KEY_ID: e2e-ci

@@ -35,3 +35,4 @@
 - Frontend 전달 안건: 가입 비밀번호 길이·오류 문구, 로그인 화면 길이 검사 없음(MB-D026), 가입 IP 제한·`Retry-After`(MB-D027). Issue #24에서 FE 문서·코드는 고치지 않는다. 반영 위치: FE-03(PR #20), Merge 순서 #24 → FE-03.
 - Frontend 전달 안건: 현재 회원 조회 `GET /api/v1/members/me`·닉네임 수정(MB-D028), FE-U02(실제 Auth Adapter). Issue #27에서 FE 문서·코드는 고치지 않는다.
 - Frontend 전달 안건: 비밀번호 변경 화면(`PUT /api/v1/members/me/password`, 오류 코드), 재설정 요청·확정 화면(`/password-reset#token=`, 항상 202, 토큰 무효 400), 배포 시 기존 세션 무효로 전원 재로그인(MB-D032~D034). Issue #36에서 FE 문서·코드는 고치지 않는다.
+- 후속 과제(PR #37 CodeRabbit 대응에서 발견, 이번 PR에서 고치지 않음): `member.limits.otp-issue`·`login-failure`는 일부 필드만 설정하면 나머지가 null·0으로 바인딩된다(`ResetIssue`처럼 필드별 기본값·범위 검사 필요). `MemberOAuthProperties`는 공개 출처의 포트 범위(1~65535)를 검사하지 않는다.

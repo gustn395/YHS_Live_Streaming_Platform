@@ -14,6 +14,7 @@ public record MemberPasswordResetProperties(String linkBaseUrl) {
 
     private static final String NAME = "MEMBER_PASSWORD_RESET_LINK_BASE_URL";
     private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
+    private static final int MAX_PORT = 65535;
 
     public MemberPasswordResetProperties {
         linkBaseUrl = requireOrigin(linkBaseUrl);
@@ -39,6 +40,11 @@ public record MemberPasswordResetProperties(String linkBaseUrl) {
                 && uri.getRawFragment() == null && uri.getRawUserInfo() == null;
         if (scheme == null || uri.getHost() == null || !bare) {
             throw new IllegalArgumentException(NAME + "은 경로 없는 http(s) 출처여야 한다");
+        }
+        // java.net.URI는 포트 범위를 검사하지 않는다(예: :70000도 통과). 생략(-1)이거나 1~65535만 받는다
+        int port = uri.getPort();
+        if (port != -1 && (port < 1 || port > MAX_PORT)) {
+            throw new IllegalArgumentException(NAME + "의 포트는 1~65535여야 한다");
         }
         boolean https = "https".equalsIgnoreCase(scheme);
         boolean loopbackHttp = "http".equalsIgnoreCase(scheme) && LOOPBACK.contains(uri.getHost().toLowerCase());

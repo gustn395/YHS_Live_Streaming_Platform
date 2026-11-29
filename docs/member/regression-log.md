@@ -128,5 +128,12 @@
 | 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (#36 S6 반영 뒤 S5) | 성공(exit 0). global 55, member 380, app 172 통과 | |
 | 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (#36 S10·S7 뒤 최종 S5) | 성공(exit 0). global 55, member 380, app 172 통과(실패·오류·건너뜀 0) | |
 | 2026-11-29 | `.\gradlew.bat :app:build` (#36 Commit 직전) | 성공(exit 0) | |
+| 2026-11-29 | GitHub Actions `E2E CI / e2e-run`·`e2e-ci` (PR #37, 커밋 03feb01) | 실패. Start Backend에서 "Backend 프로세스가 기동 중 종료됐다", 이어서 Gate 실패 | 가장 유력한 원인: 워크플로 env에 `MEMBER_PASSWORD_RESET_LINK_BASE_URL` 없음(기본값 없는 필수 값). Backend 예외 원문은 미확인. 성공 여부는 Push 뒤 확인 |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test --tests "*MemberPasswordResetPropertiesTest" --tests "*MemberLimitPropertiesTest" --tests "*RedisLoginSessionIndexTest"` (PR #37 대응, 테스트 먼저) | 실패(의도). 6건: 포트 70000·65536·0 통과, 부분 설정 시 `interval=null`·`dailyMax=0`, 최대값 0 허용, 생성 때 죽은 sid 잔존(3건) | |
+| 2026-11-29 | `.\gradlew.bat :modules:member:test` (PR #37 구현 뒤) | 실패 1 → 성공. `pruningDoesNotShortenTheIndexExpiry`: 정리로 빈 SET이 지워져 TTL이 새 세션 만료로 줄어듦 → 정리 전 만료를 기억해 늦은 값 유지로 수정 뒤 member 386 통과 | |
+| 2026-11-29 | `.\gradlew.bat :app:test --tests "*PasswordChangeApiIntegrationTest" --tests "*PasswordResetApiIntegrationTest"` (PR #37 지적 5·6 단언 보강) | 성공. 6·7건 | 현재 구현에서 바로 통과(RED 없음, 검증 범위만 넓힘) |
+| 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (PR #37 대응 S5) | 성공(exit 0). global 55, member 386, app 172 통과 | |
+| 2026-11-29 | `.\gradlew.bat :modules:global:test --rerun :modules:member:test --rerun :app:test --rerun --continue` (PR #37 S6 반영 뒤 S5, S10 뒤 최종 S5 각 1회) | 성공(exit 0). 두 번 모두 global 55, member 386, app 172 통과(실패·오류·건너뜀 0) | S6 반영: 재설정 통합 테스트의 쿠키 배열을 `Browser` record로 |
+| 2026-11-29 | `.\gradlew.bat :app:build` (PR #37 대응 Commit 직전) | 성공(exit 0) | |
 
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음).

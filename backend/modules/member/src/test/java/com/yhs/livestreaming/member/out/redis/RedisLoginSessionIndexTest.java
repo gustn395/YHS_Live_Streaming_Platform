@@ -66,6 +66,52 @@ class RedisLoginSessionIndexTest extends RedisTestSupport {
     }
 
     @Test
+    void createPrunesDeadSidsButKeepsLiveSessionsOfTheMember() { // PR #37 CodeRabbit, MB-D032
+        store.create(new NewLoginSession(SID, MEMBER, HASH_1, inDays(7)));                 // 살아 있는 같은 회원 세션
+        store.create(new NewLoginSession(OTHER_SID, 7L, HASH_2, inDays(7)));               // 다른 회원의 실제 세션
+        redisTemplate.opsForSet().add(INDEX, "gone-sid", "string-sid", "old-format-sid", OTHER_SID);
+        redisTemplate.opsForValue().set("auth:session:string-sid", "not-a-hash");          // HASH가 아닌 세션 키
+        redisTemplate.opsForHash().put("auth:session:old-format-sid", "memberId", "42");  // 형식 표지 없음
+        String newSid = "N".repeat(43);
+
+        store.create(new NewLoginSession(newSid, MEMBER, HASH_3, inDays(7)));
+
+        assertThat(redisTemplate.opsForSet().members(INDEX)).containsExactlyInAnyOrder(SID, newSid);
+        // 정리는 색인에서만 뺀다: 실제 세션·키는 지우지 않는다
+        assertThat(store.verify(OTHER_SID, 7L)).isEqualTo(LoginSessionStatus.ACTIVE);
+        assertThat(redisTemplate.opsForSet().isMember("auth:member:7:sessions", OTHER_SID)).isTrue();
+        assertThat(redisTemplate.opsForValue().get("auth:session:string-sid")).isEqualTo("not-a-hash");
+        assertThat(redisTemplate.hasKey("auth:session:old-format-sid")).isTrue();
+        assertThat(store.verify(SID, MEMBER)).isEqualTo(LoginSessionStatus.ACTIVE);
+    }
+
+    @Test
+    void repeatedLoginsDoNotAccumulateExpiredSids() { // PR #37 CodeRabbit: 로그인으로 TTL이 늘어도 죽은 sid가 쌓이지 않음
+        for (int i = 0; i < 5; i++) {
+            String sid = Character.toString((char) ('a' + i)).repeat(43);
+            store.create(new NewLoginSession(sid, MEMBER, Integer.toString(i).repeat(64), inDays(7)));
+            redisTemplate.delete("auth:session:" + sid); // 자연 만료를 흉내 낸다
+        }
+        String last = "z".repeat(43);
+
+        store.create(new NewLoginSession(last, MEMBER, "9".repeat(64), inDays(7)));
+
+        assertThat(redisTemplate.opsForSet().members(INDEX)).containsExactly(last);
+    }
+
+    @Test
+    void pruningDoesNotShortenTheIndexExpiry() { // MB-D032: TTL 단축 방지 유지
+        Instant later = inDays(7);
+        store.create(new NewLoginSession(SID, MEMBER, HASH_1, later));
+        redisTemplate.delete("auth:session:" + SID);
+
+        store.create(new NewLoginSession(OTHER_SID, MEMBER, HASH_2, inDays(3)));
+
+        assertThat(redisTemplate.opsForSet().members(INDEX)).containsExactly(OTHER_SID);
+        assertThat(absoluteExpiry(INDEX)).isEqualTo(later.toEpochMilli());
+    }
+
+    @Test
     void wrongTypeIndexKeyIsUnavailableAndNothingIsWritten() { // 쓰기 전 자료형 확인(MB-D035 ⑤)
         redisTemplate.opsForValue().set(INDEX, "not-a-set");
 

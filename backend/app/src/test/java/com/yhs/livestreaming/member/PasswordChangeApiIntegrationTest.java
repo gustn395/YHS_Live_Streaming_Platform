@@ -81,6 +81,9 @@ class PasswordChangeApiIntegrationTest {
 
         assertThat(response.getHeaders("Set-Cookie")).noneMatch(c -> c.startsWith(AuthCookieNames.ACCESS_TOKEN + "="));
         mockMvc.perform(get("/api/v1/members/me").cookie(here.access())).andExpect(status().isOk());
+        // PR #37 CodeRabbit: 남긴 세션은 Refresh까지 계속 쓸 수 있다(MB-D033)
+        mockMvc.perform(post("/api/v1/auth/refresh").with(RealCsrf.token(csrfToken)).cookie(here.refresh()))
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/members/me").cookie(other.access())).andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/v1/auth/refresh").with(RealCsrf.token(csrfToken)).cookie(other.refresh()))
                 .andExpect(status().isUnauthorized());

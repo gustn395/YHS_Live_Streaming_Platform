@@ -119,13 +119,20 @@ class PasswordResetApiIntegrationTest {
     @Test
     void confirmSetsTheNewPasswordLogsOutEverywhereAndTheLinkWorksOnce() throws Exception { // MB-T077
         signupAndActivate("tester01");
-        Cookie access = login("tester01", PASSWORD);
+        Browser first = login("tester01", PASSWORD);
+        Browser second = login("tester01", PASSWORD);
         request("tester01@example.com");
         String token = resetMail.lastTokenFor("tester01@example.com");
 
         confirm(token, NEW_PASSWORD).andExpect(status().isNoContent());
 
-        mockMvc.perform(get("/api/v1/members/me").cookie(access)).andExpect(status().isUnauthorized());
+        // PR #37 CodeRabbit: 그 회원의 모든 세션이 Access·Refresh 둘 다 무효다(MB-D034 ③)
+        for (Browser browser : new Browser[] {first, second}) {
+            mockMvc.perform(get("/api/v1/members/me").cookie(browser.access())).andExpect(status().isUnauthorized());
+            mockMvc.perform(post("/api/v1/auth/refresh").with(RealCsrf.token(csrfToken)).cookie(browser.refresh()))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("AUTH_REFRESH_INVALID"));
+        }
         mockMvc.perform(loginRequest("tester01", PASSWORD)).andExpect(status().isUnauthorized());
         clearOtpInterval();
         mockMvc.perform(loginRequest("tester01", NEW_PASSWORD)).andExpect(status().isOk());
@@ -204,7 +211,11 @@ class PasswordResetApiIntegrationTest {
         login(username, PASSWORD);
     }
 
-    private Cookie login(String username, String password) throws Exception {
+    /** 로그인을 마친 브라우저 한 개의 인증 쿠키. */
+    record Browser(Cookie access, Cookie refresh) {
+    }
+
+    private Browser login(String username, String password) throws Exception {
         clearOtpInterval();
         MockHttpServletResponse login = mockMvc.perform(loginRequest(username, password))
                 .andExpect(status().isOk()).andReturn().getResponse();
@@ -213,7 +224,8 @@ class PasswordResetApiIntegrationTest {
                         .with(RealCsrf.token(csrfToken)).cookie(challenge).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + otpMail.lastCodeFor(username + "@example.com") + "\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse();
-        return cookie(verified, AuthCookieNames.ACCESS_TOKEN);
+        return new Browser(cookie(verified, AuthCookieNames.ACCESS_TOKEN),
+                cookie(verified, MemberAuthCookies.REFRESH_TOKEN));
     }
 
     /** 같은 회원의 연속 로그인은 OTP 발급 간격(60초)에 걸리므로 간격 키만 지운다(다른 제한은 그대로). */

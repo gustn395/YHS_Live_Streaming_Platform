@@ -90,7 +90,7 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
 | 키 | 자료형 | 내용 | TTL |
 | --- | --- | --- | --- |
 | `auth:session:{sid}` | HASH | memberId, refreshHash(현재 Refresh 해시), expiresAt(ms), fmt(형식 표지 `2`, 없으면 검증·Refresh에서 없는 세션, MB-D032) | 절대 만료(PEXPIREAT, 7일, Rotation으로 연장 없음) |
-| `auth:member:{id}:sessions` | SET | 회원별 세션 색인(sid, MB-D032) | 가장 늦은 세션 절대 만료(늘리기만 함) |
+| `auth:member:{id}:sessions` | SET | 회원별 세션 색인(sid, MB-D032). 생성·전체 폐기 때 죽은 sid를 뺀다 | 가장 늦은 세션 절대 만료(늘리기만 함, 정리로 빈 SET이 지워져도 정리 전 만료 이상) |
 | `auth:pwreset:{sha256(token)}` | HASH | memberId(재설정 토큰, MB-D034) | 30분 |
 | `auth:pwreset:member:{id}:current` | STRING | 현재 재설정 토큰 해시 | 30분 |
 | `auth:pwreset:member:{id}:last-issued`·`issue:1h`·`issue:24h` | STRING·카운터 | 재설정 발급 간격·발급 수 | 60초·1시간·24시간 |
@@ -108,7 +108,7 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
 
 | Lua(`src/main/resources/redis/member`) | 원자 처리 범위 |
 | --- | --- |
-| `session_create` | 두 키가 모두 없고 색인 키가 SET이거나 없을 때만 쓴다(자료형 오류 -2는 저장 실패). 쓰기는 색인 SADD(TTL은 늘리기만) → 세션 HSET(`fmt=2`) → Refresh 순서라 중간에 멈춰도 색인에 없는 세션이 생기지 않는다. 결과를 확인하지 못하면(예외·null) 인증 쿠키를 주지 않는다 |
+| `session_create` | 두 키가 모두 없고 색인 키가 SET이거나 없을 때만 쓴다(자료형 오류 -2는 저장 실패). 쓰기는 죽은 sid 정리(세션 키 없음·HASH 아님·다른 회원·`fmt` 없음, SREM만) → 색인 SADD(TTL은 정리 전 만료와 새 만료 중 늦은 값 이상) → 세션 HSET(`fmt=2`) → Refresh 순서라 중간에 멈춰도 색인에 없는 세션이 생기지 않는다. 정리는 색인 크기만큼 조회한다(O(N)). 결과를 확인하지 못하면(예외·null) 인증 쿠키를 주지 않는다 |
 | `refresh_rotate` | 첫 쓰기 전에 이전 키 자료형·sid·memberId, 세션 자료형·회원·절대 만료(조회 값과 같고 지나지 않음)·현재 해시, 새 키 충돌을 모두 확인. USED면 세션과 (같은 sid인) 현재 Refresh 키 삭제. 쓰기는 새 Refresh 키(HSET + PEXPIREAT = 세션 만료) → 세션 `refreshHash` 순서라 중간에 멈춰도 새 토큰은 쓰이지 않는다. 세션이 없으면 만들지 않는다. `fmt=2`가 없는 세션은 무효. 재사용 폐기 뒤 색인에서 뺀다 |
 | `session_revoke` | 세션 회원이 같을 때만 세션 삭제 + 현재 Refresh 키(같은 sid일 때만) 삭제 → 색인에서 뺌. 없으면 0, 다른 회원이면 아무것도 지우지 않음 |
 | `credential_change` | 비밀번호 변경·재설정(MB-D035 ①⑤). 색인·OTP 포인터·재설정 포인터 자료형, 변경이면 남길 세션의 존재·소유·`fmt`, 재설정이면 토큰의 회원·현재 포인터 일치를 첫 쓰기 전에 확인(실패하면 -1·-3·-2, 아무것도 쓰지 않음). 쓰기는 색인의 같은 회원 세션·현재 Refresh 폐기(남길 sid 제외) → 색인 정리 → OTP 포인터·Challenge 삭제 → 재설정 토큰 삭제(재설정은 이것이 소비) 순서 |
@@ -133,8 +133,9 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
 - 변경(`PasswordChangeService`): 회원 재조회(없음·PENDING 401, DISABLED 403, 둘 다 요청 세션 폐기 + 컨트롤러가 인증 쿠키 삭제, MB-D028과 같은 처리) → GOOGLE·해시 없음 400 `MEMBER_PASSWORD_CHANGE_NOT_ALLOWED` → 변경 실패 차단 확인(429) → 현재 비밀번호 비교(틀리면 회원 단위 카운터 증가, 400 또는 10번째 429) → 성공 기록 → `NewPasswordCheck`(정책 위반은 `NewPasswordRejectedException` → 400 `errors[]` field=`newPassword`, 유출 400, HIBP 장애 503) → 새 해시 → `withLockedMember`: 잠근 행 해시가 확인 때와 같고 조건부 UPDATE가 1행일 때만(아니면 409) `credential_change`(change, 요청 sid 유지, 없으면 401로 롤백) → 커밋. Redis 장애·결과 미확인은 예외로 롤백(503). 요청 세션의 쿠키·CSRF는 그대로다.
 - 재설정 요청: 컨트롤러가 IP 제한 뒤 `PasswordResetService.submit` → `PasswordResetDispatcher`(member 전용 `ThreadPoolTaskExecutor`, 스레드 1~2·큐 100). 실행기에서 `request`: 이메일 정규화(strip·소문자) → `findLocalByEmail` → ACTIVE·해시 있음만 → 256비트 토큰 → `password_reset_issue`(제한이면 메일 없음) → `SmtpPasswordResetMailSender`. 넘기기 거부·DB·Redis·SMTP 실패는 WARN(예외 종류만)이고 응답은 항상 202다.
 - 재설정 확정(`confirm`): 토큰 형식(43자 Base64url) → 해시로 현재 토큰의 회원 조회 → 회원이 ACTIVE LOCAL이 아니면 토큰 폐기 후 400 → `NewPasswordCheck`(실패해도 토큰 유지) → `withLockedMember`: 잠근 행이 ACTIVE LOCAL이고 해시가 같고 UPDATE 1행일 때만 `credential_change`(reset, 토큰 원자 소비 + 모든 세션 폐기) → 커밋 → 로그인 실패 카운터·차단 삭제(실패는 WARN). 토큰 오류는 모두 400 `MEMBER_PASSWORD_RESET_TOKEN_INVALID`.
-- 링크: `MemberPasswordResetProperties`(`member.password-reset.link-base-url` = `MEMBER_PASSWORD_RESET_LINK_BASE_URL`, 기본값 없음, 경로 없는 https 출처·http는 loopback만, 아니면 기동 실패) → `{출처}/password-reset#token={토큰}`.
-- 제한: `member.limits.password-reset`·`password-reset-confirm`(IP 10분 20회), `password-reset-issue`(60초·5·20), 변경 실패는 `loginFailure` 수치를 같이 쓴다(키는 회원 ID 기준 `auth:pwchange:*`).
+- 링크: `MemberPasswordResetProperties`(`member.password-reset.link-base-url` = `MEMBER_PASSWORD_RESET_LINK_BASE_URL`, 기본값 없음, 경로 없는 https 출처·http는 loopback만, 포트는 생략 또는 1~65535, 아니면 기동 실패) → `{출처}/password-reset#token={토큰}`.
+- 색인 크기 추정(기본값 기준, 고정 상한 아님): 세션은 OTP 발급 하나당 많아야 하나다. 기본 24시간 고정 창 20회에서 7일 세션 수명은 고정 창 최대 8개에 걸치므로 활성 세션은 대략 160 이하로 추정된다(설정 `member.limits.otp-issue`를 바꾸면 달라진다). 색인 크기는 마지막 정리 시점의 활성 세션 수를 넘지 않는다.
+- 제한: `member.limits.password-reset`·`password-reset-confirm`(IP 10분 20회), `password-reset-issue`(60초·5·20, 비운 필드만 기본값, 최대값 1 미만·간격 0 이하는 기동 실패), 변경 실패는 `loginFailure` 수치를 같이 쓴다(키는 회원 ID 기준 `auth:pwchange:*`).
 - 로그: 이메일·토큰·토큰 해시·예외 메시지를 남기지 않는다(단위 테스트가 출력 캡처로 확인).
 - 테스트: Redis 어댑터(`RedisLoginSessionIndexTest`, `RedisCredentialChangeStoreTest`, `RedisPasswordResetTokenStoreTest`, `RedisPasswordChangeAttemptLimiterTest`), 영속성(`CredentialLockPersistenceTest`: 잠금 대기·0행·롤백), 단위(`PasswordChangeServiceTest`, `PasswordResetServiceTest`, `LoginCompletionServiceTest`, `LoginServiceTest`), app 통합(`PasswordChangeApiIntegrationTest`, `PasswordResetApiIntegrationTest`, OpenAPI). 통합 테스트는 재설정 작업을 같은 스레드에서 돌린다(`CapturingPasswordResetMailSenderConfiguration`).
 

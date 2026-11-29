@@ -14,6 +14,18 @@ class MemberPasswordResetPropertiesTest {
                 .isEqualTo("https://app.example.com/password-reset#token=abc");
         assertThat(new MemberPasswordResetProperties("http://localhost:5173").linkFor("abc"))
                 .isEqualTo("http://localhost:5173/password-reset#token=abc");
+        assertThat(new MemberPasswordResetProperties("https://app.example.com:65535").linkFor("abc"))
+                .isEqualTo("https://app.example.com:65535/password-reset#token=abc");
+    }
+
+    @Test
+    void rejectsExplicitPortsOutsideOneTo65535() { // PR #37 CodeRabbit: URI는 포트 범위를 검사하지 않는다
+        for (String bad : new String[] {"https://app.example.com:65536", "https://app.example.com:70000",
+                "http://localhost:0"}) {
+            assertThatThrownBy(() -> new MemberPasswordResetProperties(bad))
+                    .as(bad).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("MEMBER_PASSWORD_RESET_LINK_BASE_URL");
+        }
     }
 
     @Test
