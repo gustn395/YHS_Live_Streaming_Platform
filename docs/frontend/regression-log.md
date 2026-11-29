@@ -648,3 +648,33 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D055~FE-D059](deci
 | --- | --- | --- |
 | CR4 유효성 | FE-D060 (1)·`memberProfileApi.ts` 45행 파서·`memberProfileApi.test.ts`(GOOGLE username 있음 거부, LOCAL 빈 문자열 허용)와 FE-T060 대조 | 유효: FE-T060이 "LOCAL만 username을 검사"로 GOOGLE null 조건을 빠뜨림 → FE-T060 문장만 FE-D060 (1)과 같게 고침(GOOGLE null, LOCAL 문자열·빈 문자열 포함). 제품·테스트 코드 변경 없음 |
 | 검증(축소, 사용자 승인) | `git diff --check`, 변경 파일·diff 확인 | 오류 없음, 변경은 test-spec·regression-log뿐. lint·typecheck·Vitest·build·E2E·HIBP·Docker·Backend build는 이번 회차 미실행(문서만 변경, 사용자 승인 생략). 직전 실행 결과는 CR3 행 그대로 |
+
+### 2026-11-29 FE-08(Issue #45) 비밀번호 변경·재설정 화면 — 브랜치 `feature/45-frontend-password`, 기준 커밋 0efb8a4 + 작업 트리(커밋 전)
+
+Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D063~FE-D070](decisions.md#1-확정-결정), 요구사항은 [test-spec.md](test-spec.md) FE-T062~FE-T070·E2E-10·11.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED 1단위 | 검증·토큰 읽기·API·실패 분류 테스트를 먼저 쓰고 `npx vitest run src/features/password` | 4파일 실패(모듈 없음) |
+| GREEN 1단위 | `passwordText`·`passwordValidation`·`resetToken`·`passwordApi`·`passwordOutcome`, `signupValidation` 길이 상수 export | `src/features/password`·`src/features/signup` 7파일 201건 통과(가입 검증 회귀 포함) |
+| RED 2단위 | 화면·경로 테스트를 먼저 쓰고 실행 | 페이지 테스트 46건 실패(경로·화면 없음), 폼 테스트 2파일 실패(모듈 없음) |
+| GREEN 2단위 | 폼 3개·페이지 3개·라우팅·로그인/내 정보 진입점 | 8파일 135건 통과 |
+| 테스트 격리 수정(구현 결함 아님, S4) | CSRF 403 뒤 테스트들이 두 번째 요청을 못 보냄(MSW 핸들러 없는 `/csrf`) | 원인: 앱 단일 `apiClient`의 CSRF 무효 번호가 테스트 사이에 남음(FE-D021 정상 동작). 두 테스트 최소 재현 red 확인 → 테스트마다 새 XSRF 값과 `/csrf` 재발급 핸들러. 3회 47/47 통과, 임시 재현 파일 삭제 |
+| lint·typecheck | `npm run lint` / `npm run typecheck` | 미사용 import 1건 수정 뒤 0 / 0 |
+| Vitest 전체 | `npx vitest run` | 59파일 964건 통과(실패 0) |
+| build | `npm run build`(checkDist 포함) | 성공, `check-dist: 가안 표지 없음` |
+| 로컬 E2E 1회차 | 3장 절차(HIBP 스텁), Full | 11건 실패(기존 E2E-01~09 포함): 로그인 응답 대기 초과. S4: Backend 로그인 응답 약 21.6초(직접 측정 2회), jstack에서 Angus Mail이 EHLO 이름·Message-ID용 로컬 호스트 이름을 `InetAddress.getCanonicalHostName()`으로 구하며 로컬 주소 역방향 DNS 조회에 약 20초 대기. 이 PC의 환경 원인이며 FE-08 코드와 무관 |
+| 로컬 실행 조건 변경(사용자 Q1=a) | 이번 로컬 실행의 Backend 기동 환경변수에만 `SPRING_APPLICATION_JSON={"spring":{"mail":{"properties":{"mail.smtp.localhost":"localhost","mail.host":"localhost"}}}}`를 더함. 처음에는 `mail.smtp.localhost`만 줬다가(로그인 약 12초) jstack으로 Message-ID 생성(`InternetAddress.getLocalHostName`)의 같은 조회를 확인해 `mail.host`를 더함. 저장소 코드·설정·절차 문서는 바꾸지 않음 | 로그인 응답 약 2.9초 |
+| 로컬 실행 조건(공통) | 3장 절차 + 8번 HIBP 스텁(`MEMBER_PASSWORD_HIBP_BASE_URL=http://127.0.0.1:18099`), Backend `:app:bootRun`(Java 17, `BACKEND_PORT=18080`, `SERVER_ADDRESS=127.0.0.1`, `MEMBER_PASSWORD_RESET_LINK_BASE_URL`·`MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`, Google ID·Secret 더미, 키 3종·DB 비밀번호는 실행마다 난수로 만들고 출력하지 않음), Frontend dev 서버 5173(`FRONTEND_API_PROXY_TARGET=http://127.0.0.1:18080`), 실행 스크립트는 저장소 밖(세션 임시 폴더). 실행 사이마다 `down -v` 뒤 다시 기동 | — |
+| 로컬 E2E 2·3회차(테스트 설계 수정) | Full | E2E-01~09 통과. E2E-10: 가입 직후 PENDING 계정은 재설정 메일 대상이 아님(MB-D034, 정상) → 첫 로그인으로 활성화한 뒤 진행하도록 수정. E2E-11: 로그아웃 뒤 주소가 `/login?from=…`라 주소 단언을 고침. 두 건 모두 다시 로그인 단계에서 429: 회원 단위 OTP 발급 간격 60초가 새 로그인에도 적용(MB-D017, 정상) → 첫 로그인 뒤 61초가 지난 뒤 다시 로그인하도록 수정 |
+| 로컬 E2E 4회차 | `down -v` 뒤 기동, Full | 10 통과, E2E-07 1건 실패(Page A 잠금 상태 조회가 `held 0·pending 0`, 이 작업이 바꾸지 않은 테스트). 분류: 원인 미확인(간헐) |
+| E2E-07 재현 확인 | `down -v` 뒤 기동, `--grep "E2E-07" --repeat-each 3` | 3/3 통과 |
+| 로컬 E2E 5회차(최종) | `down -v` 뒤 기동, Full → `down -v` 뒤 기동, PR(`--grep-invert @slow`) | **Full 11 통과(4.3m) / PR 7 통과(43.1s)**. `hibp_stub_check --min-ok 11` ok 13·unexpected 0, `--min-ok 7` ok 7·unexpected 0 |
+| 정리 | Frontend·Backend·스텁 종료, `down -v` | `yhs-e2e` 컨테이너 0·볼륨 0, 포트 18080·5173·18099 닫힘. 실패 실행의 trace·스냅샷(`yhs-e2e/test-results`)과 스텁 통계·임시 로그 삭제 |
+| 관찰(노출 경로) | 실패한 E2E의 `test-results/*/error-context.md` | 접근성 스냅샷에 입력 칸 값(일회용 테스트 비밀번호)이 평문으로 들어감. 로컬 OS 임시 폴더이고 CI는 Artifact를 올리지 않음(FE-D044). 이번 실행분은 삭제함 |
+| S6 리뷰 반영 | 결과 불명 안내를 변경·요청 화면도 alert로 통일, 재설정 화면 `onSuccess`에 진입 번호 검사, GOOGLE 판정 조건 주석, `current()` → `isCurrentRequest()`, 길이 문구를 `PASSWORD_MIN`·`PASSWORD_MAX`로 | 관련 8파일 135건 통과. Mutation: 요청 화면을 `statusBanner`로 되돌리면 role 단언 1건 실패 → 되돌림 |
+| S5(S6 반영 뒤) | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 59파일 964건 통과 / 성공·checkDist 통과 / 0 |
+| S10 보안 리뷰 | 1회(S6 반영·S5 재검증 뒤) | 후보 0건(신뢰도 8 이상 없음) |
+| 비밀 정보 검사 | 변경·새 파일 35개에서 긴 토큰·키 형태, 비밀 이름 대입, 실제 이메일, 개인 키 머리줄 검색 | 실제 비밀값 0. 걸린 것은 테스트용 가짜 토큰 상수·화면 문구·테스트 비밀번호 문자열·예시 이메일 |
+| 로컬 E2E 6회차(최종, S6 반영 코드) | `down -v` 뒤 기동, Full → `down -v` 뒤 기동, PR(`--grep-invert @slow`) | **Full 11 통과(4.3m) / PR 7 통과(43.4s)**. `hibp_stub_check --min-ok 11` ok 13·unexpected 0, `--min-ok 7` ok 7·unexpected 0 |
+| 정리(최종) | Frontend·Backend·스텁 종료, `down -v`, 결과물 삭제 | `yhs-e2e` 컨테이너 0·볼륨 0, 포트 18080·5173·18099 닫힘, `yhs-e2e/test-results`·스텁 통계·임시 로그 없음 |

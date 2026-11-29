@@ -30,9 +30,9 @@ export interface SignupInput {
 export type SignupField = keyof SignupInput;
 export type SignupFieldErrors = Partial<Record<SignupField, string>>;
 
-// 새 비밀번호 길이(MB-D026). 로그인 화면은 길이를 검사하지 않는다(FE-D033)
-const PASSWORD_MIN = 10;
-const PASSWORD_MAX = 30;
+// 새 비밀번호 길이(MB-D026). 로그인 화면은 길이를 검사하지 않는다(FE-D033). 비밀번호 변경의 현재 비밀번호도 같은 값을 쓴다(FE-D067)
+export const PASSWORD_MIN = 10;
+export const PASSWORD_MAX = 30;
 const EMAIL_MAX_UTF16 = 255; // Backend @Size(max = 255)는 Java String 길이(UTF-16 단위)
 const SERVICE_WORDS = new Set(['yhslivestreaming', 'yhslive', 'livestreaming', 'yhs']);
 

@@ -9,7 +9,8 @@
 - FE-03(Issue #20)은 회원가입 화면을 만들었다.
 - FE-04(Issue #26)는 로그인·이메일 OTP 화면과 Google 로그인 시작·오류 안내를 만들었다.
 - FE-05(Issue #35)는 실제 인증 어댑터를 연결해 새로고침 뒤 인증 복원·Access 만료 대응·로그아웃·탭 간 동기화를 만들었다([FE-D045](decisions.md#1-확정-결정)~[FE-D053](decisions.md#1-확정-결정)).
-- FE-07(Issue #40)은 인증 필요 영역의 앱 레이아웃과 내 정보 화면(조회·닉네임 수정)을 만든다([FE-D055](decisions.md#1-확정-결정)~[FE-D061](decisions.md#1-확정-결정)).
+- FE-07(Issue #40)은 인증 필요 영역의 앱 레이아웃과 내 정보 화면(조회·닉네임 수정)을 만들었다([FE-D055](decisions.md#1-확정-결정)~[FE-D062](decisions.md#1-확정-결정)).
+- FE-08(Issue #45)은 비밀번호 재설정 요청·확정 화면과 비밀번호 변경 화면을 만든다([FE-D063](decisions.md#1-확정-결정)~[FE-D070](decisions.md#1-확정-결정)).
 
 ## 2. 액터
 
@@ -26,6 +27,8 @@
 | Access 만료 대응 | 사용 중 요청이 만료로 401을 받으면 탭 간 Refresh 조정을 거쳐 Refresh하고, GET만 한 번 다시 보낸다([FE-D046](decisions.md#1-확정-결정), [FE-D047](decisions.md#1-확정-결정)) |
 | 로그아웃 | 보호 화면에서 로그아웃하면 서버가 세션을 폐기했을 때만 미인증이 되고 다른 탭에도 알린다([FE-D051](decisions.md#1-확정-결정), [FE-D052](decisions.md#1-확정-결정)) |
 | 내 정보 확인·닉네임 수정 | 로그인한 사용자가 Header의 "내 정보"로 내 정보 화면에 가서 계정 유형에 맞는 회원 프로필을 보고 닉네임을 고친다. 고친 닉네임은 Header에도 바로 보인다([FE-D055](decisions.md#1-확정-결정)~[FE-D058](decisions.md#1-확정-결정)) |
+| 비밀번호 변경 | 로그인한 LOCAL 회원이 내 정보 화면에서 비밀번호 변경 화면으로 가서 현재 비밀번호를 확인받고 새 비밀번호로 바꾼다. 이 브라우저의 로그인은 유지되고 다른 기기는 다시 로그인해야 한다(용어는 member [CONTEXT](../member/CONTEXT.md#4-모듈-용어), [FE-D063](decisions.md#1-확정-결정)·[FE-D066](decisions.md#1-확정-결정)·[FE-D067](decisions.md#1-확정-결정)) |
+| 비밀번호 재설정 | 비밀번호를 잊은 브라우저 사용자가 로그인 화면에서 재설정을 요청하고, 메일로 받은 링크의 확정 화면에서 새 비밀번호를 정한 뒤 로그인 화면으로 간다(용어는 member [CONTEXT](../member/CONTEXT.md#4-모듈-용어), [FE-D063](decisions.md#1-확정-결정)~[FE-D065](decisions.md#1-확정-결정)·[FE-D068](decisions.md#1-확정-결정)) |
 | 인증 필요 화면 접근 | Auth Guard가 인증 상태에 따라 로딩·오류·로그인 이동·화면 표시 중 하나를 고른다([FE-D012](decisions.md#1-확정-결정)) |
 | API 호출과 오류 표시 | 공통 Client가 요청을 검증·전송하고 오류를 정규화한다. 401은 지정한 인증 영향 범위에 따라 인증 상태에 반영한다([FE-D007](decisions.md#1-확정-결정), [FE-D010](decisions.md#1-확정-결정)) |
 | 회원가입 | 브라우저 사용자가 username·이메일·닉네임·비밀번호를 입력해 가입한다. 가입한 계정은 첫 로그인 OTP 전까지 PENDING이다(계정 상태는 member [CONTEXT](../member/CONTEXT.md#4-모듈-용어)). 완료 안내 화면으로 이동한다([FE-D022](decisions.md#1-확정-결정)~[FE-D026](decisions.md#1-확정-결정)) |

@@ -1,19 +1,33 @@
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { PASSWORD_TEXT } from '../../features/password/passwordText';
 import { NicknameEditor } from '../../features/profile/NicknameEditor';
 import { PROFILE_TEXT } from '../../features/profile/profileText';
 import { useMemberProfile } from '../../features/profile/useMemberProfile';
 import { apiClient } from '../apiClient';
 import styles from './MyInfoPage.module.css';
+import { myInfoNoticeOf } from './myInfoFlowState';
 
 /**
  * 내 정보 화면 `/app/me`(FE-D055·FE-D058). 표시 항목은 닉네임·이메일·로그인 방식이고 LOCAL만 아이디를 더한다.
- * memberId·role·accountStatus·emailVerified는 표시하지 않는다.
+ * memberId·role·accountStatus·emailVerified는 표시하지 않는다. LOCAL만 비밀번호 변경 링크를 둔다(FE-D063 (3)).
+ * 비밀번호 변경 성공 안내는 history state로 받아 한 번 보인 뒤 지운다(FE-D066 (1)).
  */
 export function MyInfoPage() {
   const { status, profile, owner, retry } = useMemberProfile();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [notice] = useState(() => myInfoNoticeOf(location.state));
+
+  useEffect(() => {
+    if (myInfoNoticeOf(location.state) === null) return;
+    void navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+  }, [location.pathname, location.search, location.state, navigate]);
 
   return (
     <main className={styles.page}>
       <h1>{PROFILE_TEXT.title}</h1>
+      {notice !== null && <p role="status">{PASSWORD_TEXT.changeDone}</p>}
       {status === 'error' && (
         <div role="alert">
           <p>{PROFILE_TEXT.loadFailed}</p>
@@ -41,6 +55,11 @@ export function MyInfoPage() {
             <NicknameEditor key={`${owner.epoch}:${owner.memberId}`} client={apiClient} />
           </dd>
         </dl>
+      )}
+      {profile !== null && owner !== null && profile.accountType === 'LOCAL' && (
+        <p>
+          <Link to="/app/me/password">{PASSWORD_TEXT.changeLink}</Link>
+        </p>
       )}
     </main>
   );
