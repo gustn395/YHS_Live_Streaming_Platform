@@ -10,6 +10,7 @@ import com.yhs.livestreaming.member.app.session.RandomTokens;
 import com.yhs.livestreaming.member.domain.AccountStatus;
 import com.yhs.livestreaming.member.domain.AccountType;
 import com.yhs.livestreaming.member.domain.Member;
+import com.yhs.livestreaming.member.domain.ReservedEmails;
 import java.time.Clock;
 import java.util.Locale;
 import java.util.Optional;
@@ -74,6 +75,9 @@ public class PasswordResetService {
     public void request(String rawEmail) {
         try {
             String email = rawEmail == null ? "" : rawEmail.strip().toLowerCase(Locale.ROOT);
+            if (ReservedEmails.isReserved(email)) {
+                return; // 예약 도메인(.invalid)은 보내지 않는다. 기존 행이 있어도 바꾸지 않는다(MB-D045 ⑦)
+            }
             Optional<Member> found = members.findLocalByEmail(email)
                     .filter(member -> member.getAccountStatus() == AccountStatus.ACTIVE)
                     .filter(member -> member.getPasswordHash() != null);

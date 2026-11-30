@@ -76,6 +76,16 @@ class MemberProfileServiceTest {
     }
 
     @Test
+    void withdrawnMemberLosesThisSessionAndIsUnauthenticated() { // MB-T116, MB-D045 ⑧: 없는 회원과 같게
+        members.add(ProfileFakes.local(5L, "tester05", AccountStatus.WITHDRAWN));
+
+        assertThatThrownBy(() -> service.getMyProfile(me(5L)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(CommonErrorCode.UNAUTHENTICATED));
+        assertThat(sessions.revoked).containsExactly(SID + ":5");
+    }
+
+    @Test
     void sessionStoreFailureDuringRevokeIsServiceUnavailable() { // MB-T056: 폐기를 확인할 수 없으면 503(MB-D019)
         members.add(ProfileFakes.local(3L, "tester03", AccountStatus.DISABLED));
         sessions.revokeFailure = new LoginSessionStoreUnavailableException("down", new IllegalStateException("down"));

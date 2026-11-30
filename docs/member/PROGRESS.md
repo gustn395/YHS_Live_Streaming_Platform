@@ -21,7 +21,8 @@
 | MB-W17 | 비밀번호 변경·재설정, 회원별 세션 색인·전체 폐기, 자격 변경 정합성(BE-09, MB-D032~D035) | #36 | 완료(PR #37) |
 | MB-W18 | 관리자 회원 조회·정지·역할 변경, 관리자 변경 직렬화·감사 이력, 모든 기기 로그아웃, GOOGLE 로그인 완료 잠금(BE-10, MB-D036~D040, G-D017) | #39 | 완료(PR #41) |
 | MB-W19 | OTP 로그인 완료 때 이전 로그인 세션 폐기(BE-11, MB-D041) | #43 | 완료(PR #44) |
-| MB-W20 | 설정 검증 보완(로그인 실패·OTP 발급 제한·고정 창 기간·OAuth 포트), 인덱스 검토, 문서 정비, 최종 회귀(BE-12, MB-D042·MB-D043) | #46 | 진행 중 |
+| MB-W20 | 설정 검증 보완(로그인 실패·OTP 발급 제한·고정 창 기간·OAuth 포트), 인덱스 검토, 문서 정비, 최종 회귀(BE-12, MB-D042·MB-D043) | #46 | 완료(PR #47) |
+| MB-W21 | 회원 탈퇴(익명화·탈퇴 OTP), 로그인 수단 정책 기록(MB-U08 확정), 감사 이력 actor FK 인덱스 검토, Google 엔드포인트 포트 검사(BE-13, MB-D044~D046) | #49 | 진행 중(구현·테스트 완료, 리뷰·커밋 전) |
 
 ## 2. 차단 요소
 
@@ -33,7 +34,7 @@
 - 외부 공개 전 결정: [MB-U06](decisions.md#2-미결) 신뢰 프록시·클라이언트 IP, [MB-U04](decisions.md#2-미결) 키 교체·복구.
 - ~~범위 밖 미결 [MB-U07](decisions.md#2-미결) 모든 기기 로그아웃·회원별 세션 색인·정지 시 즉시 폐기~~ — 해소(BE-09 MB-D032~D035, BE-10 MB-D036~D040 확정, 2026-11-29).
 - Frontend 협의 안건: FE-U02(Refresh 호출 시점·FE-D007과의 관계, `AUTH_REFRESH_INVALID`, MB-D020~D022). Issue #17에서 FE 문서·코드는 고치지 않는다.
-- 범위 밖 미결(BE-05 구현을 막지 않음): [MB-U08](decisions.md#2-미결) 기존 LOCAL 회원의 Google 계정 연결.
+- ~~범위 밖 미결 [MB-U08](decisions.md#2-미결) 기존 LOCAL 회원의 Google 계정 연결~~ — 해소(미지원 확정, [MB-D044](decisions.md#1-확정-결정), Issue #49).
 - Frontend 협의 안건: FE-U02(Google 로그인 시작 링크, OTP 입력·실패 화면 경로와 `?error=` 코드, MB-D024). Issue #21에서 FE 문서·코드는 고치지 않는다.
 - Frontend 전달 안건: 가입 비밀번호 길이·오류 문구, 로그인 화면 길이 검사 없음(MB-D026), 가입 IP 제한·`Retry-After`(MB-D027). Issue #24에서 FE 문서·코드는 고치지 않는다. 반영 위치: FE-03(PR #20), Merge 순서 #24 → FE-03.
 - Frontend 전달 안건: 현재 회원 조회 `GET /api/v1/members/me`·닉네임 수정(MB-D028), FE-U02(실제 Auth Adapter). Issue #27에서 FE 문서·코드는 고치지 않는다.
@@ -41,6 +42,8 @@
 - ~~후속 과제(PR #37 CodeRabbit 대응에서 발견): `member.limits.otp-issue`·`login-failure` 부분 바인딩, `MemberOAuthProperties` 포트 범위 미검사~~ — 해소(MB-W20, Issue #46, MB-T106~MB-T109).
 - 배포 전 확인(BE-10, [MB-D036](decisions.md#1-확정-결정) ⑤): 관리자 목록 검색어(이메일 포함)는 GET 쿼리 문자열이다. 운영 Caddy·Tomcat access log에서 `/api/v1/admin/**` 쿼리 문자열을 제외·마스킹하고, 운영에서 SQL bind 로그를 켜지 않는다. 현재 저장소 설정에는 SQL bind 로그·Tomcat access log가 없고 운영 Caddy 설정이 없다.
 - ~~승인 대기(BE-10): 관리자 목록 username·email 접두 검색 인덱스~~ — 결정([MB-D043](decisions.md#1-확정-결정), Issue #46): 두지 않는다. 다시 검토할 조건: 회원 수가 측정 규모(50,000행)를 크게 넘거나, 관리자 목록·COUNT 응답이 느리다는 실측 근거(느린 쿼리 로그·응답 시간)가 생길 때.
-- 후속 검토(BE-10, [MB-D037](decisions.md#1-확정-결정) ⑤): 회원 탈퇴·개인정보 삭제 정책을 정할 때 감사 이력 `member_admin_actions`의 FK·보존 기간.
+- 미결 [MB-U10](decisions.md#2-미결): 감사 이력 `member_admin_actions` 보존 기간(배포 단계 운영 정책과 함께). FK·행 보존은 [MB-D045](decisions.md#1-확정-결정) ⑨로 확정.
 - Frontend 전달 안건: 모든 기기 로그아웃(`POST /api/v1/members/me/sessions/revoke-all`, 204·쿠키 삭제·CSRF 재생성, [MB-D039](decisions.md#1-확정-결정)). 관리자 화면은 JSP 단계(시점 미정)이고 Issue #39에서 FE·JSP 코드는 만들지 않는다.
 - Frontend 전달 안건: OTP 로그인 완료 때 요청 쿠키가 증명하는 이전 로그인 세션이 서버에서 폐기된다([MB-D041](decisions.md#1-확정-결정)). 응답·쿠키 계약은 그대로라 FE 코드 변경은 없다. 다른 탭 Refresh와의 경합은 FE-D046 인증 쿠키 공통 잠금이 줄인다(잔존 위험은 MB-D041 ⑤). Issue #43에서 FE 문서·코드는 고치지 않는다.
+- 배포 전 확인(BE-13, [MB-D045](decisions.md#1-확정-결정) ⑦): 운영 DB에 `withdrawn.invalid` 도메인 이메일이 있는지 조회로 확인한다(`SELECT id FROM members WHERE email LIKE '%@withdrawn.invalid'`). 있으면 임의로 삭제·변경하지 않고 보고한다.
+- Frontend 전달 안건: 회원 탈퇴(LOCAL `POST /api/v1/members/me/withdrawal` 현재 비밀번호, GOOGLE `POST /api/v1/members/me/withdrawal/otp` 발급 → OTP 제출, 성공 204·인증 쿠키 삭제·CSRF 재생성, 오류 코드 `MEMBER_WITHDRAWAL_METHOD_MISMATCH`·`MEMBER_WITHDRAWAL_OTP_MISMATCH`·`MEMBER_WITHDRAWAL_OTP_INVALID` 등, [MB-D045](decisions.md#1-확정-결정)·[MB-D046](decisions.md#1-확정-결정)). Issue #49에서 FE 문서·코드는 고치지 않는다.

@@ -74,6 +74,15 @@ class GoogleLoginServiceTest {
     }
 
     @Test
+    void reservedInvalidDomainEmailIsRejectedLikeAnUnverifiedEmail() { // MB-T125, MB-D045 ⑦
+        assertThatThrownBy(() -> service.login(new GoogleIdentity(SUB, "someone@withdrawn.invalid", true, "n")))
+                .isInstanceOfSatisfying(OAuthLoginException.class,
+                        ex -> assertThat(ex.failure()).isEqualTo(OAuthFailure.EMAIL_UNVERIFIED));
+        assertThat(accounts.bySub).isEmpty();
+        assertThat(otpStarted).isEmpty();
+    }
+
+    @Test
     void disabledMemberIsRejectedWithoutOtp() {
         Member existing = accounts.add(SUB, Member.registerGoogle("g@example.com", "사용자"), 7L, NOW.minusSeconds(60));
         ReflectionTestUtils.setField(existing, "accountStatus", AccountStatus.DISABLED);

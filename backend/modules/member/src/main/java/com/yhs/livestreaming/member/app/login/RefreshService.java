@@ -68,7 +68,8 @@ public class RefreshService {
         }
 
         Optional<Member> loaded = members.findById(found.memberId()); // DB 장애는 회원 없음과 다르게 그대로 전파
-        if (loaded.isEmpty() || loaded.get().getAccountStatus() == AccountStatus.PENDING) {
+        if (loaded.isEmpty() || loaded.get().getAccountStatus() == AccountStatus.PENDING
+                || loaded.get().getAccountStatus() == AccountStatus.WITHDRAWN) { // 탈퇴는 없는 회원과 같다(MB-D045 ⑧)
             sessions.revoke(found.sessionId(), found.memberId());
             throw invalid();
         }

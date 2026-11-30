@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.member.in.dto;
 
+import com.yhs.livestreaming.member.domain.ReservedEmails;
 import com.yhs.livestreaming.member.in.ValidSignupPassword;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
@@ -33,6 +34,7 @@ public record SignupRequest(
         @NotBlank
         @Email
         @Size(max = 255)
+        @Pattern(regexp = ReservedEmails.NOT_RESERVED_REGEXP, message = ReservedEmails.MESSAGE)
         String email,
 
         @Schema(description = "닉네임. 2~20자(code point), 중복 허용, 제어·서식 문자 금지", example = "테스터")

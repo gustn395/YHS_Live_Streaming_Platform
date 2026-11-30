@@ -131,6 +131,17 @@ class RefreshServiceTest {
     }
 
     @Test
+    void withdrawnMemberIsRejectedAndSessionRevoked() { // MB-T116, MB-D045 ⑧: 없는 회원과 같게
+        members.add(LoginFakes.member(1L, "tester01", "h", AccountStatus.WITHDRAWN, NOW.minus(Duration.ofDays(3))));
+        sessions.put(SID, 1L, REFRESH_HASH, SESSION_EXPIRES);
+
+        assertRefreshInvalid(REFRESH);
+
+        assertThat(sessions.revoked).containsExactly(SID);
+        assertThat(issued).isEmpty();
+    }
+
+    @Test
     void missingMemberIsRejectedAndSessionRevoked() { // MB-T038
         sessions.put(SID, 1L, REFRESH_HASH, SESSION_EXPIRES);
 

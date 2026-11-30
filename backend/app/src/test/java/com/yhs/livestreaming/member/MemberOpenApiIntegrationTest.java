@@ -83,6 +83,34 @@ class MemberOpenApiIntegrationTest {
     }
 
     @Test
+    void withdrawalSpecsDocumentActualResponses() throws Exception { // MB-T127, MB-D045·MB-D046
+        String otp = "$.paths['/api/v1/members/me/withdrawal/otp'].post";
+        String withdraw = "$.paths['/api/v1/members/me/withdrawal'].post";
+        var result = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk());
+        for (String operation : new String[] {otp, withdraw}) {
+            // 쿠키와 CSRF가 모두 필요하다: 요구사항 객체 하나(MemberOpenApiConfig)
+            result.andExpect(jsonPath(operation + ".tags[0]").value("Member"))
+                    .andExpect(jsonPath(operation + ".security.length()").value(1))
+                    .andExpect(jsonPath(operation + ".security[0].accessTokenCookie").exists())
+                    .andExpect(jsonPath(operation + ".security[0].csrfHeader").exists())
+                    .andExpect(jsonPath(operation + ".parameters").doesNotExist());
+        }
+        result.andExpect(jsonPath(otp + ".responses['202']").exists());
+        for (String code : new String[] {"400", "401", "403", "429", "503"}) {
+            result.andExpect(jsonPath(otp + ".responses['" + code + "']" + PROBLEM).value(PROBLEM_REF));
+        }
+        result.andExpect(jsonPath(withdraw + ".responses['204']").exists())
+                .andExpect(jsonPath(withdraw + ".responses['204'].content").doesNotExist());
+        for (String code : new String[] {"400", "401", "403", "409", "429", "503"}) {
+            result.andExpect(jsonPath(withdraw + ".responses['" + code + "']" + PROBLEM).value(PROBLEM_REF));
+        }
+        result.andExpect(jsonPath("$.components.schemas.WithdrawalRequest.properties.password").exists())
+                .andExpect(jsonPath("$.components.schemas.WithdrawalRequest.properties.otp").exists())
+                .andExpect(jsonPath("$.components.schemas.WithdrawalRequest.properties.exactlyOneProof").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.WithdrawalOtpResponse.properties.otpExpiresAt").exists());
+    }
+
+    @Test
     void adminAndLogoutAllSpecsDocumentActualResponses() throws Exception { // MB-T099
         String list = "$.paths['/api/v1/admin/members'].get";
         String one = "$.paths['/api/v1/admin/members/{memberId}'].get";

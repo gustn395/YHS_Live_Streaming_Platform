@@ -153,6 +153,15 @@ class PasswordChangeServiceTest {
     }
 
     @Test
+    void withdrawnMemberLosesTheSessionAndIsUnauthenticated() { // MB-T116, MB-D045 ⑧
+        members.add(CredentialFakes.local(1L, "tester01", "pw:" + CURRENT, AccountStatus.WITHDRAWN));
+
+        assertThat(code(() -> service.change(ME, CURRENT, NEW))).isEqualTo(CommonErrorCode.UNAUTHENTICATED);
+        assertThat(revoked).containsExactly(ME.sessionId());
+        assertThat(members.updates).isEmpty();
+    }
+
+    @Test
     void passwordChangedByAnotherRequestBeforeTheLockIsAConflict() { // MB-D035 ①: 잠금 뒤 해시 재확인
         activeMember();
         members.onLock = () -> members.byId.put(1L,

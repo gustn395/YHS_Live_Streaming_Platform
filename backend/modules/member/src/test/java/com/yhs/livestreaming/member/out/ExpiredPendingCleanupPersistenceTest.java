@@ -98,6 +98,14 @@ class ExpiredPendingCleanupPersistenceTest {
                 .noneMatch(definition -> definition.contains("_pattern_ops"));
     }
 
+    @Test
+    void adminActionsHaveAnActorIndexForForeignKeyChecks() { // MB-T128, MB-D047: 회원 행 삭제마다 행위자 FK 확인이 쓴다
+        assertThat(jdbc.queryForList("select indexdef from pg_indexes where tablename = 'member_admin_actions'",
+                String.class))
+                .anySatisfy(definition -> assertThat(definition)
+                        .contains("ix_member_admin_actions_actor").endsWith("USING btree (actor_member_id)"));
+    }
+
     // ----- 배치 -----
 
     @Test

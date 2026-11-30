@@ -13,13 +13,15 @@ public interface MemberAuthStateRevoker {
 
     /** 정리 범위. */
     enum Scope {
-        /** 정지: 전체 로그인 세션 + OTP Challenge + 재설정 토큰. */
+        /** 정지: 전체 로그인 세션 + OTP Challenge + 재설정 토큰 + 탈퇴 OTP(MB-D046 ②). */
         DISABLE,
         /** 정지 해제: 해제 시점에 남은 OTP Challenge + 재설정 토큰(세션은 정지 때 폐기됨, 복구 없음). */
         ENABLE,
         /** 역할 변경: 전체 로그인 세션. */
         ROLE,
-        /** 모든 기기 로그아웃: 전체 로그인 세션 + OTP Challenge(재설정 토큰 유지). */
-        LOGOUT_ALL
+        /** 모든 기기 로그아웃: 전체 로그인 세션 + OTP Challenge + 탈퇴 OTP(재설정 토큰 유지). */
+        LOGOUT_ALL,
+        /** 탈퇴: 전체 로그인 세션 + OTP Challenge + 재설정 토큰 + 탈퇴 OTP(MB-D045 ④). */
+        WITHDRAW
     }
 }

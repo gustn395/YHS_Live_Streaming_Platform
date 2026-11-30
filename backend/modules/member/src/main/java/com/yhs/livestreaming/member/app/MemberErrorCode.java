@@ -50,7 +50,13 @@ public enum MemberErrorCode implements ErrorCode {
     LAST_ADMIN_PROTECTED(HttpStatus.CONFLICT, "MEMBER_LAST_ADMIN_PROTECTED",
             "마지막 관리자는 정지하거나 강등할 수 없습니다."),
     ADMIN_CHANGE_CONFLICT(HttpStatus.CONFLICT, "MEMBER_ADMIN_CHANGE_CONFLICT",
-            "다른 관리자 변경과 겹쳤습니다. 잠시 후 다시 시도해 주세요.");
+            "다른 관리자 변경과 겹쳤습니다. 잠시 후 다시 시도해 주세요."),
+    // 회원 탈퇴(MB-D045, MB-D046): 인증된 요청이라 입력 오류는 401이 아니라 400이다
+    WITHDRAWAL_METHOD_MISMATCH(HttpStatus.BAD_REQUEST, "MEMBER_WITHDRAWAL_METHOD_MISMATCH",
+            "이 계정은 다른 방법으로 본인 확인을 해야 합니다. 비밀번호로 가입한 계정은 비밀번호를, Google 계정은 메일로 받은 인증 번호를 입력해 주세요."),
+    WITHDRAWAL_OTP_MISMATCH(HttpStatus.BAD_REQUEST, "MEMBER_WITHDRAWAL_OTP_MISMATCH", "인증 번호가 올바르지 않습니다."),
+    WITHDRAWAL_OTP_INVALID(HttpStatus.BAD_REQUEST, "MEMBER_WITHDRAWAL_OTP_INVALID",
+            "인증 번호가 없거나 만료되었습니다. 인증 번호를 다시 받아 주세요.");
 
     /** 비밀번호 변경·재설정에서 유출 비밀번호 검사를 할 수 없을 때의 안내(코드는 {@link #PASSWORD_CHECK_UNAVAILABLE}). */
     public static final String PASSWORD_CHECK_UNAVAILABLE_FOR_CHANGE_DETAIL =

@@ -94,6 +94,22 @@ class MemberOAuthPropertiesTest {
     }
 
     @Test
+    void googleEndpointPortMustBeOmittedOrBetweenOneAnd65535() { // MB-T126: 공개 출처와 같은 규칙
+        for (String key : new String[] {"authorization-uri", "token-uri", "jwk-set-uri"}) {
+            for (String bad : new String[] {"https://oauth.example.com:0/x", "https://oauth.example.com:65536/x",
+                    "http://localhost:70000/x"}) {
+                runner.withPropertyValues(VALID).withPropertyValues("member.oauth.google." + key + "=" + bad)
+                        .run(context -> assertThat(context).as(key + "=" + bad).hasFailed());
+            }
+            for (String ok : new String[] {"https://oauth.example.com/x", "https://oauth.example.com:1/x",
+                    "https://oauth.example.com:65535/x"}) {
+                runner.withPropertyValues(VALID).withPropertyValues("member.oauth.google." + key + "=" + ok)
+                        .run(context -> assertThat(context).as(key + "=" + ok).hasNotFailed());
+            }
+        }
+    }
+
+    @Test
     void fixedRedirectsMustBeSafeSameOriginPaths() {
         for (String bad : new String[] {"https://evil.example/", "//evil.example", "/\\evil.example", "login",
                 "javascript:alert(1)", "/login?x=1", "/login#x", "/log\nin"}) {
