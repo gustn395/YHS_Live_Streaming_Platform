@@ -8,3 +8,7 @@
 | 용어 | 뜻 | 쓰는 모듈 |
 | --- | --- | --- |
 | 로그인 세션(login session) | 로그인을 마친 회원의 인증 상태 한 건. sessionId로 식별하며, 서버의 허용 목록에 있을 때만 유효하다. 서블릿 HttpSession과 다른 개념이다 | global(검증 계약), member(발급·저장) |
+| 방송 상태(broadcast status) | 방송의 비즈니스 상태 READY·LIVE·INTERRUPTED·ENDED. 실제 미디어 연결 상태와 다른 개념이며, 실제 송출 확인 결과를 받아 broadcast가 확정한다 | broadcast(확정), streaming(전이 요청), chat·donation·recording(조회·이벤트) |
+| 송출 세션(stream session) | 방송자의 송출 연결 한 건. 세션 ID(UUID)로 식별하며 재연결하면 새 세션이 생긴다. 이전 세션의 이벤트는 현재 방송 상태를 바꾸지 않는다 | streaming(생성·검증), broadcast(현재 세션 ID 보관) |
+| 재연결 마감(reconnect deadline) | 비정상 중단 시각 + 180초. 이 시각 전(`now < 마감`)에만 재연결할 수 있다. broadcast가 정하고 저장하며 다른 모듈은 받은 값만 쓴다 | broadcast(정의), streaming·frontend(표시·사용) |
+| 송출 경로 식별자 | 방송마다 만드는 비밀이 아닌 송출 경로 이름. 송출 자격증명(비밀, streaming 소유)과 다른 값이다 | broadcast(생성), streaming(경로 매핑) |

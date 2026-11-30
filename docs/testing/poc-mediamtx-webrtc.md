@@ -380,7 +380,7 @@ POC 결과로 얻은 제안이다. 확정은 해당 모듈 설계 때 한다. �
 - [ ] (보류) POC-05~08 모바일 실기기 검증, POC-09의 모바일 송출 종료
 - [ ] (보류) 모바일에서 Caddy 내부 CA 인증서 신뢰 (Android·iOS 각각)
 - [ ] POC-10 실제 네트워크 단절 검증
-- [ ] 재연결 유예 시간 정책(예: 180초) — POC에서 검증하지 않음. Streaming 모듈 정책으로 정하고 검증
+- [ ] 재연결 유예 시간 정책(예: 180초) — POC에서 검증하지 않음. Streaming 모듈 정책으로 정하고 검증 **(2026-12-01 대체: 유예 정책은 broadcast [BC-D010](../broadcast/decisions.md#1-확정-결정)이 정하고, 실제 단절 검증은 streaming [ST-W04](../streaming/PROGRESS.md#1-작업-상태)에서 한다)**
 - [ ] Docker Desktop UDP 포워딩 환경에서 LAN의 다른 기기 ICE 연결 (10장 문제 2)
 - [ ] Windows 방화벽·네트워크 프로필 설정과 실제 규칙 확인 (관리자 권한 필요)
 - [ ] 브라우저별 지원 여부 표 나머지 (Edge, Firefox, Safari, Android Chrome, iOS Safari), Chrome 버전 기록

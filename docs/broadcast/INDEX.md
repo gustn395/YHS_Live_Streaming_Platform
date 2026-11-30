@@ -13,6 +13,7 @@ broadcast 모듈 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4장](
 | [test-spec.md](test-spec.md) | 요구사항·합격 기준(`BC-T###`) |
 | [regression-log.md](regression-log.md) | 실제 실행한 테스트 결과 |
 | [PROGRESS.md](PROGRESS.md) | 작업 상태(`BC-W##`)·차단 요소 |
+| [source-plan.md](source-plan.md) | 기획안 원문(입력 기록, 수정 금지, 현재 규칙 아님 — [BC-D001](decisions.md#1-확정-결정)) |
 
 ## 2. 읽는 순서
 

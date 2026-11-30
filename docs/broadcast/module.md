@@ -4,7 +4,20 @@
 
 ## 1. To-Be 설계
 
-- 미정 (결정 전)
+설계 원문은 [source-plan.md](source-plan.md) 3~7장이고, 아래는 확정 결정으로 바뀌거나 보완된 요지다.
+
+- 계층: `in`(REST `ApiV1BroadcastController`·`ApiV1BroadcastSpec`, JSP `BroadcastViewController`) → `app`(Facade·UseCase·조회 서비스,
+  포트) → `domain`(Broadcast·BroadcastStatus·이벤트) ← `out`(JPA Repository). REST와 JSP는 같은 app 서비스와 권한 규칙을 쓴다(원문 5.3).
+- 상태 머신: READY→LIVE, LIVE→INTERRUPTED, LIVE→ENDED, INTERRUPTED→LIVE, INTERRUPTED→ENDED. ENDED 재시작은 거부한다. 전이는 조건부(`@Version`
+  또는 조건부 UPDATE)로 하고, 상태가 바뀌지 않은 요청은 이벤트를 내지 않는다.
+- 재연결: 마감 = `interruptedAt + 180초`(도메인 상수, global Clock), 허용 조건 `now < reconnectDeadlineAt`([BC-D010](decisions.md#1-확정-결정)).
+  재인증은 세션·소유자·ACTIVE([BC-D009](decisions.md#1-확정-결정)).
+- 종료: ENDED를 먼저 커밋하고 Streaming이 송출을 끊는다. 중복 종료와 ENDED 이후 Hook은 상태·이벤트 변화가 없다([BC-D008](decisions.md#1-확정-결정)).
+- Streaming 연계: 시작·재연결·종료 API와 Hook 수신은 Streaming이 맡고, Broadcast 공개 계약으로 요청자 memberId·송출 세션 ID와 함께 전이를 요청한다.
+  Broadcast는 MediaMTX를 직접 호출하지 않는다.
+- 이벤트: Started·Interrupted·Resumed·Ended·Deleted, 커밋 뒤 전달. 발행 방식은 [BC-U01](decisions.md#2-미결)(BC-W03에서 결정).
+- 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정).
+- 상세 응답에는 Broadcast 소유 데이터만 담는다([BC-D013](decisions.md#1-확정-결정)).
 
 ## 2. As-Is
 
@@ -20,8 +33,18 @@
 
 ## 4. 다른 모듈 의존
 
-- 해당 없음 (구현 전)
+To-Be([BC-D007](decisions.md#1-확정-결정)). 구현 전이다.
+
+| 방향 | 내용 |
+| --- | --- |
+| broadcast → global | 인증 주체(`@CurrentMember`), 공개 경로 등록(`PublicEndpointContributor`), 오류 응답, Clock, 스케줄링 |
+| broadcast → member | `member.app.api`의 `MemberQueryApi`(닉네임 일괄 조회 최대 100개, 활성 회원 여부, MB-D029) |
+| streaming → broadcast | `broadcast.app.api`(상태 전환 명령, 상태·소유·송출 허용 조회) |
+| 포트(broadcast 정의, streaming 구현) | 활성 송출 조회(활성·비활성·조회 불가). 구현체가 없으면 LIVE 대사를 건너뛴다 |
+| chat·comment·donation·recording → broadcast | 이벤트 수신, 공개 상태 조회([BC-D015](decisions.md#1-확정-결정)) |
 
 ## 5. 데이터 모델
 
-- 미정 (결정 전)
+To-Be는 [source-plan.md](source-plan.md) 3장 `broadcasts` 표(15열)와 권장 인덱스 3개다. 바뀐 점: `stream_key`는 비밀이 아닌 송출 경로
+식별자이고 이름은 [BC-U04](decisions.md#2-미결)에서 정한다([BC-D006](decisions.md#1-확정-결정)). `owner_id`·`active_stream_session_id`는
+다른 모듈 데이터를 가리키는 논리 참조이며 FK·JPA 연관을 두지 않는다. 테이블은 아직 없다(구현 전).

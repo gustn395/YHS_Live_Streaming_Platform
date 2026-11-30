@@ -29,8 +29,11 @@ broadcast 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](..
 ## 5. 모듈 경계와 개발 규칙
 
 - 모듈 경계·패키지 규칙은 [루트 AGENTS.md](../../../AGENTS.md)와 [backend/README.md 5장](../../README.md#5-모듈과-패키지-규칙)이
-  원본이다. broadcast 전용으로 확정된 규칙은 아직 없다.
+  원본이다. broadcast 전용 규칙은 [policy.md 2장 broadcast 절](../../../docs/policy.md#broadcast)과 결정
+  [BC-D007](../../../docs/broadcast/decisions.md#1-확정-결정)(의존 방향·대사 포트)·[BC-D008](../../../docs/broadcast/decisions.md#1-확정-결정)
+  (MediaMTX 직접 호출 금지)이 원본이다.
+- 기획안 원문 [source-plan.md](../../../docs/broadcast/source-plan.md)은 수정하지 않는다([BC-D001](../../../docs/broadcast/decisions.md#1-확정-결정)).
 
 ## 6. 미정 규칙 상태
 
-- 미정 (결정 전)
+- 미결 목록과 결정 시점은 [decisions.md 2장](../../../docs/broadcast/decisions.md#2-미결)(BC-U01~BC-U08)이 원본이다.
