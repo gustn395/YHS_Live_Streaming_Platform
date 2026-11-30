@@ -80,6 +80,15 @@ jobs:
       GOOGLE_CLIENT_ID: e2e-ci-dummy
       MEMBER_PASSWORD_HIBP_BASE_URL: http://127.0.0.1:18099
       HIBP_STUB_PORT: '18099'
+      # Google 로그인은 가짜 OIDC 공급자로만(FE-D071). 값은 "Check OIDC endpoint settings"가 Endpoint별로 정확히 비교한다
+      # (기대값 원본 test-spec FE-T072). 비면 Backend가 실제 Google 기본값을 쓰므로 Backend 기동 전에 실패시킨다.
+      OIDC_STUB_PORT: '18098'
+      OIDC_STUB_REDIRECT_URI: http://localhost:4173/api/v1/auth/oauth2/code/google
+      MEMBER_OAUTH_GOOGLE_AUTHORIZATIONURI: http://127.0.0.1:18098/authorize
+      MEMBER_OAUTH_GOOGLE_TOKENURI: http://127.0.0.1:18098/token
+      MEMBER_OAUTH_GOOGLE_JWKSETURI: http://127.0.0.1:18098/jwks
+      MEMBER_OAUTH_GOOGLE_ISSUERURI: http://127.0.0.1:18098
+      E2E_OIDC_STUB_URL: http://127.0.0.1:18098
       FRONTEND_API_PROXY_TARGET: http://127.0.0.1:18080
       E2E_BASE_URL: http://localhost:4173
       E2E_MAILPIT_URL: http://127.0.0.1:18025
@@ -98,6 +107,7 @@ jobs:
           {
             echo "E2E_WORK=$work"
             echo "HIBP_STUB_STATS_FILE=$work/hibp-stats.json"
+            echo "OIDC_STUB_STATS_FILE=$work/oidc-stats.json"
           } >> "$GITHUB_ENV"
 
       - name: Generate run-scoped secrets (masked)
@@ -204,6 +214,55 @@ jobs:
           echo "::error title=E2E::HIBP 스텁 기동 시간 초과"
           exit 1
 
+      - name: Start OIDC stub
+        id: oidc-stub
+        timeout-minutes: 1
+        run: |
+          # Client ID·Secret은 Backend와 같은 값을 넘긴다(Secret은 위에서 masked). 스텁은 값을 출력하지 않는다(FE-D072 (2)).
+          OIDC_STUB_CLIENT_ID="$GOOGLE_CLIENT_ID" OIDC_STUB_CLIENT_SECRET="$GOOGLE_CLIENT_SECRET" \
+            nohup node frontend/e2e/support/oidcStub.ts > "$E2E_WORK/oidc-stub.log" 2>&1 &
+          echo $! > "$E2E_WORK/oidc-stub.pid"
+          # 마감 40초 + 마지막 반복(curl 2초·sleep 1초)으로 최대 약 43초. Step 제한 1분 안에서 오류 처리 여유를 남긴다.
+          SECONDS=0
+          while [ "$SECONDS" -lt 40 ]; do
+            if ! kill -0 "$(cat "$E2E_WORK/oidc-stub.pid")" 2>/dev/null; then
+              echo "::error title=E2E::OIDC 스텁이 기동 중 종료됐다"
+              exit 1
+            fi
+            [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${OIDC_STUB_PORT}/healthz" || true)" = "200" ] && exit 0
+            sleep 1
+          done
+          echo "::error title=E2E::OIDC 스텁 기동 시간 초과"
+          exit 1
+
+      - name: Block real Google OAuth hosts
+        id: google-block
+        timeout-minutes: 1
+        run: |
+          # 설정이 새도 Backend(서버 간 token·JWKS)와 브라우저의 요청이 러너 밖 실제 Google로 나가지 못하게 loopback으로 묶는다
+          # (FE-D071 (5)). 그 포트(443)에는 듣는 서버가 없어 연결이 바로 거부된다.
+          hosts="accounts.google.com www.googleapis.com oauth2.googleapis.com openidconnect.googleapis.com"
+          { echo "127.0.0.1 ${hosts}"; echo "::1 ${hosts}"; } | sudo tee -a /etc/hosts > /dev/null
+          for host in $hosts; do
+            addrs="$(getent ahosts "$host" | awk '{print $1}' | sort -u)"
+            if [ -z "$addrs" ]; then
+              echo "::error title=E2E::${host} 차단 확인 실패(주소 없음)"
+              exit 1
+            fi
+            while read -r addr; do
+              case "$addr" in
+                127.0.0.1|::1) ;;
+                *) echo "::error title=E2E::${host}가 loopback 밖 주소로 풀린다"; exit 1 ;;
+              esac
+            done <<< "$addrs"
+          done
+          echo "실제 Google OAuth 호스트 4개 loopback 차단 확인"
+
+      - name: Check OIDC endpoint settings
+        id: oidc-env
+        timeout-minutes: 1
+        run: python3 -B -I "$GITHUB_WORKSPACE/.github/ci/oidc_env_check.py"
+
       - name: Start Backend
         id: backend
         timeout-minutes: 3
@@ -259,7 +318,7 @@ jobs:
         id: loopback
         timeout-minutes: 1
         run: |
-          for port in 4173 18099; do
+          for port in 4173 18099 18098; do
             addrs="$(ss -ltnH "sport = :${port}" | awk '{print $4}')"
             if [ -z "$addrs" ]; then
               echo "::error title=E2E::${port} 포트가 열려 있지 않다"
@@ -272,7 +331,7 @@ jobs:
               esac
             done <<< "$addrs"
           done
-          echo "4173·18099 loopback 전용 확인"
+          echo "4173·18099·18098 loopback 전용 확인"
 
       - name: List tests (required set)
         id: list
@@ -310,9 +369,19 @@ jobs:
         if: ${{ success() }}
         timeout-minutes: 1
         env:
-          MIN_OK: ${{ steps.report.outputs.executed }}
+          # @google이 아닌 실행 테스트 수(테스트마다 가입 1회, Google E2E는 가입 없음 — FE-D071)
+          MIN_OK: ${{ steps.report.outputs.hibp_min_ok }}
         run: |
           python3 -B -I "$GITHUB_WORKSPACE/.github/ci/hibp_stub_check.py" --stats-file "$HIBP_STUB_STATS_FILE" --min-ok "$MIN_OK"
+
+      - name: Verify OIDC stub calls
+        id: oidc-check
+        if: ${{ success() }}
+        timeout-minutes: 1
+        run: |
+          # 기준은 OIDC 프로토콜 호출이다(FE-D072). 수치 원본은 test-spec FE-T072(E2E-12·13 기준)
+          python3 -B -I "$GITHUB_WORKSPACE/.github/ci/oidc_stub_check.py" --stats-file "$OIDC_STUB_STATS_FILE" \
+            --min-authorization 3 --min-denied 1 --min-token 2 --min-jwks 1
 
       - name: Failure diagnostics (filtered)
         if: ${{ failure() }}
@@ -324,9 +393,11 @@ jobs:
             java=${{ steps.java.outcome }} gradle=${{ steps.gradle.outcome }} node=${{ steps.node.outcome }}
             npm-ci=${{ steps.npm-ci.outcome }} chromium=${{ steps.chromium.outcome }} compose=${{ steps.compose.outcome }}
             bootwar=${{ steps.bootwar.outcome }} select-war=${{ steps.select-war.outcome }} stub=${{ steps.stub.outcome }}
-            backend=${{ steps.backend.outcome }} build=${{ steps.build.outcome }} preview=${{ steps.preview.outcome }}
+            oidc-stub=${{ steps.oidc-stub.outcome }} google-block=${{ steps.google-block.outcome }}
+            oidc-env=${{ steps.oidc-env.outcome }} backend=${{ steps.backend.outcome }} build=${{ steps.build.outcome }} preview=${{ steps.preview.outcome }}
             loopback=${{ steps.loopback.outcome }} list=${{ steps.list.outcome }} playwright=${{ steps.playwright.outcome }}
             report=${{ steps.report.outcome }} stub-check=${{ steps.stub-check.outcome }}
+            oidc-check=${{ steps.oidc-check.outcome }}
         run: |
           set +e
           python3 -B -I "$GITHUB_WORKSPACE/.github/ci/failed_step.py"
@@ -335,7 +406,7 @@ jobs:
           # (실제 DB 인증·compose up·Backend 기동에는 쓰지 않는다).
           E2E_POSTGRES_PASSWORD="${E2E_POSTGRES_PASSWORD:-cleanup-only}" \
             docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}'
-          for name in hibp-stub backend preview; do
+          for name in hibp-stub oidc-stub backend preview; do
             pid_file="${E2E_WORK:-}/${name}.pid"
             if [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then echo "${name}: running"; else echo "${name}: not running"; fi
           done
@@ -364,7 +435,7 @@ jobs:
             sleep 1
             ! kill -0 "$pid" 2>/dev/null
           }
-          for name in preview backend hibp-stub; do
+          for name in preview backend oidc-stub hibp-stub; do
             stop_pid "$name" || failed+=("${name} 종료")
           done
           # down 전에 이 프로젝트 컨테이너가 쓰는 Docker 볼륨 이름을 모은다(bind mount 제외). 익명 볼륨에는 프로젝트 라벨이
@@ -402,7 +473,7 @@ jobs:
             failed+=("볼륨 잔존 조회 실패")
           fi
           echo "cleanup: 확인한 볼륨 ${#volumes[@]}개(이 프로젝트 컨테이너의 Docker 볼륨)"
-          for port in 4173 18080 18099; do
+          for port in 4173 18080 18099 18098; do
             [ -z "$(ss -ltnH "sport = :${port}")" ] || failed+=("포트 ${port} 열림")
           done
           pw_tmp="$(node -p "require('node:path').join(require('node:os').tmpdir(), 'yhs-e2e')" 2>/dev/null)"

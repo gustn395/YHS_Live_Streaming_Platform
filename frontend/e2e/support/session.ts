@@ -6,7 +6,7 @@ import { messageIds, waitForNewOtp } from './mailpit';
 export const ACCESS_COOKIE = '__Host-yhs_at';
 export const REFRESH_COOKIE = '__Secure-yhs_rt';
 
-/** 새 계정을 만들고 `/app`까지 로그인한다(일반 로그인 → 이메일 OTP). 테스트마다 계정을 하나 만든다(HIBP 스텁 최소 호출 수). */
+/** 새 계정을 만들고 `/app`까지 로그인한다(일반 로그인 → 이메일 OTP). 테스트마다 계정을 하나 만든다(HIBP 스텁 최소 호출 수, `@google` 제외). */
 export async function logInToApp(page: Page): Promise<TestAccount> {
   const account = await createAccount();
   await logIn(page, account);

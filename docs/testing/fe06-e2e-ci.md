@@ -40,11 +40,11 @@
 | 트리거·권한 | `pull_request`(→ main), `push`(main), `workflow_dispatch`. paths 필터 없음. 권한 `contents: read`만, secret 없음 |
 | Job | `e2e-changes`(5분) → `e2e-run`(25분, `e2e == 'run'`일 때) → `e2e-ci`(Gate, 5분, `if: always()`) |
 | 동시 실행 | PR: 그룹 `e2e-ci-pr-<PR 번호>`, 이전 실행 취소. main push·수동: 그룹 `e2e-ci-run-<run_id>`, 취소·대체 없음 |
-| 서버 | compose(`yhs-e2e`, 비밀번호는 실행마다 생성) → `:app:bootWar` → 실행 WAR 1개 선택 → HIBP 스텁(`/healthz`) → Backend(`/actuator/health`) → `npm run build` → `vite preview`(`localhost:4173`, `--strictPort`, `/`·`/api/v1/auth/csrf` 확인) → 4173·18099 loopback 확인 |
+| 서버 | compose(`yhs-e2e`, 비밀번호는 실행마다 생성) → `:app:bootWar` → 실행 WAR 1개 선택 → HIBP 스텁(`/healthz`) → OIDC 스텁(18098, `/healthz`) → 실제 Google OAuth 호스트 4개를 `/etc/hosts`에서 loopback으로 고정·`getent ahosts` 확인 → Google 엔드포인트 설정 사전 검사(`oidc_env_check.py`, Endpoint별 완전 일치) → Backend(`/actuator/health`) → `npm run build` → `vite preview`(`localhost:4173`, `--strictPort`, `/`·`/api/v1/auth/csrf` 확인) → 4173·18099·18098 loopback 확인. FE-09 추가분의 기준은 frontend test-spec FE-T072 |
 | 실행 범위 | 실행 전 `playwright test --list --reporter=json`으로 필수 집합을 만든다. PR은 `--grep-invert @slow`, 그 밖은 전체. 결과 JSON은 `PLAYWRIGHT_JSON_OUTPUT_FILE`로 list 출력과 분리한다 |
-| 결과 검증 | `e2e_report.py`(0건·skipped·flaky·unexpected·필수 누락·범위 밖 실행·PR의 @slow·FULL의 @slow 미실행 → 실패, 실행 수를 출력), `hibp_stub_check.py`(정상 호출 ≥ 실행 수, 예상 밖 요청 0) |
+| 결과 검증 | `e2e_report.py`(0건·skipped·flaky·unexpected·필수 누락·범위 밖 실행·PR의 @slow·FULL의 @slow 미실행 → 실패, 실행 수와 `@google`이 아닌 실행 수 `hibp_min_ok`를 출력), `hibp_stub_check.py`(정상 호출 ≥ `hibp_min_ok`, 예상 밖 요청 0), `oidc_stub_check.py`(OIDC 프로토콜 호출 기준, FE-T072 (4)) |
 | 로그 | `log_filter.py`(Allowlist): Playwright 결과·집계 줄만, 실패 때 Backend 최대 200줄·postgres·redis 최대 50줄. Mailpit 로그·환경변수는 출력하지 않는다. Artifact 없음 |
-| Cleanup | `if: always()`, 3분, 항상 exit 0. 프로세스(preview·Backend·스텁) 종료 → `down` 전에 이 프로젝트 컨테이너의 Mounts에서 Docker 볼륨 이름을 모음(bind mount 제외) → `compose down -v` → 컨테이너 0개, 모은 볼륨이 남지 않음, 프로젝트 라벨 볼륨 0개, 4173·18080·18099 닫힘 → 작업 폴더·Playwright 결과 폴더 삭제. Docker 조회 실패는 성공으로 보지 않는다. 실패 항목은 warning과 Step Summary |
+| Cleanup | `if: always()`, 3분, 항상 exit 0. 프로세스(preview·Backend·HIBP·OIDC 스텁) 종료 → `down` 전에 이 프로젝트 컨테이너의 Mounts에서 Docker 볼륨 이름을 모음(bind mount 제외) → `compose down -v` → 컨테이너 0개, 모은 볼륨이 남지 않음, 프로젝트 라벨 볼륨 0개, 4173·18080·18099·18098 닫힘 → 작업 폴더·Playwright 결과 폴더 삭제(`/etc/hosts` 차단은 되돌리지 않는다. 호스트 러너는 Job 뒤 버려진다). Docker 조회 실패는 성공으로 보지 않는다. 실패 항목은 warning과 Step Summary |
 | 실패 진단 | `if: failure()`. `failed_step.py`가 Step `id`·outcome(고정 토큰)으로 첫 실패 단계를 Step Summary에 적는다(찾지 못하면 "확인 불가"). compose 상태·로그는 비밀 생성 전 실패에서도 보이도록 `ps`·`logs`·`down`에만 임시 비밀번호 값을 준다(compose up·Backend·실제 DB 인증에는 쓰지 않는다) |
 
 - Step 시간 제한: Q8에 정한 Step 외에는 준비·비밀·WAR 선택·loopback·목록·결과 검증·스텁 검증 각 1분, JDK·Gradle·Node·`npm ci`·build
@@ -57,7 +57,8 @@
   기록하지 않는다(Q11). GitHub 호스트 러너는 Job이 끝나면 버려진다.
 - Action은 기존 Workflow와 같은 SHA를 쓴다(버전 기록은 [fe02 2.3](fe02-ci-split.md#23-action-버전)). 새 Action이 없어 Actions 허용
   목록은 바꾸지 않는다.
-- HIBP 스텁 계약(요청·응답·통계)의 원본은 [frontend test-spec](../frontend/test-spec.md) FE-T040이다.
+- HIBP 스텁 계약(요청·응답·통계)의 원본은 [frontend test-spec](../frontend/test-spec.md) FE-T040이다. OIDC 스텁 계약은 FE-T071, Google 엔드포인트
+  사전 검사·실제 Google 차단·OIDC 호출 검사 기준은 FE-T072다(결정 FE-D071·FE-D072). OIDC 스텁·차단·사전 검사 Step은 각 1분이다.
 
 ### 2.1 감지 출력과 허용 조합
 
@@ -130,6 +131,28 @@ FE-U12다. Q14의 전환 조건을 모두 채운 뒤 사용자가 웹 UI에서 �
 - Q15 이월 항목(docs-only SKIPPED, E2E 전용 경로, FALLBACK, FAILED, `workflow_dispatch` FULL)은 실행하지 않았다. 필수 체크 전환과 함께
   FE-U12에서 확인한다.
 
+### 6.1 FE-U12 전환 조건 점검표 (FE-09, Issue #50, 2026-11-30)
+
+[frontend decisions](../frontend/decisions.md) FE-U12와 FE-D073 (3)대로 작성했다. 근거는 이 저장소의 실행 기록과 사용자 확인 기록뿐이다. 이 환경에는 GitHub CLI가
+없어 PR별 GitHub 실행 기록은 사용자가 확인한다. 확인하지 않은 항목은 충족으로 적지 않는다. 검증만을 위한 PR은 만들지 않는다(Q15).
+
+| 조건(Q14) | 근거 | 상태 |
+| --- | --- | --- |
+| 실제 E2E가 실행된 PR 5건 이상 안정 통과(SKIPPED·Cleanup warning 실행 제외) | 후보: FE PR #34·#38·#42·#48과 E2E 대상 변경이 있던 Backend PR. #48은 첫 PR CI에서 E2E-07 간헐 실패(FAILED, [regression-log](../frontend/regression-log.md) FE-08 Phase 5 절) 뒤 수정. PR별 최종 실행 결과·Cleanup warning 여부는 저장소에 기록 없음 | 사용자 확인 필요 |
+| main push 전체 E2E 성공 | L4(`56fe9d6`) 사용자 확인(이 장 위 표), FE-07 Merge 뒤 main e2e-ci FULL 정상(사용자 확인) | 충족(사용자 확인 기록) |
+| 수동(`workflow_dispatch`) 전체 E2E 성공 | 실행 기록 없음 | 미충족(이월) |
+| 판정 NORMAL | L3(PR #34) | 충족 |
+| 판정 FULL | L4 | 충족 |
+| 판정 FAILED | PR #48 첫 PR CI에서 실제로 FAILED(제품 결함이 아닌 테스트 경쟁 조건, FE-08에서 원인 확인·수정) | 충족(자연 발생) |
+| 판정 SKIPPED(docs-only) | 실행 기록 없음 | 미충족(이월) |
+| 판정 FALLBACK | E2E 실행 기록 없음(L3-3의 FALLBACK은 Frontend CI) | 미충족(이월) |
+| E2E 전용 경로 분류(Backend·Frontend build 생략) | 실행 기록 없음. FE-09 PR은 `.github/ci/**`(감지 규칙상 양쪽 분류)와 `frontend/e2e/**`(Frontend 분류)를 바꿔 Backend·Frontend가 함께 실행되므로, 이 PR의 CI로는 확인할 수 없다 | 미충족(이월, Q15 (3): E2E 전용 경로만 바꾸는 후속 변경이 자연스럽게 생기면 그 실행으로 FE-U12에서 확인) |
+| 환경 때문인 간헐 실패·미해결 인프라 문제 없음 | E2E-07 간헐 실패는 FE-08에서 원인 확인·수정(23/23 통과). 그 뒤 미해결 기록 없음 | 충족(기록 기준) |
+| 성공·실패 실행의 Cleanup 확인 | Cleanup 세부는 실행 로그로 대조하지 않았다(이 장 위 표) | 사용자 확인 필요 |
+| 전환·복구 절차 | 5장 | 충족 |
+
+결론: 미충족·확인 필요 항목이 있어 전환 조건을 아직 채우지 않았다. 전환은 사용자가 조건을 모두 확인한 뒤 5장 절차로 한다.
+
 ## 7. 변경 이력
 
 | 날짜 | 변경 |
@@ -140,3 +163,5 @@ FE-U12다. Q14의 전환 조건을 모두 채운 뒤 사용자가 웹 UI에서 �
 | 2026-11-28 | S6 리뷰 반영: Q8 본문의 `bootJar`를 Q4 정정에 맞춤, Q10 문구를 승인 원문("등 안전한 요약")에 맞춤, 2장 Step 시간·Action SHA 중복 제거, 기동 대기·실패 진단·Cleanup 볼륨 확인 설명 추가 |
 | 2026-11-28 | Q15 추가(원격 검증 간소화·완료 기준 변경), Q12·Q13·Q14 부분 변경 표시, 4장 검증 표를 Q15 기준으로 바꿈 |
 | 2026-11-29 | 상태를 완료로, 6장에 L3·L4 기록(L4는 사용자 확인 근거). FE-05(Issue #35) 문서 변경 때 함께 반영 |
+| 2026-11-30 | 2장에 OIDC 스텁·실제 Google 차단·Google 엔드포인트 사전 검사·OIDC 호출 검사·`hibp_min_ok` 반영, 6.1 FE-U12 조건 점검표 추가(FE-09, Issue #50, FE-D071~FE-D073) |
+| 2026-12-01 | 6.1 "E2E 전용 경로 분류" 행 정정: FE-09 PR CI로는 확인할 수 없어 FE-U12 이월(FE-09 CodeRabbit 리뷰 반영) |

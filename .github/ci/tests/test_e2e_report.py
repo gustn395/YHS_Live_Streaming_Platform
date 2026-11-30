@@ -47,6 +47,14 @@ class JudgeTest(unittest.TestCase):
         self.assertTrue(v.passed, v.problems)
         self.assertEqual(v.executed, 2)
 
+    def test_hibp_minimum_counts_executed_non_google_tests(self):
+        listed = LISTED + [spec("E2E-12 g", ["google"], "skipped", 0)]
+        result = report([spec("E2E-01 a @smoke", ["smoke"]), spec("E2E-02 b"), spec("E2E-03 c", ["slow"]),
+                         spec("E2E-12 g", ["google"])], expected=4)
+        v = er.judge("full", report(listed, skipped=4), result)
+        self.assertTrue(v.passed, v.problems)
+        self.assertEqual((v.executed, v.hibp_min_ok), (4, 3))
+
     def test_full_passes_with_all_tests(self):
         v = er.judge("full", LIST, FULL_OK)
         self.assertTrue(v.passed, v.problems)
@@ -210,7 +218,20 @@ class MainTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             er.main(["--scope", "pr", "--list-file", lp, "--result-file", rp], env={"GITHUB_OUTPUT": out_file})
         with open(out_file, encoding="utf-8") as f:
-            self.assertEqual(f.read().splitlines(), ["executed=2", "passed=true"])
+            self.assertEqual(f.read().splitlines(), ["executed=2", "hibp_min_ok=2", "passed=true"])
+
+    def test_google_tests_are_excluded_from_hibp_minimum(self):
+        # Google E2E(FE-D071)는 비밀번호 가입이 없어 HIBP를 부르지 않는다. 나머지 테스트는 계정 1개씩 가입한다(fe06 Q5)
+        listed = LISTED + [spec("E2E-12 g", ["google"], "skipped", 0), spec("E2E-13 h", ["google"], "skipped", 0)]
+        result = report([spec("E2E-01 a @smoke", ["smoke"]), spec("E2E-02 b"),
+                         spec("E2E-12 g", ["google"]), spec("E2E-13 h", ["google"])], expected=4)
+        out_file = os.path.join(self.dir, "out")
+        lp, rp = self.write("list.json", report(listed, skipped=5)), self.write("result.json", result)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = er.main(["--scope", "pr", "--list-file", lp, "--result-file", rp], env={"GITHUB_OUTPUT": out_file})
+        self.assertEqual(code, 0)
+        with open(out_file, encoding="utf-8") as f:
+            self.assertEqual(f.read().splitlines(), ["executed=4", "hibp_min_ok=2", "passed=true"])
 
     def test_failed_report_writes_passed_false(self):
         out_file = os.path.join(self.dir, "out")
