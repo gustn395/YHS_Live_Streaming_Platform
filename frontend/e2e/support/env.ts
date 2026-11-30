@@ -5,6 +5,8 @@
 export interface E2eEnv {
   baseUrl: string;
   mailpitUrl: string;
+  /** 가짜 OIDC 공급자 출처(FE-D071). Google E2E가 있으므로 로컬·CI 모두 필수다 */
+  oidcStubUrl: string;
 }
 
 function required(name: string): string {
@@ -16,5 +18,9 @@ function required(name: string): string {
 }
 
 export function readE2eEnv(): E2eEnv {
-  return { baseUrl: required('E2E_BASE_URL'), mailpitUrl: required('E2E_MAILPIT_URL') };
+  return {
+    baseUrl: required('E2E_BASE_URL'),
+    mailpitUrl: required('E2E_MAILPIT_URL'),
+    oidcStubUrl: required('E2E_OIDC_STUB_URL'),
+  };
 }

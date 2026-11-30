@@ -13,8 +13,8 @@
 | FE-W05 | FE-05 인증 생명주기: 실제 인증 어댑터, 인증 복원, Access 만료 대응, 탭 간 조정·동기화, 재인증 필요, 로그아웃, 인증된 사용자의 가입 화면(FE-D045~FE-D054, FE-U02·FE-U10) | #35 | 완료(#38). 검증 결과는 [regression-log.md](regression-log.md) |
 | FE-W06 | FE-06 Playwright E2E GitHub Actions CI 연동([fe06-e2e-ci.md](../testing/fe06-e2e-ci.md), FE-D044) | #32 | 완료(#34). main push FULL(L4) 정상 동작은 사용자 확인. 필수 체크 전환·이월 검증은 FE-U12 |
 | FE-W07 | FE-07 내 정보 화면 및 앱 기본 레이아웃(FE-D055~FE-D061, FE-U06 미도입) | #40 | 완료(#42). 검증 결과는 [regression-log.md](regression-log.md) |
-| FE-W08 | FE-08 비밀번호 변경·재설정 화면(member BE-09 계약, FE-D063~FE-D070, FE-U13 확정) | #45 | 진행 중 |
-| FE-W09 | FE-09 인증 연동 검증 마무리: 실제 Google OAuth/OIDC 수동 확인(M-03), Google 흐름 E2E 자동화 검토, FE-06 이월 원격 검증·[FE-U12](decisions.md#2-미결) 확인. FE-W07·FE-W08과 독립 | — | 대기(Issue 없음) |
+| FE-W08 | FE-08 비밀번호 변경·재설정 화면(member BE-09 계약, FE-D063~FE-D070, FE-U13 확정) | #45 | 완료(#48). 검증 결과는 [regression-log.md](regression-log.md) |
+| FE-W09 | FE-09 인증 연동 검증 마무리: Google OIDC 스텁 E2E(FE-D071·FE-D072), 수동 검증 정리(FE-D073·FE-D074, M-03 포함), [FE-U12](decisions.md#2-미결) 조건 점검 | #50 | 진행 중 |
 
 - 연결: member [MB-W12](../member/PROGRESS.md#1-작업-상태)(React 인증 화면).
 

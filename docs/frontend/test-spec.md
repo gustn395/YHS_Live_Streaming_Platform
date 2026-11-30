@@ -48,7 +48,7 @@
 | FE-T038 | Google 시작·오류 안내 | 로그인 화면에 `/api/v1/auth/oauth2/authorization/google`로 가는 링크(문서 이동). `?error=` 6개 코드는 서로 다른 고정 문구, 알 수 없는 값(빈 값·대문자·HTML·뒤 공백 포함)은 일반 문구이며 받은 값을 화면에 그리지 않는다. `rate_limited`는 대기 시간을 말하지 않는다. 표시 뒤 쿼리에서 `error`만 replace로 지우고(`from` 유지) 문구는 남긴다 | FE-D038 | `googleLoginError.test.ts`, `LoginPage.test.tsx`(Google 오류 안내) |
 | FE-T039 | 로그인·OTP 경로 | `/login`·`/login/otp`는 공개 경로이고 준비 중 Placeholder가 없다. 가드 → `/login?from=` → 로그인 → OTP → 원래 화면, 인증 상태 `authenticated`. 로그인 화면에 가입 링크, 세션 상실 안내 유지 | FE-D012, FE-D036 | `LoginPage.test.tsx`, `router.test.tsx`, `SignupPage.test.tsx`(가입 경로) |
 | FE-T040 | HIBP 스텁 계약(CI E2E) | Backend HibpPwnedPasswordsClient와 같은 `GET /range/{대문자 16진수 5자}` + `Add-Padding: true` + `User-Agent: yhs-live-streaming-backend`에만 200과 건수 0인 패딩 줄(Backend 정규식 `[0-9A-Fa-f]{35}:\d+`에 맞음, "유출 없음")을 준다. 소문자·길이·16진수 아님·쿼리·헤더 누락·다른 값·GET 아님은 400, 다른 경로는 404이고 unexpected로 센다. `/healthz`는 200이고 정상 호출로 세지 않는다. 통계(`ok`·`unexpected`·`health`)는 기동 때 0으로 초기화하고 요청마다 원자적으로 다시 써서 서버가 떠 있는 동안에도 최신이다. 127.0.0.1에만 바인드하고 포트가 쓰이고 있으면 실패한다. 실제 HIBP로 대신 요청하지 않는다 | FE-D044 (4), fe06 Q5 | `e2e/support/hibpStub.test.ts` |
-| FE-T041 | E2E CI | E2E 대상 변경(fe06 3장)이 있으면 `e2e-ci` Workflow가 서버를 띄워 PR은 `@slow`(E2E-03·09·10·11)를 뺀 E2E 7건(01·02·04~08), main push·수동 실행은 전체 11건(01~11, FE-D059·FE-D070)을 실행한다. 실행 전 목록으로 필수 집합을 만들고 0건·skipped·flaky·unexpected·필수 누락·범위 밖 실행이면 실패, 스텁 정상 호출이 실행 수보다 적거나 예상 밖 요청이 있으면 실패, 하나라도 실패하면 Gate `e2e-ci`가 FAILED다. 공개 로그에는 결과·집계 줄과 거른 제한 로그만 남고 Artifact가 없다. 실패하면 Step Summary에 첫 실패 단계(고정 이름)를 남긴다. GitHub 실행 검증은 fe06 Q15 범위(L3 구현 PR, L4 main push)이고 나머지는 FE-U12 | FE-D044, fe06 Q1~Q13·Q15 | `.github/ci/tests/`(감지·Gate·결과 검증·로그 필터·스텁 검증·실패 단계), `.github/workflows/e2e-ci.yml` |
+| FE-T041 | E2E CI | E2E 대상 변경(fe06 3장)이 있으면 `e2e-ci` Workflow가 서버를 띄워 PR은 `@slow`(E2E-03·09·10·11)를 뺀 E2E 9건(01·02·04~08·12·13), main push·수동 실행은 전체 13건(01~13, FE-D059·FE-D070·FE-D071)을 실행한다. 건수는 실행 전 목록으로 만든 필수 집합에서 동적으로 정하고 Workflow에 적지 않는다. 0건·skipped·flaky·unexpected·필수 누락·범위 밖 실행이면 실패, HIBP 스텁 정상 호출이 `@google`이 아닌 실행 수(`hibp_min_ok`)보다 적거나 예상 밖 요청이 있으면 실패, OIDC 스텁 설정 사전 검사·차단 확인·호출 검사(FE-T072)가 실패하면 실패, 하나라도 실패하면 Gate `e2e-ci`가 FAILED다. 공개 로그에는 결과·집계 줄과 거른 제한 로그만 남고 Artifact가 없다. 실패하면 Step Summary에 첫 실패 단계(고정 이름)를 남긴다. GitHub 실행 검증은 fe06 Q15 범위(L3 구현 PR, L4 main push)이고 나머지는 FE-U12 | FE-D044, FE-D071, fe06 Q1~Q13·Q15 | `.github/ci/tests/`(감지·Gate·결과 검증·로그 필터·스텁 검증·실패 단계), `.github/workflows/e2e-ci.yml` |
 | FE-T042 | 공통 인증 잠금 | 같은 이름의 Exclusive 잠금으로 직렬화한다. 잠금을 쥔 절차 안의 호출은 다시 얻지 않는다(중첩 없음). 대기 30초를 넘으면 `lock-timeout` 실패로 끝나고 fn을 실행하지 않는다. 보유 25초를 넘으면 fn에 넘긴 signal이 abort된다. `steal` 옵션을 쓰지 않는다. Web Locks가 없으면 미지원으로 알린다 | FE-D046 | `authLock.test.ts` |
 | FE-T043 | 인증 확인 절차(정상) | 잠금 안에서 `/me` 200이면 Refresh 없음. 401이면 Refresh → `/me` 다시 → principal(`memberId`·`role`). 같은 탭·같은 세대의 동시 확인은 Promise 하나를 공유하고, 세대가 다르면 공유하지 않는다. 잠금 뒤 `/me` 재확인으로 다른 탭이 갱신한 뒤에는 Refresh하지 않는다. 미지원 환경은 잠금 없이 `/me`만 하고 Refresh하지 않는다 | FE-D045, FE-D046, FE-D050 | `refreshCoordinator.test.ts` |
 | FE-T044 | 인증 확인 절차(실패·결과 불명) | Refresh 401 → 미인증(세션 종료), 403 DISABLED → 계정 사용 중지, 429·503 `COMMON_RATE_LIMIT_UNAVAILABLE` → 일시 장애, 403 CSRF → 일시 장애(FE-D021), timeout·network·보유 상한 abort·500·503 `AUTH_SESSION_STORE_UNAVAILABLE`·그 밖 5xx·2xx 형식 오류 → 결과 불명(공유 표시). 잠금 대기 실패·Refresh 전 `/me` 실패·Refresh 전송 전 실패(CSRF 토큰 확보 실패)·Refresh 성공 뒤 `/me` 실패는 결과 불명이 아니다. Refresh가 필요한 확인은 진행 중인 `/me` 전용 확인 결과를 재사용하지 않는다. 진행 중·결과 불명 표시가 있으면(다른 탭이 남긴 것 포함) Refresh를 보내지 않고 `/me` 401이면 재인증 필요. `/me` 200은 표시를 지우지 않는다. `/me`나 Refresh 응답의 `memberId`가 다르면 재인증 필요. 로그인 알림 확인(`allowRefresh: false`)은 `/me` 401에서 Refresh하지 않는다. 잠금 획득 뒤·Refresh 직전·반영 직전에 세대가 바뀌면 중단 | FE-D046, FE-D048, FE-D049, FE-D050 | `refreshCoordinator.test.ts` |
@@ -78,6 +78,8 @@
 | FE-T068 | 비밀번호 화면 429 대기 | `Retry-After` 동안 버튼·submit(Enter) 차단과 `약 N분` 안내, 지나면 다시 켜지되 자동 제출 없음, 타이머 최대값(2^31-1ms)보다 긴 대기도 마감 전에 풀리지 않음. `Retry-After` 없음·잘못된 값·0은 시간 없이 안내하고 막지 않음. 변경 화면의 `MEMBER_PASSWORD_CHANGE_TEMPORARILY_BLOCKED`는 현재 비밀번호를 여러 번 잘못 입력했다는 회원 단위 문구, 입력 유지. 확정 화면 429는 토큰 유지(FE-T064) | FE-D068 (4) | `PasswordResetRequestForm.test.tsx`(429 대기), `PasswordChangePage.test.tsx`(회원 단위 429), `PasswordResetPage.test.tsx` |
 | FE-T069 | 비밀번호 API 계약 | 재설정 요청: none 범위 POST `{email}`, CSRF 헤더, 202만 성공(200·201·204는 `invalid-response`), 인증 브리지 없이도 보냄. 확정: none 범위 POST `{token,newPassword}` 원문, 204만 성공, 브리지가 붙어 있어도 잠금 미사용. 변경: session 범위 PUT `{currentPassword,newPassword}` 원문, 인증 쿠키 잠금 안에서 보냄, 브리지가 없으면 보내지 않음(전송 전 오류), 204만 성공. 실패 분류: 취소는 표시 안 함, network·timeout은 `beforeSend`면 반영 안 됨·아니면 결과 불명, 예상 밖 2xx·500·그 밖 5xx는 결과 불명, API별 503 허용 코드만 재시도, 토큰 무효·유출·현재 비밀번호 불일치·NOT_ALLOWED·409·DISABLED·`session-renewed`·필드 오류는 해당 API에서만 의미를 가짐 | FE-D069, FE-D064, FE-D066, FE-D068 | `features/password/passwordApi.test.ts`, `features/password/passwordOutcome.test.ts` |
 | FE-T070 | 비밀 값 비노출 | 재설정 토큰과 비밀번호가 console(log·info·warn·error·debug)·Web Storage(`setItem`)·`history.state`·결과 불명 뒤 주소에 남지 않음 | FE-D064 (2) | `PasswordResetPage.test.tsx`·`PasswordChangePage.test.tsx`(비밀 값 비노출) |
+| FE-T071 | OIDC 스텁 계약(E2E) | Backend Google 로그인(MB-D023·MB-D024)과 같은 authorization code + PKCE(S256) + nonce 흐름을 흉내 낸다. `GET /authorize`는 `response_type=code`·client_id·redirect_uri 완전 일치·scope의 openid·state·nonce·`code_challenge_method=S256`·43자 challenge를 확인하고 이메일·"이메일 확인됨" 입력과 허용·거절 버튼 화면을 보인다(아이콘 요청이 생기지 않게 빈 아이콘을 선언한다. state·nonce·challenge는 화면에 싣지 않고 서버 메모리의 1회용 요청 ID에 묶는다). 결정 제출은 허용이면 1회용 code(60초)·state, 거절이면 `error=access_denied`·state를 붙여 redirect_uri로 302한다. `POST /token`은 client_secret_basic(Spring과 같은 폼 인코딩, 공백은 `+`)·`grant_type=authorization_code`·code 1회 소비·redirect_uri·PKCE verifier를 확인하고 RS256 ID Token(`iss`=스텁 출처, `aud`=client_id, sub=이메일에서 결정적, email, email_verified, nonce, 유효 300초)을 준다. `GET /jwks`는 공개키만 준다. 키는 기동 때 메모리에서만 만든다. 그 밖의 요청·검증 실패는 400·404이고 unexpected로 센다. 통계(`authorization_ok`·`authorization_denied`·`token_ok`·`jwks_ok`·`health`·`unexpected`, 거절도 `authorization_ok`에 포함)는 기동 때 0이고 요청마다 원자적으로 다시 쓰며 횟수만 담는다. 127.0.0.1에만 바인드하고, 기동 설정(`OIDC_STUB_*`)이 없으면 기동하지 않는다. 실제 Google로 대신 요청하지 않는다 | FE-D071 (1)·(2), FE-D072 (2) | `e2e/support/oidcStub.test.ts` |
+| FE-T072 | Google 엔드포인트 사전 검사·실제 Google 차단·OIDC 호출 검사(CI·로컬) | (1) Backend 기동 전 `.github/ci/oidc_env_check.py`가 아래 기대값과 **문자열 완전 일치**를 비교한다(접두사·대소문자·공백·끝 `/` 보정 없음). 기준은 `OIDC_STUB_PORT`(1024~65535 숫자, 스텁과 같은 범위)와 `MEMBER_OAUTH_PUBLIC_BASE_URL`(끝 `/` 없음)이고 STUB=`http://127.0.0.1:{OIDC_STUB_PORT}`다: `MEMBER_OAUTH_GOOGLE_AUTHORIZATIONURI`=STUB`/authorize`, `MEMBER_OAUTH_GOOGLE_TOKENURI`=STUB`/token`, `MEMBER_OAUTH_GOOGLE_JWKSETURI`=STUB`/jwks`, `MEMBER_OAUTH_GOOGLE_ISSUERURI`=STUB, `E2E_OIDC_STUB_URL`=STUB, `OIDC_STUB_REDIRECT_URI`=`MEMBER_OAUTH_PUBLIC_BASE_URL`+`/api/v1/auth/oauth2/code/google`. OS 환경변수보다 우선하는 출처도 본다: `SPRING_APPLICATION_JSON`은 있으면 JSON 객체여야 하고 이름에 oauth가 들어간 키가 없어야 하며, `JAVA_TOOL_OPTIONS`·`JDK_JAVA_OPTIONS`·`JAVA_OPTS`에 `member.oauth`가 없어야 한다. 다르면 변수 이름만 출력하고 실패한다. (2) CI는 Backend 기동 전에 `accounts.google.com`·`www.googleapis.com`·`oauth2.googleapis.com`·`openidconnect.googleapis.com`을 `/etc/hosts`에서 127.0.0.1·::1로 묶고 `getent ahosts`로 loopback만 풀리는지 확인한다. (3) globalSetup은 스텁 `/healthz`와, Backend Google 시작의 302 Location이 STUB`/authorize?`로 시작하는지 확인하고 아니면 테스트를 시작하지 않는다. Google E2E는 브라우저의 Google 호스트 요청을 중단하고 기록 0건을 단언한다. (4) 실행 뒤 `.github/ci/oidc_stub_check.py`가 OIDC 프로토콜 호출 기준 Authorization 정상 처리 ≥ 3(허용 2 + 거절 1), 사용자 거절 ≥ 1, Token 정상 교환 ≥ 2(이메일 미확인 포함), JWKS 정상 응답 ≥ 1(Backend 캐시가 만료·새 kid로 다시 받을 수 있어 상한 없음), unexpected = 0을 확인하고 횟수만 출력한다(기준은 E2E-12·13 기준, PR·FULL 같음) | FE-D071 (5), FE-D072 | `.github/ci/tests/test_oidc_env_check.py`·`test_oidc_stub_check.py`, `.github/workflows/e2e-ci.yml`, `e2e/globalSetup.ts`, `e2e/google.spec.ts` |
 | M-02 | 회원가입 실제 Backend 수동 확인 | 개발 서버 + 실제 Backend로 Chrome에서 확인한다: 가입 성공과 완료 화면, `XSRF-TOKEN` 쿠키와 `X-XSRF-TOKEN` 헤더, CSRF 403 복구(Console에서 `path=/signup`인 가짜 `XSRF-TOKEN` 쿠키를 더해 403 유도 → 그 쿠키만 지움 → 다시 제출해 `/csrf` 재확보 뒤 성공. DevTools Override headers는 요청 헤더를 바꾸지 못해 쓰지 않는다), 400·409 필드 표시, 폭 320px에서 가로 스크롤 없음, 글자 대비, 다크 모드. Safari는 확인하지 않았으면 미확인으로 적는다. 실행은 별도 승인 | FE-D029 | 수동 |
 | M-01 | XSRF 실제 브라우저 수동 확인 | 개발 서버에서 `XSRF-TOKEN` 쿠키를 둔 채 Client GET 요청을 보내 Network 탭에 `X-XSRF-TOKEN` 헤더가 없음을 확인한다(상태 변경 요청의 부착은 M-02). 자동 결과와 구분해 기록하고, 하지 않았으면 PASS로 적지 않는다. 운영 빌드에서는 확인할 수 없다는 한계를 함께 적는다 | FE-D014 | 수동 |
 | E2E-01 | 일반 로그인 성공(`@smoke`) | 새 계정 → `/app` 접근 → `/login?from=%2Fapp` → 로그인 → Mailpit OTP → 확인: `/app` 도착, OTP 확인 요청에 `X-XSRF-TOKEN`, `__Host-yhs_at` 쿠키 HttpOnly·Secure·SameSite=Strict·Path=/ | FE-D034~FE-D037, FE-D039, FE-D044 | `e2e/login.spec.ts` (E2E, 아래 3장 절차, CI는 PR·main push·수동) |
@@ -91,15 +93,17 @@
 | E2E-09 | 내 정보 닉네임 수정(`@slow`) | 로그인 → Header `내 정보` → `/app/me`에 `아이디 로그인`·아이디·이메일 → 닉네임 수정·저장 → `닉네임을 변경했습니다.`·입력 칸 닫힘·Header 반영 → 새로고침 뒤 화면·Header 모두 수정한 닉네임 | FE-D055~FE-D059 | `e2e/profile.spec.ts` (E2E, CI는 main push·수동) |
 | E2E-10 | 비밀번호 재설정(`@slow`) | 로그인으로 계정 활성화(재설정 메일은 ACTIVE LOCAL만, MB-D034) → 로그아웃 → `비밀번호를 잊으셨나요?` → 이메일 → 최근 발급 링크 안내 → Mailpit에서 요청 뒤 새 재설정 메일(수신자·요청 시점·링크 줄로 선택)의 링크 진입 → `새 비밀번호 설정`, 주소에 fragment 없음·경로 `/password-reset`(참·거짓만 비교) → 새 비밀번호로 재설정 → `/login`·재설정 안내 → 회원 단위 OTP 발급 간격(60초, MB-D017)이 지난 뒤 새 비밀번호로 로그인해 `/app` | FE-D063~FE-D065, FE-D068, FE-D070 | `e2e/password.spec.ts` (E2E, CI는 main push·수동) |
 | E2E-11 | 비밀번호 변경(`@slow`) | 로그인 → Header `내 정보` → `비밀번호 변경` → 현재·새·확인 입력 → `/app/me`·변경 안내 → 새로고침 뒤에도 `/app/me`(이 브라우저 인증 유지, MB-D033) → 로그아웃 → 회원 단위 OTP 발급 간격이 지난 뒤 새 비밀번호로 로그인해 `/app` | FE-D063, FE-D066, FE-D069, FE-D070 | `e2e/password.spec.ts` (E2E, CI는 main push·수동) |
+| E2E-12 | Google 새 회원 로그인(`@google`) | `/login` → `Google로 로그인` → 가짜 OIDC 공급자 화면(출처만 비교) → 새 이메일·"이메일 확인됨" → 허용 → 콜백 302 `/login/otp` → Mailpit OTP → `/app`. 브라우저의 실제 Google 요청 0건. 이 테스트가 성공하면 Backend가 token·JWKS를 스텁에서 받았다는 증거다(스텁 code는 실제 Google token 엔드포인트에서 통과할 수 없고, 스텁 키 서명은 실제 Google JWKS로 검증되지 않는다) | FE-D034, FE-D035, FE-D071 | `e2e/google.spec.ts` (E2E, CI는 PR·main push·수동) |
+| E2E-13 | Google 거절·이메일 미확인 안내(`@google`) | 테스트 1건에서 두 흐름을 서로 다른 테스트 사용자·독립 BrowserContext(`browser.newContext()`, 쿠키·스토리지·인증 상태 분리)·새 OAuth 시작으로 차례로 확인한다. 거절 → 콜백 302 `/login?error=oauth_failed`, "이메일 확인됨" 없이 허용 → `/login?error=oauth_email_unverified`. 각각 로그인 화면에 FE-D038 고정 문구, 주소에서 `error` 제거, Access 쿠키 없음, 브라우저의 실제 Google 요청 0건 | FE-D038, FE-D071 | `e2e/google.spec.ts` (E2E, CI는 PR·main push·수동) |
 | E2E-ENV | E2E 환경 격리·반복 | 3장 절차를 `down -v`를 사이에 두고 2회 실행해 2회 모두 통과하고, 끝난 뒤 `yhs-e2e` 프로젝트 컨테이너·볼륨이 0개. 환경변수가 없거나 서버가 없으면 globalSetup이 이유를 밝히고 멈춘다 | FE-D039 | 절차 확인(E2E) |
 | M-03 | 로그인·OTP 실제 브라우저 수동 확인 | Chrome: 실제 Google 로그인(실제 Google OAuth 클라이언트가 필요해 사용자가 판단, 없으면 미실행) → OTP 화면 진입·성공, Backend 302 `/login?error=` 실제 안내, 폭 320px 가로 스크롤 없음·다크 모드·대비, 인증 쿠키 속성. Safari는 확인하지 않았으면 미확인으로 적는다. 실행은 별도 승인 | FE-D029, FE-D038 | 수동 |
 
 ## 2. 집계
 
-- 요구사항 70건(FE-T001~FE-T070, FE-T018·FE-T041의 GitHub 실행 검증은 PR 이후) + E2E 12건(E2E-01~11, E2E-ENV) + 수동 3건(M-01~M-03).
-  Vitest 59파일 964건(shared/api 156, shared/time 8, features/auth 266, features/login 44, features/otp 65, features/signup 133, features/profile 50,
-  features/password 88, app 98, src/test 25, scripts 14, e2e/support 17). E2E는 Playwright 11건이고 CI 실행 범위는 [FE-D044](decisions.md#1-확정-결정) (2)와
-  [FE-D059](decisions.md#1-확정-결정)·[FE-D070](decisions.md#1-확정-결정)이다(PR 7건, FULL 11건).
+- 요구사항 72건(FE-T001~FE-T072, FE-T018·FE-T041·FE-T072의 GitHub 실행 검증은 PR 이후) + E2E 14건(E2E-01~13, E2E-ENV) + 수동 3건(M-01~M-03).
+  Vitest 60파일 1011건(shared/api 156, shared/time 8, features/auth 266, features/login 44, features/otp 65, features/signup 133, features/profile 50,
+  features/password 90, app 98, src/test 25, scripts 14, e2e/support 62). E2E는 Playwright 13건이고 CI 실행 범위는 [FE-D044](decisions.md#1-확정-결정) (2)와
+  [FE-D059](decisions.md#1-확정-결정)·[FE-D070](decisions.md#1-확정-결정)·[FE-D071](decisions.md#1-확정-결정)이다(PR 9건, FULL 13건).
   CI 스크립트 unittest(`.github/ci/tests/`)는 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 4장 L1·L2다.
   FE-T001은 명령 실행으로 검증한다. 실행 결과는 [regression-log.md](regression-log.md).
 
@@ -109,33 +113,48 @@
 어디에도 적지 않는다(이 문서·regression-log 포함). OTP·재발송 관련 코드를 바꾼 작업은 Merge 전에 Full을 한 번 실행하고 결과를
 regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisions.md#1-확정-결정) (3)).
 
-1. 준비: Docker, Java 17(Backend toolchain), Node 24, 인터넷(가입 때 Backend가 HIBP를 호출한다. 기본은 실제 HIBP이고, 선택으로 8번의 스텁을 쓸 수 있다). 브라우저는 한 번만
+1. 준비: Docker, Java 17(Backend toolchain), Node 24, Python 3, 인터넷(가입 때 Backend가 HIBP를 호출한다. 기본은 실제 HIBP이고, 선택으로 8번의 스텁을 쓸 수 있다).
+   Google 로그인은 4번의 가짜 OIDC 공급자로만 한다(필수, 실제 Google은 쓰지 않는다, [FE-D071](decisions.md#1-확정-결정)). 브라우저는 한 번만
    `npm --prefix frontend exec playwright install chromium`(저장소 밖 사용자 캐시).
 2. 환경변수(새 PowerShell 창, 실행할 때마다 새로 만든다): `E2E_POSTGRES_PASSWORD`와 Backend 키 3종(`AUTH_JWT_KEY`, `MEMBER_OTP_HMAC_KEY`,
    `MEMBER_PASSWORD_PEPPER_KEY`, 서로 다른 값)은 아래처럼 256bit 난수를 Base64로 만든다. 키 ID(`*_KEY_ID`)는 아무 식별자(예: `e2e`).
    `$b=[byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)`
    Backend 변수 이름과 형식의 원본은 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수)이다. E2E 값: DB
    `SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:15432/yhs`, 사용자 `yhs`, 비밀번호 `E2E_POSTGRES_PASSWORD`와 같은 값, Redis `127.0.0.1:16379`,
-   메일 `127.0.0.1:11025`(`MEMBER_SMTP_AUTH=false`, `MEMBER_SMTP_STARTTLS=false`), `BACKEND_PORT=18080`, Google은 시작하지 않으므로 ID·Secret에
-   더미 값, `MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`, `MEMBER_PASSWORD_RESET_LINK_BASE_URL=http://localhost:5173`(비밀번호 재설정 링크 출처, 기본값 없는 필수 값, MB-D034).
+   메일 `127.0.0.1:11025`(`MEMBER_SMTP_AUTH=false`, `MEMBER_SMTP_STARTTLS=false`), `BACKEND_PORT=18080`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`은 더미 값(Secret도 위 방식의 난수),
+   `MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`, `MEMBER_PASSWORD_RESET_LINK_BASE_URL=http://localhost:5173`(비밀번호 재설정 링크 출처, 기본값 없는 필수 값, MB-D034).
+   가짜 OIDC 공급자 값(기대값 원본 [FE-T072](#1-요구사항과-합격-기준) (1)): `OIDC_STUB_PORT=18098`, `OIDC_STUB_REDIRECT_URI=http://localhost:5173/api/v1/auth/oauth2/code/google`,
+   `MEMBER_OAUTH_GOOGLE_AUTHORIZATIONURI=http://127.0.0.1:18098/authorize`, `MEMBER_OAUTH_GOOGLE_TOKENURI=http://127.0.0.1:18098/token`,
+   `MEMBER_OAUTH_GOOGLE_JWKSETURI=http://127.0.0.1:18098/jwks`, `MEMBER_OAUTH_GOOGLE_ISSUERURI=http://127.0.0.1:18098`, `E2E_OIDC_STUB_URL=http://127.0.0.1:18098`.
+   이 값이 빠지면 Backend는 실제 Google 기본값을 써서 서버 간 token·JWKS 요청이 실제 Google로 나갈 수 있으므로, 4번 Backend 기동 전 검사를 건너뛰지 않는다.
 3. 시작 전 정리: `docker compose -p yhs-e2e -f infrastructure/docker/e2e/compose.yml down -v`. 이전 실행의 DB·Redis 익명 볼륨과 Mailpit 메일을
    지운다. 다른 Docker 프로젝트·볼륨은 건드리지 않으며 `docker system prune`은 쓰지 않는다.
-4. 기동: `docker compose -p yhs-e2e -f infrastructure/docker/e2e/compose.yml up -d --wait`(세 서비스 healthy) → Backend
+4. 기동: `docker compose -p yhs-e2e -f infrastructure/docker/e2e/compose.yml up -d --wait`(세 서비스 healthy) → 가짜 OIDC 공급자(새 창,
+   2번 값에 `$env:OIDC_STUB_STATS_FILE="$env:TEMP\yhs-e2e-oidc-stats.json"`, `$env:OIDC_STUB_CLIENT_ID=$env:GOOGLE_CLIENT_ID`,
+   `$env:OIDC_STUB_CLIENT_SECRET=$env:GOOGLE_CLIENT_SECRET`를 더해 `node frontend/e2e/support/oidcStub.ts`) → Backend 창에서 기동 전 검사
+   `python -I .github/ci/oidc_env_check.py`(`passed=True`가 아니면 Backend를 띄우지 않는다) → Backend
    `.\backend\gradlew.bat -p backend :app:bootRun --no-daemon`(빈 DB에 Flyway 적용) → Frontend
    `$env:FRONTEND_API_PROXY_TARGET='http://127.0.0.1:18080'; npm --prefix frontend run dev`. DB를 다시 초기화하면 Backend도 다시 기동한다.
-5. 실행: `$env:E2E_BASE_URL='http://localhost:5173'; $env:E2E_MAILPIT_URL='http://127.0.0.1:18025'`, 그다음 범위별로
+5. 실행: `$env:E2E_BASE_URL='http://localhost:5173'; $env:E2E_MAILPIT_URL='http://127.0.0.1:18025'; $env:E2E_OIDC_STUB_URL='http://127.0.0.1:18098'`, 그다음 범위별로
    - Smoke: `npm --prefix frontend run e2e:smoke`(E2E-01)
-   - 기본: `npm --prefix frontend run e2e -- --grep "E2E-0[12]"`(E2E-01·02. 빠른 확인용이며 CI의 PR 범위와 다르다. CI PR 범위 7건은 `npm --prefix frontend run e2e -- --grep-invert @slow`)
-   - Full: `npm --prefix frontend run e2e`(E2E-01~11, 재발송·OTP 발급 간격 대기로 약 4~5분). **Commit 전 필수 범위는 Full 1회**다.
-   workers 1·재시도 없음이고, 테스트마다 새 계정을 만들어 회원별 OTP 제한과 Mailpit 수신함이 섞이지 않는다. 한 실행에서 쓰는 요청은 가입 11·로그인 13·
-   OTP 확인·재발송 15회·재설정 요청·확정 각 1회 안팎으로 IP 제한(수치 원본: member [MB-D018](../member/decisions.md#1-확정-결정)·[MB-D027](../member/decisions.md#1-확정-결정)) 안이다. 같은 환경에서 다시 돌릴 때는 3번부터 한다.
+   - 기본: `npm --prefix frontend run e2e -- --grep "E2E-0[12]"`(E2E-01·02. 빠른 확인용이며 CI의 PR 범위와 다르다. CI PR 범위 9건은 `npm --prefix frontend run e2e -- --grep-invert @slow`)
+   - Full: `npm --prefix frontend run e2e`(E2E-01~13, 재발송·OTP 발급 간격 대기로 약 4~5분). **Commit 전 필수 범위는 Full 1회**다.
+   globalSetup은 가짜 OIDC 공급자와, Backend가 Google 로그인을 그 공급자로 시작하는지 확인하고 아니면 테스트를 시작하지 않는다.
+   workers 1·재시도 없음이고, 테스트마다 새 계정·새 Google 테스트 사용자를 만들어 회원별 OTP 제한과 Mailpit 수신함이 섞이지 않는다. 한 실행에서 쓰는 요청은 가입 11·로그인 16(Google 콜백 3 포함)·
+   Google 시작 4(globalSetup 1 포함)·OTP 확인·재발송 16회·재설정 요청·확정 각 1회 안팎으로 IP 제한(수치 원본: member [MB-D018](../member/decisions.md#1-확정-결정)·[MB-D027](../member/decisions.md#1-확정-결정)) 안이다. 같은 환경에서 다시 돌릴 때는 3번부터 한다.
 6. 실패 조사: 환경을 끄기 **전에** 확인한다. 실패한 테스트의 trace·스크린샷은 OS 임시 폴더 `yhs-e2e/test-results`에만 남는다
    (`npm --prefix frontend exec playwright show-trace <trace.zip>`). trace에는 테스트 비밀번호·OTP가 들어가므로 저장소·Issue·PR에 올리지 않는다.
    HTML 리포트는 만들지 않는다.
-7. 종료: Frontend·Backend를 끄고 3번과 같은 `down -v`. `docker ps -a --filter label=com.docker.compose.project=yhs-e2e`와
+7. 종료: Frontend·Backend·가짜 OIDC 공급자를 끄고 3번과 같은 `down -v`. OIDC 통계는 끄기 전에
+   `python -I .github/ci/oidc_stub_check.py --stats-file <파일> --min-authorization 3 --min-denied 1 --min-token 2 --min-jwks 1`로 확인할 수 있다(Google E2E를 실행한 경우, 기준 FE-T072 (4)). 통계 파일은 지운다. `docker ps -a --filter label=com.docker.compose.project=yhs-e2e`와
    `docker volume ls --filter label=com.docker.compose.project=yhs-e2e`가 비었는지 확인한다(E2E-ENV).
 8. 선택: HIBP 스텁(FE-T040). 실제 HIBP 대신 CI와 같은 스텁으로 돌릴 때만 쓴다. 이 실행은 실제 HIBP 연동 확인을 대신하지 않는다.
    4번 Backend 기동 **전에** 새 창에서 `$env:HIBP_STUB_PORT='18099'; $env:HIBP_STUB_STATS_FILE="$env:TEMP\yhs-e2e-hibp-stats.json";
    node frontend/e2e/support/hibpStub.ts`를 띄우고, Backend 창에 `$env:MEMBER_PASSWORD_HIBP_BASE_URL='http://127.0.0.1:18099'`를 더한다.
-   실행 뒤 통계 파일의 `ok`가 실행한 테스트 수 이상이고 `unexpected`가 0인지 확인하고(`python -I .github/ci/hibp_stub_check.py
-   --stats-file <파일> --min-ok <테스트 수>`), 스텁 창을 닫고 통계 파일을 지운다.
+   실행 뒤 통계 파일의 `ok`가 실행한 `@google`이 아닌 테스트 수 이상이고 `unexpected`가 0인지 확인하고(`python -I .github/ci/hibp_stub_check.py
+   --stats-file <파일> --min-ok <@google이 아닌 테스트 수>`, Google E2E는 비밀번호 가입이 없다), 스텁 창을 닫고 통계 파일을 지운다.
+9. 남는 위험: 로컬은 CI처럼 Google 호스트를 hosts 파일로 막지 않는다(관리자 권한·PC 전체 영향). 4번 기동 전 검사를 건너뛰고 설정 없이 Backend를
+   띄우면 globalSetup이 테스트 시작을 막지만, 이미 진행 중인 수동 조작 등에서 Backend가 실제 Google token 엔드포인트로 더미 Client 값과 스텁 code를
+   보낼 수 있다(Google이 거부하고 테스트는 실패해 잘못 통과하지는 않는다). 기동 전 검사는 환경변수·`SPRING_APPLICATION_JSON`·JVM 옵션 환경변수만 보므로,
+   Gradle·Java 명령줄 인자(`--member.oauth…`, `-D…`)나 로컬 설정 파일로 덮어쓴 값은 잡지 못한다(이때도 globalSetup의 Location 확인과 E2E-12 실패로 드러난다).
+   Backend 코드로 막으려면 제품 코드 변경이 필요해 FE-09 범위에서는 하지 않았다.

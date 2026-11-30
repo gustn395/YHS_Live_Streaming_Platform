@@ -59,6 +59,8 @@ CSRF 부착·오류 분류·회원가입 화면·스타일 기반이고, FE-04(#
 FE-05(#35)에서 바뀐 것은 실제 인증 어댑터·인증 복원·자동 복구·공통 인증 잠금·탭 간 알림·재인증 필요·로그아웃·가입 화면 리다이렉트다.
 FE-07(#40)에서 바뀐 것은 앱 레이아웃·내 정보 화면·공유 회원 프로필·화면 요청의 세션 종료 보고(`reportSessionEnd`)·화면 요청의 인증 쿠키 잠금(FE-D061)이다.
 FE-08(#45)에서 바뀐 것은 비밀번호 재설정 요청·확정 화면과 비밀번호 변경 화면, 로그인·내 정보 화면의 진입 링크와 성공 안내다.
+FE-09(#50, 브랜치 `feature/50-frontend-auth-verification`, 기준 main 005b1d1, 커밋 전 작업 트리)에서 바뀐 것은 E2E 지원(가짜 OIDC 공급자·Google E2E·
+globalSetup 확인)과 E2E CI 단계뿐이고 앱 소스(`src`)는 바뀌지 않았다.
 
 - 빌드: Vite 8.3.8 + TypeScript 6.0.3, React 19.3.1, React Router 7.18.5(data 모드), Axios 1.21.1. 의존성 버전·선정 근거는
   [regression-log.md](regression-log.md). Node `^24.15.0`(`engines`), `.nvmrc` 24.
@@ -69,15 +71,22 @@ FE-08(#45)에서 바뀐 것은 비밀번호 재설정 요청·확정 화면과 �
   `e2e`에 `--grep-invert @slow`(PR) 또는 인자 없이(main push·수동) 실행, [FE-D044](decisions.md#1-확정-결정)).
 - E2E([FE-D039](decisions.md#1-확정-결정), [FE-D040](decisions.md#1-확정-결정), CI [FE-D044](decisions.md#1-확정-결정)): `@playwright/test` 1.65.0(devDependency), `playwright.config.ts`
   (Chromium 하나, `testMatch` `**/*.spec.ts`, workers 1, 재시도 0, timeout 30초, webServer 없음, `baseURL`은 `E2E_BASE_URL`, 실패한 테스트만 trace·스크린샷을 OS 임시 폴더
-  `yhs-e2e/test-results`에, 리포터 `list`), `e2e/globalSetup.ts`(Frontend `/`·프록시 경유 `/api/v1/auth/csrf` 204·Mailpit `/api/v1/info` 확인, 요청마다 5초 제한, 아니면 이유를 밝히고 중단),
-  `e2e/support/env.ts`(기본값 없는 `E2E_BASE_URL`·`E2E_MAILPIT_URL`), `accounts.ts`(테스트마다 `/csrf` → `POST /signup`으로 새 계정, 쿠키·헤더 직접 전송),
+  `yhs-e2e/test-results`에, 리포터 `list`), `e2e/globalSetup.ts`(Frontend `/`·프록시 경유 `/api/v1/auth/csrf` 204·Mailpit `/api/v1/info`·가짜 OIDC 공급자 `/healthz` 확인, Backend Google 시작
+  `GET /api/v1/auth/oauth2/authorization/google`(이동하지 않음)의 302 Location이 `{E2E_OIDC_STUB_URL}/authorize?`로 시작하는지 확인(Location은 출력하지 않음),
+  요청마다 5초 제한, 아니면 이유를 밝히고 중단, [FE-D071](decisions.md#1-확정-결정) (4)·(5)),
+  `e2e/support/env.ts`(기본값 없는 `E2E_BASE_URL`·`E2E_MAILPIT_URL`·`E2E_OIDC_STUB_URL`), `accounts.ts`(테스트마다 `/csrf` → `POST /signup`으로 새 계정, 쿠키·헤더 직접 전송),
   `mailpit.ts`(수신자 검색 → 요청 전 ID 목록에 없던 메일 1통만 읽고 `로그인 인증 번호: NNNN` 줄에서 추출, 15초 폴링), `login.spec.ts`(E2E-01~03, E2E-03은 `@slow`. 단언 실패 출력에 OTP·쿠키 값이 찍히지 않게
-  쿠키는 속성만, 입력은 길이만, 두 OTP는 같음 여부만 비교), `hibpStub.ts`(CI용 HIBP range API 스텁, Node 내장 `http`, 127.0.0.1, 통계 파일, FE-T040).
+  쿠키는 속성만, 입력은 길이만, 두 OTP는 같음 여부만 비교), `hibpStub.ts`(CI용 HIBP range API 스텁, Node 내장 `http`, 127.0.0.1, 통계 파일, FE-T040),
+  `oidcStub.ts`(가짜 OIDC 공급자, Node 내장 `http`·`crypto`, 127.0.0.1, `OIDC_STUB_*` 기본값 없음, `/authorize`·`/authorize/decision`·`/token`·`/jwks`·`/healthz`,
+  메모리 RSA 키·RS256 ID Token, 1회용 요청 ID·code, 횟수만 담는 통계 파일, FE-T071), `google.spec.ts`(E2E-12·13, `@google`, 실제 Google 호스트 요청을
+  context route로 중단·0건 단언, E2E-13은 `browser.newContext()` 2개로 격리, 콜백 302 Location은 경로·쿼리만 비교).
   ESLint는 e2e가 앱 소스(`src`)를 import하지 못하게 막는다. 서버 묶음은 `infrastructure/docker/e2e/compose.yml`(프로젝트 `yhs-e2e`, postgres·redis·mailpit
   고정 태그, `127.0.0.1` 15432·16379·11025·18025, 볼륨 선언 없음 — postgres·redis 이미지가 익명 볼륨을 선언해 초기화는 `down -v`, 비밀번호 `${E2E_POSTGRES_PASSWORD:?}`,
   healthcheck 2초 간격).
 - E2E CI: `.github/workflows/e2e-ci.yml`(Gate `e2e-ci`, 처음에는 필수 체크 아님 [FE-U12](decisions.md#2-미결)). 구성·판정·로그·Cleanup의 원본은
-  [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 2~3장이다. GitHub 실행 기록은 같은 문서 6장이다.
+  [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 2~3장이다. GitHub 실행 기록은 같은 문서 6장이다. FE-09에서 더한 단계: `Start OIDC stub`(18098),
+  `Block real Google OAuth hosts`(`/etc/hosts` loopback 고정 + `getent ahosts` 확인), `Check OIDC endpoint settings`(`.github/ci/oidc_env_check.py`, Endpoint별 완전 일치, `SPRING_APPLICATION_JSON`·JVM 옵션의 oauth 덮어쓰기 금지),
+  `Verify OIDC stub calls`(`.github/ci/oidc_stub_check.py`), HIBP 최소 호출은 `e2e_report.py`의 `hibp_min_ok`(`@google` 제외), loopback 점검 포트 18098 추가(기준 FE-T072).
 - API Client(`src/shared/api/apiClient.ts`): `createApiClient()`가 Axios 인스턴스를 감싼다. 인스턴스 보안 기본값 `AXIOS_SECURITY_DEFAULTS`
   (`baseURL: '/api'`, `allowAbsoluteUrls: false`, `withXSRFToken: false`, XSRF 쿠키·헤더 이름 빈 값, `withCredentials: false`, XHR 어댑터),
   `clarifyTimeoutError`. 요청 옵션은 `ApiRequest`(method·path·authScope 필수, timeoutMs·signal·data·params)뿐이다. 경로 검증

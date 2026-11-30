@@ -4,6 +4,8 @@
 - 입력: 실행 전 `playwright test --list --reporter=json` 목록과 실행 결과 JSON(PLAYWRIGHT_JSON_OUTPUT_FILE).
 - 필수 테스트: PR은 `@slow`가 없는 테스트 전부, FULL은 목록 전부. 테스트를 더해도 Workflow를 고치지 않는다.
 - 실행 0건, skipped·flaky·unexpected, 필수 누락, 목록 밖 실행, PR의 @slow 실행, FULL의 @slow 미실행은 실패다.
+- HIBP 스텁 최소 정상 호출 수(`hibp_min_ok`)는 실행한 테스트 중 `@google`이 아닌 수다. 그 테스트는 계정을 하나씩 가입하고
+  Google E2E(FE-D071)는 비밀번호 가입이 없다.
 - 출력은 개수·고정 문구만 쓴다. 테스트 제목·오류 원문·JSON 내용은 로그와 Step Summary에 남기지 않는다
   (단언 실제값에 OTP·쿠키가 들어갈 수 있다).
 """
@@ -16,6 +18,7 @@ from dataclasses import dataclass, field
 
 SCOPES = ("pr", "full")
 SLOW_TAG = "slow"
+GOOGLE_TAG = "google"
 COUNTERS = ("expected", "unexpected", "flaky", "skipped")
 
 
@@ -31,6 +34,7 @@ class Verdict:
     missing: int = 0
     extra: int = 0
     slow_executed: int = 0
+    hibp_min_ok: int = 0
     stats: dict = field(default_factory=dict)
     duration_s: float = 0.0
     problems: list = field(default_factory=list)  # 고정 문구만
@@ -64,11 +68,15 @@ def _key(spec):
     return sid, file, line, column, title
 
 
-def _is_slow(spec):
+def _has_tag(spec, tag):
     tags = spec.get("tags") or []
     if not isinstance(tags, list):
         raise ReportError("tags 형식")
-    return SLOW_TAG in tags or f"@{SLOW_TAG}" in tags
+    return tag in tags or f"@{tag}" in tags
+
+
+def _is_slow(spec):
+    return _has_tag(spec, SLOW_TAG)
 
 
 def _stats(report):
@@ -93,8 +101,10 @@ def judge(scope, listing, result):
     try:
         listed = {_key(s): _is_slow(s) for s in _specs(listing)}
         stats, duration = _stats(result)
-        executed, bad_status = set(), 0
+        executed, google, bad_status = set(), set(), 0
         for s in _specs(result):
+            if _has_tag(s, GOOGLE_TAG):
+                google.add(_key(s))
             for test in s["tests"]:
                 if not isinstance(test, dict):
                     raise ReportError("test 형식")
@@ -111,6 +121,7 @@ def judge(scope, listing, result):
     v.missing = len(required - executed)
     v.extra = len(executed - required)
     v.slow_executed = sum(1 for k in executed if listed.get(k))
+    v.hibp_min_ok = len(executed - google)
     checks = [
         (v.executed == 0, "실행한 테스트가 0건"),
         (stats["unexpected"] > 0 or stats["flaky"] > 0 or stats["skipped"] > 0, "unexpected·flaky·skipped 있음"),
@@ -158,9 +169,9 @@ def main(argv=None, env=None):
         print(f"e2e-report: 문제 {msg}")
     output = env.get("GITHUB_OUTPUT")
     if output:
-        # executed는 HIBP 스텁 최소 정상 호출 수로 쓴다(테스트마다 계정 1개 가입, fe06 Q5)
+        # hibp_min_ok는 HIBP 스텁 최소 정상 호출 수다(@google이 아닌 테스트마다 계정 1개 가입, fe06 Q5·FE-D071)
         with open(output, "a", encoding="utf-8") as f:
-            f.write(f"executed={v.executed}\npassed={'true' if v.passed else 'false'}\n")
+            f.write(f"executed={v.executed}\nhibp_min_ok={v.hibp_min_ok}\npassed={'true' if v.passed else 'false'}\n")
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:

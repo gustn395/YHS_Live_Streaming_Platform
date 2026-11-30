@@ -693,3 +693,101 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D063~FE-D070](deci
 | S5(Phase 5 반영 뒤) | lint / typecheck / `npx vitest run` / build / `git diff --check` | 0 / 0 / 59파일 966건 통과 / 성공·checkDist 통과 / 0 |
 | S10(Phase 5 반영분) | 보안 리뷰 1회 | 후보 0건 |
 | 로컬 E2E 7회차(Phase 5 최종) | `down -v` 뒤 기동, Full → `down -v` 뒤 기동, PR(`--grep-invert @slow`), 로컬 SMTP 조건은 위와 같음 | **Full 11 통과(4.3m) / PR 7 통과(43.2s)**. `hibp_stub_check --min-ok 11` ok 13·unexpected 0, `--min-ok 7` ok 7·unexpected 0. 정리: 컨테이너 0·볼륨 0·포트 닫힘·결과물 삭제 |
+
+### 2026-11-30 FE-09(Issue #50) 인증 연동 검증 마무리 — 브랜치 `feature/50-frontend-auth-verification`, 기준 커밋 005b1d1 + 작업 트리(커밋 전)
+
+Windows, Node 24.19.0, Python 3(anaconda), Docker 29.8.0, Chromium. 결정 원본은 [FE-D071~FE-D073](decisions.md#1-확정-결정), 요구사항은
+[test-spec.md](test-spec.md) FE-T041·FE-T071·FE-T072·E2E-12·13. 앱 소스(`src`)와 Backend 코드는 바꾸지 않았다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED(CI 스크립트) | `test_oidc_stub_check.py`·`test_oidc_env_check.py` 작성, `test_e2e_report.py`에 `hibp_min_ok` 단언 추가 → `python -B -I .github/ci/run_tests.py` | 197건 중 실패 2·오류 3: 모듈 `oidc_stub_check`·`oidc_env_check` 없음, `Verdict.hibp_min_ok` 없음, GITHUB_OUTPUT에 `hibp_min_ok` 줄 없음(기대한 이유) |
+| GREEN(CI 스크립트) | `oidc_stub_check.py`·`oidc_env_check.py` 작성, `e2e_report.py`에 `@google` 제외 `hibp_min_ok` | 217건 통과 |
+| RED(OIDC 스텁) | `e2e/support/oidcStub.test.ts` 작성 → `npx vitest run e2e/support/oidcStub.test.ts` | 실패: `Cannot find module './oidcStub'`(기대한 이유) |
+| GREEN(OIDC 스텁) | `e2e/support/oidcStub.ts` 작성 | 43건 통과 |
+| lint·typecheck | `npm run lint` / `npm run typecheck` | 0 / 0 |
+| Vitest 전체 | `npx vitest run` | 60파일 1009건 통과(실패 0). 영역별: e2e/support 60(+43), features/password 90 — test-spec 집계의 88은 FE-08 Phase 5(위 S5, 966건) 뒤 갱신되지 않은 값이라 이번에 함께 바로잡음 |
+| build | `npm run build`(checkDist 포함) | 성공, `check-dist: 가안 표지 없음` |
+| CI 스크립트 unittest | `python -B -I .github/ci/run_tests.py` | 217건 통과 |
+| 로컬 E2E 1회차(Google만) | 3장 절차(HIBP·OIDC 스텁, 기동 전 `oidc_env_check.py` `passed=True`), `--grep @google` | 2 통과. E2E-12가 22.1초 — 이 PC의 메일 발송 역방향 DNS 지연(FE-08 위 1회차와 같은 원인) |
+| 로컬 E2E 2회차(PR 범위) | 같은 환경 이어서 `--grep-invert @slow` | 7 실패(로그인 화면에서 OTP 화면 대기 10초 초과)·2 통과(@google). 원인은 위와 같은 환경 지연(FE-08 S4에서 확인한 것, 이번 변경과 무관) |
+| 로컬 실행 조건 변경 | FE-08 위 표와 같은 로컬 실행 전용 `SPRING_APPLICATION_JSON`(`mail.smtp.localhost`·`mail.host`=localhost)을 Backend 기동 환경에만 더함. 저장소 코드·설정 변경 없음 | — |
+| 로컬 E2E 3회차(PR 범위) | `down -v` 뒤 compose·두 스텁·Backend 재기동, `--grep-invert @slow` | **9 통과(49.1s)**. `oidc_stub_check --min-authorization 3 --min-denied 1 --min-token 2 --min-jwks 1` 통과(authorization_ok 3·denied 1·token_ok 2·jwks_ok 2·unexpected 0), `hibp_stub_check --min-ok 7` ok 7·unexpected 0(기존 기준 `executed`=9였다면 실패) |
+| 로컬 E2E 4회차(FULL) | `down -v` 뒤 compose·두 스텁·Backend 재기동, 인자 없이 | **13 통과(4.3m)**. OIDC 검사 통과(위와 같은 수치, jwks_ok 2), `hibp_stub_check --min-ok 11` ok 13·unexpected 0 |
+| 관찰: JWKS 호출 | 두 실행 모두 token 2회에 JWKS 2회 | Backend가 ID Token마다 JWKS를 다시 받을 수 있음을 확인. FE-D072의 "JWKS ≥ 1, 상한 없음" 기준과 맞음 |
+| Mutation(스텁 PKCE) | `oidcStub.ts`의 PKCE 비교를 항상 참으로 → Vitest | "PKCE verifier 불일치" 1건 실패로 잡힘 → 되돌림, 43건 통과 |
+| Mutation(사전 검사 접두사) | `oidc_env_check.py`를 완전 일치 대신 접두사 비교로 → unittest | `test_near_miss_values_fail` 실패로 잡힘 → 되돌림, 217건 통과 |
+| 음성 확인(설정 누락) | Backend를 `MEMBER_OAUTH_GOOGLE_*` 없이 기동(실제 Google 기본값) → `oidc_env_check.py`, 그다음 `--grep @google` | 사전 검사가 4개 변수 이름만 출력하고 실패. globalSetup이 "이동 대상이 가짜 OIDC 공급자가 아닙니다"로 테스트 시작 전에 중단, OIDC 통계는 health만 증가(authorization·token·jwks 변화 없음). globalSetup은 302를 따라가지 않아 실제 Google로 요청하지 않음 |
+| 정리 | 서버 종료, `down -v` | 컨테이너 0·볼륨 0, 18080·18098·18099·5173 닫힘, 로컬 비밀 값 파일 삭제 |
+
+| S5 | lint / typecheck / `npx vitest run` / build / `run_tests.py` / `git diff --check` | 0 / 0 / 60파일 1009건 / 성공·checkDist 통과 / 217건 / 0 |
+| S6 리뷰 | Standards·Spec 하위 리뷰(기준 origin/main, 작업 트리) | 지적 처리는 아래 행. 유지: FE-D072 본문의 최소 기대치(사용자 승인 결정 원문, 정확한 기준 원본은 FE-T072로 명시), 거절의 이중 집계(FE-D072·FE-T071에 정의), Workflow의 OIDC 최소 기준 인자(④ 승인, 원본 FE-T072), test-spec 3장의 URL 나열(실행 절차) |
+| S6 반영 RED | `test_oidc_env_check`에 포트 1024 미만·`SPRING_APPLICATION_JSON`·JVM 옵션의 oauth 덮어쓰기 단언, `oidcStub.test.ts`에 Spring 폼 인코딩 Basic(공백 → `+`)·빈 아이콘 단언 → 실행 | CI 2건·Vitest 2건 실패(기대한 이유: 검사 없음, `+`를 공백으로 풀지 않음, 아이콘 선언 없음) |
+| S6 반영 GREEN | `oidc_env_check.py`(포트 범위를 스텁과 같게, 우선순위 높은 Spring 출처 검사, 쓰지 않는 `argv` 제거), `oidcStub.ts`(폼 디코딩, `<link rel="icon" href="data:,">`) | CI 219건 통과, 스텁 45건 통과 |
+| S6 반영(동작 변화 없음) | `hibp_stub_check.py` 머리말을 `hibp_min_ok` 기준으로, `google.spec.ts`가 `ACCESS_COOKIE` 재사용·env를 한 번만 읽어 넘김 | lint 0 / typecheck 0 |
+| S10 보안 리뷰(절차 미충족, 사용자 1회 예외) | `security-review` 호출 → 후보 탐색 하위 작업 | 하위 작업이 HTTP 429(사용량 한도)로 결과 없이 중단. 같은 범위를 세션에서 직접 검토: 후보 0건(스텁 HTML 주입·공개 CI 로그 비밀 노출·인증 검증 약화·운영 영향·fork PR 악용 확인). 독립 오탐 검증 하위 작업은 미실행. 정상 S10 절차 통과가 아니며, 사용자가 이번 1회 예외로 결과를 수용(2026-12-01) |
+| S5(S6 반영 뒤, 2026-12-01) | lint / typecheck / `npx vitest run` / build / `run_tests.py` / `git diff --check` | 0 / 0 / 60파일 1011건 / 성공·checkDist 통과 / 219건 / 0 |
+| 로컬 E2E 5회차(최종 FULL) | 3장 절차(HIBP·OIDC 스텁, 로컬 메일 조건 같음), 기동 전 `oidc_env_check.py` `passed=True`(mail 키만 든 `SPRING_APPLICATION_JSON`이 있는 상태), `down -v` 뒤 기동, 인자 없이 | **13 통과(4.4m)**. `oidc_stub_check` 통과(authorization_ok 3·denied 1·token_ok 2·jwks_ok 2·unexpected 0), `hibp_stub_check --min-ok 11` ok 13·unexpected 0. 정리: 컨테이너 0·볼륨 0, 18080·18098·18099·5173 닫힘, 로컬 비밀 값 파일 삭제 |
+- 미실행: GitHub CI(PR에서 확인), CI의 `/etc/hosts` 차단 단계(Linux 러너 전용, 로컬은 Windows라 실행 불가), 브라우저 route 차단 단언의
+  Mutation(실제 Google로 이동시켜야 해서 하지 않음), Backend `:app:build`·Gradle clean build(Backend 변경 없음, ④ 승인 범위).
+- 관찰: Windows 콘솔에서 Python 스크립트의 한글 출력이 깨져 보였다(코드 페이지 문제, Linux CI 해당 없음, 판정·종료 코드는 정상).
+- 수동 검증 세션(FE-D073 (1): M-03·M-01·M-02·CR-1·BE-06 문구)과 정리 표는 수동 세션 뒤 이 절에 더한다. 그 전까지 해당 항목은 미실행이다.
+
+#### 수동 검증 세션 진행 기록 (2026-12-01)
+
+환경: compose `yhs-e2e`·Frontend 개발 서버(5173)는 Claude가, Backend(18080)는 사용자가 실제 Google OAuth Client로 기동했다. OIDC·HIBP 스텁 설정은 넣지 않았고
+(사용자 창에서 관련 환경변수가 없음을 확인), Backend Google 시작 302의 이동 대상이 `https://accounts.google.com/o/oauth2/v2/auth`, `redirect_uri`가
+`http://localhost:5173/api/v1/auth/oauth2/code/google`임을 Claude가 확인했다(state·nonce 값은 출력하지 않음). 로컬 메일 지연 회피 값은 E2E와 같다.
+
+| 시점 | 내용 | 결과·근거 |
+| --- | --- | --- |
+| M-03 진행 중 | 재로그인 때 로그인 화면에 "요청이 많습니다. 잠시 뒤 다시 시도해 주세요."(Google `rate_limited`) 표시 | 원인 분석(S4) 진행 중. Redis 카운터(읽기 전용): IP 제한 `oauth-start` 2/30·`login` 3/30, 회원 OTP 발급 1h 2/5·24h 2/20, 실패 합산 키 없음, 콜백 3회 중 OTP 발급 2회. 유력 가설: 회원 단위 60초 OTP 발급 간격(MB-D017, `otp_issue.lua`). Backend 로그 확인 전이라 원인 미확정 |
+| S4 결론(2026-12-01) | 코드 경로 2곳(`OAuthRateLimitFilter` IP 제한, `GoogleLoginSuccessHandler`←`OtpService.startForLogin`←`otp_issue.lua` 회원 OTP 제한)과 Redis 카운터로 판별 | **유력 원인: 회원 단위 60초 OTP 발급 간격(MB-D017) — 정책대로의 동작이며 결함 아님.** IP 제한·시간당 발급·실패 합산은 카운터로 배제, 콜백 3회 중 OTP 발급 2회. 확정 근거인 Backend WARN 로그 줄(`Google 로그인 처리 실패: reason=rate_limited, cause=TooManyRequestsException`)과 시각은 확인하지 못함(로그 미제공). 코드 수정 없음. 후속 후보(미결정): Google 경로는 302라 대기 시간을 안내하지 못함(FE-D038) |
+| 진단 중 실수 | Redis `auth:otp:member:1:current`(현재 OTP Challenge ID) 값을 Claude 대화 출력에 한 번 노출 | 로컬 테스트 값, 최대 10분 유효, 저장소·문서에는 없음. 이후 스크립트에서 값 출력을 막음 |
+| 로컬 제한 초기화(사용자 승인 1회) | 대상 Redis `yhs-e2e-redis-1`(127.0.0.1:16379, Backend 설정과 같음), 해당 회원 `members.id=1`(GOOGLE, 유일한 회원). 삭제: `ratelimit:oauth-start:<해시>`, `auth:otp:member:1:issue:1h`, `auth:otp:member:1:issue:24h`(각 1건). `ratelimit:login`·`fail:24h`·`last-issued`는 이미 없음. 유지: OTP Challenge·현재 포인터·인증 세션(`auth:refresh`)·Refresh 제한 키. `FLUSHALL`·`FLUSHDB` 미사용, 키 값 미출력, Backend 코드·제한 정책 변경 없음 | 초기화 뒤 health 200, Google 시작 302가 실제 Google로 이동(확인 요청 2회로 `oauth-start` 2/30). 이 초기화 이후의 수동 결과는 제한을 지운 상태에서 확인한 것이다 |
+| 범위 재분류 | 사용자 결정(4라운드 Q1=a·Q2=a) → [FE-D074](decisions.md#1-확정-결정) | M-01·M-02·실제 HIBP·BE-06은 기존 증거로 해소, 추가 수동은 M-03 화면(320px·다크·대비)과 CR-1만 |
+
+**이번 직접 검증 결과(사용자 Chrome, 실제 Google·실제 Backend)**
+
+| 항목 | 확인 내용 | 결과 |
+| --- | --- | --- |
+| M-03 로그인 | 실제 Google 로그인 → OTP 화면 → Mailpit OTP → `/app` 진입 | PASS |
+| M-03 쿠키 | Access·Refresh 인증 쿠키 존재, HttpOnly·Secure·SameSite=Strict, OAuth 임시 쿠키(`__Host-yhs_oauth`) 제거(값은 기록하지 않음) | PASS |
+| M-03 실제 302 안내 | 재로그인 때 Backend 302 `/login?error=rate_limited` 실제 안내("요청이 많습니다. 잠시 뒤 다시 시도해 주세요.") 표시, 주소에서 `error` 제거 | PASS(안내·주소 처리). 제한이 걸린 원인은 위 표대로 미확정 |
+| M-03 실제 취소 | 실제 Google에서 인증 취소 → "Google 로그인에 실패했습니다. 다시 시도해 주세요." 표시 | PASS |
+| M-03 320px | 로그인 화면 정상 표시, `/app`은 눈에 띄는 가로 넘침 없음(눈으로 확인, `scrollWidth` 측정 아님) | PASS(관찰 기준) |
+| M-01 | 로그인 뒤 `GET /api/v1/members/me`에서 `XSRF-TOKEN` 쿠키는 있고 요청에 `X-XSRF-TOKEN` 헤더 없음 | PASS. 운영 빌드에서는 확인할 수 없음(M-01 정의) |
+| M-03 OTP 화면 320px | `/login/otp` 폭 320px | PASS |
+| M-03 다크 모드·가독성 | DevTools `prefers-color-scheme: dark`로 로그인·OTP·`/app` 세 화면 | PASS(눈으로 확인, 대비 수치는 재지 않음) |
+| CR-1 줄바꿈 | 가입 화면 320px, 대문자 20자 아이디의 "소문자로 바뀌어 가입됩니다" 안내 | PASS |
+| CR-1 표시·숨기기 스타일 | 비밀번호 표시 토글의 눌림·해제 모양 | PASS |
+| CR-1 확인 칸 토글 독립 | "비밀번호 확인" 칸 표시 토글이 따로 동작 | PASS |
+| BE-06 안내 문구 화면(선택) | 비밀번호 칸 아래 길이 안내의 화면 표시 | 미확인(선택 항목, 자동 증거로 해소 — 아래 표) |
+
+**FE-D073·FE-D074 정리 표(최종)**
+
+| 항목 | 분류 | 결과·근거 |
+| --- | --- | --- |
+| M-03 실제 Google(로그인·OTP·`/app`·쿠키·실제 302 안내·실제 취소·320px·다크) | 이번 직접 검증 | 위 직접 검증 표 전부 PASS. 재로그인 제한 원인은 아래 S4 행 |
+| M-01 | 이번 직접 검증 + 기존 증거 | 이번 PASS(`/me`), 이전 M-02 #3 PASS. 운영 빌드 미확인(정의상 불가) |
+| CR-1 | 이번 직접 검증 | PASS 3건 |
+| M-02 | 기존 증거로 해소 | 2026-11-27 PASS + 이후 변경 RED/GREEN. 한계는 위 표 |
+| 실제 HIBP | 기존 증거로 해소 | 2026-11-27 M-02 #5. 이번에는 HIBP를 부르는 가입 제출을 하지 않음 |
+| BE-06 가입 안내 문구 | 기존 증거로 해소 | FE-T024·FE-T028. 화면 모양은 미확인(선택) |
+| 429 가입 버튼 비활성 | 사유 있는 미확인 | 자동 증거(FE-T026 429 처리) 참조. 제한 소진·Redis 조작·만료 대기로 재현하지 않음(FE-D073 (2)). 이번 세션에서 자연 발생 없음 |
+| Safari·Firefox | 사유 있는 미확인 | Windows 환경에 Safari 없음, Firefox는 지원 브라우저 범위 밖(E2E는 Chromium) |
+| 운영 빌드 XSRF | 사유 있는 미확인 | M-01 정의상 운영 빌드에서 확인 불가 |
+| 개발 서버 실제 Backend proxy(FE-01 미실행) | 기존 증거로 해소 | FE-04 이후 로컬 E2E가 매번 개발 서버 proxy로 실제 Backend에 붙어 통과(이 절 로컬 E2E 포함) |
+| vite preview(4173) | 기존 증거로 해소(CI) | PR·main CI `e2e-ci`가 preview로 실행(사용자 확인 기록). 로컬 직접 실행은 미실행 |
+| E2E-07 간헐 실패 | 기존 증거로 해소 | FE-08 절 S4 원인 확인·수정, 23/23 통과 |
+| 기존 PR GitHub CI | 기존 증거로 해소(기록 있는 것만) | 사용자 확인 기록이 있는 L3·L4·FE-07 main FULL. 그 밖은 [fe06 6.1](../testing/fe06-e2e-ci.md) FE-U12 점검표에서 "사용자 확인 필요" |
+| FE-06 이월 원격 검증 | FE-U12 이월 | fe06 6.1 점검표 |
+
+**기존 증거로 해소(이번에 다시 실행하지 않음, FE-D074 (1))**
+
+| 항목 | 근거 | 한계 |
+| --- | --- | --- |
+| M-01(이전 확인) | 이 문서 FE-03 절 M-02 #3(2026-11-27) PASS, FE-T004 | 위 이번 직접 확인도 있음 |
+| M-02 | 이 문서 FE-03 절 M-02 #1~7·#9(2026-11-27, Backend `d47736c`) PASS, #8은 FE-T026 자동만. 이후 CR-2~10·BE-06 변경은 FE-T024·FE-T026·FE-T028 RED/GREEN. 실제 가입 API 계약은 E2E 계정 생성(201)으로 실행마다 확인 | CR·BE-06 뒤 실제 Backend·브라우저 화면 조합은 다시 보지 않음 |
+| 실제 HIBP | 같은 M-02 #5 유출 비밀번호 안내 PASS(로컬 기본 = 실제 HIBP) | 그날 실행 1회분 |
+| BE-06 가입 안내 문구 | FE-T024(문구·9·10·30·31자 경계), FE-T028(길이 안내 상시 표시), FE-D033 (5) Backend 문구 대조 | 화면 모양은 CR-1 확인 때 같은 화면에서만 보임 |

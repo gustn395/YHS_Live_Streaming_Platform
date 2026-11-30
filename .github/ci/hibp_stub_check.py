@@ -3,8 +3,9 @@
 정책 원본: docs/testing/fe06-e2e-ci.md Q5.
 - 통계 파일은 스텁(frontend/e2e/support/hibpStub.ts)이 기동할 때 0으로 초기화하고 요청마다 원자적으로 다시 쓴다.
   그래서 스텁이 아직 떠 있어도 최신 값을 읽을 수 있다.
-- 최소 정상 호출 수(--min-ok)는 실행한 E2E 테스트 수다(e2e_report 출력). 테스트마다 새 계정을 하나 만들고
-  가입마다 Backend가 HIBP range API를 한 번 부른다. Health Check는 정상 호출로 세지 않는다.
+- 최소 정상 호출 수(--min-ok)는 실행한 E2E 테스트 중 `@google`이 아닌 수다(e2e_report `hibp_min_ok`). 그 테스트는 새 계정을
+  하나 만들고 가입마다 Backend가 HIBP range API를 한 번 부른다(Google E2E는 비밀번호 가입이 없다, FE-D071).
+  Health Check는 정상 호출로 세지 않는다.
 - 통계 누락·형식 오류, 정상 호출 부족, 예상 밖 요청이 1건이라도 있으면 실패다. 출력은 개수만 쓴다.
 """
 
