@@ -36,4 +36,4 @@ broadcast 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](..
 
 ## 6. 미정 규칙 상태
 
-- 미결 목록과 결정 시점은 [decisions.md 2장](../../../docs/broadcast/decisions.md#2-미결)(BC-U01~BC-U08)이 원본이다.
+- 미결 목록과 결정 시점은 [decisions.md 2장](../../../docs/broadcast/decisions.md#2-미결)(BC-U##)이 원본이다.

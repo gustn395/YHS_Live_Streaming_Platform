@@ -18,10 +18,15 @@
 - 송출 세션 판정([BC-D008](decisions.md#1-확정-결정)·[BC-D009](decisions.md#1-확정-결정)의 적용): 현재 세션(`active_stream_session_id`)은
   LIVE 전이가 커밋될 때만 바뀐다. 최초 시작이면 그 세션으로 정하고, 재연결이면 새 세션으로 바꾼다. INTERRUPTED·ENDED로 바뀔 때는 마지막
   세션을 그대로 둔다. 요청별 판정은 다음과 같다.
-  - 시작(실제 송출 확인): READY이면 어느 세션이든 LIVE로 전이한다. INTERRUPTED이면 현재 세션과 다른 새 세션일 때만 재연결로 LIVE가 된다.
-    현재 세션과 같은 세션은 거부한다. LIVE·ENDED이면 상태를 바꾸지 않는다.
+  - 시작(실제 송출 확인): READY이면 어느 세션이든 LIVE로 전이한다. INTERRUPTED이면 이 방송에서 한 번도 쓰지 않은 새 세션일 때만
+    재연결로 LIVE가 된다. 현재 세션과 이전에 쓴 세션은 거부하고 상태·이벤트를 바꾸지 않는다. 새 세션 판정 방식은 [BC-U09](decisions.md#2-미결)에서
+    정한다. LIVE·ENDED이면 상태를 바꾸지 않는다.
   - 비정상 중단 Hook: LIVE이고 요청 세션이 현재 세션일 때만 INTERRUPTED가 된다. 그 밖의 경우(재연결 뒤 늦게 도착한 이전 세션의 Hook 등)는
     상태와 이벤트를 바꾸지 않는다.
+  - 순서 역전 예방: 송출 허용 조회([BC-D011](decisions.md#1-확정-결정))는 LIVE 방송에 새 송출을 허용하지 않는다. 그래서 현재 세션 A가 LIVE인 동안
+    새 세션 B는 송출할 수 없고, A의 중단이 반영돼 INTERRUPTED가 된 뒤 B가 다시 시도해 재연결된다. 예방을 거치지 않은 불일치(방송은 INTERRUPTED인데
+    다른 세션의 활성 송출이 있음)는 Streaming이 그 세션의 송출 확인을 다시 요청해 위 재연결 규칙으로 복구하고, 마감이 지나 ENDED면 그 송출을
+    차단한다([ST-U02](../streaming/decisions.md#2-미결)·[ST-U04](../streaming/decisions.md#2-미결)).
   - 명시적 종료: 세션이 아니라 소유자와 상태로 판정한다.
 - 이벤트: Started·Interrupted·Resumed·Ended·Deleted, 커밋 뒤 전달. 발행 방식은 [BC-U01](decisions.md#2-미결)(BC-W03에서 결정).
 - 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정).

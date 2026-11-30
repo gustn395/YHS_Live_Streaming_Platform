@@ -40,9 +40,11 @@ broadcast 모듈 결정 이력·이유·미결의 원본이다. 현재 유효한
 | BC-U06 | 이벤트 유실 허용 범위 재검토: AFTER_COMMIT 소비 실패·서버 장애로 이벤트가 유실될 수 있다. 실제 소비자가 생길 때 그 소비자 기준으로 다시 정한다 | 미결 | 계획 3라운드 검토 2.4. 결정 시점: Chat·Donation·Recording 등 첫 실제 소비자 구현 때 |
 | BC-U07 | React 데이터 조회·상태 갱신 방식: TanStack Query 도입([FE-U06](../frontend/decisions.md#2-미결)), 방송 상태 갱신(REST polling·SSE·WebSocket), Broadcast 상태와 실제 미디어 연결 상태의 구분, 남은 시간 표시. 서버 상태가 최종 기준이고 클라이언트 타이머 0초로 ENDED를 확정하지 않는다. 결정 주체는 frontend이며 결정은 frontend decisions(`FE-D`)에 기록한다 | 미결 | 계획 1라운드 F13. 결정 시점: BC-FE-01(FE-U06)·BC-FE-02(상태 갱신) Phase 1 |
 | BC-U08 | 재시작 대사에서 LIVE인데 활성 송출이 "비활성"으로 확인된 방송의 처리(INTERRUPTED 전이와 중단 시각 기준) | 미결 | 원문 B-10·5.4. 결정 시점: BC-BE-10 Phase 1 |
+| BC-U09 | 재연결 때 "이 방송에서 쓴 적 없는 새 세션" 판정 방식(사용한 세션 기록, 세션 생성 시각과 중단 시각 비교, 시간 순 세션 ID 등). 상태 머신은 바꾸지 않는다 | 미결 | PR #52 CodeRabbit 리뷰(과거 세션 재사용). 결정 시점: BC-BE-09 Phase 1(Streaming 세션 ID 계약과 함께) |
 
 ## 3. 변경 이력
 
 | 날짜 | 변경 | 근거 |
 | --- | --- | --- |
 | 2026-12-01 | BC-D001~BC-D017, BC-U01~BC-U08 최초 기록 | Broadcast 구현 계획 검토 1~3라운드, 문서화 Issue BC-DOC-01 |
+| 2026-12-01 | BC-U09 추가(이전 세션 재사용 거부 판정 방식). 송출 세션 판정·순서 역전 예방은 module.md 1장 | PR #52 CodeRabbit 리뷰 |
