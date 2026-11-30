@@ -4,8 +4,50 @@
 
 ## 1. 요구사항과 합격 기준
 
-- 미정 (결정 전)
+"원문" 열은 [source-plan.md](source-plan.md)의 기능 요구사항(B-xx)·테스트 명세(BRD-xx)·절 번호다([BC-D001](decisions.md#1-확정-결정)).
+"담당"은 구현·검증 책임 작업([PROGRESS.md](PROGRESS.md))이고, 둘 이상이면 마지막이 최종 검증 책임이다. 테스트 클래스 이름은
+구현할 때 이 표에 더한다. 실제 미디어(MediaMTX) 기반 검증은 이 표가 아니라 streaming 작업의 완료 기준이다([BC-D014](decisions.md#1-확정-결정)).
+
+| ID | 요구사항 | 합격 기준 | 원문 | 근거 | 담당 |
+| --- | --- | --- | --- | --- | --- |
+| BC-T001 | 정상 생성 | 201, 상태 READY, ownerId는 인증 회원(요청 값 무시), 송출 경로 식별자 생성·UNIQUE, 응답에 식별자 없음 | B-01, BRD-01 | BC-D006 | BC-W02 |
+| BC-T002 | 비로그인 생성 | 401 `AUTH_UNAUTHENTICATED`(G-D003), 저장 0건 | B-01, BRD-02 | G-D004 | BC-W02 |
+| BC-T003 | 생성 입력 검증 | 제목 필수·길이 초과, 설명 길이 초과는 400 `errors[]` | B-01 | BC-U03 | BC-W02 |
+| BC-T004 | 공개 상세 | 비로그인 200. id·ownerId·ownerNickname·title·description·status·시작·중단·종료 시각·reconnectDeadlineAt. 식별자 없음. 탈퇴 회원 닉네임은 member 값 그대로 | B-03, 4.4 | BC-D011, BC-D013 | BC-W02 |
+| BC-T005 | 내 방송 | 비로그인 `/me`는 401(공개 상세 패턴에 걸리지 않음), 로그인하면 자기 방송만·삭제 방송 제외 | 4.1 | G-D004 | BC-W02 |
+| BC-T006 | 공개 목록 | 비로그인 200, 삭제 방송 제외, LIVE 우선, INTERRUPTED 상태 표시, 방송자 닉네임 | B-02, BRD-03 | BC-U03 | BC-W04 |
+| BC-T007 | 검색·페이징 | 제목 검색, 페이지 크기 상한(100 이하) 초과 요청 처리, 정렬 안정성 | B-02 | BC-U03, MB-D029 | BC-W04 |
+| BC-T008 | 소유자 수정 | 제목·설명 수정 성공, updatedAt 갱신 | B-04, BRD-04 | — | BC-W03 |
+| BC-T009 | 수정·삭제 권한 | 타인 403, 비로그인 401, 없는 방송 404 | B-04, B-05, BRD-05, 5.3 | — | BC-W03 |
+| BC-T010 | 변경 불가 필드 | ownerId·상태·식별자는 요청으로 바뀌지 않음 | B-04 | — | BC-W03 |
+| BC-T011 | LIVE 삭제 | 409, 상태·deleted_at 변화 없음(Fixture로 LIVE 준비) | B-05, BRD-06 | BC-D014 | BC-W03 |
+| BC-T012 | INTERRUPTED 삭제 | 409, 변화 없음 | B-05, BRD-07 | BC-D014 | BC-W03 |
+| BC-T013 | 논리 삭제 | READY·ENDED 삭제 성공, deleted_at 기록, 공개 상세 404, 목록 제외, BroadcastDeletedEvent 1회, 다른 모듈 데이터는 건드리지 않음 | B-05, 5.3 | BC-U01 | BC-W03, BC-W04 |
+| BC-T014 | 이벤트 공통 | eventId·broadcastId·ownerId·(해당 시)streamSessionId·occurredAt, 커밋 뒤 전달·롤백이면 없음 | 7장 | BC-U01 | BC-W03, BC-W08~W10 |
+| BC-T015 | 최초 시작 | READY에서 송출 확인 계약 호출로만 LIVE, startedAt 저장, 요청 세션을 현재 세션으로 저장, BroadcastStartedEvent. 타인 요청은 거부, LIVE·ENDED의 시작 요청은 상태·이벤트 변화 없음(INTERRUPTED는 BC-T018) | B-06, BRD-08 | BC-D008 | BC-W08 |
+| BC-T016 | 비정상 중단 | LIVE에서 INTERRUPTED, interruptedAt 저장, reconnectDeadlineAt = interruptedAt + 180초, BroadcastInterruptedEvent | B-07, BRD-09 | BC-D010 | BC-W08 |
+| BC-T017 | 송출 허용 조회 | 소유자 불일치·회원 비ACTIVE·LIVE(이미 현재 세션이 송출 중)·ENDED·삭제 방송·마감 지난 INTERRUPTED는 불허 | B-08, 5.3 | BC-D011 | BC-W08 |
+| BC-T018 | 마감 안 재연결 | INTERRUPTED + 재인증 3요건 + `now < deadline` + 이 방송에서 쓴 적 없는 새 세션의 송출 확인이면 LIVE, 현재 세션을 새 세션으로 갱신, 방송 ID 유지, BroadcastResumedEvent. 현재 세션(중단된 세션)과, 현재 세션은 아니지만 이전에 쓴 세션(예: A→B 재연결 뒤 B 중단 상태에서 A의 송출 확인)은 거부하고 상태·이벤트 변화 없음 | B-08, BRD-10 | BC-D009, BC-U09 | BC-W09 |
+| BC-T019 | 마감 경계 | 마감 직전(최소 정밀도 단위 전) 허용, 마감 정각 거부(고정 Clock) | 5.2 | BC-D010 | BC-W09 |
+| BC-T020 | 명시적 종료 | LIVE·INTERRUPTED에서 소유자 종료면 ENDED(먼저 커밋), BroadcastEndedEvent. 타인 거부 | B-09, BRD-12 | BC-D008 | BC-W09 |
+| BC-T021 | 종료 뒤 처리 | ENDED 재시작 거부, 중복 종료는 상태 유지·이벤트 없음, ENDED 이후 Hook 무시 | B-09, 5.4 | BC-D008 | BC-W09 |
+| BC-T022 | 오래된 Hook | 비정상 중단 Hook은 LIVE이고 요청 세션이 현재 세션일 때만 반영된다. 현재 세션이 아닌 세션의 중단 Hook(재연결 뒤 늦게 도착한 이전 세션 Hook 포함)과 LIVE 중 시작 요청은 상태·이벤트 변화 없음. 순서 역전(현재 세션 A가 LIVE일 때 새 세션 B의 확인이 A의 중단 Hook보다 먼저 옴): B의 확인은 무시되고 A의 Hook으로 INTERRUPTED가 된 뒤, B의 재확인(마감 안, BC-T018 조건)으로 LIVE·현재 세션 B·Resumed 1회. LIVE 중 송출 허용 조회는 불허(BC-T017). 세션 판정 기준은 [module.md](module.md) 1장 | B-10, BRD-13 | BC-D008 | BC-W08, BC-W09, BC-W11 |
+| BC-T023 | 자동 종료 | 저장된 마감이 지난 INTERRUPTED는 ENDED, Scheduler 지연과 관계없이 마감 이후 재연결 불가, 같은 종료 로직·이벤트 | B-10, BRD-11 | BC-D010, G-D016 | BC-W10 |
+| BC-T024 | 만료·복구 경쟁 | 같은 방송에 만료와 재연결이 동시에 와도 하나만 성공, 이벤트 1회 | B-10, BRD-14 | — | BC-W10, BC-W11 |
+| BC-T025 | 재시작 복구·대사 | 재시작 뒤 미완료 중단 방송의 마감 처리. LIVE 대사: 활성은 유지, 비활성은 BC-U08 결정대로, 조회 불가는 상태 유지, 포트 구현체가 없으면 건너뛰고 WARN·정상 기동 | B-10, BRD-15, 5.4 | BC-D007, BC-U08 | BC-W10 |
+| BC-T026 | 중복 전이 | 같은 전이 요청을 반복해도 상태 변경·이벤트는 1회 | 5.4, BRD-16 | — | BC-W08~W10, BC-W11 |
+| BC-T027 | 종료와 중단 경합 | 명시적 종료와 비정상 중단 Hook이 경합하면 먼저 커밋된 전이만 유효, 이벤트 중복 없음 | 5.4 | BC-D008 | BC-W09, BC-W11 |
+| BC-T028 | JSP 기반 | `/manage/**` 미인증 HTML 요청 처리(BC-U02), REST 미인증은 401 JSON 유지, 불필요한 JSESSIONID 없음, 폼 CSRF 없으면 거부, 실제 JSP 렌더링 | B-11 | BC-D004 | BC-W05 |
+| BC-T029 | JSP 등록·내 방송 목록 | 로그인 회원 등록 성공 뒤 PRG, 내 방송 목록과 현재 상태 표시, CSRF 보호, 제출 중 중복 클릭 방지 | B-11, BRD-17 | BC-D003, BC-D012 | BC-W06 |
+| BC-T030 | JSP 수정·삭제 | 소유자 수정·삭제(PRG), 타인 거부, LIVE·INTERRUPTED 삭제 거부 안내, REST와 같은 규칙 | B-11, BRD-17, 5.3 | BC-D003 | BC-W07 |
+| BC-T031 | Swagger 상태 Enum | Spec의 상태 Enum이 도메인 Enum과 일치 | 4.5, BRD-18 | G-D008 | BC-W02~W04, BC-W11 |
+| BC-T032 | 응답·오류 Spec | REST 6개의 응답과 401·403·404·409가 Spec과 일치 | 4.5, BRD-19 | G-D003 | BC-W02~W04, BC-W11 |
+| BC-T033 | 모듈 경계 | 다른 모듈은 `broadcast.app.api`만 참조(ArchUnit), broadcast는 다른 모듈 Repository를 참조하지 않음 | 6장 | G-D015, BC-D007 | BC-W08, BC-W11 |
+| BC-T034 | React 목록·상세 | 목록·검색·페이징, 4가지 상태 표시, 남은 시간은 `reconnectDeadlineAt` 기준, 0초에도 ENDED로 확정하지 않음(MSW) | B-02, B-03 | BC-U07 | BC-FE-01, BC-FE-02 |
+| BC-T035 | Broadcast 독립 E2E | React↔JSP 흐름, 인증·권한·오류, Fixture로 준비한 4가지 상태 화면 | 10장 | BC-D014 | BC-FE-03 |
 
 ## 2. 집계
 
-- 해당 없음 (구현 전)
+- BC-T 35건, 모두 구현 전이다. 원문 BRD-01~19는 모두 대응 행이 있다.
+- 원문 완료 기준: 1·3·4는 BC-W11에서 확인한다. 2(실제 미디어 상태와 일관)는 streaming 작업의 완료 기준이다([BC-D014](decisions.md#1-확정-결정)).
+- React 화면(BC-T034·BC-T035)의 세부 합격 기준은 착수 때 frontend [test-spec](../frontend/test-spec.md)에 FE-T로 옮기고 이 행은 링크만 남긴다.

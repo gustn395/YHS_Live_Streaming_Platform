@@ -37,6 +37,16 @@
 - LOCAL 회원은 ID·비밀번호로만, GOOGLE 회원은 Google OAuth로만 로그인하고(둘 다 이메일 OTP), 서로 연결하거나 병합하지 않는다([MB-D044](member/decisions.md#1-확정-결정)).
 - 회원은 본인 확인(LOCAL 현재 비밀번호, GOOGLE 이메일 OTP) 뒤 스스로 탈퇴할 수 있다. 탈퇴하면 개인정보를 즉시 익명화하고 모든 로그인 세션을 폐기하며, 같은 이메일로 다시 가입할 수 있다. 마지막 ACTIVE ADMIN은 탈퇴할 수 없다([MB-D045](member/decisions.md#1-확정-결정), [MB-D046](member/decisions.md#1-확정-결정)).
 
+### broadcast
+
+구현 전의 확정 규칙이다. 기획안 원문([source-plan.md](broadcast/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([BC-D001](broadcast/decisions.md#1-확정-결정)).
+
+- 방송 상태는 READY·LIVE·INTERRUPTED·ENDED이고, LIVE 전환·재연결은 실제 송출 확인 뒤에만 한다. 시작·재연결·종료 API는 streaming이 제공하고, 소유권·상태 판정은 broadcast가 한다. 명시적 종료는 ENDED를 먼저 확정하고 그 뒤의 중복 종료·Hook은 상태를 바꾸지 않는다([BC-D008](broadcast/decisions.md#1-확정-결정)).
+- 재연결 유예는 비정상 중단 시각 + 180초이고 그 전(`now < 마감`)에만 재연결할 수 있다. 다른 모듈은 이 유예를 따로 정하지 않는다([BC-D010](broadcast/decisions.md#1-확정-결정)). 재연결에는 유효한 로그인 세션·방송 소유자·회원 ACTIVE 확인이 필요하다([BC-D009](broadcast/decisions.md#1-확정-결정)).
+- 정지·탈퇴 회원은 방송을 관리·시작·재연결할 수 없고, 송출 자격증명 발급과 새 Publish도 허용하지 않는다. 진행 중인 방송의 즉시 강제 종료는 하지 않는다([BC-D011](broadcast/decisions.md#1-확정-결정)).
+- 송출 경로 식별자는 비밀이 아니며 공개 응답에 넣지 않는다. 송출 자격증명은 streaming이 발급·검증한다([BC-D006](broadcast/decisions.md#1-확정-결정)).
+- 방송 상세는 broadcast 소유 데이터만 제공하고, 다른 모듈 연계 영역은 그 모듈이 구현할 때 연결한다([BC-D013](broadcast/decisions.md#1-확정-결정)). 방송 생성의 중복 요청은 서버에서 막지 않는다([BC-D012](broadcast/decisions.md#1-확정-결정)).
+
 ## 3. 공통 결정 이력
 
 | ID | 결정 | 이유 | 출처·날짜 |
