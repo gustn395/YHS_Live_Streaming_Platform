@@ -15,6 +15,14 @@
 - 종료: ENDED를 먼저 커밋하고 Streaming이 송출을 끊는다. 중복 종료와 ENDED 이후 Hook은 상태·이벤트 변화가 없다([BC-D008](decisions.md#1-확정-결정)).
 - Streaming 연계: 시작·재연결·종료 API와 Hook 수신은 Streaming이 맡고, Broadcast 공개 계약으로 요청자 memberId·송출 세션 ID와 함께 전이를 요청한다.
   Broadcast는 MediaMTX를 직접 호출하지 않는다.
+- 송출 세션 판정([BC-D008](decisions.md#1-확정-결정)·[BC-D009](decisions.md#1-확정-결정)의 적용): 현재 세션(`active_stream_session_id`)은
+  LIVE 전이가 커밋될 때만 바뀐다. 최초 시작이면 그 세션으로 정하고, 재연결이면 새 세션으로 바꾼다. INTERRUPTED·ENDED로 바뀔 때는 마지막
+  세션을 그대로 둔다. 요청별 판정은 다음과 같다.
+  - 시작(실제 송출 확인): READY이면 어느 세션이든 LIVE로 전이한다. INTERRUPTED이면 현재 세션과 다른 새 세션일 때만 재연결로 LIVE가 된다.
+    현재 세션과 같은 세션은 거부한다. LIVE·ENDED이면 상태를 바꾸지 않는다.
+  - 비정상 중단 Hook: LIVE이고 요청 세션이 현재 세션일 때만 INTERRUPTED가 된다. 그 밖의 경우(재연결 뒤 늦게 도착한 이전 세션의 Hook 등)는
+    상태와 이벤트를 바꾸지 않는다.
+  - 명시적 종료: 세션이 아니라 소유자와 상태로 판정한다.
 - 이벤트: Started·Interrupted·Resumed·Ended·Deleted, 커밋 뒤 전달. 발행 방식은 [BC-U01](decisions.md#2-미결)(BC-W03에서 결정).
 - 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정).
 - 상세 응답에는 Broadcast 소유 데이터만 담는다([BC-D013](decisions.md#1-확정-결정)).
