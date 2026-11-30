@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
  * 내 정보 조회·닉네임 수정(MB-W15, MB-D028). Access Token·세션이 유효해도 요청마다 DB에서 회원을 다시 확인한다.
  * <ul>
  *     <li>DISABLED: 이 요청의 로그인 세션을 폐기하고 403 {@code MEMBER_ACCOUNT_DISABLED}(Refresh와 같은 규칙, MB-D021).</li>
- *     <li>회원 없음·PENDING(정상 흐름에서는 생기지 않음): 세션을 폐기하고 401 {@code AUTH_UNAUTHENTICATED}.</li>
+ *     <li>회원 없음·PENDING·WITHDRAWN(정상 흐름에서는 생기지 않음): 세션을 폐기하고 401 {@code AUTH_UNAUTHENTICATED}.</li>
  *     <li>세션 폐기를 확인할 수 없으면(Redis 장애) 503으로 끝낸다(MB-D019).</li>
  * </ul>
  * 닉네임 형식(MB-D008)은 요청 DTO가 검증하고, 변경은 ACTIVE 조건이 붙은 UPDATE 한 문장으로 한다. UPDATE가 반영되면 그 시점에
@@ -57,7 +57,8 @@ public class MemberProfileService {
 
     private Member requireActive(AuthenticatedMember me) {
         Optional<Member> found = members.findById(me.memberId());
-        if (found.isEmpty() || found.get().getAccountStatus() == AccountStatus.PENDING) {
+        if (found.isEmpty() || found.get().getAccountStatus() == AccountStatus.PENDING
+                || found.get().getAccountStatus() == AccountStatus.WITHDRAWN) { // 탈퇴는 없는 회원과 같다(MB-D045 ⑧)
             sessions.revoke(me.sessionId(), me.memberId());
             throw new BusinessException(CommonErrorCode.UNAUTHENTICATED, AUTHENTICATION_REQUIRED);
         }

@@ -5,6 +5,7 @@ import com.yhs.livestreaming.member.app.otp.LoginChallenge;
 import com.yhs.livestreaming.member.app.otp.OtpChallengeStarter;
 import com.yhs.livestreaming.member.domain.AccountStatus;
 import com.yhs.livestreaming.member.domain.Member;
+import com.yhs.livestreaming.member.domain.ReservedEmails;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Locale;
@@ -36,7 +37,8 @@ public class GoogleLoginService {
 
     public LoginChallenge login(GoogleIdentity identity) {
         String email = identity.email() == null ? "" : identity.email().strip().toLowerCase(Locale.ROOT);
-        if (!identity.emailVerified() || email.isEmpty()) {
+        // 예약 도메인(.invalid)은 탈퇴 익명화 주소와 겹치지 않게 미확인 이메일과 같이 거부한다(MB-D045 ⑦)
+        if (!identity.emailVerified() || email.isEmpty() || ReservedEmails.isReserved(email)) {
             throw new OAuthLoginException(OAuthFailure.EMAIL_UNVERIFIED);
         }
         Member member = resolve(identity, email);

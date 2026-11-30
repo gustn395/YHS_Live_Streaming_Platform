@@ -153,6 +153,17 @@ class SignupApiIntegrationTest {
     }
 
     @Test
+    void reservedInvalidDomainEmailIsRejected() throws Exception { // MB-T125, MB-D045 ⑦: 익명화 주소와 충돌 방지
+        for (String email : List.of("withdrawn-1@withdrawn.invalid", "kim@example.INVALID")) {
+            mockMvc.perform(signup("tester01", PASSWORD, PASSWORD, email, "테스터"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
+                    .andExpect(jsonPath("$.errors[0].field").value("email"));
+        }
+        assertThat(memberCount()).isZero();
+    }
+
+    @Test
     void nicknameRejectsUnicodeControlAndFormatCharacters() throws Exception { // MB-T005
         for (String nickname : new String[] {"닉\u0085네임", "닉‮네임", "닉​네임"}) {
             mockMvc.perform(signup("tester01", PASSWORD, PASSWORD, "tester@example.com", nickname))

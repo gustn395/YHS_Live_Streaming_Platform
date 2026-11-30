@@ -67,6 +67,16 @@ class MemberQueryServiceTest {
     }
 
     @Test
+    void withdrawnMembersAreReturnedAsWithdrawnAndInactive() { // MB-T112, MB-D045 ⑧: 과거 기록 표시용으로 결과에 포함
+        members.add(ProfileFakes.local(1L, "tester01", AccountStatus.WITHDRAWN));
+
+        assertThat(api.findById(1L)).get().extracting(MemberSummary::accountStatus)
+                .isEqualTo(MemberAccountStatus.WITHDRAWN);
+        assertThat(api.findAllByIds(java.util.List.of(1L))).hasSize(1);
+        assertThat(api.isActive(1L)).isFalse();
+    }
+
+    @Test
     void everyInternalStatusHasAPublicStatus() { // MB-T059: 내부 상태가 늘면 공개 상태 매핑도 함께 바꿔야 한다
         long id = 1;
         for (AccountStatus status : AccountStatus.values()) {

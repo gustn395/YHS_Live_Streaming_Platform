@@ -94,9 +94,7 @@ public record MemberOAuthProperties(String publicBaseUrl, String otpRedirect, St
         if (!http || uri.getHost() == null || !bare) {
             throw new IllegalArgumentException("MEMBER_OAUTH_PUBLIC_BASE_URL은 경로 없는 http(s) 출처여야 한다");
         }
-        // java.net.URI는 포트 범위를 검사하지 않는다(예: :70000도 통과). 생략(-1)이거나 1~65535만 받는다
-        int port = uri.getPort();
-        if (port != -1 && (port < 1 || port > MAX_PORT)) {
+        if (!validPort(uri)) {
             throw new IllegalArgumentException("MEMBER_OAUTH_PUBLIC_BASE_URL의 포트는 1~65535여야 한다");
         }
         // __Host-yhs_oauth는 Secure 쿠키라 브라우저가 loopback 밖의 http 출처에서는 저장하지 않는다
@@ -117,6 +115,9 @@ public record MemberOAuthProperties(String publicBaseUrl, String otpRedirect, St
             throw new IllegalArgumentException(
                     "member.oauth.google." + name + "는 https 절대 URL이어야 한다(http는 localhost·127.0.0.1·[::1]만)");
         }
+        if (!validPort(uri)) {
+            throw new IllegalArgumentException("member.oauth.google." + name + "의 포트는 1~65535여야 한다");
+        }
         return value;
     }
 
@@ -128,6 +129,12 @@ public record MemberOAuthProperties(String publicBaseUrl, String otpRedirect, St
     private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "[::1]");
 
     private static final int MAX_PORT = 65535;
+
+    /** java.net.URI는 포트 범위를 검사하지 않는다(예: :70000도 통과). 생략(-1)이거나 1~65535만 받는다. */
+    private static boolean validPort(URI uri) {
+        int port = uri.getPort();
+        return port == -1 || (port >= 1 && port <= MAX_PORT);
+    }
 
     private static String requireLocalPath(String value, String name) {
         boolean safe = value.startsWith("/") && !value.startsWith("//") && value.indexOf('\\') < 0

@@ -86,7 +86,8 @@ public class PasswordChangeService {
 
     private Member requireActive(AuthenticatedMember me) {
         Optional<Member> found = members.findById(me.memberId());
-        if (found.isEmpty() || found.get().getAccountStatus() == AccountStatus.PENDING) {
+        if (found.isEmpty() || found.get().getAccountStatus() == AccountStatus.PENDING
+                || found.get().getAccountStatus() == AccountStatus.WITHDRAWN) { // 탈퇴는 없는 회원과 같다(MB-D045 ⑧)
             sessions.revoke(me.sessionId(), me.memberId());
             throw new BusinessException(CommonErrorCode.UNAUTHENTICATED, AUTHENTICATION_REQUIRED);
         }

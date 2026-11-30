@@ -3,6 +3,7 @@ package com.yhs.livestreaming.member;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.yhs.livestreaming.global.auth.AuthCookieNames;
@@ -52,6 +53,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import testsupport.AppIntegrationTest;
 import testsupport.CapturingOtpMailSender;
+import testsupport.CapturingWithdrawalOtpMailSender;
 import testsupport.FakeOidcProvider;
 import testsupport.FakeOidcProvider.GoogleUser;
 import testsupport.RealCsrf;
@@ -108,6 +110,9 @@ class GoogleOAuthLoginIntegrationTest {
     private CapturingOtpMailSender mail;
 
     @Autowired
+    private CapturingWithdrawalOtpMailSender withdrawalMail;
+
+    @Autowired
     private FaultSwitch faults;
 
     private String csrf;
@@ -122,6 +127,7 @@ class GoogleOAuthLoginIntegrationTest {
         GOOGLE.reset();
         faults.reset();
         mail.reset();
+        withdrawalMail.reset();
         jdbc.update("DELETE FROM member_oauth_accounts");
         jdbc.update("DELETE FROM members");
         redis.delete(redis.keys("*"));
@@ -529,6 +535,70 @@ class GoogleOAuthLoginIntegrationTest {
         assertThat(redis.keys("auth:refresh:*")).hasSize(1);
     }
 
+    // ----- MB-T123 GOOGLE 회원 탈퇴(MB-D045, MB-D046) -----
+
+    @Test
+    void googleMemberWithdrawsWithAnOtpAndTheSameGoogleAccountSignsUpAgainAsANewMember() throws Exception {
+        LoggedIn alice = loginWithCsrf(ALICE);
+        long id = jdbc.queryForObject("SELECT id FROM members", Long.class);
+
+        mockMvc.perform(post("/api/v1/members/me/withdrawal/otp").with(RealCsrf.token(alice.csrf()))
+                        .cookie(alice.access()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.otpExpiresAt").isNotEmpty());
+        String code = withdrawalMail.lastCodeFor("alice@example.com");
+        mockMvc.perform(post("/api/v1/members/me/withdrawal").with(RealCsrf.token(alice.csrf())).cookie(alice.access())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"otp\":\"" + code + "\"}"))
+                .andExpect(status().isNoContent());
+
+        assertThat(jdbc.queryForObject("SELECT account_status FROM members WHERE id = ?", String.class, id))
+                .isEqualTo("WITHDRAWN");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM member_oauth_accounts", Long.class)).isZero();
+        mockMvc.perform(get("/test/protected/me").cookie(alice.access())).andExpect(status().isUnauthorized());
+
+        callback(start(), ALICE); // 같은 Google 계정으로 다시 로그인하면 새 PENDING 회원(MB-D045 ⑤⑥)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM members", Long.class)).isEqualTo(2L);
+        assertThat(jdbc.queryForObject("SELECT account_status FROM members WHERE id <> ?", String.class, id))
+                .isEqualTo("PENDING");
+    }
+
+    @Test
+    void withdrawalOtpIsBoundToTheSessionThatRequestedIt() throws Exception { // MB-D046 ②: 다른 세션은 무효
+        LoggedIn first = loginWithCsrf(ALICE);
+        LoggedIn second = loginWithCsrf(ALICE);
+        mockMvc.perform(post("/api/v1/members/me/withdrawal/otp").with(RealCsrf.token(first.csrf()))
+                        .cookie(first.access()))
+                .andExpect(status().isAccepted());
+        String code = withdrawalMail.lastCodeFor("alice@example.com");
+
+        mockMvc.perform(post("/api/v1/members/me/withdrawal").with(RealCsrf.token(second.csrf()))
+                        .cookie(second.access()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"otp\":\"" + code + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MEMBER_WITHDRAWAL_OTP_INVALID"));
+        assertThat(jdbc.queryForObject("SELECT account_status FROM members", String.class)).isEqualTo("ACTIVE");
+        assertThat(redis.hasKey("auth:otp:member:" + jdbc.queryForObject("SELECT id FROM members", Long.class)
+                + ":fail:24h")).isFalse(); // 무효 접근은 실패로 세지 않는다
+    }
+
+    @Test
+    void googleMemberCannotWithdrawWithAPasswordAndWrongOtpIsAMismatch() throws Exception {
+        LoggedIn alice = loginWithCsrf(ALICE);
+        mockMvc.perform(post("/api/v1/members/me/withdrawal").with(RealCsrf.token(alice.csrf())).cookie(alice.access())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"anything\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MEMBER_WITHDRAWAL_METHOD_MISMATCH"));
+        mockMvc.perform(post("/api/v1/members/me/withdrawal/otp").with(RealCsrf.token(alice.csrf()))
+                        .cookie(alice.access()))
+                .andExpect(status().isAccepted());
+        String good = withdrawalMail.lastCodeFor("alice@example.com");
+
+        mockMvc.perform(post("/api/v1/members/me/withdrawal").with(RealCsrf.token(alice.csrf())).cookie(alice.access())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"otp\":\"" + ("0000".equals(good) ? "1111" : "0000") + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MEMBER_WITHDRAWAL_OTP_MISMATCH"));
+    }
+
     // ----- MB-T051 비노출 -----
 
     @Test
@@ -591,6 +661,17 @@ class GoogleOAuthLoginIntegrationTest {
         return mockMvc.perform(post("/api/v1/auth/otp/verify").with(RealCsrf.token(csrf)).cookie(challenge)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + code + "\"}")).andReturn()
                 .getResponse();
+    }
+
+    record LoggedIn(Cookie access, String csrf) {
+    }
+
+    /** 로그인을 끝내고 Access 쿠키와 최종 인증 때 새로 받은 CSRF 토큰을 돌려준다. */
+    private LoggedIn loginWithCsrf(GoogleUser user) throws Exception {
+        Cookie challenge = cookie(callback(start(), user).getResponse(), MemberAuthCookies.OTP_CHALLENGE);
+        MockHttpServletResponse done = verifyOtp(challenge, mail.lastCodeFor(user.email()));
+        assertThat(done.getStatus()).isEqualTo(200);
+        return new LoggedIn(cookie(done, AuthCookieNames.ACCESS_TOKEN), done.getCookie(RealCsrf.COOKIE).getValue());
     }
 
     private Cookie loginFully(GoogleUser user) throws Exception {

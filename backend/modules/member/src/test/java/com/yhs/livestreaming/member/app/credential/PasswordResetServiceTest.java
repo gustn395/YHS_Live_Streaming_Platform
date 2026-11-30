@@ -106,6 +106,18 @@ class PasswordResetServiceTest {
     }
 
     @Test
+    void reservedInvalidDomainEmailGetsNoMailEvenForAnExistingRow() { // MB-T125, MB-D045 ⑦: 기존 행은 바꾸지 않고 보내지도 않는다
+        member(AccountStatus.ACTIVE);
+        org.springframework.test.util.ReflectionTestUtils.setField(members.byId.get(1L), "email",
+                "withdrawn-1@withdrawn.invalid");
+
+        assertThatCode(() -> service.request("withdrawn-1@withdrawn.invalid")).doesNotThrowAnyException();
+
+        assertThat(tokens.issued).isEmpty();
+        assertThat(mails).isEmpty();
+    }
+
+    @Test
     void memberLimitSkipsTheMailAndOnlyWarnsWithoutEmail(CapturedOutput output) { // MB-T075(MB-D034 ①: WARN만)
         member(AccountStatus.ACTIVE);
         tokens.issueResult = IssueResult.LIMITED;

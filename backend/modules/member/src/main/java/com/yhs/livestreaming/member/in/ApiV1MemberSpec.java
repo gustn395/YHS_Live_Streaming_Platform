@@ -1,10 +1,12 @@
 package com.yhs.livestreaming.member.in;
 
-import com.yhs.livestreaming.member.in.dto.PasswordChangeRequest;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
 import com.yhs.livestreaming.member.in.dto.MemberProfileResponse;
 import com.yhs.livestreaming.member.in.dto.NicknameUpdateRequest;
+import com.yhs.livestreaming.member.in.dto.PasswordChangeRequest;
+import com.yhs.livestreaming.member.in.dto.WithdrawalOtpResponse;
+import com.yhs.livestreaming.member.in.dto.WithdrawalRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -114,4 +116,64 @@ public interface ApiV1MemberSpec {
     ResponseEntity<Void> logoutAll(@Parameter(hidden = true) AuthenticatedMember me,
                                    @Parameter(hidden = true) HttpServletRequest httpRequest,
                                    @Parameter(hidden = true) HttpServletResponse httpResponse);
+
+    @Operation(summary = "탈퇴 인증 번호 받기",
+            description = "Google로 가입한 회원이 탈퇴 본인 확인용 4자리 인증 번호를 현재 이메일로 받는다. 인증 번호는 5분 동안, "
+                    + "이 로그인 세션에서만 쓸 수 있고 새로 받으면 이전 번호는 무효다. 발급 간격(60초)·횟수 제한은 로그인 인증 번호와 "
+                    + "함께 센다. 비밀번호로 가입한 회원은 쓸 수 없다(비밀번호로 탈퇴). 계정 상태 처리는 내 정보 조회와 같다.",
+            security = {@SecurityRequirement(name = ACCESS_SCHEME), @SecurityRequirement(name = CSRF_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "202", description = "인증 번호 발송됨(만료 시각)"),
+            @ApiResponse(responseCode = "400", description = "비밀번호로 가입한 회원. code=MEMBER_WITHDRAWAL_METHOD_MISMATCH",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료·회원 없음. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403",
+                    description = "CSRF 실패(code=AUTH_CSRF_INVALID) 또는 사용이 중지된 계정(code=MEMBER_ACCOUNT_DISABLED)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "429", description = "인증 번호 발급 간격·횟수 또는 확인 실패 한도 초과(Retry-After). "
+                    + "code=AUTH_OTP_RATE_LIMITED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "메일 발송 실패(code=MEMBER_OTP_DELIVERY_UNAVAILABLE) 또는 인증 "
+                    + "저장소 장애(code=AUTH_SESSION_STORE_UNAVAILABLE)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<WithdrawalOtpResponse> issueWithdrawalOtp(@Parameter(hidden = true) AuthenticatedMember me,
+                                                             @Parameter(hidden = true) HttpServletResponse httpResponse);
+
+    @Operation(summary = "회원 탈퇴",
+            description = "본인 확인 뒤 탈퇴한다. 비밀번호로 가입한 회원은 password(현재 비밀번호, 10번 연속 틀리면 비밀번호 변경과 "
+                    + "함께 15분 차단), Google로 가입한 회원은 otp(탈퇴 인증 번호)를 하나만 보낸다. 탈퇴하면 개인정보가 즉시 "
+                    + "익명화되고 모든 기기의 로그인·진행 중인 인증이 폐기되며, 같은 이메일로 새로 가입할 수 있다(다른 회원). "
+                    + "성공하면 Access·Refresh·OTP Challenge 쿠키를 지우고 CSRF 토큰을 새로 만든다. 마지막 관리자는 탈퇴할 수 "
+                    + "없다.",
+            security = {@SecurityRequirement(name = ACCESS_SCHEME), @SecurityRequirement(name = CSRF_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "탈퇴됨(쿠키 삭제, 새 XSRF-TOKEN)"),
+            @ApiResponse(responseCode = "400", description = "입력 오류(둘 다·둘 다 없음·형식, code=COMMON_INVALID_INPUT), "
+                    + "현재 비밀번호 불일치(code=MEMBER_CURRENT_PASSWORD_MISMATCH), 계정 유형과 다른 확인 방식"
+                    + "(code=MEMBER_WITHDRAWAL_METHOD_MISMATCH), 인증 번호 불일치(code=MEMBER_WITHDRAWAL_OTP_MISMATCH), "
+                    + "인증 번호 없음·만료·횟수 소진·다른 세션(code=MEMBER_WITHDRAWAL_OTP_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료·회원 없음. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403",
+                    description = "CSRF 실패(code=AUTH_CSRF_INVALID) 또는 사용이 중지된 계정(code=MEMBER_ACCOUNT_DISABLED)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "마지막 관리자(code=MEMBER_LAST_ADMIN_PROTECTED), 다른 변경과 "
+                    + "겹침(code=MEMBER_ADMIN_CHANGE_CONFLICT), 확인한 비밀번호가 그 사이 바뀜"
+                    + "(code=MEMBER_PASSWORD_CHANGE_CONFLICT)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "429", description = "비밀번호 실패가 많음(code="
+                    + "MEMBER_PASSWORD_CHANGE_TEMPORARILY_BLOCKED) 또는 인증 번호 확인 실패 한도(code=AUTH_OTP_RATE_LIMITED). "
+                    + "Retry-After",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "인증 저장소 장애(탈퇴되지 않음, 쿠키·CSRF 토큰 유지). "
+                    + "code=AUTH_SESSION_STORE_UNAVAILABLE",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<Void> withdraw(@Parameter(hidden = true) AuthenticatedMember me,
+                                  @RequestBody WithdrawalRequest request,
+                                  @Parameter(hidden = true) HttpServletRequest httpRequest,
+                                  @Parameter(hidden = true) HttpServletResponse httpResponse);
 }

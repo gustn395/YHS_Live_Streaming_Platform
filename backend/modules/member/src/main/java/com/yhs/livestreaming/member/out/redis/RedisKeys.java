@@ -57,6 +57,11 @@ final class RedisKeys {
         return "auth:member:" + memberId + ":sessions";
     }
 
+    /** 회원의 탈퇴 OTP(HASH, 회원당 하나, MB-D046). */
+    static String withdrawalOtp(long memberId) {
+        return "auth:wotp:member:" + memberId;
+    }
+
     static String otpMember(long memberId, String suffix) {
         return "auth:otp:member:" + memberId + ":" + suffix;
     }

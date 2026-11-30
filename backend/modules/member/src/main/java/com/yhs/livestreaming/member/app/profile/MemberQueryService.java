@@ -59,6 +59,7 @@ class MemberQueryService implements MemberQueryApi {
             case PENDING -> MemberAccountStatus.PENDING;
             case ACTIVE -> MemberAccountStatus.ACTIVE;
             case DISABLED -> MemberAccountStatus.DISABLED;
+            case WITHDRAWN -> MemberAccountStatus.WITHDRAWN;
         };
     }
 }

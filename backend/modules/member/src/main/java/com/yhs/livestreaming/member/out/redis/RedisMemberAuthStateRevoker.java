@@ -9,7 +9,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 /**
- * 회원 단위 인증 상태 정리(MB-D038, MB-D039). {@code member_auth_revoke.lua} 한 번으로 확인을 끝낸 뒤 범위에 따라 지운다.
+ * 회원 단위 인증 상태 정리(MB-D038, MB-D039, MB-D045 ④, MB-D046 ②). {@code member_auth_revoke.lua} 한 번으로 확인을 끝낸 뒤 범위에 따라 지운다.
  * Redis 오류·결과 미확인·모르는 결과(자료형 오류 -2 포함)는 {@link LoginSessionStoreUnavailableException}(503)으로 바꾼다.
  */
 @Component
@@ -29,7 +29,8 @@ public class RedisMemberAuthStateRevoker implements MemberAuthStateRevoker {
         try {
             result = redis.execute(REVOKE,
                     List.of(RedisKeys.memberSessions(memberId), RedisKeys.otpMember(memberId, "current"),
-                            RedisKeys.passwordResetMember(memberId, "current")),
+                            RedisKeys.passwordResetMember(memberId, "current"),
+                            RedisKeys.withdrawalOtp(memberId)),
                     scope.name(), Long.toString(memberId), RedisLoginSessionStore.SESSION_PREFIX,
                     RedisLoginSessionStore.REFRESH_PREFIX, RedisKeys.OTP_CHALLENGE_PREFIX, RedisKeys.PASSWORD_RESET_PREFIX);
         } catch (DataAccessException ex) {

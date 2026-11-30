@@ -144,6 +144,59 @@ class RedisMemberAuthStateRevokerTest extends RedisTestSupport {
         assertOtherMemberUntouched();
     }
 
+    private static final String WITHDRAWAL_OTP = "auth:wotp:member:42";
+
+    private void withdrawalOtp(long memberId) {
+        redisTemplate.opsForHash().put("auth:wotp:member:" + memberId, "sid", FIRST);
+    }
+
+    @Test
+    void withdrawRevokesSessionsChallengeResetTokenAndWithdrawalOtp() { // MB-T114, MB-D045 ④
+        everything();
+        withdrawalOtp(MEMBER);
+        withdrawalOtp(OTHER);
+
+        revoker.revoke(MEMBER, Scope.WITHDRAW);
+
+        assertThat(sessionsGone()).isTrue();
+        assertThat(challengeGone()).isTrue();
+        assertThat(resetGone()).isTrue();
+        assertThat(redisTemplate.hasKey(WITHDRAWAL_OTP)).isFalse();
+        assertThat(redisTemplate.hasKey("auth:wotp:member:7")).isTrue();
+        assertOtherMemberUntouched();
+    }
+
+    @Test
+    void disableAndLogoutAllAlsoRemoveTheWithdrawalOtp() { // MB-T114, MB-D046 ②
+        withdrawalOtp(MEMBER);
+        revoker.revoke(MEMBER, Scope.DISABLE);
+        assertThat(redisTemplate.hasKey(WITHDRAWAL_OTP)).isFalse();
+
+        withdrawalOtp(MEMBER);
+        revoker.revoke(MEMBER, Scope.LOGOUT_ALL);
+        assertThat(redisTemplate.hasKey(WITHDRAWAL_OTP)).isFalse();
+    }
+
+    @Test
+    void enableAndRoleChangeKeepTheWithdrawalOtp() { // MB-T114: 결정 범위 밖(해제·역할 변경)은 건드리지 않는다
+        withdrawalOtp(MEMBER);
+        revoker.revoke(MEMBER, Scope.ENABLE);
+        revoker.revoke(MEMBER, Scope.ROLE);
+
+        assertThat(redisTemplate.hasKey(WITHDRAWAL_OTP)).isTrue();
+    }
+
+    @Test
+    void wrongTypeWithdrawalOtpKeyIsUnavailableAndNothingIsWritten() { // MB-D035 ⑤: 쓰기 전 자료형 확인
+        session(FIRST, MEMBER, 'a');
+        redisTemplate.opsForValue().set(WITHDRAWAL_OTP, "not-a-hash");
+
+        assertThatThrownBy(() -> revoker.revoke(MEMBER, Scope.WITHDRAW))
+                .isInstanceOf(LoginSessionStoreUnavailableException.class);
+
+        assertThat(sessions.verify(FIRST, MEMBER)).isEqualTo(LoginSessionStatus.ACTIVE);
+    }
+
     @Test
     void foreignOrStaleSidsInTheIndexAreOnlyRemovedFromTheIndex() { // 다른 회원 세션 보존
         session(FIRST, MEMBER, 'a');

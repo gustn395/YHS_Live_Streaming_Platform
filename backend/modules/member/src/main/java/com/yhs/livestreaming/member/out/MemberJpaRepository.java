@@ -136,6 +136,16 @@ interface MemberJpaRepository extends JpaRepository<Member, Long>, JpaSpecificat
     int updateRole(@Param("id") long id, @Param("from") MemberRole from, @Param("to") MemberRole to,
                    @Param("now") Instant now);
 
+    /**
+     * 탈퇴 익명화(MB-D045 ③): ACTIVE일 때만 WITHDRAWN으로 바꾸고 개인정보를 지운다. 이메일은 회원마다 고유한 예약 주소라
+     * LOCAL 이메일 UNIQUE와 충돌하지 않는다.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = "update members set account_status = 'WITHDRAWN', username = null, password_hash = null, "
+            + "email = 'withdrawn-' || id || '@withdrawn.invalid', nickname = :nickname, email_verified = false, "
+            + "updated_at = :now where id = :id and account_status = 'ACTIVE'", nativeQuery = true)
+    int anonymizeActive(@Param("id") long id, @Param("nickname") String nickname, @Param("now") Instant now);
+
     @Query("select count(m) from Member m where m.id <> :excludedId and m.role = :admin and m.accountStatus = :active")
     long countActiveAdminsExcept(@Param("excludedId") long excludedId, @Param("admin") MemberRole admin,
                                  @Param("active") AccountStatus active);

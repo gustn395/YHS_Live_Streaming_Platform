@@ -172,4 +172,24 @@
 | 2026-11-29 23:29 | `.\gradlew.bat :app:build` (#46 Commit 전) | 성공(exit 0) | WAR 2개 생성 |
 | 2026-11-29 | 임시 `TmpIndexExplainProbeTest` 보완 측정(#46 ⑤ 조건, 실행 뒤 파일 삭제) | 실행됨(exit 0) | 재현 정보: 이미지 `postgres:17-alpine`(PostgreSQL 17.12, collation `en_US.utf8`), Flyway 적용 스키마에서 `ix_member_oauth_accounts_member_id`를 지운 상태를 기준, Hikari 풀 1개. 규모마다 `DELETE`·`VACUUM FULL` 뒤 `members`를 `generate_series(1, N)`으로 생성(N=1,000·10,000·50,000; `g % 5 = 0`은 GOOGLE·username·password_hash NULL, 나머지 LOCAL; username `substr(md5('u'||g),1,12)`, email `substr(md5('e'||g),1,14)||'@example.com'`; `g % 50`이 0·1이면 PENDING·생성 2일 전, 나머지 ACTIVE), GOOGLE 회원마다 연결 행 1개(`sub-<id>`). 후보 인덱스(username·email `varchar_pattern_ops`, `member_oauth_accounts(member_id)`)를 하나씩 만들고 `pg_relation_size` 기록, 두 테이블 ANALYZE 뒤 auto_explain(log_min_duration 0, log_analyze·log_buffers·log_triggers·log_timing)으로 같은 쿼리 묶음을 3회 실행해 중앙값을 냄. 쿼리: `AdminMemberQueryRepositoryAdapter.search`(필터 없음 page 0·100, username·email 접두 2자·6자, 자동 COUNT), `OAuthAccountJpaRepository.updateEmail`·`deleteLink`, `ExpiredPendingMemberStoreAdapter.deleteExpiredGoogle`·`deleteExpiredLocal`(500건, 롤백). `enable_seqscan` 미변경. 결과 요약은 [module.md](module.md) 2장. 결론은 첫 측정과 같음(MB-D043) |
 
+| 2026-11-30 | `.\gradlew.bat :modules:member:test --tests "*WithdrawalPersistenceTest" --tests "*MemberQueryServiceTest"` (#49 S3, 골격 상태 RED) | 영속성 5건 실패, 공개 상태 매핑은 컴파일 실패 | 기대한 이유: 어댑터 구현 전, `switch`가 WITHDRAWN을 다루지 않음(의도한 컴파일 안전장치) |
+| 2026-11-30 | 같은 명령 (#49 V20261130_1·어댑터 구현 뒤) | 성공 | MB-T111·MB-T112 |
+| 2026-11-30 | `--tests "*WithdrawalMigrationTest"` (#49 MB-T113, 구현 뒤 작성) | 성공. 변이(마이그레이션에 `UPDATE … WHERE email LIKE '%@withdrawn.invalid'` 추가)에서 실패 확인 뒤 원복 | 기존 행 불변 |
+| 2026-11-30 | `--tests "*RedisMemberAuthStateRevokerTest"` (#49 MB-T114) | RED 2건(WITHDRAW 없음, 정지·전체 로그아웃이 탈퇴 OTP 유지) → GREEN 12건. 자료형 검사 테스트는 변이(검사 제거)에서 실패 확인 뒤 원복 | |
+| 2026-11-30 | `--tests "*RedisWithdrawalOtpStoreTest"` (#49 MB-T115) | RED 10건(구현 전) → GREEN 10건 | 로그인 OTP와 간격·발급 수·24시간 실패 공유 |
+| 2026-11-30 | `--tests "*MemberProfileServiceTest" --tests "*RefreshServiceTest" --tests "*PasswordChangeServiceTest"` (#49 MB-T116) | RED 3건(WITHDRAWN 통과) → GREEN | 기존 경로 결함 수정 |
+| 2026-11-30 | `--tests "*WithdrawalServiceTest"` (#49 MB-T117~MB-T120) | RED 17건(구현 전) → GREEN 17건 | |
+| 2026-11-30 | `--tests "*SmtpWithdrawalOtpMailSenderTest"` (#49 MB-T120, Mailpit) | RED 2건 → GREEN 2건 | |
+| 2026-11-30 | `.\gradlew.bat :app:test --tests "*WithdrawalApiIntegrationTest"` (#49 MB-T121·MB-T122) | RED 8건(404, 경로 없음; 인증·CSRF 1건은 보안 체인으로 통과) → GREEN 9건 | |
+| 2026-11-30 | `--tests "*GoogleOAuthLoginIntegrationTest"` (#49 MB-T123, 구현 뒤 작성) | 성공 32건. 변이(검증 Lua의 sid 비교 제거)에서 세션 묶음 테스트 실패 확인 뒤 원복 | |
+| 2026-11-30 | `--tests "*WithdrawalConcurrencyPersistenceTest"` (#49 MB-T124, 구현 뒤 작성) | 성공 4건. 변이: 잠금 순서를 회원 행 → 연결 행으로 바꾸면 `deadlock detected`, advisory lock을 빼면 동시 탈퇴·대기 테스트 실패. 확인 뒤 원복 | |
+| 2026-11-30 | `--tests "*GoogleLoginServiceTest" --tests "*PasswordResetServiceTest" --tests "*ReservedEmailsTest"`, `:app:test --tests "*SignupApiIntegrationTest"` (#49 MB-T125) | RED 3건(가입 201, Google 통과, 재설정 토큰 발급) → GREEN | |
+| 2026-11-30 | `--tests "*MemberOAuthPropertiesTest"` (#49 MB-T126) | RED 1건(포트 0 기동) → GREEN 8건 | |
+| 2026-11-30 | `:app:test --tests "*MemberOpenApiIntegrationTest"` (#49 MB-T127, 구현 뒤 작성) | 성공 | |
+| 2026-11-30 | 임시 `TmpActorIndexProbeTest`(#49 actor 인덱스 측정, 실행 뒤 파일 삭제) | 실행됨(exit 0) | 재현 정보: `postgres:17-alpine`(PostgreSQL 17.12, collation `en_US.utf8`), Hikari 풀 1개. 규모마다 `DELETE`·`VACUUM FULL` 뒤 회원을 BE-12 측정과 같은 식으로 생성(앞 5명은 ACTIVE ADMIN), GOOGLE 연결 행, 감사 이력은 회원 수만큼(행위자 ADMIN 5명 순환, 대상 ACTIVE USER). `ix_member_admin_actions_actor` 없음·있음 각각 `pg_relation_size` 기록, 세 테이블 ANALYZE 뒤 auto_explain(log_analyze·log_buffers·log_triggers)으로 `ExpiredPendingMemberStoreAdapter.deleteExpiredLocal`·`deleteExpiredGoogle`(500건, 롤백)을 3회 실행해 중앙값. 결과 요약은 [module.md](module.md) 2장. 측정 뒤 별도 승인으로 도입(MB-D047) |
+| 2026-11-30 | `--tests "*ExpiredPendingCleanupPersistenceTest" --tests "*WithdrawalMigrationTest"` (#49 MB-T128) | RED 1건(인덱스 없음) → V20261130_2 뒤 성공 | |
+| 2026-11-30 19:53 | `.\gradlew.bat :modules:global:test :modules:member:test :app:test --rerun --continue` (#49 S5) | 성공(exit 0). global 55, member 530, app 216 통과 | 실패·건너뜀 0. member +52, app +14 |
+| 2026-11-30 | `:app:test --tests "*WithdrawalApiIntegrationTest"` (#49 S6 수용: 관리자 상태 API의 WITHDRAWN 요청 409, 실제 PostgreSQL·Redis 동시 탈퇴, 구현 뒤 작성) | 성공 11건 | MB-T122·MB-T124 보강 |
+| 2026-11-30 20:07 | `.\gradlew.bat :modules:global:test :modules:member:test :app:test --rerun --continue` (#49 S6 반영 뒤 S5) | 성공(exit 0). global 55, member 530, app 218 통과 | 실패·건너뜀 0 |
+| 2026-11-30 | `.\gradlew.bat :app:build` (#49 Commit 전, 20:07 뒤 코드 변경 없음·문서만 변경) | 성공(exit 0) | WAR 2개 생성, `:app:test`는 UP-TO-DATE(20:07 결과 재사용) |
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음).
