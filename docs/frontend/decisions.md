@@ -104,6 +104,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | FE-U11 | E2E([FE-D039](#1-확정-결정))의 GitHub Actions CI 연동 | 확정 ([FE-D044](#1-확정-결정). 구현 PR #34 Squash Merge, main push FULL E2E CI(L4) 정상 동작을 사용자가 직접 확인(2026-11-29). 실행 기록은 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 6장) | Issue #26. 결정 시점: FE-06(Issue #32) |
 | FE-U12 | E2E CI Gate `e2e-ci`를 main Ruleset 필수 체크로 전환하고, FE-06에서 이월한 원격 검증(docs-only SKIPPED, E2E 전용 경로 분류, FALLBACK, FAILED, `workflow_dispatch` FULL)을 확인 | 미결 (후속 안건. FE-06 완료·FE-05 개발을 막지 않는다. 전환 조건·절차와 이월 항목: [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 1장 Q14·Q15, 5장. FE-09(Issue #50)에서 조건 점검표를 작성한다. PR 실행 기록은 사용자가 GitHub에서 확인하고, 충족하면 사용자가 전환하며, 미충족 항목은 fe06 Q15대로 이월한다(검증용 PR 없음)) | FE-06 2라운드 Q1, 3라운드 Q10, S6 Q1 보완(이월 검증). 결정 주체: 사용자(GitHub Settings 변경도 사용자). 결정 시점: FE-06 완료 뒤 전환 조건 충족 때 |
 | FE-U13 | 비밀번호 변경·재설정 화면(FE-08)의 FE 정책: 화면 경로와 진입점(내 정보 화면 [FE-D055](#1-확정-결정)과의 연결), 재설정 확정 뒤 이동·안내, 메일 링크 Fragment Token(`#token=`)을 읽은 뒤 주소에서 지우는 방식, 오류 코드별 문구, 429 `Retry-After` 표시, GOOGLE 계정의 변경 화면 처리, 합격 기준과 E2E 범위 | 확정 ([FE-D063](#1-확정-결정)~[FE-D070](#1-확정-결정). Backend 계약은 member BE-09: [member module.md](../member/module.md) API 표, MB-D033·MB-D034. 정책 확정이며 구현 상태는 [PROGRESS.md](PROGRESS.md) FE-W08) | FE 후속 작업 분류(2026-11-29, BE-09 전달 안건). 결정: FE-08 1~3라운드(Issue #45) |
+| FE-U14 | 로컬 E2E·수동 조작에서 Backend의 실제 Google token·JWKS 서버 간 요청을 미리 막는 방법. 지금은 기동 전 설정 검사([FE-T072](test-spec.md#1-요구사항과-합격-기준) (1))와 사후 검출(E2E-12 실패)뿐이고, 명령줄 인자·로컬 설정 파일로 덮어쓴 값은 요청 뒤에야 드러난다(CI는 `/etc/hosts` 차단, FE-D071 (5)) | 미결 (방법을 정하지 않음. 남는 위험은 [test-spec.md](test-spec.md) 3장 9번) | FE-09 CodeRabbit 리뷰(CR-2·AR-1, Issue #50, 2026-12-01). 결정 주체: 사용자. 결정 시점: 미정 |
 
 ## 3. 변경 이력
 
@@ -136,3 +137,4 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | 2026-11-29 | FE-D063~FE-D070 기록, FE-D044·FE-D059 부분 변경 표시, FE-U13 확정(Issue #45, FE-08 정책 1~3라운드와 사용자 정정) |
 | 2026-11-30 | FE-D071~FE-D073 기록, FE-D044·FE-D070 부분 변경 표시, FE-U12 점검 방식 기록(Issue #50, FE-09 정책 1~3라운드와 사용자 보완) |
 | 2026-12-01 | FE-D074 기록, FE-D073 부분 변경 표시(Issue #50, 수동 세션 4라운드: 수동 검증 범위 재분류) |
+| 2026-12-01 | FE-U14 신설(Issue #50, CodeRabbit CR-2·AR-1: 로컬 실제 Google 서버 간 요청 사전 차단 방법 미결) |

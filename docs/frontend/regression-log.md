@@ -791,3 +791,16 @@ Windows, Node 24.19.0, Python 3(anaconda), Docker 29.8.0, Chromium. 결정 원�
 | M-02 | 이 문서 FE-03 절 M-02 #1~7·#9(2026-11-27, Backend `d47736c`) PASS, #8은 FE-T026 자동만. 이후 CR-2~10·BE-06 변경은 FE-T024·FE-T026·FE-T028 RED/GREEN. 실제 가입 API 계약은 E2E 계정 생성(201)으로 실행마다 확인 | CR·BE-06 뒤 실제 Backend·브라우저 화면 조합은 다시 보지 않음 |
 | 실제 HIBP | 같은 M-02 #5 유출 비밀번호 안내 PASS(로컬 기본 = 실제 HIBP) | 그날 실행 1회분 |
 | BE-06 가입 안내 문구 | FE-T024(문구·9·10·30·31자 경계), FE-T028(길이 안내 상시 표시), FE-D033 (5) Backend 문구 대조 | 화면 모양은 CR-1 확인 때 같은 화면에서만 보임 |
+
+#### Phase 5 CodeRabbit 리뷰 반영 — 커밋 7affe3a + 작업 트리(커밋 전, 2026-12-01)
+
+| 단계 | 명령·내용 | 결과 |
+| --- | --- | --- |
+| S8 판정 | 인라인 4건·Architecture 2건을 코드와 대조 | 수용: CR-1(`_JAVA_OPTIONS` 누락, HotSpot이 읽는 JVM 옵션), CR-2(남는 위험 문구가 "E2E-12 실패로 드러난다"고만 적어 요청 이후에 드러난다는 점이 불명확), CR-3(`.github/ci/**`는 감지 규칙상 양쪽 분류라 이 PR로 E2E 전용 경로 조건을 볼 수 없음), CR-4(문서화만: 제한·globalSetup 유지). AR-1은 CR-1·CR-2로 처리(추가 네트워크 격리 없음). 보류: AR-2(통계 쓰기 실패 시 응답 없이 끝나 요청이 시간 초과로 실패하고, 처리되지 않은 Promise 거부로 스텁 프로세스가 종료돼 이후 요청도 실패한다. Playwright 실패 시 OIDC 검사 단계는 `if: success()`로 실행되지 않아 거짓 통과 경로가 없음) |
+| CR-1 RED | `test_oidc_env_check`의 JVM 옵션 반복 대상에 `_JAVA_OPTIONS` 추가(`-Xmx512m` 허용·`-Dmember.oauth.google.token-uri` 거절) → `run_tests.py` | 1건 실패(`[] != ['_JAVA_OPTIONS']`, 기대한 이유) |
+| CR-1 GREEN | `oidc_env_check.py` `JVM_OPTIONS`에 `_JAVA_OPTIONS` | 219건 통과 |
+| CR-2·CR-4 문서 | test-spec FE-T072 JVM 옵션 목록, 3장 5번 반복 실행 조건(로그인 1차 인증 Full 기준 약 1회·Google 시작 7회/10분, `down -v`로 초기화), 9번 남는 위험(요청 뒤에야 드러남, 로컬 사전 차단 방법은 미결) | — |
+| CR-3 문서 | fe06 6.1 "E2E 전용 경로 분류" 행: FE-09 PR CI로 확인 불가, Q15 (3)대로 FE-U12 이월 | — |
+| S5 | `run_tests.py` / `git diff --check` / lint / typecheck / `npx vitest run` | 219건 / 0 / 0 / 0 / 60파일 1011건. E2E는 E2E 코드 변경이 없어 재실행하지 않음(미실행) |
+| S6(Phase 5 반영분) | Standards·Spec 하위 리뷰(기준 HEAD 7affe3a, 작업 트리) | Spec 지적 0건. Standards 3건: 반영 2(test-spec 3장 5번의 제한 수치를 MB-D018·MB-D024 참조로, 9번의 본문 미결을 [FE-U14](decisions.md#2-미결)로 등록·참조), 유지 1(테스트의 JVM 옵션 목록은 기대값 명시용) |
+| S10(Phase 5) | `security-review`, 범위 `git diff 005b1d1`(커밋 7affe3a + 작업 트리, main의 member 변경 제외) | 후보 0건(비밀 노출·스텁 HTML 주입·fork PR 악용·운영 인증 영향·난수·역직렬화 확인). 후보가 없어 오탐 검증 단계 해당 없음 |

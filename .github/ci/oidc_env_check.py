@@ -31,7 +31,7 @@ STUB_VARIABLES = (
 REDIRECT = "OIDC_STUB_REDIRECT_URI"
 # OS 환경변수보다 우선하는 Spring 설정 출처. 여기서 member.oauth를 덮어쓰면 위 비교가 통과해도 Backend는 다른 값을 쓴다
 SPRING_JSON = "SPRING_APPLICATION_JSON"
-JVM_OPTIONS = ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS")
+JVM_OPTIONS = ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS", "_JAVA_OPTIONS")
 
 
 def _port(value):

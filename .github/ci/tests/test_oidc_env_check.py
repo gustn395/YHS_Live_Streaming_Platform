@@ -88,7 +88,7 @@ class CheckTest(unittest.TestCase):
         for value in ('{"member":{"oauth":{"google":{"token-uri":"https://x"}}}}',
                       '{"member.oauth.google.token-uri":"https://x"}', '{"MEMBER":{"OAuth":{}}}', "{oops", "[]"):
             self.assertEqual(ec.check(env(SPRING_APPLICATION_JSON=value)), ["SPRING_APPLICATION_JSON"], value)
-        for name in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS"):
+        for name in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS", "_JAVA_OPTIONS"):
             self.assertEqual(ec.check(env(**{name: "-Xmx512m"})), [], name)
             self.assertEqual(ec.check(env(**{name: "-Xmx512m -Dmember.oauth.google.token-uri=https://x"})), [name], name)
 
