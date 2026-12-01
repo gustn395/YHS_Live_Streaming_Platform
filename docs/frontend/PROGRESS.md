@@ -14,9 +14,12 @@
 | FE-W06 | FE-06 Playwright E2E GitHub Actions CI 연동([fe06-e2e-ci.md](../testing/fe06-e2e-ci.md), FE-D044) | #32 | 완료(#34). main push FULL(L4) 정상 동작은 사용자 확인. 필수 체크 전환·이월 검증은 FE-U12 |
 | FE-W07 | FE-07 내 정보 화면 및 앱 기본 레이아웃(FE-D055~FE-D061, FE-U06 미도입) | #40 | 완료(#42). 검증 결과는 [regression-log.md](regression-log.md) |
 | FE-W08 | FE-08 비밀번호 변경·재설정 화면(member BE-09 계약, FE-D063~FE-D070, FE-U13 확정) | #45 | 완료(#48). 검증 결과는 [regression-log.md](regression-log.md) |
-| FE-W09 | FE-09 인증 연동 검증 마무리: Google OIDC 스텁 E2E(FE-D071·FE-D072), 수동 검증 정리(FE-D073·FE-D074, M-03 포함), [FE-U12](decisions.md#2-미결) 조건 점검 | #50 | 진행 중 |
+| FE-W09 | FE-09 인증 연동 검증 마무리: Google OIDC 스텁 E2E(FE-D071·FE-D072), 수동 검증 정리(FE-D073·FE-D074, M-03 포함), [FE-U12](decisions.md#2-미결) 조건 점검 | #50 | 완료(#53). 검증 결과는 [regression-log.md](regression-log.md) |
+| FE-W10 | FE-10 모든 기기 로그아웃 화면(member MB-D039 계약, FE-D075~FE-D078) | #55 | 진행 중 |
 
 - 연결: member [MB-W12](../member/PROGRESS.md#1-작업-상태)(React 인증 화면).
+- 후속 순서(2026-12-01 FE 후속 계획): FE-10 모든 기기 로그아웃 → FE-11 회원 탈퇴 화면(member BE-13 계약) → FE-12 의존성 보안 갱신([FE-D015](decisions.md#1-확정-결정), 2026-12-07 이후).
+  Broadcast React 작업(BC-FE-01~03, [broadcast PROGRESS](../broadcast/PROGRESS.md))은 선행 BC-BE가 준비되면 시작한다. `FE-W##`는 착수 순서대로 받는다.
 
 ## 2. 차단 요소
 

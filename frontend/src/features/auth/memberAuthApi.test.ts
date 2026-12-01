@@ -1,9 +1,10 @@
 import { http, HttpResponse, type JsonBodyType } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { server } from '../../test/msw/server';
+import { createFakeAuthBridge } from '../../test/fakeAuthBridge';
 import { createApiClient } from '../../shared/api/apiClient';
 import { ApiError, type ApiFailure } from '../../shared/api/apiError';
-import { fetchMe, logoutRequest, parseLoginSuccess, refreshSession } from './memberAuthApi';
+import { fetchMe, logoutRequest, parseLoginSuccess, refreshSession, revokeAllSessions } from './memberAuthApi';
 
 const ME = '*/api/v1/members/me';
 const REFRESH = '*/api/v1/auth/refresh';
@@ -98,5 +99,43 @@ describe('parseLoginSuccess', () => {
   it('로그인·Refresh 공통 본문 검사: 200이 아니면 던진다', () => {
     expect(() => parseLoginSuccess(LOGIN_SUCCESS, 201)).toThrow();
     expect(parseLoginSuccess(LOGIN_SUCCESS, 200)).toEqual({ memberId: 7, role: 'USER' });
+  });
+});
+
+// FE-T074: 모든 기기 로그아웃(MB-D039). session 범위·인증 쿠키 잠금 안에서 보내고 204만 성공이다(FE-D076 (1))
+describe('revokeAllSessions', () => {
+  const REVOKE_ALL = '*/api/v1/members/me/sessions/revoke-all';
+
+  function clientWithBridge() {
+    const client = createApiClient();
+    const fake = createFakeAuthBridge();
+    client.attachAuthBridge(fake.bridge);
+    return { client, stats: fake.stats };
+  }
+
+  it('POST revoke-all을 CSRF 헤더와 함께 인증 쿠키 잠금 안에서 보내고 204면 끝난다', async () => {
+    document.cookie = 'XSRF-TOKEN=t1; path=/';
+    const seen: (string | null)[] = [];
+    server.use(
+      http.post(REVOKE_ALL, ({ request }) => {
+        seen.push(request.headers.get('X-XSRF-TOKEN'));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { client, stats } = clientWithBridge();
+    await expect(revokeAllSessions(client)).resolves.toBeUndefined();
+    expect(seen).toEqual(['t1']);
+    expect(stats.lockRuns).toBe(1);
+  });
+
+  it('session 범위라 브리지 없이 보내지 않는다', async () => {
+    await expect(revokeAllSessions(createApiClient())).rejects.toThrow('AuthBridge');
+  });
+
+  it('204가 아닌 2xx는 invalid-response(성공으로 단정하지 않는다)', async () => {
+    document.cookie = 'XSRF-TOKEN=t1; path=/';
+    server.use(http.post(REVOKE_ALL, () => HttpResponse.json({}, { status: 200 })));
+    const { client } = clientWithBridge();
+    expect(await failureOf(revokeAllSessions(client))).toEqual({ kind: 'invalid-response', status: 200 });
   });
 });

@@ -14,7 +14,7 @@ function renderAt(state: AuthState<unknown>, path = '/signup') {
     { initialEntries: [path] },
   );
   render(
-    <AuthContext value={{ state, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin: vi.fn(), logout: vi.fn(async () => 'busy' as const) }}>
+    <AuthContext value={{ state, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin: vi.fn(), logout: vi.fn(async () => 'busy' as const), completeSignOutAll: vi.fn(() => false) }}>
       <RouterProvider router={router} />
     </AuthContext>,
   );

@@ -804,3 +804,28 @@ Windows, Node 24.19.0, Python 3(anaconda), Docker 29.8.0, Chromium. 결정 원�
 | S5 | `run_tests.py` / `git diff --check` / lint / typecheck / `npx vitest run` | 219건 / 0 / 0 / 0 / 60파일 1011건. E2E는 E2E 코드 변경이 없어 재실행하지 않음(미실행) |
 | S6(Phase 5 반영분) | Standards·Spec 하위 리뷰(기준 HEAD 7affe3a, 작업 트리) | Spec 지적 0건. Standards 3건: 반영 2(test-spec 3장 5번의 제한 수치를 MB-D018·MB-D024 참조로, 9번의 본문 미결을 [FE-U14](decisions.md#2-미결)로 등록·참조), 유지 1(테스트의 JVM 옵션 목록은 기대값 명시용) |
 | S10(Phase 5) | `security-review`, 범위 `git diff 005b1d1`(커밋 7affe3a + 작업 트리, main의 member 변경 제외) | 후보 0건(비밀 노출·스텁 HTML 주입·fork PR 악용·운영 인증 영향·난수·역직렬화 확인). 후보가 없어 오탐 검증 단계 해당 없음 |
+
+### 2026-12-01 FE-10(Issue #55) 모든 기기 로그아웃 — 브랜치 `feature/55-frontend-logout-all`, 기준 커밋 fc0c25d + 작업 트리(커밋 전)
+
+Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D075~FE-D078](decisions.md#1-확정-결정), 요구사항은 [test-spec.md](test-spec.md) FE-T073·FE-T074·E2E-14.
+다른 기기 세션 폐기는 FE에서 실행하지 않았고 Backend MB-T096(`LogoutAllApiIntegrationTest`) 근거를 참조한다(FE-D078).
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 준비 | Worktree에서 `npm ci` | 296 패키지 설치(lockfile 그대로) |
+| RED | 새 테스트(API·실패 분류·성공 전환·사유 문구·재시도 조건·화면)를 먼저 쓰고 6파일 `npx vitest run` | 7건 실패(`revokeAllSessions`·`completeSignOutAll` 없음, `signedOutAll` 문구 없음), 3파일 실패(모듈 없음). 같은 파일의 기존 48건 통과 |
+| GREEN | `revokeAllSessions`, `logoutAllOutcome`·`logoutAllText`·`LogoutAllSection`, AuthProvider `finishSignOut`·`completeSignOutAll`, `signedOutAll`, 내 정보 화면 배치 | 6파일 88건 중 84 통과, 4건 실패 → 원인: 테스트 준비 오류(앱 시작 때 `/me`가 인증 복원·프로필 조회로 2회라 401 응답을 2번째에 둠, FE-D056). 3번째로 고친 뒤 12/12 통과. 제품 코드 결함 아님 |
+| 잠금 경쟁 확인(④ 보완 2) | 잠금을 기다리는 다른 쿠키 잠금 요청이 있는 상태의 성공 테스트에, 204와 전환 사이 `setTimeout` 50ms를 임시로 넣어 실행 | 테스트 실패(대기 요청의 401로 세션 상실이 먼저 됨) → 임시 코드 제거 뒤 통과. 전환이 응답과 같은 마이크로태스크 흐름에 있어야 함을 테스트가 잡는다 |
+| 테스트 대역 | 기존 테스트의 `AuthContext` 대역 8파일에 `completeSignOutAll` 추가 | typecheck 통과 |
+| lint·typecheck | `npm run lint` / `npm run typecheck` | 0 / 0 |
+| Vitest 전체 | `npm test` | 63파일 1051건 통과(실패 0) |
+| 로컬 E2E 실행 조건 | 3장 절차 + HIBP·OIDC 스텁, FE-08·FE-09와 같은 로컬 전용 `SPRING_APPLICATION_JSON`(메일 `localhost`), 키·DB 비밀번호·Client Secret은 실행 프로세스 환경에서만 난수로 만들고 저장·출력하지 않음, 실행 스크립트는 저장소 밖. 기동 전 `oidc_env_check.py` `passed=True` | — |
+| 로컬 E2E 사고 | 1회차 시작 때 기존 환경 확인 없이 `down -v` 실행 | 이미 있던 `yhs-e2e-mailpit-1` 컨테이너(출처 미확인)가 지워짐. 이후 스크립트는 `yhs-e2e` 컨테이너가 있으면 시작하지 않음. 1·2회차는 스크립트의 포트 확인 오류(PowerShell 오류 처리, Vite의 `::1` 전용)로 테스트 전에 멈춤 |
+| 로컬 E2E 3회차 | FULL(인자 없이) → `down -v` 뒤 재기동 → PR 범위(`--grep-invert @slow`) | FULL 12 통과·2 실패, PR 9/9 통과. `oidc_stub_check` 통과(authorization_ok 3·denied 1·token_ok 2·jwks_ok 2·unexpected 0), `hibp_stub_check --min-ok 12` ok 14·unexpected 0 |
+| S4 원인 분석 | jsdom에서 실제 앱 라우터로 임시 진단 테스트(`[DEBUG-a4f2]`, 삭제함) 3회 | E2E-11: Playwright `name` 부분 일치로 Header `로그아웃`과 새 `모든 기기에서 로그아웃`이 함께 잡혀 strict mode 위반. E2E-14: 성공 뒤 주소가 `/login?from=%2Fapp%2Fme`(기존 Header 로그아웃도 3회 모두 같음, RequireAuth의 `from`)인데 새 단언이 `/\/login$/`. 둘 다 E2E 코드 문제, 제품 결함 아님 |
+| E2E 수정 | E2E-11 Header 영역·`exact: true`로 Header 로그아웃만, E2E-14 주소 단언을 E2E-11과 같은 `/\/login(\?|$)/` | lint·typecheck 0 / 0 |
+| 로컬 E2E 4회차(최종 FULL) | `down -v` 뒤 기동, FULL | **14 통과(4.6m)**. `oidc_stub_check` 통과(위와 같은 수치), `hibp_stub_check --min-ok 12` ok 14·unexpected 0. 정리: 컨테이너 0·볼륨 0, 18080·18098·18099·5173 닫힘, 로그·통계 파일 삭제. PR 범위는 3회차 9/9(그 뒤 바꾼 테스트는 둘 다 `@slow`라 PR 범위 밖) |
+| S5 | lint / typecheck / `npm test` / `npm run build`(check-dist) / Playwright 목록 / `git diff --check` | 0 / 0 / 63파일 1051건 / 성공·가안 표지 없음 / 전체 14·PR 9 / 0 |
+| S6 리뷰 | Standards·Spec 하위 리뷰(기준 origin/main fc0c25d, 작업 트리) | 지적 7건. 수용 3: FE-D077·FE-T074의 미인증 사유를 코드(④ 승인)대로 이 탭 `signedOutAll`로 정정, FE-D076·FE-T074에 ④ 분류표(전송 전 실패·429·계약 밖 4xx 재시도, 그 밖 503·5xx·예상 밖 2xx 결과 불명, 401 뒤 Refresh 결과별) 반영, `LogoutAllSection` 이름 정리(`resetToStart`·`cancelConfirm`·`pendingFocusRef`, 동작 변경 없음). 유지 4: 주체 타입 중복(profile→auth 의존 방향), key 문자열, 실패 분류 앞부분 중복(API별 의미), `signal` 매개변수(기존 API 모양) |
+| S5(S6 반영 뒤) | lint / typecheck / 관련 2파일 / `npm test` / build / `git diff --check` / 문서 재검색 | 0 / 0 / 16건 / 63파일 1051건 / 성공 / 0 / FE-D076·077·FE-T074·module 일치. E2E는 재실행하지 않음(사용자 지시, 미실행) |
+| S10 | `security-review`, 범위 `git diff origin/main`(fc0c25d) + 새 파일 | 후보 0건(요청 경로·세션 상태 전환·리팩터링 순서·탭 알림 내용·값 노출·이동 경로·XSS 확인). 후보가 없어 오탐 검증 단계 해당 없음 |

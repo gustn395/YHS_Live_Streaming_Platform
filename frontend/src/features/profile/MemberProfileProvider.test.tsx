@@ -160,6 +160,7 @@ describe('공유 회원 프로필(FE-T054)', () => {
       retry: () => undefined,
       completeLogin: () => false,
       logout: async () => 'busy',
+      completeSignOutAll: () => false,
       reportSessionEnd: () => false,
     };
     render(

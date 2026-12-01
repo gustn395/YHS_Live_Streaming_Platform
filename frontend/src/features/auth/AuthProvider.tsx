@@ -342,6 +342,22 @@ export function AuthProvider<P>({
     [scope, lifecycle],
   );
 
+  /**
+   * 서버가 세션 종료를 확인한 뒤의 인증 상태 전환(FE-D052·FE-D077 공통): 결과 불명 표시 해제 → 요청을 시작한 세대의
+   * 미인증 전환(세대가 다르면 endSession이 무시) → 다른 탭 로그아웃 알림. 요청은 보내지 않는다. 서버가 이 브라우저의 쿠키를
+   * 지운 것은 확정이므로 기존 로그아웃처럼 표시 해제와 알림은 전환 여부와 관계없이 한다.
+   */
+  const finishSignOut = useCallback(
+    (epoch: number, reason: 'signedOut' | 'signedOutAll'): boolean => {
+      if (!lifecycle) return false;
+      lifecycle.markers.clearRefreshState();
+      const ended = scope.endSession(epoch, reason);
+      lifecycle.post({ type: 'logout' });
+      return ended;
+    },
+    [lifecycle, scope],
+  );
+
   const logoutPendingRef = useRef(false);
   const logout = useCallback(async (): Promise<LogoutResult> => {
     if (logoutPendingRef.current) return 'busy';
@@ -352,14 +368,22 @@ export function AuthProvider<P>({
     try {
       const outcome = await lifecycle.logout();
       if (!outcome.ok) return 'failed';
-      lifecycle.markers.clearRefreshState();
-      scope.endSession(epoch, 'signedOut');
-      lifecycle.post({ type: 'logout' });
+      finishSignOut(epoch, 'signedOut');
       return 'signedOut';
     } finally {
       logoutPendingRef.current = false;
     }
-  }, [lifecycle, scope]);
+  }, [lifecycle, scope, finishSignOut]);
+
+  // 모든 기기 로그아웃은 요청을 시작한 세대가 그대로 인증 상태일 때만 전환한다. 이전 세대 응답으로 지금 세션을 끝내거나
+  // 알림을 보내지 않는다(FE-D077 (2), 기존 Auth Epoch 검증 유지).
+  const completeSignOutAll = useCallback(
+    (epoch: number): boolean => {
+      if (!lifecycle || !scope.isAuthenticated() || scope.currentEpoch() !== epoch) return false;
+      return finishSignOut(epoch, 'signedOutAll');
+    },
+    [lifecycle, scope, finishSignOut],
+  );
 
   const reportSessionEnd = useCallback(
     (epoch: number, reason: ReportedSessionEnd): boolean => {
@@ -383,8 +407,8 @@ export function AuthProvider<P>({
   const verifyOtp = useMemo(() => (lifecycle ? (code: string, signal?: AbortSignal) => lifecycle.verifyOtp(code, signal) : undefined), [lifecycle]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ state, retry, completeLogin, logout, reportSessionEnd, ...(verifyOtp === undefined ? {} : { verifyOtp }) }),
-    [state, retry, completeLogin, logout, reportSessionEnd, verifyOtp],
+    () => ({ state, retry, completeLogin, logout, completeSignOutAll, reportSessionEnd, ...(verifyOtp === undefined ? {} : { verifyOtp }) }),
+    [state, retry, completeLogin, logout, completeSignOutAll, reportSessionEnd, verifyOtp],
   );
   return <AuthContext value={value}>{children}</AuthContext>;
 }
