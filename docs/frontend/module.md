@@ -196,9 +196,11 @@ FE-10(#55, 브랜치 `feature/55-frontend-logout-all`, 기준 main fc0c25d, 커�
   - `LogoutButton.tsx`(+`logoutText.ts`): 진행 중 비활성·동기 플래그, `signedOut`이면 `/login` replace, `failed`면 `role="alert"` 안내.
     `LogoutAllSection.tsx`(+`logoutAllText.ts`·`logoutAllOutcome.ts`, FE-10): 버튼 → 화면 안 확인 `role="group"`(초기 포커스 `취소`, 취소하면 버튼으로 포커스) →
     `revokeAllSessions`. 동기 플래그로 1건, 처리 중 두 버튼 비활성. 204면 같은 마이크로태스크 흐름에서 `completeSignOutAll(시작 세대)`가 true일 때 `/login`
-    replace(잠금을 놓은 뒤 다른 작업이 끼어들지 않음). 실패는 `classifyLogoutAllFailure`: `retry`(session-renewed·인증 유지된 401·CSRF·세션 저장소 503·429·
-    전송 전 실패·그 밖 4xx), `unknown`(전송 뒤 network·timeout·예상 밖 2xx·그 밖 503·5xx), `silent`(취소, 401 뒤 인증이 끝난 경우 포함)이고 `role="alert"`
-    안내만 한다. 재시도 때 시작 `{세대, memberId}`와 현재 값이 다르면 보내지 않고 처음 상태로 돌아간다. `RedirectIfAuthenticated.tsx`:
+    replace(잠금을 놓은 뒤 다른 작업이 끼어들지 않음). 실패는 `classifyLogoutAllFailure`: 취소면 `silent`(401 뒤 인증이 끝난 경우 포함), 그 밖의 전송 전 실패(`beforeSend`)는
+    상태 코드와 관계없이 `retry`(CSRF 발급 500·503 포함, CodeRabbit CR-1), 전송 뒤에는 `retry`(session-renewed·인증 유지된 401·CSRF 403·세션 저장소 503·
+    429·그 밖 4xx)와 `unknown`(network·timeout·예상 밖 2xx·그 밖 503·5xx)이고 `role="alert"` 안내만 한다. 재시도 때 시작 `{세대, memberId}`와 현재 값이 다르면 보내지 않고 처음 상태로 돌아간다.
+    한계([FE-D079](decisions.md#1-확정-결정)): 요청에 쓰인 쿠키의 회원이 화면이 확인한 회원과 같은지는 검증하지 않는다(다른 탭 로그인을 알기 전에 보낸 요청).
+    Backend 예상 memberId 검증([MB-U11](../member/decisions.md#2-미결))으로 해결할 예정이다. `RedirectIfAuthenticated.tsx`:
     인증이면 `/app` replace, 초기화 중(오류 없음)이면 로딩, 그 밖은 자식 화면.
   - 앱 조립: `src/app/authAdapter.ts`의 `createAppAuthAdapter()`(앱 단일 Client + `navigator.locks`(없으면 미지원 규칙) + 브라우저 BroadcastChannel)를 `main.tsx`가 쓴다.
     `unavailableAuthAdapter`는 테스트에서만 쓴다.
@@ -247,6 +249,8 @@ FE-10(#55, 브랜치 `feature/55-frontend-logout-all`, 기준 main fc0c25d, 커�
     경로의 새 토큰을 받으면 폼을 `key`로 새로 만듦, 토큰을 쓸 수 없게 되면 토큰 없는 안내 상태로 바꿈, 성공 뒤 `/login` replace와 `LoginPageState`
     `passwordReset` 안내), `PasswordChangePage.tsx`(공유 프로필로 로딩·실패·GOOGLE 분기, 주체별 `key`, 성공 뒤 `/app/me` replace와 `myInfoFlowState.ts` 안내).
     `LoginPage.tsx`는 `비밀번호를 잊으셨나요?` 링크와 재설정 안내(status, 한 번 보인 뒤 지움), `MyInfoPage.tsx`는 LOCAL만 `비밀번호 변경` 링크와 변경 안내.
+  - 한계(후속 수정 후보, FE-10 CodeRabbit CR-1과 같은 패턴): `classifyPasswordFailure`는 CSRF 발급 실패처럼 전송 전(`beforeSend`)에 끝난 5xx·
+    정해지지 않은 503을 `unknown`으로 본다(보내지 않았으므로 반영 안 됨이 맞다). 아직 고치지 않았다.
   - 한계: 재설정 확정 뒤 이 탭이 재설정한 회원이었다면 인증 상태는 다음 인증 요청의 401·Refresh 실패로 정리된다(FE-D065). 서버에 이미 전달된 요청은
     abort로 취소되지 않는다.
 - 라우팅(`src/app/router.tsx`): `/`(공개, 가입 링크), `/login`(로그인), `/login/otp`(OTP, 일반·Google 공용), `/signup`·`/signup/complete`(공개, `RedirectIfAuthenticated`로 감쌈, FE-D053),

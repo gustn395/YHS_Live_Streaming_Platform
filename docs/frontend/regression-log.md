@@ -829,3 +829,17 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D075~FE-D078](deci
 | S6 리뷰 | Standards·Spec 하위 리뷰(기준 origin/main fc0c25d, 작업 트리) | 지적 7건. 수용 3: FE-D077·FE-T074의 미인증 사유를 코드(④ 승인)대로 이 탭 `signedOutAll`로 정정, FE-D076·FE-T074에 ④ 분류표(전송 전 실패·429·계약 밖 4xx 재시도, 그 밖 503·5xx·예상 밖 2xx 결과 불명, 401 뒤 Refresh 결과별) 반영, `LogoutAllSection` 이름 정리(`resetToStart`·`cancelConfirm`·`pendingFocusRef`, 동작 변경 없음). 유지 4: 주체 타입 중복(profile→auth 의존 방향), key 문자열, 실패 분류 앞부분 중복(API별 의미), `signal` 매개변수(기존 API 모양) |
 | S5(S6 반영 뒤) | lint / typecheck / 관련 2파일 / `npm test` / build / `git diff --check` / 문서 재검색 | 0 / 0 / 16건 / 63파일 1051건 / 성공 / 0 / FE-D076·077·FE-T074·module 일치. E2E는 재실행하지 않음(사용자 지시, 미실행) |
 | S10 | `security-review`, 범위 `git diff origin/main`(fc0c25d) + 새 파일 | 후보 0건(요청 경로·세션 상태 전환·리팩터링 순서·탭 알림 내용·값 노출·이동 경로·XSS 확인). 후보가 없어 오탐 검증 단계 해당 없음 |
+
+### 2026-12-01 FE-10(Issue #55) CodeRabbit 리뷰 반영 — 기준 커밋 f7d3858 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| CR-1 확인 | `apiClient.ts`의 CSRF 발급 실패 경로 확인 | 유효: `GET /csrf`의 HTTP 오류가 `beforeSend: true`로 던져지는데, 전송 전 500·코드 없는 503이 `unknown`으로 분류됨(revoke-all은 보내지 않음) |
+| CR-1 RED | `logoutAllOutcome.test.ts`에 전송 전 500·코드 없는 503·전송 전 401·전송 전 취소 4건 추가 → `npx vitest run src/features/auth/logoutAllOutcome.test.ts` | 2건 실패(기대 `retry`, 실제 `unknown`), 나머지 19건 통과 |
+| CR-1 GREEN | 취소는 `silent` 유지, 그 밖의 `beforeSend`는 상태 코드와 관계없이 `retry` | 관련 3파일 37건 통과, lint 0·typecheck 0 |
+| S5 | lint / typecheck / `npm test` / build(check-dist) / `git diff --check` | 0 / 0 / 63파일 1055건 / 성공·가안 표지 없음 / 0. E2E는 분류 함수만 바뀌어 재실행하지 않음(미실행) |
+| AR-1 확인 | 코드 대조(구현 없음) | 성립: 공통 잠금은 인증 여부·세대만 다시 확인하고(`AuthProvider.tsx:197`, `apiClient.ts:181·191`), memberId는 `/me` 확인 절차에서만 비교(`refreshCoordinator.ts:83`). 다른 탭 로그인을 이 탭이 알기 전에 보낸 요청은 새 회원 쿠키로 나간다. 정책 승인 전 구현하지 않음 |
+| AR-1 결정 기록(사용자 결정, 코드 변경 없음) | 문서만 | FE-D079(현재 한계·Backend 검증 방향·FE-11 착수 전 해결), member MB-U11 등록, frontend·member PROGRESS 차단 요소·후속 안건, module As-Is 한계. passwordOutcome 같은 패턴은 후속 수정 후보로 기록 |
+| S6(Phase 5 반영분) | Standards·Spec 하위 리뷰(기준 f7d3858, 작업 트리) | 지적 7건. 반영 2: 전송 전 `invalid-response` 회귀 테스트 추가(22/22), passwordOutcome 후속 후보를 PROGRESS 차단 요소에서 module 비밀번호 한계로 이동. 사용자 결정 Q1=a: member 문서 변경은 FE-D004 일회성 예외로 유지하고 표지 기록, MB-U11 회원 탈퇴는 적용 후보로 낮추고 반복 문장은 FE-D079 참조로 줄임. Q2=a: FE-11 선행 범위는 Backend 계약·구현과 FE-10 화면 적용. 유지: 원본 소속(사용자 결정이라 FE-D079가 원본), `/me` 방식 미채택 문장 |
+| S5(⑤ 전) | lint / typecheck / `npm test` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 63파일 1056건 / 성공·가안 표지 없음 / 0 / 0건. E2E는 분류 함수·문서만 바뀌어 재실행하지 않음(미실행). S7은 사용자 결정으로 생략 |
+| S10(Phase 5) | `security-review`, 범위 `git diff HEAD`(f7d3858 대비 작업 트리) | 후보 0건(`beforeSend`가 붙는 경로가 모두 본 요청 전송 전인지, 분류가 화면 문구만 바꾸는지, 취소 우선, CSRF 처리 불변, 값 노출 없음 확인). 후보가 없어 오탐 검증 단계 해당 없음 |

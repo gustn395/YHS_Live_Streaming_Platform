@@ -32,6 +32,13 @@ describe('classifyLogoutAllFailure', () => {
     ['코드 없는 503', err(http(503)), 'unknown'],
     ['500', err(http(500, 'COMMON_INTERNAL_ERROR')), 'unknown'],
     ['ApiError가 아닌 예외', new Error('x'), 'unknown'],
+    // CodeRabbit CR-1: CSRF 토큰 발급(`GET /csrf`)이 HTTP 오류로 끝나면 공통 Client가 그 실패를 beforeSend로 던진다.
+    // revoke-all은 보내지 않았으므로 상태 코드와 관계없이 반영 안 됨(retry)이다. 취소는 그대로 silent다.
+    ['전송 전 500(CSRF 발급 실패)', err(http(500, 'COMMON_INTERNAL_ERROR'), true), 'retry'],
+    ['전송 전 코드 없는 503', err(http(503), true), 'retry'],
+    ['전송 전 401', err(http(401, 'AUTH_UNAUTHENTICATED'), true), 'retry'],
+    ['전송 전 취소', err({ kind: 'canceled' }, true), 'silent'],
+    ['전송 전 invalid-response', err({ kind: 'invalid-response', status: 200 }, true), 'retry'],
   ])('%s → %s', (_name, error, expected) => {
     expect(classifyLogoutAllFailure(error)).toBe(expected);
   });

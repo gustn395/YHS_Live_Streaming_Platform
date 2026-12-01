@@ -23,6 +23,9 @@
 
 ## 2. 차단 요소
 
+- FE-11(회원 탈퇴 화면) 착수 전 선행: member 미결 [MB-U11](../member/decisions.md#2-미결)(예상 memberId 일치 검증)의 Backend 결정·구현과
+  FE-10 화면 적용([FE-D079](decisions.md#1-확정-결정)). 결정 주체 member(Backend).
+
 FE-W08의 Backend 의존(비밀번호 변경·재설정 API)은 member BE-09(MB-D033·MB-D034)로 제공돼 차단 요소가 없다(계약 원본:
 [member module.md](../member/module.md) API 표).
 

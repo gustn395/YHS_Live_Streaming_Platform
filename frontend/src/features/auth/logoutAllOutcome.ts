@@ -20,16 +20,18 @@ export function classifyLogoutAllFailure(error: unknown): LogoutAllOutcome {
   const { failure, beforeSend } = error;
   if (failure.kind === 'session-renewed') return 'retry';
   const form = classifyFormFailure(failure);
+  if (form.kind === 'silent') return 'silent';
+  // 보내기 전에 끝난 실패는 상태 코드와 관계없이 반영 안 됨이다(FE-D061 (4)의 beforeSend). CSRF 토큰 발급(`GET /csrf`)의
+  // 500·503도 이 경우라 revoke-all은 서버에 가지 않았다(CodeRabbit CR-1).
+  if (beforeSend) return 'retry';
   switch (form.kind) {
-    case 'silent':
-      return 'silent';
     case 'csrf-retry':
     case 'csrf-unavailable':
     case 'too-many':
       return 'retry';
     case 'transport':
-      // network·timeout·예상 밖 2xx. 보내기 전에 끝난 것이 확인될 때만 반영 안 됨이다(FE-D061 (4)의 beforeSend).
-      return beforeSend && failure.kind !== 'invalid-response' ? 'retry' : 'unknown';
+      // 보낸 뒤의 network·timeout과 예상 밖 2xx는 서버 반영 여부를 모른다.
+      return 'unknown';
     case 'unavailable':
       // 계약의 503은 세션 저장소 장애뿐이고 그때 서버는 아무것도 폐기하지 않는다(MB-D039). 그 밖의 503은 결과를 모른다.
       return isSessionStoreUnavailable(failure) ? 'retry' : 'unknown';
