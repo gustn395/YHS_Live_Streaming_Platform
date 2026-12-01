@@ -3,3 +3,19 @@
 plugins {
     id("yhs.domain-module-conventions")
 }
+
+dependencies {
+    // 공통 기반: JPA 공통 설정·BaseTimeEntity·Clock(G-D001, G-D010, BC-D010)
+    implementation(project(":modules:global"))
+    // 회원 공개 계약 member.app.api(닉네임 일괄 조회·활성 회원 여부, BC-D007·BC-D011). BC-W01 완료 기준으로 먼저 연결한다
+    implementation(project(":modules:member"))
+
+    // 영속성 테스트: Testcontainers PostgreSQL + Flyway 마이그레이션(G-D009)
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.springframework.boot:spring-boot-starter-flyway")
+    testRuntimeOnly("org.flywaydb:flyway-database-postgresql")
+    testRuntimeOnly("org.postgresql:postgresql")
+}

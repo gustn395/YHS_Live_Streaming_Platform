@@ -45,9 +45,13 @@
 | BC-T033 | 모듈 경계 | 다른 모듈은 `broadcast.app.api`만 참조(ArchUnit), broadcast는 다른 모듈 Repository를 참조하지 않음 | 6장 | G-D015, BC-D007 | BC-W08, BC-W11 |
 | BC-T034 | React 목록·상세 | 목록·검색·페이징, 4가지 상태 표시, 남은 시간은 `reconnectDeadlineAt` 기준, 0초에도 ENDED로 확정하지 않음(MSW) | B-02, B-03 | BC-U07 | BC-FE-01, BC-FE-02 |
 | BC-T035 | Broadcast 독립 E2E | React↔JSP 흐름, 인증·권한·오류, Fixture로 준비한 4가지 상태 화면 | 10장 | BC-D014 | BC-FE-03 |
+| BC-T036 | 상태 머신·불변식 | 5개 전이와 결과(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED), ENDED 재시작 거부, 비정상 중단은 현재 세션만, 재연결은 현재 세션과 다른 세션·`now < deadline`(정각 1µs 전 허용·정각 거부, 나노초 입력은 마이크로초로 자름), 재연결 뒤 마감 NULL·중단 시각 유지, 경계는 고정 `Clock`으로 확인, 시각 null·역행(시작·중단보다 이른 중단·종료)은 입력 오류로 상태 유지, 송출 경로 식별자 형식. `BroadcastTest`, `StreamPathIdGeneratorTest` | B-06~B-09, 5.2 | BC-D010, BC-D018, BC-D019, BC-D020 | BC-W01 |
+| BC-T037 | DB 상태 제약 | 정상 4가지 상태(삭제 포함)는 저장, 상태 값·상태별 필수·금지 열·마감과 중단·시각 선후·LIVE·INTERRUPTED 삭제 위반 SQL과 `stream_path_id` 중복은 거부, 제약에 180초 정의 없음. `BroadcastSchemaConstraintTest` | 3장 | BC-D014, BC-D022 | BC-W01 |
+| BC-T038 | 영속성·낙관적 잠금 | 저장·재조회 왕복(ddl-auto=validate), 재조회 뒤 시각 값·마감 경계 판정 유지, 낡은 version 저장은 `ObjectOptimisticLockingFailureException`(근본 원인 Hibernate `StaleObjectStateException`)이고 DB 값 유지. `BroadcastRepositoryAdapterTest` | 3장, 5.4 | BC-D021 | BC-W01 |
+| BC-T039 | 인덱스 사용 가능성 | 부분 인덱스 3개를 대표 쿼리가 쓸 수 있음(`enable_seqscan=off` EXPLAIN, 성능 검증 아님). `BroadcastIndexPlanTest` | 3장 | BC-D023 | BC-W01 (성능: BC-W04·BC-W10) |
 
 ## 2. 집계
 
-- BC-T 35건, 모두 구현 전이다. 원문 BRD-01~19는 모두 대응 행이 있다.
+- BC-T 39건. BC-T036~T039는 BC-W01에서 구현·통과([regression-log](regression-log.md)), 나머지는 구현 전이다. 원문 BRD-01~19는 모두 대응 행이 있다.
 - 원문 완료 기준: 1·3·4는 BC-W11에서 확인한다. 2(실제 미디어 상태와 일관)는 streaming 작업의 완료 기준이다([BC-D014](decisions.md#1-확정-결정)).
 - React 화면(BC-T034·BC-T035)의 세부 합격 기준은 착수 때 frontend [test-spec](../frontend/test-spec.md)에 FE-T로 옮기고 이 행은 링크만 남긴다.
