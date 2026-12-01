@@ -8,6 +8,9 @@ import { ACCESS_COOKIE, authLockState, cookieNames, countAuthRequests, logInToAp
 
 test('E2E-04 로그인 뒤 새로고침하면 인증이 복원된다(Refresh 없음)', async ({ page }) => {
   await logInToApp(page);
+  // 로그인 뒤 앱 레이아웃의 회원 프로필 조회(FE-D056)가 끝난 뒤(Header 닉네임 표시) 세기 시작한다. 제목만 보고 세면 늦게 나간
+  // 조회가 새로고침과 겹쳐 함께 세진다(FE-13 S4, E2E-05·07과 같은 경합)
+  await expect(page.getByRole('banner').locator('[title]')).toBeVisible();
   const counts = countAuthRequests(page);
   await page.reload();
   await expect(page.getByRole('heading', { name: '내 화면' })).toBeVisible();
@@ -104,12 +107,17 @@ test('E2E-14 내 정보에서 모든 기기 로그아웃하면 로그인 화면�
   await main.getByRole('button', { name: '모든 기기에서 로그아웃' }).click();
   await expect(main.getByText('이 기기를 포함한 모든 기기에서 로그아웃됩니다.')).toBeVisible();
   await expect(main.getByRole('button', { name: '취소' })).toBeFocused();
+  // 로그인한 회원 ID(같은 BrowserContext의 쿠키로 `/me`를 조회). 본문의 expectedMemberId와 비교한다(FE-D080 (1))
+  const me = (await (await page.request.get('/api/v1/members/me')).json()) as { memberId: number };
 
   const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/v1/members/me/sessions/revoke-all'));
   const response = page.waitForResponse((r) => r.url().endsWith('/api/v1/members/me/sessions/revoke-all'));
   await main.getByRole('button', { name: '모두 로그아웃' }).click();
+  const sent = await request;
   // CSRF 헤더는 값이 아니라 있는지만 본다(단언 실패 출력에 토큰 값이 찍히지 않게, fe06-e2e-ci.md Q10)
-  expect((await request).headers()['x-xsrf-token'] !== undefined).toBe(true);
+  expect(sent.headers()['x-xsrf-token'] !== undefined).toBe(true);
+  // FE-13: 본문에 화면이 확인한 회원 ID를 싣는다. BE-14(#59) Merge 전 main Backend는 본문을 읽지 않고 204를 준다(MB-D048 ⑤)
+  expect(sent.postDataJSON()).toEqual({ expectedMemberId: me.memberId });
   expect((await response).status()).toBe(204);
 
   // 인증이 끝나면 RequireAuth가 보호 화면을 `/login?from=`으로 보낸다(기존 로그아웃과 같음, E2E-11)

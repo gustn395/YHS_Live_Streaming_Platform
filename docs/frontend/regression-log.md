@@ -843,3 +843,28 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D075~FE-D078](deci
 | S6(Phase 5 반영분) | Standards·Spec 하위 리뷰(기준 f7d3858, 작업 트리) | 지적 7건. 반영 2: 전송 전 `invalid-response` 회귀 테스트 추가(22/22), passwordOutcome 후속 후보를 PROGRESS 차단 요소에서 module 비밀번호 한계로 이동. 사용자 결정 Q1=a: member 문서 변경은 FE-D004 일회성 예외로 유지하고 표지 기록, MB-U11 회원 탈퇴는 적용 후보로 낮추고 반복 문장은 FE-D079 참조로 줄임. Q2=a: FE-11 선행 범위는 Backend 계약·구현과 FE-10 화면 적용. 유지: 원본 소속(사용자 결정이라 FE-D079가 원본), `/me` 방식 미채택 문장 |
 | S5(⑤ 전) | lint / typecheck / `npm test` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 63파일 1056건 / 성공·가안 표지 없음 / 0 / 0건. E2E는 분류 함수·문서만 바뀌어 재실행하지 않음(미실행). S7은 사용자 결정으로 생략 |
 | S10(Phase 5) | `security-review`, 범위 `git diff HEAD`(f7d3858 대비 작업 트리) | 후보 0건(`beforeSend`가 붙는 경로가 모두 본 요청 전송 전인지, 분류가 화면 문구만 바꾸는지, 취소 우선, CSRF 처리 불변, 값 노출 없음 확인). 후보가 없어 오탐 검증 단계 해당 없음 |
+
+### 2026-12-01 FE-13(Issue #60) 예상 memberId 전송·409 처리 — 브랜치 `feature/60-frontend-expected-member-id`, 기준 커밋 db5cdf4 + 작업 트리(커밋 전)
+
+Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D080](decisions.md#1-확정-결정), 계약은 member MB-D048(BE-14 #59 예정, 아직 main에 없음), 요구사항은 [test-spec.md](test-spec.md) FE-T074·E2E-14.
+이 작업 시점의 main Backend는 revoke-all 본문을 읽지 않는다(MB-D048 ⑤). 409 불일치의 실제 Backend 검증은 미실행이고 BE-14 통합 테스트가 근거다(FE-D080 (4)).
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 준비 | Worktree에서 `npm ci` | 296 패키지 설치 |
+| RED | 본문 `expectedMemberId`·`mismatch` 분류·화면 주체 비교·409 재인증 필요·페이지 통합 테스트를 먼저 쓰고 4파일 `npx vitest run` | 9건 실패(본문 없음, `mismatch` 없음, 화면 주체 비교 없음, 409 처리 없음, 두 번째 인자 자리), 기존 53건 통과 |
+| GREEN | `revokeAllSessions(client, expectedMemberId)`, `logoutAllOutcome` `mismatch`, `LogoutAllSection` 화면 주체 `owner`(다르면 미전송)·409면 `reportSessionEnd(화면 세대, 'reauthRequired')`, 내 정보 화면이 `owner` 전달 | 4파일 62건 통과. lint 0(테스트 대역 매개변수 3건 정리 뒤)·typecheck 0 |
+| Vitest 전체 1회차 | `npm test` | 2건 실패: `eslintBoundaries.test.ts`(shared → features), `SignupForm.test.tsx`(409 아이디 중복). 이번에 바꾸지 않은 파일, 두 파일만 다시 실행하면 83/83 통과 |
+| Vitest 전체 2회차 | `npm test` | 63파일 1065건 통과. 1회차 2건은 원인 미확인(간헐) |
+| E2E-14 본문 단언 | `e2e/session.spec.ts` E2E-14에 본문 `expectedMemberId` = 같은 BrowserContext의 `/me` memberId 단언 | lint·typecheck 0, Playwright 목록 14건 |
+| 로컬 E2E 실행 조건 | 3장 절차 + HIBP·OIDC 스텁, FE-08·FE-09·FE-10과 같은 로컬 전용 `SPRING_APPLICATION_JSON`(메일 `localhost`), 비밀 값은 실행 프로세스 환경에서만 난수, 실행 스크립트는 저장소 밖, 기존 `yhs-e2e` 컨테이너가 있으면 시작하지 않음. 기동 전 `oidc_env_check.py` `passed=True` | — |
+| 로컬 E2E 1회차(FULL) | `down -v` 뒤 기동, 인자 없이 | 13 통과·1 실패(E2E-04). **E2E-14 통과**: 현재 main Backend가 새 본문을 무시하고 204. `oidc_stub_check`·`hibp_stub_check --min-ok 12` 통과 |
+| S4 원인 분석 | E2E-04만 `--grep "E2E-04" --repeat-each 10`, 출력 전체 보존 | 1/10 재현: `{ me: 3, refresh: 0 }`(기대 `me: 2`). 실패 회차 trace 시각: `/app` 제목 표시 뒤 카운터를 붙이고 새로고침한 순간 앱 레이아웃의 회원 프로필 조회 `GET /me`(FE-D056)가 나갔다가 취소(-1)되고, 새로고침 뒤 정상 `/me` 2회. 원인 = E2E-04에만 프로필 조회 완료 대기가 없어 생기는 테스트 경합(E2E-05·07은 FE-08 S4 때 같은 대기 추가). FE-13 변경(`/app/me`)과 무관 |
+| E2E-04 수정(사용자 승인, ④ 범위 확대) | 카운터를 붙이기 전에 Header 닉네임 표시 대기 1줄 추가. 다른 테스트·제품 코드 변경 없음 | lint·typecheck 0 |
+| E2E-04 반복 검증 | `down -v` 뒤 기동, `--grep "E2E-04" --repeat-each 10` | 10/10 통과 |
+| 로컬 E2E 2회차(최종 FULL) | `down -v` 뒤 기동, 인자 없이 | **14 통과(4.9m)**. `oidc_stub_check` 통과(authorization_ok 3·denied 1·token_ok 2·jwks_ok 2·unexpected 0), `hibp_stub_check --min-ok 12` ok 14·unexpected 0. 정리: 컨테이너 0·볼륨 0, 18080·18098·18099·5173 닫힘 |
+| S6 리뷰 | Standards·Spec 하위 리뷰(기준 origin/main db5cdf4, 작업 트리) | 규칙 위반 0. 지적 6건: 반영 3(세대가 바뀐 뒤 409 무시를 직접 확인하는 통합 테스트 추가, `ScreenOwner` export 제거와 profile 타입을 따로 두는 이유 주석, 내 정보 화면이 `owner`를 그대로 전달), 유지 3(통합 테스트 헬퍼 모양은 FE-10 단언 여러 곳 수정이 필요해 유지, E2E Header 닉네임 대기 헬퍼화는 다른 E2E로 범위가 넓어져 유지(사용자 지시)) |
+| S6 반영 뒤 관련 테스트 | lint / typecheck / `npx vitest run src/features/auth src/app/pages/MyInfoPage.logoutAll.test.tsx` | 0 / 0 / 20파일 중 1건 실패(`AuthProvider.test.tsx` "retry 연달아 두 번", 이번에 바꾸지 않은 파일). 그 파일만 3회 다시 실행하면 31/31씩 통과 → 원인 미확인(간헐, 병렬 부하 때만) |
+| S10 | `security-review`, 범위 `git diff origin/main`(db5cdf4) | 후보 0건(expectedMemberId 출처와 화면·인증 주체 비교, 409 분류와 재인증 필요의 세대 확인, 인증 범위·잠금·CSRF 불변, memberId가 URL·storage·로그·탭 알림으로 새지 않음, 위험 렌더링 API 없음). 후보가 없어 오탐 검증 단계 해당 없음 |
+| S5(⑤ 전) | lint / typecheck / `npm test` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 63파일 중 1건 실패(`AuthProvider.test.tsx` "retry 연달아 두 번", 전체 실행에서 두 번째) / 성공·가안 표지 없음 / 0 / 0건 |
+| S4(간헐 실패) | 그 파일 단독 3회, `src/features/auth` 3회, 전체 2회 다시 실행 | 모두 통과(재현 안 됨, 실패 메시지 미확보). 전체 실행 기준 5회 중 2회 실패. 원인 추정: 이 테스트는 FE-13 변경 파일을 실행 코드로 import하지 않아 main과 같은 코드를 실행하고, 초기화 마감 `deadlineMs` 1초와 `waitFor` 기본 1초에 묶여 있어 병렬 부하로 이벤트 루프가 밀리면 실패하는 시간 의존 테스트로 보임(확인 안 됨). FE-13 범위 밖, 고치지 않음 |

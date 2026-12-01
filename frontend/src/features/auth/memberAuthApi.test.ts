@@ -113,29 +113,29 @@ describe('revokeAllSessions', () => {
     return { client, stats: fake.stats };
   }
 
-  it('POST revoke-all을 CSRF 헤더와 함께 인증 쿠키 잠금 안에서 보내고 204면 끝난다', async () => {
+  it('POST revoke-all을 CSRF 헤더·본문 expectedMemberId와 함께 인증 쿠키 잠금 안에서 보내고 204면 끝난다(FE-D080 (1), MB-D048)', async () => {
     document.cookie = 'XSRF-TOKEN=t1; path=/';
-    const seen: (string | null)[] = [];
+    const seen: { csrf: string | null; contentType: string | null; body: unknown }[] = [];
     server.use(
-      http.post(REVOKE_ALL, ({ request }) => {
-        seen.push(request.headers.get('X-XSRF-TOKEN'));
+      http.post(REVOKE_ALL, async ({ request }) => {
+        seen.push({ csrf: request.headers.get('X-XSRF-TOKEN'), contentType: request.headers.get('Content-Type'), body: await request.json() });
         return new HttpResponse(null, { status: 204 });
       }),
     );
     const { client, stats } = clientWithBridge();
-    await expect(revokeAllSessions(client)).resolves.toBeUndefined();
-    expect(seen).toEqual(['t1']);
+    await expect(revokeAllSessions(client, 7)).resolves.toBeUndefined();
+    expect(seen).toEqual([{ csrf: 't1', contentType: expect.stringContaining('application/json') as unknown as string, body: { expectedMemberId: 7 } }]);
     expect(stats.lockRuns).toBe(1);
   });
 
   it('session 범위라 브리지 없이 보내지 않는다', async () => {
-    await expect(revokeAllSessions(createApiClient())).rejects.toThrow('AuthBridge');
+    await expect(revokeAllSessions(createApiClient(), 7)).rejects.toThrow('AuthBridge');
   });
 
   it('204가 아닌 2xx는 invalid-response(성공으로 단정하지 않는다)', async () => {
     document.cookie = 'XSRF-TOKEN=t1; path=/';
     server.use(http.post(REVOKE_ALL, () => HttpResponse.json({}, { status: 200 })));
     const { client } = clientWithBridge();
-    expect(await failureOf(revokeAllSessions(client))).toEqual({ kind: 'invalid-response', status: 200 });
+    expect(await failureOf(revokeAllSessions(client, 7))).toEqual({ kind: 'invalid-response', status: 200 });
   });
 });

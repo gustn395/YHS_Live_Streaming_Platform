@@ -39,6 +39,11 @@ describe('classifyLogoutAllFailure', () => {
     ['전송 전 401', err(http(401, 'AUTH_UNAUTHENTICATED'), true), 'retry'],
     ['전송 전 취소', err({ kind: 'canceled' }, true), 'silent'],
     ['전송 전 invalid-response', err({ kind: 'invalid-response', status: 200 }, true), 'retry'],
+    // FE-13(FE-D080 (2), MB-D048): 서버가 확정한 회원 불일치. 다른 409와 전송 전 실패는 기존 분류다.
+    ['409 MEMBER_EXPECTED_MEMBER_MISMATCH', err(http(409, 'MEMBER_EXPECTED_MEMBER_MISMATCH')), 'mismatch'],
+    ['코드가 다른 409', err(http(409, 'MEMBER_ADMIN_CHANGE_CONFLICT')), 'retry'],
+    ['코드 없는 409', err(http(409)), 'retry'],
+    ['400 COMMON_INVALID_INPUT(본문 누락·형식 오류)', err(http(400, 'COMMON_INVALID_INPUT')), 'retry'],
   ])('%s → %s', (_name, error, expected) => {
     expect(classifyLogoutAllFailure(error)).toBe(expected);
   });

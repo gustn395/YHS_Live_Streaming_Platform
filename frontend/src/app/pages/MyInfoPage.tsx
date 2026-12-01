@@ -65,7 +65,7 @@ export function MyInfoPage() {
       )}
       {profile !== null && owner !== null && (
         // 계정 관리: 모든 기기 로그아웃은 LOCAL·GOOGLE 공통이다(FE-D075). 주체가 바뀌면 확인·결과 상태를 새로 시작한다.
-        <LogoutAllSection key={`${owner.epoch}:${owner.memberId}`} client={apiClient} />
+        <LogoutAllSection key={`${owner.epoch}:${owner.memberId}`} client={apiClient} owner={owner} />
       )}
     </main>
   );

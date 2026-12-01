@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { REFRESH_STATE_KEY } from '../../features/auth/authMarkers';
+import { AUTH_CHANNEL_NAME } from '../../features/auth/authChannel';
+import { REAUTH_KEY, REFRESH_STATE_KEY } from '../../features/auth/authMarkers';
 import { LOGOUT_ALL_TEXT } from '../../features/auth/logoutAllText';
 import { LOGOUT_TEXT } from '../../features/auth/logoutText';
 import { createMemberAuthAdapter } from '../../features/auth/memberAuthAdapter';
@@ -48,12 +49,14 @@ function meSequence(...responses: (() => Response | Promise<Response>)[]) {
   return calls;
 }
 
+/** revoke-all 요청의 CSRF 헤더를 차례로 담는다. 본문은 bodies에 따로 담는다(FE-D080 (1)). */
 function onRevokeAll(...responses: (() => Response | Promise<Response>)[]) {
-  const seen: (string | null)[] = [];
+  const seen: (string | null)[] & { bodies: unknown[] } = Object.assign([] as (string | null)[], { bodies: [] as unknown[] });
   server.use(
-    http.post(REVOKE_ALL, ({ request }) => {
+    http.post(REVOKE_ALL, async ({ request }) => {
       const next = responses[Math.min(seen.length, responses.length - 1)]!;
       seen.push(request.headers.get('X-XSRF-TOKEN'));
+      seen.bodies.push(await request.clone().json().catch(() => null));
       return next();
     }),
   );
@@ -145,7 +148,8 @@ describe('결과 처리(FE-T074)', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
     expect(router.state.historyAction).toBe('REPLACE');
     expect(await screen.findByText(LOGOUT_ALL_TEXT.signedOutAll)).toBeInTheDocument();
-    expect(seen).toEqual([`c${csrfSeq}`]);
+    expect([...seen]).toEqual([`c${csrfSeq}`]);
+    expect(seen.bodies).toEqual([{ expectedMemberId: 7 }]);
     expect(fake.posted).toMatchObject([{ type: 'logout' }]);
     expect(localStorage.getItem(REFRESH_STATE_KEY)).toBeNull();
     expect(logout.count).toBe(0);
@@ -205,6 +209,49 @@ describe('결과 처리(FE-T074)', () => {
     await user.click(confirmButton());
     expect(await screen.findByRole('alert')).toHaveTextContent(LOGOUT_ALL_TEXT.retry);
     expect(router.state.location.pathname).toBe('/app/me');
+    expect(seen).toHaveLength(1);
+  });
+
+  it('요청 중 다른 탭 로그아웃으로 세대가 바뀌면 늦게 온 409는 반영하지 않는다(재인증 필요 표시 없음, FE-D080 (2))', async () => {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    meSequence(() => HttpResponse.json(local()));
+    const seen = onRevokeAll(async () => {
+      await gate;
+      return problem(409, 'MEMBER_EXPECTED_MEMBER_MISMATCH')();
+    });
+    const { router, fake, user } = renderApp('/app/me');
+    await openConfirm(user);
+    await user.click(confirmButton());
+    await waitFor(() => expect(seen).toHaveLength(1));
+    // 409가 오기 전에 다른 탭의 로그아웃 알림으로 세대가 바뀐다(FE-D051 (1))
+    act(() => fake.deliverRaw(AUTH_CHANNEL_NAME, { type: 'logout', id: crypto.randomUUID(), sender: 'other-tab' }));
+    release();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(await screen.findByText('로그아웃했습니다.')).toBeInTheDocument();
+    expect(sessionStorage.getItem(REAUTH_KEY)).toBeNull();
+    expect(screen.queryByText('로그인 상태를 확인할 수 없어 다시 로그인이 필요합니다.')).toBeNull();
+  });
+
+  it('409 MEMBER_EXPECTED_MEMBER_MISMATCH면 재인증 필요로 로그인 화면에 가고, 알림·결과 불명 표시·추가 요청이 없다(FE-D080 (2))', async () => {
+    localStorage.setItem(REFRESH_STATE_KEY, 'unknown');
+    const me = meSequence(() => HttpResponse.json(local()));
+    const seen = onRevokeAll(problem(409, 'MEMBER_EXPECTED_MEMBER_MISMATCH'));
+    const logout = countLogout();
+    const { router, fake, user } = renderApp('/app/me');
+    await openConfirm(user);
+    const meBefore = me.count;
+    await user.click(confirmButton());
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(await screen.findByText('로그인 상태를 확인할 수 없어 다시 로그인이 필요합니다.')).toBeInTheDocument();
+    expect(seen.bodies).toEqual([{ expectedMemberId: 7 }]);
+    expect(fake.posted).toEqual([]);
+    expect(sessionStorage.getItem(REAUTH_KEY)).not.toBeNull();
+    expect(localStorage.getItem(REFRESH_STATE_KEY)).toBe('unknown');
+    expect(logout.count).toBe(0);
+    expect(me.count).toBe(meBefore);
     expect(seen).toHaveLength(1);
   });
 
