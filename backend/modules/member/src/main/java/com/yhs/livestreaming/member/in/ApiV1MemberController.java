@@ -12,6 +12,7 @@ import com.yhs.livestreaming.member.app.login.LogoutAllService;
 import com.yhs.livestreaming.member.app.profile.MemberProfile;
 import com.yhs.livestreaming.member.app.profile.MemberProfileService;
 import com.yhs.livestreaming.member.app.withdrawal.WithdrawalService;
+import com.yhs.livestreaming.member.in.dto.ExpectedMemberRequest;
 import com.yhs.livestreaming.member.in.dto.MemberProfileResponse;
 import com.yhs.livestreaming.member.in.dto.NicknameUpdateRequest;
 import com.yhs.livestreaming.member.in.dto.PasswordChangeRequest;
@@ -91,13 +92,15 @@ public class ApiV1MemberController implements ApiV1MemberSpec {
 
     /**
      * 모든 기기 로그아웃(MB-D039): 이 브라우저를 포함한 모든 로그인 세션과 진행 중 OTP Challenge를 폐기하고, 인증 쿠키를 지우고 CSRF
-     * 토큰을 새로 만든다(로그아웃과 같음, MB-D022·G-D014). 폐기에 실패하면 예외(503)로 끝나 쿠키·CSRF 토큰이 그대로 남는다.
+     * 토큰을 새로 만든다(로그아웃과 같음, MB-D022·G-D014). 폐기에 실패하거나 예상 memberId가 다르면(409, MB-D048) 예외로 끝나
+     * 쿠키·CSRF 토큰이 그대로 남는다.
      */
     @Override
     @PostMapping("/me/sessions/revoke-all")
-    public ResponseEntity<Void> logoutAll(@CurrentMember AuthenticatedMember me, HttpServletRequest httpRequest,
-                                          HttpServletResponse httpResponse) {
-        logoutAllService.logoutAll(me);
+    public ResponseEntity<Void> logoutAll(@CurrentMember AuthenticatedMember me,
+                                          @Valid @RequestBody ExpectedMemberRequest request,
+                                          HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        logoutAllService.logoutAll(me, request.expectedMemberId());
         cookies.clearAll(httpResponse);
         csrfTokenRenewer.renew(httpRequest, httpResponse);
         return ResponseEntity.noContent().build();
@@ -107,8 +110,10 @@ public class ApiV1MemberController implements ApiV1MemberSpec {
     @Override
     @PostMapping("/me/withdrawal/otp")
     public ResponseEntity<WithdrawalOtpResponse> issueWithdrawalOtp(@CurrentMember AuthenticatedMember me,
+                                                                    @Valid @RequestBody ExpectedMemberRequest request,
                                                                     HttpServletResponse httpResponse) {
-        Instant expiresAt = clearingCookiesOnRevoke(httpResponse, () -> withdrawalService.issueOtp(me));
+        Instant expiresAt = clearingCookiesOnRevoke(httpResponse,
+                () -> withdrawalService.issueOtp(me, request.expectedMemberId()));
         return ResponseEntity.accepted().body(new WithdrawalOtpResponse(expiresAt));
     }
 
@@ -122,7 +127,7 @@ public class ApiV1MemberController implements ApiV1MemberSpec {
                                          @Valid @RequestBody WithdrawalRequest request,
                                          HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
         clearingCookiesOnRevoke(httpResponse, () -> {
-            withdrawalService.withdraw(me, request.password(), request.otp());
+            withdrawalService.withdraw(me, request.expectedMemberId(), request.password(), request.otp());
             return null;
         });
         cookies.clearAll(httpResponse);

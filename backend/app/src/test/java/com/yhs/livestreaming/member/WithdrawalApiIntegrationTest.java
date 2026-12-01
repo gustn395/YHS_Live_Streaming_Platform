@@ -25,10 +25,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import testsupport.AppIntegrationTest;
 import testsupport.CapturingOtpMailSender;
+import testsupport.CapturingWithdrawalOtpMailSender;
 import testsupport.RealCsrf;
+import testsupport.RedisSnapshot;
 
 /**
- * MB-T121(통합): LOCAL 회원 탈퇴(MB-D045). 실제 로그인으로 받은 쿠키, 실제 보안 체인·PostgreSQL·Redis를 쓴다. GOOGLE 탈퇴는
+ * MB-T121(통합): LOCAL 회원 탈퇴(MB-D045). MB-T130~MB-T132(통합): 예상 memberId 불일치 409·누락·형식 오류 400, 아무것도
+ * 바꾸지 않음(MB-D048). 실제 로그인으로 받은 쿠키, 실제 보안 체인·PostgreSQL·Redis를 쓴다. GOOGLE 탈퇴는
  * 가짜 OIDC 공급자가 있는 {@code GoogleOAuthLoginIntegrationTest}에서 본다.
  */
 @SpringBootTest
@@ -52,9 +55,12 @@ class WithdrawalApiIntegrationTest {
     @Autowired
     private CapturingOtpMailSender mail;
 
+    @Autowired
+    private CapturingWithdrawalOtpMailSender withdrawalMail;
+
     private String csrfToken;
 
-    record Browser(Cookie access, Cookie refresh, String csrf) {
+    record Browser(long memberId, Cookie access, Cookie refresh, String csrf) {
     }
 
     @BeforeEach
@@ -65,6 +71,7 @@ class WithdrawalApiIntegrationTest {
     @AfterEach
     void cleanUp() {
         mail.reset();
+        withdrawalMail.reset();
         jdbc.update("DELETE FROM member_admin_actions");
         jdbc.update("DELETE FROM member_oauth_accounts");
         jdbc.update("DELETE FROM members");
@@ -77,7 +84,7 @@ class WithdrawalApiIntegrationTest {
         Browser here = login("tester01");
         Browser there = login("tester01");
 
-        MockHttpServletResponse response = mockMvc.perform(withdraw(here, "{\"password\":\"" + PASSWORD + "\"}"))
+        MockHttpServletResponse response = mockMvc.perform(withdrawWithPassword(here, PASSWORD))
                 .andExpect(status().isNoContent()).andReturn().getResponse();
 
         assertThat(response.getCookie(AuthCookieNames.ACCESS_TOKEN).getMaxAge()).isZero();
@@ -99,7 +106,7 @@ class WithdrawalApiIntegrationTest {
     @Test
     void theSameUsernameAndEmailCanSignUpAgainAsANewMember() throws Exception { // MB-T121, MB-D045 ⑥
         long me = signup("tester01");
-        mockMvc.perform(withdraw(login("tester01"), "{\"password\":\"" + PASSWORD + "\"}"))
+        mockMvc.perform(withdrawWithPassword(login("tester01"), PASSWORD))
                 .andExpect(status().isNoContent());
 
         long again = signup("tester01");
@@ -119,7 +126,7 @@ class WithdrawalApiIntegrationTest {
                     .andExpect(status().isBadRequest());
         }
 
-        mockMvc.perform(withdraw(here, "{\"password\":\"wrong password\"}"))
+        mockMvc.perform(withdrawWithPassword(here, "wrong password"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("MEMBER_PASSWORD_CHANGE_TEMPORARILY_BLOCKED"));
         assertThat(jdbc.queryForObject("SELECT account_status FROM members", String.class)).isEqualTo("ACTIVE");
@@ -131,7 +138,7 @@ class WithdrawalApiIntegrationTest {
         signup("tester01");
         Browser here = login("tester01");
 
-        mockMvc.perform(withdraw(here, "{\"password\":\"wrong password\"}"))
+        mockMvc.perform(withdrawWithPassword(here, "wrong password"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MEMBER_CURRENT_PASSWORD_MISMATCH"));
         mockMvc.perform(get("/api/v1/members/me").cookie(here.access())).andExpect(status().isOk());
@@ -142,10 +149,10 @@ class WithdrawalApiIntegrationTest {
         signup("tester01");
         Browser here = login("tester01");
 
-        mockMvc.perform(post(WITHDRAWAL_OTP).with(RealCsrf.token(here.csrf())).cookie(here.access()))
+        mockMvc.perform(issueOtp(here, expecting(here.memberId())))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MEMBER_WITHDRAWAL_METHOD_MISMATCH"));
-        mockMvc.perform(withdraw(here, "{\"otp\":\"1234\"}"))
+        mockMvc.perform(withdraw(here, "{\"otp\":\"1234\",\"expectedMemberId\":" + here.memberId() + "}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MEMBER_WITHDRAWAL_METHOD_MISMATCH"));
     }
@@ -155,9 +162,10 @@ class WithdrawalApiIntegrationTest {
         signup("tester01");
         Browser here = login("tester01");
 
-        mockMvc.perform(withdraw(here, "{}")).andExpect(status().isBadRequest())
+        mockMvc.perform(withdraw(here, expecting(here.memberId()))).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
-        mockMvc.perform(withdraw(here, "{\"password\":\"x\",\"otp\":\"1234\"}")).andExpect(status().isBadRequest())
+        mockMvc.perform(withdraw(here, "{\"password\":\"x\",\"otp\":\"1234\",\"expectedMemberId\":" + here.memberId() + "}"))
+                .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
     }
 
@@ -167,10 +175,10 @@ class WithdrawalApiIntegrationTest {
         Browser here = login("tester01");
 
         mockMvc.perform(post(WITHDRAW).with(RealCsrf.token(csrfToken)).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"password\":\"" + PASSWORD + "\"}"))
+                        .content(passwordBody(PASSWORD, here.memberId())))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_UNAUTHENTICATED"));
         mockMvc.perform(post(WITHDRAW).cookie(here.access()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"password\":\"" + PASSWORD + "\"}"))
+                        .content(passwordBody(PASSWORD, here.memberId())))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTH_CSRF_INVALID"));
     }
 
@@ -180,19 +188,19 @@ class WithdrawalApiIntegrationTest {
         jdbc.update("UPDATE members SET role = 'ADMIN' WHERE username = 'admin001'");
         Browser admin = login("admin001");
 
-        mockMvc.perform(withdraw(admin, "{\"password\":\"" + PASSWORD + "\"}"))
+        mockMvc.perform(withdrawWithPassword(admin, PASSWORD))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MEMBER_LAST_ADMIN_PROTECTED"));
 
         signup("admin002");
         jdbc.update("UPDATE members SET role = 'ADMIN' WHERE username = 'admin002'");
         login("admin002");
-        mockMvc.perform(withdraw(admin, "{\"password\":\"" + PASSWORD + "\"}")).andExpect(status().isNoContent());
+        mockMvc.perform(withdrawWithPassword(admin, PASSWORD)).andExpect(status().isNoContent());
     }
 
     @Test
     void adminsSeeWithdrawnMembersButCannotChangeThem() throws Exception { // MB-T122, MB-D045 ⑧
         long gone = signup("tester01");
-        mockMvc.perform(withdraw(login("tester01"), "{\"password\":\"" + PASSWORD + "\"}"))
+        mockMvc.perform(withdrawWithPassword(login("tester01"), PASSWORD))
                 .andExpect(status().isNoContent());
         signup("admin001");
         jdbc.update("UPDATE members SET role = 'ADMIN' WHERE username = 'admin001'");
@@ -250,7 +258,7 @@ class WithdrawalApiIntegrationTest {
             for (Browser browser : new Browser[] {a, b}) {
                 futures.add(pool.submit(() -> {
                     barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
-                    return mockMvc.perform(withdraw(browser, "{\"password\":\"" + PASSWORD + "\"}")).andReturn()
+                    return mockMvc.perform(withdrawWithPassword(browser, PASSWORD)).andReturn()
                             .getResponse().getStatus();
                 }));
             }
@@ -271,6 +279,120 @@ class WithdrawalApiIntegrationTest {
         assertThat(redis.hasKey("auth:member:" + kept + ":sessions")).isTrue();
         mockMvc.perform(get("/api/v1/members/me").cookie(withdrawn == first ? b.access() : a.access()))
                 .andExpect(status().isOk());
+    }
+
+
+    // ----- 예상 memberId(MB-D048) -----
+
+    @Test
+    void mismatchedExpectedMemberCannotWithdrawAndChangesNothing() throws Exception { // MB-T130
+        signup("tester01");
+        Browser here = login("tester01");
+        long other = signup("other001");
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM members WHERE id = ?", here.memberId());
+        Map<String, String> before = RedisSnapshot.of(redis);
+
+        for (String password : new String[] {PASSWORD, "wrong password"}) {
+            MockHttpServletResponse response = mockMvc.perform(withdraw(here, passwordBody(password, other)))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("MEMBER_EXPECTED_MEMBER_MISMATCH"))
+                    .andReturn().getResponse();
+            assertThat(response.getCookies()).isEmpty();
+        }
+
+        assertThat(jdbc.queryForMap("SELECT * FROM members WHERE id = ?", here.memberId())).isEqualTo(row);
+        assertThat(RedisSnapshot.of(redis)).isEqualTo(before); // 세션·비밀번호 변경 실패 카운터 그대로
+        mockMvc.perform(get("/api/v1/members/me").cookie(here.access())).andExpect(status().isOk());
+    }
+
+    @Test
+    void mismatchedExpectedMemberIssuesNoWithdrawalOtp() throws Exception { // MB-T131: 계정 유형 확인보다 먼저
+        signup("tester01");
+        Browser here = login("tester01");
+        long other = signup("other001");
+        Map<String, String> before = RedisSnapshot.of(redis);
+
+        MockHttpServletResponse response = mockMvc.perform(issueOtp(here, expecting(other)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MEMBER_EXPECTED_MEMBER_MISMATCH"))
+                .andReturn().getResponse();
+
+        assertThat(response.getCookies()).isEmpty();
+        assertThat(withdrawalMail.sent()).isEmpty();
+        assertThat(RedisSnapshot.of(redis)).isEqualTo(before);
+    }
+
+    @Test
+    void missingOrMalformedExpectedMemberIdIsBadRequestAndChangesNothing() throws Exception { // MB-T132
+        signup("tester01");
+        Browser here = login("tester01");
+        long me = here.memberId();
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM members WHERE id = ?", me);
+        Map<String, String> before = RedisSnapshot.of(redis);
+        String password = "\"password\":\"" + PASSWORD + "\"";
+
+        for (Map.Entry<String, String> entry : LogoutAllApiIntegrationTest.malformedBodies(me).entrySet()) {
+            String body = entry.getKey();
+            // 탈퇴: 맞는 비밀번호와 함께 보내도 거부한다. 탈퇴 OTP 발급: 본문만 다르다
+            String withdrawal = body.startsWith("{\"") ? "{" + password + "," + body.substring(1)
+                    : body.equals("{}") ? "{" + password + "}" : body;
+            for (MockHttpServletRequestBuilder request : java.util.List.of(withdraw(here, withdrawal),
+                    issueOtp(here, body))) {
+                MockHttpServletResponse response = mockMvc.perform(request).andReturn().getResponse();
+                assertThat(response.getStatus()).as(withdrawal).isEqualTo(400);
+                assertThat(response.getContentAsString()).as(withdrawal).contains("\"" + entry.getValue() + "\"");
+                assertThat(response.getCookies()).as(withdrawal).isEmpty();
+            }
+        }
+        // Content-Type·본문 없이 보낸 요청도 400이다
+        for (String path : new String[] {WITHDRAW, WITHDRAWAL_OTP}) {
+            MockHttpServletResponse bare = mockMvc.perform(post(path).with(RealCsrf.token(here.csrf()))
+                    .cookie(here.access())).andReturn().getResponse();
+            assertThat(bare.getStatus()).as(path).isEqualTo(400);
+            assertThat(bare.getContentAsString()).as(path).contains("\"COMMON_BAD_REQUEST\"");
+            assertThat(bare.getCookies()).as(path).isEmpty();
+        }
+
+        assertThat(jdbc.queryForMap("SELECT * FROM members WHERE id = ?", me)).isEqualTo(row);
+        assertThat(RedisSnapshot.of(redis)).isEqualTo(before);
+        assertThat(withdrawalMail.sent()).isEmpty();
+    }
+
+    @Test
+    void authenticationAndCsrfAreCheckedBeforeTheBody() throws Exception { // MB-T132, MB-D048 ④
+        signup("tester01");
+        Browser here = login("tester01");
+        long other = signup("other001");
+        String[][] cases = {{WITHDRAW, "{\"password\":\"" + PASSWORD + "\",\"expectedMemberId\":\"x\"}"},
+                {WITHDRAWAL_OTP, "{\"expectedMemberId\":\"x\"}"}};
+        for (String[] c : cases) {
+            mockMvc.perform(post(c[0]).with(RealCsrf.token(csrfToken)).contentType(MediaType.APPLICATION_JSON)
+                            .content(c[1]))
+                    .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH_UNAUTHENTICATED"));
+        }
+        for (String path : new String[] {WITHDRAW, WITHDRAWAL_OTP}) {
+            mockMvc.perform(post(path).cookie(here.access()).contentType(MediaType.APPLICATION_JSON)
+                            .content(passwordBody(PASSWORD, other)))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTH_CSRF_INVALID"));
+        }
+        mockMvc.perform(get("/api/v1/members/me").cookie(here.access())).andExpect(status().isOk());
+    }
+
+    private MockHttpServletRequestBuilder withdrawWithPassword(Browser browser, String password) {
+        return withdraw(browser, passwordBody(password, browser.memberId()));
+    }
+
+    private MockHttpServletRequestBuilder issueOtp(Browser browser, String body) {
+        return post(WITHDRAWAL_OTP).with(RealCsrf.token(browser.csrf())).cookie(browser.access())
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private static String passwordBody(String password, long expectedMemberId) {
+        return "{\"password\":\"" + password + "\",\"expectedMemberId\":" + expectedMemberId + "}";
+    }
+
+    private static String expecting(long memberId) {
+        return "{\"expectedMemberId\":" + memberId + "}";
     }
 
     private MockHttpServletRequestBuilder withdraw(Browser browser, String body) {
@@ -302,7 +424,8 @@ class WithdrawalApiIntegrationTest {
                         .with(RealCsrf.token(csrfToken)).cookie(challenge).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + mail.lastCodeFor(username + "@example.com") + "\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse();
-        return new Browser(cookie(verified, AuthCookieNames.ACCESS_TOKEN),
+        return new Browser(jdbc.queryForObject("SELECT id FROM members WHERE username = ?", Long.class, username),
+                cookie(verified, AuthCookieNames.ACCESS_TOKEN),
                 cookie(verified, MemberAuthCookies.REFRESH_TOKEN), cookie(verified, RealCsrf.COOKIE).getValue());
     }
 

@@ -158,4 +158,26 @@ class MemberOpenApiIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.AdminStatusChangeRequest.properties.reason").exists())
                 .andExpect(jsonPath("$.components.schemas.AdminRoleChangeRequest.properties.role").exists());
     }
+
+    @Test
+    void expectedMemberIdIsARequiredBodyFieldWithDocumentedErrors() throws Exception { // MB-T132, MB-D048
+        String logoutAll = "$.paths['/api/v1/members/me/sessions/revoke-all'].post";
+        String otp = "$.paths['/api/v1/members/me/withdrawal/otp'].post";
+        String withdraw = "$.paths['/api/v1/members/me/withdrawal'].post";
+        var result = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk());
+        for (String operation : new String[] {logoutAll, otp, withdraw}) {
+            result.andExpect(jsonPath(operation + ".requestBody.required").value(true))
+                    .andExpect(jsonPath(operation + ".requestBody.content['application/json'].schema['$ref']").exists())
+                    .andExpect(jsonPath(operation + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
+                    .andExpect(jsonPath(operation + ".responses['409']" + PROBLEM).value(PROBLEM_REF))
+                    .andExpect(jsonPath(operation + ".responses['409'].description")
+                            .value(org.hamcrest.Matchers.containsString("MEMBER_EXPECTED_MEMBER_MISMATCH")));
+        }
+        for (String schema : new String[] {"ExpectedMemberRequest", "WithdrawalRequest"}) {
+            String base = "$.components.schemas." + schema;
+            result.andExpect(jsonPath(base + ".required").value(org.hamcrest.Matchers.hasItem("expectedMemberId")))
+                    .andExpect(jsonPath(base + ".properties.expectedMemberId.type").value("integer"))
+                    .andExpect(jsonPath(base + ".properties.expectedMemberId.format").value("int64"));
+        }
+    }
 }

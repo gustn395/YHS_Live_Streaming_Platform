@@ -47,6 +47,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -57,6 +58,7 @@ import testsupport.CapturingWithdrawalOtpMailSender;
 import testsupport.FakeOidcProvider;
 import testsupport.FakeOidcProvider.GoogleUser;
 import testsupport.RealCsrf;
+import testsupport.RedisSnapshot;
 import testsupport.SecurityTestEndpoints;
 
 /**
@@ -542,13 +544,10 @@ class GoogleOAuthLoginIntegrationTest {
         LoggedIn alice = loginWithCsrf(ALICE);
         long id = jdbc.queryForObject("SELECT id FROM members", Long.class);
 
-        mockMvc.perform(post("/api/v1/members/me/withdrawal/otp").with(RealCsrf.token(alice.csrf()))
-                        .cookie(alice.access()))
-                .andExpect(status().isAccepted()).andExpect(jsonPath("$.otpExpiresAt").isNotEmpty());
+        mockMvc.perform(withdrawalOtp(alice, id)).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.otpExpiresAt").isNotEmpty());
         String code = withdrawalMail.lastCodeFor("alice@example.com");
-        mockMvc.perform(post("/api/v1/members/me/withdrawal").with(RealCsrf.token(alice.csrf())).cookie(alice.access())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"otp\":\"" + code + "\"}"))
-                .andExpect(status().isNoContent());
+        mockMvc.perform(withdrawWithOtp(alice, code, id)).andExpect(status().isNoContent());
 
         assertThat(jdbc.queryForObject("SELECT account_status FROM members WHERE id = ?", String.class, id))
                 .isEqualTo("WITHDRAWN");
@@ -565,14 +564,11 @@ class GoogleOAuthLoginIntegrationTest {
     void withdrawalOtpIsBoundToTheSessionThatRequestedIt() throws Exception { // MB-D046 ②: 다른 세션은 무효
         LoggedIn first = loginWithCsrf(ALICE);
         LoggedIn second = loginWithCsrf(ALICE);
-        mockMvc.perform(post("/api/v1/members/me/withdrawal/otp").with(RealCsrf.token(first.csrf()))
-                        .cookie(first.access()))
-                .andExpect(status().isAccepted());
+        long id = jdbc.queryForObject("SELECT id FROM members", Long.class);
+        mockMvc.perform(withdrawalOtp(first, id)).andExpect(status().isAccepted());
         String code = withdrawalMail.lastCodeFor("alice@example.com");
 
-        mockMvc.perform(post("/api/v1/members/me/withdrawal").with(RealCsrf.token(second.csrf()))
-                        .cookie(second.access()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"otp\":\"" + code + "\"}"))
+        mockMvc.perform(withdrawWithOtp(second, code, id))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MEMBER_WITHDRAWAL_OTP_INVALID"));
         assertThat(jdbc.queryForObject("SELECT account_status FROM members", String.class)).isEqualTo("ACTIVE");
@@ -583,20 +579,56 @@ class GoogleOAuthLoginIntegrationTest {
     @Test
     void googleMemberCannotWithdrawWithAPasswordAndWrongOtpIsAMismatch() throws Exception {
         LoggedIn alice = loginWithCsrf(ALICE);
-        mockMvc.perform(post("/api/v1/members/me/withdrawal").with(RealCsrf.token(alice.csrf())).cookie(alice.access())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"anything\"}"))
+        long id = jdbc.queryForObject("SELECT id FROM members", Long.class);
+        mockMvc.perform(withdraw(alice, "{\"password\":\"anything\",\"expectedMemberId\":" + id + "}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MEMBER_WITHDRAWAL_METHOD_MISMATCH"));
-        mockMvc.perform(post("/api/v1/members/me/withdrawal/otp").with(RealCsrf.token(alice.csrf()))
-                        .cookie(alice.access()))
-                .andExpect(status().isAccepted());
+        mockMvc.perform(withdrawalOtp(alice, id)).andExpect(status().isAccepted());
         String good = withdrawalMail.lastCodeFor("alice@example.com");
 
-        mockMvc.perform(post("/api/v1/members/me/withdrawal").with(RealCsrf.token(alice.csrf())).cookie(alice.access())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"otp\":\"" + ("0000".equals(good) ? "1111" : "0000") + "\"}"))
+        mockMvc.perform(withdrawWithOtp(alice, "0000".equals(good) ? "1111" : "0000", id))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MEMBER_WITHDRAWAL_OTP_MISMATCH"));
+    }
+
+    @Test
+    void mismatchedExpectedMemberSendsNoWithdrawalOtpAndKeepsTheOtpUnconsumed() throws Exception { // MB-T130·T131
+        LoggedIn alice = loginWithCsrf(ALICE);
+        long id = jdbc.queryForObject("SELECT id FROM members", Long.class);
+        Map<String, String> before = RedisSnapshot.of(redis);
+
+        MockHttpServletResponse issued = mockMvc.perform(withdrawalOtp(alice, id + 1))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MEMBER_EXPECTED_MEMBER_MISMATCH")).andReturn().getResponse();
+        assertThat(issued.getCookies()).isEmpty();
+        assertThat(withdrawalMail.sent()).isEmpty();
+        assertThat(RedisSnapshot.of(redis)).isEqualTo(before); // 발급 제한·OTP 저장 없음
+
+        mockMvc.perform(withdrawalOtp(alice, id)).andExpect(status().isAccepted());
+        String code = withdrawalMail.lastCodeFor("alice@example.com");
+        Map<String, String> issuedState = RedisSnapshot.of(redis);
+        MockHttpServletResponse rejected = mockMvc.perform(withdrawWithOtp(alice, code, id + 1))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MEMBER_EXPECTED_MEMBER_MISMATCH")).andReturn().getResponse();
+        assertThat(rejected.getCookies()).isEmpty();
+        assertThat(RedisSnapshot.of(redis)).isEqualTo(issuedState); // OTP 미소비·검증 실패 미집계
+        assertThat(jdbc.queryForObject("SELECT account_status FROM members", String.class)).isEqualTo("ACTIVE");
+
+        mockMvc.perform(withdrawWithOtp(alice, code, id)).andExpect(status().isNoContent());
+    }
+
+    private MockHttpServletRequestBuilder withdrawalOtp(LoggedIn browser, long expectedMemberId) {
+        return post("/api/v1/members/me/withdrawal/otp").with(RealCsrf.token(browser.csrf())).cookie(browser.access())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"expectedMemberId\":" + expectedMemberId + "}");
+    }
+
+    private MockHttpServletRequestBuilder withdrawWithOtp(LoggedIn browser, String otp, long expectedMemberId) {
+        return withdraw(browser, "{\"otp\":\"" + otp + "\",\"expectedMemberId\":" + expectedMemberId + "}");
+    }
+
+    private MockHttpServletRequestBuilder withdraw(LoggedIn browser, String body) {
+        return post("/api/v1/members/me/withdrawal").with(RealCsrf.token(browser.csrf())).cookie(browser.access())
+                .contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     // ----- MB-T051 비노출 -----
