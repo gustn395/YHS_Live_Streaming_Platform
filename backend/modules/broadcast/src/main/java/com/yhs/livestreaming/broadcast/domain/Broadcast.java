@@ -129,6 +129,7 @@ public class Broadcast extends BaseTimeEntity {
             return TransitionOutcome.ALREADY_APPLIED;
         }
         requireNotBefore(at, startedAt, "startedAt");
+        requireNotBefore(at, interruptedAt, "interruptedAt");
         status = BroadcastStatus.INTERRUPTED;
         interruptedAt = at;
         reconnectDeadlineAt = interruptedAt.plus(RECONNECT_GRACE);
@@ -150,6 +151,7 @@ public class Broadcast extends BaseTimeEntity {
                 || !at.isBefore(reconnectDeadlineAt)) {
             return TransitionOutcome.REJECTED;
         }
+        requireNotBefore(at, interruptedAt, "interruptedAt");
         status = BroadcastStatus.LIVE;
         activeStreamSessionId = sessionId;
         reconnectDeadlineAt = null;

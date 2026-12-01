@@ -315,6 +315,52 @@ class BroadcastTest {
         }
 
         @Test
+        void resumeBeforeInterruptionIsInvalidAndKeepsSessionAndDeadline() {
+            Broadcast b = interrupted();
+            Instant interruptedAt = b.getInterruptedAt();
+            Instant deadline = b.getReconnectDeadlineAt();
+
+            assertThatThrownBy(() -> b.resume(SESSION_B, interruptedAt.minus(1, ChronoUnit.MICROS)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(b.getStatus()).isEqualTo(BroadcastStatus.INTERRUPTED);
+            assertThat(b.getActiveStreamSessionId()).isEqualTo(SESSION_A);
+            assertThat(b.getReconnectDeadlineAt()).isEqualTo(deadline);
+            assertThat(b.getInterruptedAt()).isEqualTo(interruptedAt);
+        }
+
+        @Test
+        void resumeAtInterruptionInstantIsAllowed() {
+            Broadcast b = interrupted();
+
+            assertThat(b.resume(SESSION_B, b.getInterruptedAt())).isEqualTo(TransitionOutcome.CHANGED);
+        }
+
+        @Test
+        void reInterruptBeforePreviousInterruptionIsInvalidAndKeepsState() {
+            Broadcast b = interrupted();
+            Instant firstInterruptedAt = b.getInterruptedAt();
+            b.resume(SESSION_B, T0.plusSeconds(60));
+
+            assertThatThrownBy(() -> b.interrupt(SESSION_B, firstInterruptedAt.minus(1, ChronoUnit.MICROS)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(b.getStatus()).isEqualTo(BroadcastStatus.LIVE);
+            assertThat(b.getActiveStreamSessionId()).isEqualTo(SESSION_B);
+            assertThat(b.getInterruptedAt()).isEqualTo(firstInterruptedAt);
+            assertThat(b.getReconnectDeadlineAt()).isNull();
+        }
+
+        @Test
+        void reInterruptAfterPreviousInterruptionIsAllowed() {
+            Broadcast b = interrupted();
+            b.resume(SESSION_B, T0.plusSeconds(60));
+            Instant at = T0.plusSeconds(90);
+
+            assertThat(b.interrupt(SESSION_B, at)).isEqualTo(TransitionOutcome.CHANGED);
+            assertThat(b.getInterruptedAt()).isEqualTo(at.truncatedTo(ChronoUnit.MICROS));
+            assertThat(b.getReconnectDeadlineAt()).isEqualTo(at.truncatedTo(ChronoUnit.MICROS).plus(Broadcast.RECONNECT_GRACE));
+        }
+
+        @Test
         void sameInstantIsAllowed() {
             Broadcast b = live();
 
