@@ -18,7 +18,7 @@ describe('OTP 화면 — 로그인 성공 전환 실패', () => {
     const completeLogin = vi.fn(() => false);
     const router = createMemoryRouter(appRoutes, { initialEntries: ['/login/otp'] });
     render(
-      <AuthContext value={{ state: { status: 'unauthenticated', epoch: 0, reason: 'initial' }, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin, logout: vi.fn(async () => 'busy' as const) }}>
+      <AuthContext value={{ state: { status: 'unauthenticated', epoch: 0, reason: 'initial' }, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin, logout: vi.fn(async () => 'busy' as const), completeSignOutAll: vi.fn(() => false) }}>
         <RouterProvider router={router} />
       </AuthContext>,
     );
@@ -35,7 +35,7 @@ describe('OTP 화면 — 로그인 성공 전환 실패', () => {
     const router = createMemoryRouter(appRoutes, { initialEntries: ['/login/otp'] });
     render(
       <AuthContext
-        value={{ state: { status: 'unauthenticated', epoch: 0, reason: 'initial' }, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin: vi.fn(() => true), logout: vi.fn(async () => 'busy' as const) }}
+        value={{ state: { status: 'unauthenticated', epoch: 0, reason: 'initial' }, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin: vi.fn(() => true), logout: vi.fn(async () => 'busy' as const), completeSignOutAll: vi.fn(() => false) }}
       >
         <RouterProvider router={router} />
       </AuthContext>,
@@ -47,7 +47,7 @@ describe('OTP 화면 — 로그인 성공 전환 실패', () => {
     const router = createMemoryRouter(appRoutes, { initialEntries: [{ pathname: '/login/otp', state: { from: '/app' } }] });
     render(
       <AuthContext
-        value={{ state: { status: 'unauthenticated', epoch: 0, reason: 'initial' }, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin: vi.fn(() => true), logout: vi.fn(async () => 'busy' as const) }}
+        value={{ state: { status: 'unauthenticated', epoch: 0, reason: 'initial' }, retry: vi.fn(), reportSessionEnd: vi.fn(() => false), completeLogin: vi.fn(() => true), logout: vi.fn(async () => 'busy' as const), completeSignOutAll: vi.fn(() => false) }}
       >
         <RouterProvider router={router} />
       </AuthContext>,

@@ -498,6 +498,59 @@ describe('AuthProvider 인증 생명주기', () => {
     });
   });
 
+  describe('모든 기기 로그아웃 성공 전환(FE-T074)', () => {
+    it('같은 세대면 signedOutAll로 끝내고 로그아웃 알림·결과 불명 표시 해제, /auth/logout은 보내지 않는다(FE-D077)', async () => {
+      localStorage.setItem(REFRESH_STATE_KEY, 'unknown');
+      const logoutCalls = { count: 0 };
+      server.use(
+        http.get(ME, () => HttpResponse.json(profile())),
+        http.post(LOGOUT, () => {
+          logoutCalls.count += 1;
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      const { fake } = renderLifecycle();
+      await waitFor(() => expect(stateText()).toBe('auth:7:USER:1'));
+      let ended: unknown;
+      act(() => {
+        ended = latest?.completeSignOutAll(1);
+      });
+      expect(ended).toBe(true);
+      expect(stateText()).toBe('unauth:signedOutAll:2');
+      expect(fake.posted).toMatchObject([{ type: 'logout' }]);
+      expect(localStorage.getItem(REFRESH_STATE_KEY)).toBeNull();
+      expect(logoutCalls.count).toBe(0);
+    });
+
+    it('요청을 시작한 세대가 아니면 아무것도 바꾸지 않는다(이전 세대 응답 무시)', async () => {
+      localStorage.setItem(REFRESH_STATE_KEY, 'unknown');
+      server.use(http.get(ME, () => HttpResponse.json(profile())));
+      const { fake } = renderLifecycle();
+      await waitFor(() => expect(stateText()).toBe('auth:7:USER:1'));
+      let ended: unknown;
+      act(() => {
+        ended = latest?.completeSignOutAll(0);
+      });
+      expect(ended).toBe(false);
+      expect(stateText()).toBe('auth:7:USER:1');
+      expect(fake.posted).toEqual([]);
+      expect(localStorage.getItem(REFRESH_STATE_KEY)).toBe('unknown');
+    });
+
+    it('이미 미인증이면 false이고 알림을 보내지 않는다', async () => {
+      server.use(http.get(ME, () => problem(401, 'AUTH_UNAUTHENTICATED')), http.post(REFRESH, () => problem(401, 'AUTH_REFRESH_INVALID')));
+      const { fake } = renderLifecycle();
+      await waitFor(() => expect(stateText()).toMatch(/^unauth:/));
+      const before = fake.posted.length;
+      let ended: unknown;
+      act(() => {
+        ended = latest?.completeSignOutAll(latest.state.epoch);
+      });
+      expect(ended).toBe(false);
+      expect(fake.posted).toHaveLength(before);
+    });
+  });
+
   it('생명주기가 없는 어댑터에서 logout은 busy가 아니라 failed다', async () => {
     render(
       <AuthProvider adapter={unavailableAuthAdapter} client={createApiClient()}>

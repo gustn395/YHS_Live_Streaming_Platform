@@ -93,3 +93,31 @@ test('E2E-08 한 탭에서 로그아웃하면 다른 탭도 새로고침 없이 
   await expect(pageB).toHaveURL(/\/login\?from=%2Fapp$/);
   await expect(pageB.getByRole('status')).toHaveText('로그아웃했습니다.');
 });
+
+// @slow: CI의 PR 실행에서는 빼고 main push·수동 실행에서 돈다(FE-D078). 다른 기기 세션 폐기는 FE E2E로 확인하지 않고
+// Backend MB-T096(`LogoutAllApiIntegrationTest`)이 근거다. 문구는 test-spec FE-T073·FE-T074가 원본이다.
+test('E2E-14 내 정보에서 모든 기기 로그아웃하면 로그인 화면으로 가고 보호 화면에 다시 들어갈 수 없다 @slow', async ({ page }) => {
+  await logInToApp(page);
+  await page.getByRole('banner').getByRole('link', { name: '내 정보', exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/me$/);
+  const main = page.getByRole('main');
+  await main.getByRole('button', { name: '모든 기기에서 로그아웃' }).click();
+  await expect(main.getByText('이 기기를 포함한 모든 기기에서 로그아웃됩니다.')).toBeVisible();
+  await expect(main.getByRole('button', { name: '취소' })).toBeFocused();
+
+  const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/v1/members/me/sessions/revoke-all'));
+  const response = page.waitForResponse((r) => r.url().endsWith('/api/v1/members/me/sessions/revoke-all'));
+  await main.getByRole('button', { name: '모두 로그아웃' }).click();
+  // CSRF 헤더는 값이 아니라 있는지만 본다(단언 실패 출력에 토큰 값이 찍히지 않게, fe06-e2e-ci.md Q10)
+  expect((await request).headers()['x-xsrf-token'] !== undefined).toBe(true);
+  expect((await response).status()).toBe(204);
+
+  // 인증이 끝나면 RequireAuth가 보호 화면을 `/login?from=`으로 보낸다(기존 로그아웃과 같음, E2E-11)
+  await expect(page).toHaveURL(/\/login(\?|$)/);
+  await expect(page.getByRole('status')).toHaveText('모든 기기에서 로그아웃했습니다.');
+  const names = await cookieNames(page);
+  expect(names).not.toContain(ACCESS_COOKIE);
+  expect(names).not.toContain(REFRESH_COOKIE);
+  await page.goto('/app');
+  await expect(page).toHaveURL(/\/login\?from=%2Fapp$/);
+});

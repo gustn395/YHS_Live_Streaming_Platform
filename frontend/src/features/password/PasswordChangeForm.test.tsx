@@ -40,6 +40,7 @@ function setup(options: { recover?: AuthBridge['recoverSession'] } = {}) {
     retry: () => undefined,
     completeLogin: () => false,
     logout: async () => 'busy',
+    completeSignOutAll: () => false,
     reportSessionEnd,
   };
   const view = render(

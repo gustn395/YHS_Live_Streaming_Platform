@@ -78,7 +78,8 @@ test('E2E-11 내 정보에서 비밀번호를 바꾸면 이 브라우저의 로�
   await expect(page.getByRole('heading', { name: '내 정보' })).toBeVisible();
   await expect(page).toHaveURL(/\/app\/me$/);
 
-  await page.getByRole('button', { name: '로그아웃' }).click();
+  // 내 정보 화면에는 `모든 기기에서 로그아웃`도 있어(FE-D075) 이름 부분 일치를 피하고 Header 로그아웃만 누른다
+  await page.getByRole('banner').getByRole('button', { name: '로그아웃', exact: true }).click();
   await expect(page).toHaveURL(/\/login(\?|$)/);
   await waitOtpInterval(page, firstLoginDone);
   await logIn(page, { ...account, password });

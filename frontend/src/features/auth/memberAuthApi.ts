@@ -78,6 +78,24 @@ function parseNoContent(_data: unknown, status: number): void {
   if (status !== 204) throw new Error('로그아웃 응답 상태 오류');
 }
 
+/**
+ * 모든 기기 로그아웃(`POST /api/v1/members/me/sessions/revoke-all`, MB-D039). 인증이 필요한 요청이라 session 범위이고,
+ * 성공하면 Backend가 인증 쿠키를 지우므로 인증 쿠키 공통 잠금 안에서 보낸다(FE-D076 (1), FE-D061). 204만 성공이다.
+ * 401 복구는 공통 Client가 하고 이 요청은 다시 보내지 않는다(FE-D047).
+ */
+export function revokeAllSessions(client: ApiClient, signal?: AbortSignal): Promise<void> {
+  return client.request(
+    {
+      method: 'post',
+      path: '/v1/members/me/sessions/revoke-all',
+      authScope: 'session',
+      authCookieLock: true,
+      ...(signal === undefined ? {} : { signal }),
+    },
+    parseNoContent,
+  );
+}
+
 /** 로그아웃(`POST /api/v1/auth/logout`, MB-D022). 204만 성공이다(FE-D052). 자동 Refresh·재시도 없음. */
 export function logoutRequest(client: ApiClient, signal?: AbortSignal): Promise<void> {
   return client.request(
