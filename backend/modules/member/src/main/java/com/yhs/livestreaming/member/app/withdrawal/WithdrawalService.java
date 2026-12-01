@@ -4,6 +4,7 @@ import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
 import com.yhs.livestreaming.global.error.TooManyRequestsException;
+import com.yhs.livestreaming.member.app.ExpectedMemberCheck;
 import com.yhs.livestreaming.member.app.MemberErrorCode;
 import com.yhs.livestreaming.member.app.MemberRepository;
 import com.yhs.livestreaming.member.app.credential.PasswordChangeAttemptLimiter;
@@ -81,8 +82,12 @@ public class WithdrawalService {
         this.clock = clock;
     }
 
-    /** GOOGLE 회원에게 탈퇴 OTP를 보내고 만료 시각을 돌려준다(MB-D046 ①). */
-    public Instant issueOtp(AuthenticatedMember me) {
+    /**
+     * GOOGLE 회원에게 탈퇴 OTP를 보내고 만료 시각을 돌려준다(MB-D046 ①). 예상 memberId 검증이 첫 단계다(MB-D048): 다르면 회원 조회
+     * (상태에 따른 세션 폐기)·발급 제한·메일 발송 전에 409로 끝난다.
+     */
+    public Instant issueOtp(AuthenticatedMember me, long expectedMemberId) {
+        ExpectedMemberCheck.require(me, expectedMemberId);
         Member member = requireActive(me);
         if (member.getAccountType() != AccountType.GOOGLE) {
             throw rejected(MemberErrorCode.WITHDRAWAL_METHOD_MISMATCH);
@@ -108,8 +113,12 @@ public class WithdrawalService {
         return expiresAt;
     }
 
-    /** 본인 확인(LOCAL 비밀번호, GOOGLE 탈퇴 OTP) 뒤 탈퇴한다(MB-D045). */
-    public void withdraw(AuthenticatedMember me, String password, String otp) {
+    /**
+     * 본인 확인(LOCAL 비밀번호, GOOGLE 탈퇴 OTP) 뒤 탈퇴한다(MB-D045). 예상 memberId 검증이 첫 단계다(MB-D048): 다르면 회원 조회
+     * (상태에 따른 세션 폐기)·비밀번호 검증과 카운터·OTP 소비·잠금 전에 409로 끝난다.
+     */
+    public void withdraw(AuthenticatedMember me, long expectedMemberId, String password, String otp) {
+        ExpectedMemberCheck.require(me, expectedMemberId);
         Member member = requireActive(me);
         boolean local = member.getAccountType() == AccountType.LOCAL;
         if (local ? password == null || otp != null : otp == null || password != null) {

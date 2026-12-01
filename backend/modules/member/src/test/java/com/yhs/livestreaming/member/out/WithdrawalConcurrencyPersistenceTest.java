@@ -133,7 +133,7 @@ class WithdrawalConcurrencyPersistenceTest {
             }));
             assertThat(holding.await(10, TimeUnit.SECONDS)).isTrue();
 
-            assertThat(codeOf(() -> service(SHORT).withdraw(user(me), "secret", null)))
+            assertThat(codeOf(() -> service(SHORT).withdraw(user(me), me, "secret", null)))
                     .isEqualTo(MemberErrorCode.ADMIN_CHANGE_CONFLICT);
             assertThat(statusOf(me)).isEqualTo("ACTIVE");
 
@@ -224,7 +224,7 @@ class WithdrawalConcurrencyPersistenceTest {
     }
 
     private Object withdraw(long id) {
-        service(LONG).withdraw(user(id), "secret", null);
+        service(LONG).withdraw(user(id), id, "secret", null);
         return null;
     }
 

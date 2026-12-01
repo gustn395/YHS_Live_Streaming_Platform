@@ -22,7 +22,8 @@
 | MB-W18 | 관리자 회원 조회·정지·역할 변경, 관리자 변경 직렬화·감사 이력, 모든 기기 로그아웃, GOOGLE 로그인 완료 잠금(BE-10, MB-D036~D040, G-D017) | #39 | 완료(PR #41) |
 | MB-W19 | OTP 로그인 완료 때 이전 로그인 세션 폐기(BE-11, MB-D041) | #43 | 완료(PR #44) |
 | MB-W20 | 설정 검증 보완(로그인 실패·OTP 발급 제한·고정 창 기간·OAuth 포트), 인덱스 검토, 문서 정비, 최종 회귀(BE-12, MB-D042·MB-D043) | #46 | 완료(PR #47) |
-| MB-W21 | 회원 탈퇴(익명화·탈퇴 OTP), 로그인 수단 정책 기록(MB-U08 확정), 감사 이력 actor FK 인덱스 검토, Google 엔드포인트 포트 검사(BE-13, MB-D044~D046) | #49 | 진행 중(구현·테스트 완료, 리뷰·커밋 전) |
+| MB-W21 | 회원 탈퇴(익명화·탈퇴 OTP), 로그인 수단 정책 기록(MB-U08 확정), 감사 이력 actor FK 인덱스 검토, Google 엔드포인트 포트 검사(BE-13, MB-D044~D046) | #49 | 완료(PR #51) |
+| MB-W22 | 예상 memberId 일치 검증: 모든 기기 로그아웃·회원 탈퇴·탈퇴 OTP 발급(BE-14, MB-D048, MB-U11 확정) | #59 | 진행 중(구현·리뷰 완료, FE 후속 PR Merge 뒤 main Merge·FULL E2E 대기) |
 
 ## 2. 차단 요소
 
@@ -47,4 +48,7 @@
 - Frontend 전달 안건: OTP 로그인 완료 때 요청 쿠키가 증명하는 이전 로그인 세션이 서버에서 폐기된다([MB-D041](decisions.md#1-확정-결정)). 응답·쿠키 계약은 그대로라 FE 코드 변경은 없다. 다른 탭 Refresh와의 경합은 FE-D046 인증 쿠키 공통 잠금이 줄인다(잔존 위험은 MB-D041 ⑤). Issue #43에서 FE 문서·코드는 고치지 않는다.
 - 배포 전 확인(BE-13, [MB-D045](decisions.md#1-확정-결정) ⑦): 운영 DB에 `withdrawn.invalid` 도메인 이메일이 있는지 조회로 확인한다(`SELECT id FROM members WHERE email LIKE '%@withdrawn.invalid'`). 있으면 임의로 삭제·변경하지 않고 보고한다.
 - Frontend 전달 안건: 회원 탈퇴(LOCAL `POST /api/v1/members/me/withdrawal` 현재 비밀번호, GOOGLE `POST /api/v1/members/me/withdrawal/otp` 발급 → OTP 제출, 성공 204·인증 쿠키 삭제·CSRF 재생성, 오류 코드 `MEMBER_WITHDRAWAL_METHOD_MISMATCH`·`MEMBER_WITHDRAWAL_OTP_MISMATCH`·`MEMBER_WITHDRAWAL_OTP_INVALID` 등, [MB-D045](decisions.md#1-확정-결정)·[MB-D046](decisions.md#1-확정-결정)). Issue #49에서 FE 문서·코드는 고치지 않는다.
-- Frontend 요청 후속 안건(frontend Issue #55 CodeRabbit AR-1, FE-D004 일회성 예외로 frontend 작업에서 기록): 미결 [MB-U11](decisions.md#2-미결) 예상 memberId 일치 검증. 결정·구현 시점은 [FE-D079](../frontend/decisions.md#1-확정-결정) (3). Issue #55에서 Backend는 바꾸지 않는다.
+- ~~Frontend 요청 후속 안건(frontend Issue #55 CodeRabbit AR-1): 미결 [MB-U11](decisions.md#2-미결) 예상 memberId 일치 검증~~ — 확정([MB-D048](decisions.md#1-확정-결정), Issue #59).
+- Frontend 전달 안건(Issue #59에서 FE 문서·코드는 고치지 않음): 모든 기기 로그아웃·탈퇴 OTP 발급·탈퇴 요청 본문에 `expectedMemberId`(필수) 전송, 불일치 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`(쿠키·CSRF 유지) 처리([MB-D048](decisions.md#1-확정-결정) ②③). FE-10 화면 적용은 별도 FE Issue·Worktree로 병렬 진행한다.
+- Merge 순서(Issue #59, [MB-D048](decisions.md#1-확정-결정) ⑤): FE 후속 PR을 먼저 Merge한 뒤 이 브랜치에 최신 main을 Merge하고, CI와 `e2e-ci` workflow_dispatch FULL(E2E-14)을 확인한 뒤 Merge한다.
+- 배포 전 확인(BE-14, [MB-D048](decisions.md#1-확정-결정), PR #61 CodeRabbit 하위 호환성 지적): FE 선행 Merge와 FULL E2E(E2E-14)는 main 코드끼리의 계약 정합만 확인한다. 실제 배포에서는 배포 전에 열려 있던 탭이나 캐시된 이전 Frontend 번들이 `expectedMemberId` 없이 보내 400을 받을 수 있다(서버 상태는 바뀌지 않고, 새로 고친 뒤 다시 시도). 보안상 위험: 구버전 Frontend에서 모든 기기 로그아웃이 400으로 실패하면 폐기하려던 다른 기기(탈취된 기기 포함)의 로그인 세션이 그대로 남는다. 사용자가 실패를 알아채고 새로 고친 뒤 다시 실행할 때까지 그 세션은 유효하다. 필수 검증은 완화하지 않는다(MB-D048 유지). 배포 순서·Frontend 정적 파일 캐시 무효화는 배포 단계에서 확인한다.

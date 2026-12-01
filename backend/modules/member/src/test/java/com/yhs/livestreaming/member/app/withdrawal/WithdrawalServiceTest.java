@@ -62,7 +62,7 @@ class WithdrawalServiceTest {
     void localMemberWithdrawsWithTheCurrentPassword() { // MB-T117, MB-D045 ②④
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
 
-        service.withdraw(me(1L), "secret", null);
+        service.withdraw(me(1L), 1L, "secret", null);
 
         assertThat(withdrawals.log).containsExactly("lock:1", "anonymize:1", "revoke:1:WITHDRAW@locked");
         assertThat(members.status(1L)).isEqualTo(AccountStatus.WITHDRAWN);
@@ -72,7 +72,7 @@ class WithdrawalServiceTest {
     void wrongPasswordIsBadRequestCountsAndKeepsEverything() { // MB-T117, MB-D045 ②: 비밀번호 변경 카운터와 합산
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
 
-        assertThat(code(() -> service.withdraw(me(1L), "wrong", null)))
+        assertThat(code(() -> service.withdraw(me(1L), 1L, "wrong", null)))
                 .isEqualTo(MemberErrorCode.CURRENT_PASSWORD_MISMATCH);
         assertThat(attempts.failures).isEqualTo(1);
         assertThat(withdrawals.log).isEmpty();
@@ -84,7 +84,7 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
         attempts.blocked = Duration.ofMinutes(10);
 
-        assertThatThrownBy(() -> service.withdraw(me(1L), "secret", null))
+        assertThatThrownBy(() -> service.withdraw(me(1L), 1L, "secret", null))
                 .isInstanceOfSatisfying(TooManyRequestsException.class, ex -> {
                     assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.PASSWORD_CHANGE_TEMPORARILY_BLOCKED);
                     assertThat(ex.retryAfter()).isEqualTo(Duration.ofMinutes(10));
@@ -97,7 +97,7 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
         attempts.failures = 9;
 
-        assertThat(code(() -> service.withdraw(me(1L), "wrong", null)))
+        assertThat(code(() -> service.withdraw(me(1L), 1L, "wrong", null)))
                 .isEqualTo(MemberErrorCode.PASSWORD_CHANGE_TEMPORARILY_BLOCKED);
     }
 
@@ -106,7 +106,7 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
         withdrawals.onLock = () -> members.setPasswordHash(1L, "pw:changed");
 
-        assertThat(code(() -> service.withdraw(me(1L), "secret", null)))
+        assertThat(code(() -> service.withdraw(me(1L), 1L, "secret", null)))
                 .isEqualTo(MemberErrorCode.PASSWORD_CHANGE_CONFLICT);
         assertThat(withdrawals.log).containsExactly("lock:1");
     }
@@ -116,10 +116,10 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
         members.add(WithdrawalFakes.google(2L, AccountStatus.ACTIVE));
 
-        assertThat(code(() -> service.withdraw(me(1L), null, "1234"))).isEqualTo(MemberErrorCode.WITHDRAWAL_METHOD_MISMATCH);
-        assertThat(code(() -> service.withdraw(me(2L), "secret", null)))
+        assertThat(code(() -> service.withdraw(me(1L), 1L, null, "1234"))).isEqualTo(MemberErrorCode.WITHDRAWAL_METHOD_MISMATCH);
+        assertThat(code(() -> service.withdraw(me(2L), 2L, "secret", null)))
                 .isEqualTo(MemberErrorCode.WITHDRAWAL_METHOD_MISMATCH);
-        assertThat(code(() -> service.issueOtp(me(1L)))).isEqualTo(MemberErrorCode.WITHDRAWAL_METHOD_MISMATCH);
+        assertThat(code(() -> service.issueOtp(me(1L), 1L))).isEqualTo(MemberErrorCode.WITHDRAWAL_METHOD_MISMATCH);
         assertThat(withdrawals.log).isEmpty();
     }
 
@@ -128,12 +128,12 @@ class WithdrawalServiceTest {
     @Test
     void disabledMissingPendingOrWithdrawnMemberLosesTheSession() { // MB-T118, MB-D028 규칙
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.DISABLED, MemberRole.USER));
-        assertThat(code(() -> service.withdraw(me(1L), "secret", null))).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED);
+        assertThat(code(() -> service.withdraw(me(1L), 1L, "secret", null))).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED);
         members.add(WithdrawalFakes.local(2L, "pw:secret", AccountStatus.PENDING, MemberRole.USER));
-        assertThat(code(() -> service.withdraw(me(2L), "secret", null))).isEqualTo(CommonErrorCode.UNAUTHENTICATED);
+        assertThat(code(() -> service.withdraw(me(2L), 2L, "secret", null))).isEqualTo(CommonErrorCode.UNAUTHENTICATED);
         members.add(WithdrawalFakes.local(3L, "pw:secret", AccountStatus.WITHDRAWN, MemberRole.USER));
-        assertThat(code(() -> service.issueOtp(me(3L)))).isEqualTo(CommonErrorCode.UNAUTHENTICATED);
-        assertThat(code(() -> service.withdraw(me(99L), "secret", null))).isEqualTo(CommonErrorCode.UNAUTHENTICATED);
+        assertThat(code(() -> service.issueOtp(me(3L), 3L))).isEqualTo(CommonErrorCode.UNAUTHENTICATED);
+        assertThat(code(() -> service.withdraw(me(99L), 99L, "secret", null))).isEqualTo(CommonErrorCode.UNAUTHENTICATED);
 
         assertThat(sessions.revoked).containsExactly(SID + ":1", SID + ":2", SID + ":3", SID + ":99");
         assertThat(withdrawals.log).isEmpty();
@@ -143,11 +143,11 @@ class WithdrawalServiceTest {
     void lastActiveAdminCannotWithdraw() { // MB-T118, MB-D045 ①
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.ADMIN));
 
-        assertThat(code(() -> service.withdraw(me(1L), "secret", null))).isEqualTo(MemberErrorCode.LAST_ADMIN_PROTECTED);
+        assertThat(code(() -> service.withdraw(me(1L), 1L, "secret", null))).isEqualTo(MemberErrorCode.LAST_ADMIN_PROTECTED);
         assertThat(withdrawals.log).containsExactly("lock:1");
 
         members.add(WithdrawalFakes.local(2L, "pw:secret", AccountStatus.ACTIVE, MemberRole.ADMIN));
-        service.withdraw(me(1L), "secret", null);
+        service.withdraw(me(1L), 1L, "secret", null);
         assertThat(members.status(1L)).isEqualTo(AccountStatus.WITHDRAWN);
     }
 
@@ -156,7 +156,7 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
         withdrawals.onLock = () -> members.setStatus(1L, AccountStatus.DISABLED);
 
-        assertThat(code(() -> service.withdraw(me(1L), "secret", null))).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED);
+        assertThat(code(() -> service.withdraw(me(1L), 1L, "secret", null))).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED);
         assertThat(withdrawals.log).containsExactly("lock:1");
     }
 
@@ -167,7 +167,7 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
         withdrawals.lockFailure = new PessimisticLockingFailureException("55P03");
 
-        assertThat(code(() -> service.withdraw(me(1L), "secret", null))).isEqualTo(MemberErrorCode.ADMIN_CHANGE_CONFLICT);
+        assertThat(code(() -> service.withdraw(me(1L), 1L, "secret", null))).isEqualTo(MemberErrorCode.ADMIN_CHANGE_CONFLICT);
     }
 
     @Test
@@ -175,7 +175,7 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
         revoker.failure = new LoginSessionStoreUnavailableException("down", null);
 
-        assertThatThrownBy(() -> service.withdraw(me(1L), "secret", null))
+        assertThatThrownBy(() -> service.withdraw(me(1L), 1L, "secret", null))
                 .isInstanceOf(LoginSessionStoreUnavailableException.class);
         assertThat(withdrawals.rolledBack).isTrue();
         assertThat(members.status(1L)).isEqualTo(AccountStatus.ACTIVE);
@@ -186,7 +186,7 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
         withdrawals.commitFailure = new PessimisticLockingFailureException("after redis");
 
-        assertThatThrownBy(() -> service.withdraw(me(1L), "secret", null))
+        assertThatThrownBy(() -> service.withdraw(me(1L), 1L, "secret", null))
                 .isInstanceOf(PessimisticLockingFailureException.class);
     }
 
@@ -196,14 +196,14 @@ class WithdrawalServiceTest {
     void googleMemberReceivesAnOtpBoundToThisSessionAndWithdrawsWithIt() { // MB-T119
         members.add(WithdrawalFakes.google(2L, AccountStatus.ACTIVE));
 
-        Instant expiresAt = service.issueOtp(me(2L));
+        Instant expiresAt = service.issueOtp(me(2L), 2L);
 
         assertThat(expiresAt).isEqualTo(NOW.plus(Duration.ofMinutes(5)));
         assertThat(mail.sent).singleElement().satisfies(m -> assertThat(m.email()).isEqualTo("g2@example.com"));
         assertThat(otps.lastIssued.sid()).isEqualTo(SID);
         assertThat(otps.confirmed).isTrue();
 
-        service.withdraw(me(2L), null, mail.sent.get(0).code());
+        service.withdraw(me(2L), 2L, null, mail.sent.get(0).code());
 
         assertThat(withdrawals.log).containsExactly("lock:2", "deleteLinks:2", "anonymize:2", "revoke:2:WITHDRAW@locked");
     }
@@ -211,15 +211,15 @@ class WithdrawalServiceTest {
     @Test
     void otpMismatchInvalidAndRateLimitMapToTheirCodes() { // MB-T119, MB-D046 ③
         members.add(WithdrawalFakes.google(2L, AccountStatus.ACTIVE));
-        service.issueOtp(me(2L));
+        service.issueOtp(me(2L), 2L);
         String good = mail.sent.get(0).code();
         String bad = good.equals("0000") ? "1111" : "0000";
 
-        assertThat(code(() -> service.withdraw(me(2L), null, bad))).isEqualTo(MemberErrorCode.WITHDRAWAL_OTP_MISMATCH);
+        assertThat(code(() -> service.withdraw(me(2L), 2L, null, bad))).isEqualTo(MemberErrorCode.WITHDRAWAL_OTP_MISMATCH);
         otps.nextVerify = WithdrawalOtpStore.VerifyStatus.INVALID;
-        assertThat(code(() -> service.withdraw(me(2L), null, good))).isEqualTo(MemberErrorCode.WITHDRAWAL_OTP_INVALID);
+        assertThat(code(() -> service.withdraw(me(2L), 2L, null, good))).isEqualTo(MemberErrorCode.WITHDRAWAL_OTP_INVALID);
         otps.nextVerify = WithdrawalOtpStore.VerifyStatus.RATE_LIMITED;
-        assertThatThrownBy(() -> service.withdraw(me(2L), null, good))
+        assertThatThrownBy(() -> service.withdraw(me(2L), 2L, null, good))
                 .isInstanceOfSatisfying(TooManyRequestsException.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.OTP_RATE_LIMITED));
         assertThat(withdrawals.log).isEmpty();
@@ -229,7 +229,7 @@ class WithdrawalServiceTest {
     void withoutAnIssuedOtpTheOtpIsInvalid() { // MB-T119
         members.add(WithdrawalFakes.google(2L, AccountStatus.ACTIVE));
 
-        assertThat(code(() -> service.withdraw(me(2L), null, "1234"))).isEqualTo(MemberErrorCode.WITHDRAWAL_OTP_INVALID);
+        assertThat(code(() -> service.withdraw(me(2L), 2L, null, "1234"))).isEqualTo(MemberErrorCode.WITHDRAWAL_OTP_INVALID);
     }
 
     @Test
@@ -237,7 +237,7 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.google(2L, AccountStatus.ACTIVE));
         otps.limitedFor = Duration.ofSeconds(42);
 
-        assertThatThrownBy(() -> service.issueOtp(me(2L)))
+        assertThatThrownBy(() -> service.issueOtp(me(2L), 2L))
                 .isInstanceOfSatisfying(TooManyRequestsException.class, ex -> {
                     assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.OTP_RATE_LIMITED);
                     assertThat(ex.retryAfter()).isEqualTo(Duration.ofSeconds(42));
@@ -250,8 +250,61 @@ class WithdrawalServiceTest {
         members.add(WithdrawalFakes.google(2L, AccountStatus.ACTIVE));
         mail.failure = new RuntimeException("smtp down");
 
-        assertThat(code(() -> service.issueOtp(me(2L)))).isEqualTo(MemberErrorCode.OTP_DELIVERY_UNAVAILABLE);
+        assertThat(code(() -> service.issueOtp(me(2L), 2L))).isEqualTo(MemberErrorCode.OTP_DELIVERY_UNAVAILABLE);
         assertThat(otps.cancelled).containsExactly(otps.lastIssued.issueId());
         assertThat(otps.confirmed).isFalse();
+    }
+
+    // ----- 예상 memberId 불일치(MB-D048 ③④): 업무상 부수 효과 전에 거부 -----
+
+    @Test
+    void mismatchedExpectedMemberIsRejectedBeforeTheWithdrawalDoesAnything() { // MB-T130
+        members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
+        members.add(WithdrawalFakes.local(3L, "pw:other", AccountStatus.DISABLED, MemberRole.USER));
+
+        assertThat(code(() -> service.withdraw(me(1L), 2L, "secret", null)))
+                .isEqualTo(MemberErrorCode.EXPECTED_MEMBER_MISMATCH);
+        assertThat(code(() -> service.withdraw(me(1L), 2L, "wrong", null)))
+                .isEqualTo(MemberErrorCode.EXPECTED_MEMBER_MISMATCH);
+        attempts.blocked = Duration.ofMinutes(10);
+        assertThat(code(() -> service.withdraw(me(1L), 2L, "secret", null)))
+                .isEqualTo(MemberErrorCode.EXPECTED_MEMBER_MISMATCH);
+        // 상태 재확인(DISABLED면 세션 폐기)보다도 먼저다
+        assertThat(code(() -> service.withdraw(me(3L), 1L, "other", null)))
+                .isEqualTo(MemberErrorCode.EXPECTED_MEMBER_MISMATCH);
+
+        assertThat(attempts.failures).isZero();
+        assertThat(sessions.revoked).isEmpty();
+        assertThat(withdrawals.log).isEmpty();
+        assertThat(members.status(1L)).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(members.status(3L)).isEqualTo(AccountStatus.DISABLED);
+    }
+
+    @Test
+    void mismatchedExpectedMemberLeavesTheWithdrawalOtpUnconsumed() { // MB-T130
+        members.add(WithdrawalFakes.google(2L, AccountStatus.ACTIVE));
+        service.issueOtp(me(2L), 2L);
+        String code = mail.sent.get(mail.sent.size() - 1).code();
+
+        assertThat(code(() -> service.withdraw(me(2L), 9L, null, code)))
+                .isEqualTo(MemberErrorCode.EXPECTED_MEMBER_MISMATCH);
+        assertThat(withdrawals.log).isEmpty();
+
+        service.withdraw(me(2L), 2L, null, code);
+        assertThat(members.status(2L)).isEqualTo(AccountStatus.WITHDRAWN);
+    }
+
+    @Test
+    void mismatchedExpectedMemberIssuesNoWithdrawalOtp() { // MB-T131
+        members.add(WithdrawalFakes.google(2L, AccountStatus.ACTIVE));
+        members.add(WithdrawalFakes.local(1L, "pw:secret", AccountStatus.ACTIVE, MemberRole.USER));
+
+        assertThat(code(() -> service.issueOtp(me(2L), 1L))).isEqualTo(MemberErrorCode.EXPECTED_MEMBER_MISMATCH);
+        // 계정 유형 확인(LOCAL이면 400)보다도 먼저다
+        assertThat(code(() -> service.issueOtp(me(1L), 2L))).isEqualTo(MemberErrorCode.EXPECTED_MEMBER_MISMATCH);
+
+        assertThat(otps.lastIssued).isNull();
+        assertThat(mail.sent).isEmpty();
+        assertThat(sessions.revoked).isEmpty();
     }
 }

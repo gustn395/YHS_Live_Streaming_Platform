@@ -56,7 +56,10 @@ public enum MemberErrorCode implements ErrorCode {
             "이 계정은 다른 방법으로 본인 확인을 해야 합니다. 비밀번호로 가입한 계정은 비밀번호를, Google 계정은 메일로 받은 인증 번호를 입력해 주세요."),
     WITHDRAWAL_OTP_MISMATCH(HttpStatus.BAD_REQUEST, "MEMBER_WITHDRAWAL_OTP_MISMATCH", "인증 번호가 올바르지 않습니다."),
     WITHDRAWAL_OTP_INVALID(HttpStatus.BAD_REQUEST, "MEMBER_WITHDRAWAL_OTP_INVALID",
-            "인증 번호가 없거나 만료되었습니다. 인증 번호를 다시 받아 주세요.");
+            "인증 번호가 없거나 만료되었습니다. 인증 번호를 다시 받아 주세요."),
+    // 예상 memberId 불일치(MB-D048 ③): 다른 탭에서 로그인한 회원이 바뀌었다. 쿠키·CSRF 토큰은 유지한다
+    EXPECTED_MEMBER_MISMATCH(HttpStatus.CONFLICT, "MEMBER_EXPECTED_MEMBER_MISMATCH",
+            "로그인한 회원이 바뀌었습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.");
 
     /** 비밀번호 변경·재설정에서 유출 비밀번호 검사를 할 수 없을 때의 안내(코드는 {@link #PASSWORD_CHECK_UNAVAILABLE}). */
     public static final String PASSWORD_CHECK_UNAVAILABLE_FOR_CHANGE_DETAIL =

@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.member.app.login;
 
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
+import com.yhs.livestreaming.member.app.ExpectedMemberCheck;
 import com.yhs.livestreaming.member.app.session.MemberAuthStateRevoker;
 import com.yhs.livestreaming.member.app.session.MemberAuthStateRevoker.Scope;
 
@@ -17,7 +18,9 @@ public class LogoutAllService {
         this.revoker = revoker;
     }
 
-    public void logoutAll(AuthenticatedMember me) {
+    /** 예상 memberId가 인증 주체와 다르면 아무것도 폐기하지 않고 409로 끝낸다(MB-D048). */
+    public void logoutAll(AuthenticatedMember me, long expectedMemberId) {
+        ExpectedMemberCheck.require(me, expectedMemberId);
         revoker.revoke(me.memberId(), Scope.LOGOUT_ALL);
     }
 }

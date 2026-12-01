@@ -36,6 +36,7 @@
 - OTP로 로그인을 완료하면 요청 쿠키가 증명하는 이전 로그인 세션을 폐기한다. 폐기에 실패해도 로그인은 성공한다([MB-D041](member/decisions.md#1-확정-결정)).
 - LOCAL 회원은 ID·비밀번호로만, GOOGLE 회원은 Google OAuth로만 로그인하고(둘 다 이메일 OTP), 서로 연결하거나 병합하지 않는다([MB-D044](member/decisions.md#1-확정-결정)).
 - 회원은 본인 확인(LOCAL 현재 비밀번호, GOOGLE 이메일 OTP) 뒤 스스로 탈퇴할 수 있다. 탈퇴하면 개인정보를 즉시 익명화하고 모든 로그인 세션을 폐기하며, 같은 이메일로 다시 가입할 수 있다. 마지막 ACTIVE ADMIN은 탈퇴할 수 없다([MB-D045](member/decisions.md#1-확정-결정), [MB-D046](member/decisions.md#1-확정-결정)).
+- 모든 기기 로그아웃과 탈퇴(탈퇴 인증 번호 발급 포함)는 화면이 확인한 회원과 로그인한 회원이 같을 때만 처리하고, 다르면 아무것도 바꾸지 않는다([MB-D048](member/decisions.md#1-확정-결정)).
 
 ### broadcast
 
