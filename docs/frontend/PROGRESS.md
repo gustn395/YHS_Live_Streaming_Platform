@@ -15,16 +15,17 @@
 | FE-W07 | FE-07 내 정보 화면 및 앱 기본 레이아웃(FE-D055~FE-D061, FE-U06 미도입) | #40 | 완료(#42). 검증 결과는 [regression-log.md](regression-log.md) |
 | FE-W08 | FE-08 비밀번호 변경·재설정 화면(member BE-09 계약, FE-D063~FE-D070, FE-U13 확정) | #45 | 완료(#48). 검증 결과는 [regression-log.md](regression-log.md) |
 | FE-W09 | FE-09 인증 연동 검증 마무리: Google OIDC 스텁 E2E(FE-D071·FE-D072), 수동 검증 정리(FE-D073·FE-D074, M-03 포함), [FE-U12](decisions.md#2-미결) 조건 점검 | #50 | 완료(#53). 검증 결과는 [regression-log.md](regression-log.md) |
-| FE-W10 | FE-10 모든 기기 로그아웃 화면(member MB-D039 계약, FE-D075~FE-D078) | #55 | 진행 중 |
+| FE-W10 | FE-10 모든 기기 로그아웃 화면(member MB-D039 계약, FE-D075~FE-D078) | #55 | 완료(#58). 검증 결과는 [regression-log.md](regression-log.md) |
+| FE-W11 | FE-13 모든 기기 로그아웃 예상 memberId 전송·409 처리(member MB-D048 계약, BE-14 #59 예정, FE-D080) | #60 | 진행 중 |
 
 - 연결: member [MB-W12](../member/PROGRESS.md#1-작업-상태)(React 인증 화면).
-- 후속 순서(2026-12-01 FE 후속 계획): FE-10 모든 기기 로그아웃 → FE-11 회원 탈퇴 화면(member BE-13 계약) → FE-12 의존성 보안 갱신([FE-D015](decisions.md#1-확정-결정), 2026-12-07 이후).
+- 후속 순서(2026-12-01 FE 후속 계획): FE-10 모든 기기 로그아웃 → FE-13 예상 memberId 전송(BE-14 #59와 병렬, FE 먼저 Merge) → FE-11 회원 탈퇴 화면(member BE-13 계약) → FE-12 의존성 보안 갱신([FE-D015](decisions.md#1-확정-결정), 2026-12-07 이후).
   Broadcast React 작업(BC-FE-01~03, [broadcast PROGRESS](../broadcast/PROGRESS.md))은 선행 BC-BE가 준비되면 시작한다. `FE-W##`는 착수 순서대로 받는다.
 
 ## 2. 차단 요소
 
-- FE-11(회원 탈퇴 화면) 착수 전 선행: member 미결 [MB-U11](../member/decisions.md#2-미결)(예상 memberId 일치 검증)의 Backend 결정·구현과
-  FE-10 화면 적용([FE-D079](decisions.md#1-확정-결정)). 결정 주체 member(Backend).
+- FE-11(회원 탈퇴 화면) 착수 전 선행([FE-D079](decisions.md#1-확정-결정) (3)): member MB-D048(예상 memberId 일치 검증, BE-14 #59 예정) Backend 구현 Merge와
+  FE-13(FE-W11, [FE-D080](decisions.md#1-확정-결정)) Merge, 그리고 BE-14의 통합 검증. AR-1 해결 완료 처리는 그 뒤에 한다(FE-D080 (5)).
 
 FE-W08의 Backend 의존(비밀번호 변경·재설정 API)은 member BE-09(MB-D033·MB-D034)로 제공돼 차단 요소가 없다(계약 원본:
 [member module.md](../member/module.md) API 표).

@@ -64,6 +64,8 @@ FE-09(#50, 브랜치 `feature/50-frontend-auth-verification`, 기준 main 005b1d
 globalSetup 확인)과 E2E CI 단계뿐이고 앱 소스(`src`)는 바뀌지 않았다.
 FE-10(#55, 브랜치 `feature/55-frontend-logout-all`, 기준 main fc0c25d, 커밋 전 작업 트리)에서 바뀐 것은 모든 기기 로그아웃(내 정보 화면의 영역·revoke-all
 요청·결과 분류·성공 전환 `completeSignOutAll`·미인증 사유 `signedOutAll`)과 E2E-14다.
+FE-13(#60, 브랜치 `feature/60-frontend-expected-member-id`, 기준 main db5cdf4, 커밋 전 작업 트리)에서 바뀐 것은 모든 기기 로그아웃 요청 본문의
+`expectedMemberId`, 409 불일치의 재인증 필요 처리, 화면 주체 확인과 E2E-14 본문 단언이다.
 
 - 빌드: Vite 8.3.8 + TypeScript 6.0.3, React 19.3.1, React Router 7.18.5(data 모드), Axios 1.21.1. 의존성 버전·선정 근거는
   [regression-log.md](regression-log.md). Node `^24.15.0`(`engines`), `.nvmrc` 24.
@@ -163,8 +165,8 @@ FE-10(#55, 브랜치 `feature/55-frontend-logout-all`, 기준 main fc0c25d, 커�
     localStorage를 읽을 수 없으면 Refresh를 하지 않아 Access 만료 뒤 재인증 필요가 된다.
   - `authLock.ts`: Web Locks 래퍼(`yhs-auth` exclusive, 대기 30초·보유 25초, steal·ifAvailable 미사용). 잠금을 쥔 절차는 `HeldLock`을 넘겨 안쪽 호출이 다시 얻지 않는다.
     결과는 acquired·wait-timeout·aborted·unsupported.
-  - `memberAuthApi.ts`: `fetchMe`(initialization 범위), `refreshSession`·`logoutRequest`(204만)·`verifyOtpCode`(none 범위), `revokeAllSessions`(FE-10, POST
-    `/members/me/sessions/revoke-all`, session 범위·`authCookieLock`, 204만), principal 파서(memberId 양의 안전 정수·role 비지
+  - `memberAuthApi.ts`: `fetchMe`(initialization 범위), `refreshSession`·`logoutRequest`(204만)·`verifyOtpCode`(none 범위), `revokeAllSessions(client, expectedMemberId)`(FE-10, POST
+    `/members/me/sessions/revoke-all`, session 범위·`authCookieLock`, 본문 `{expectedMemberId}`(FE-13), 204만), principal 파서(memberId 양의 안전 정수·role 비지
     않은 문자열, `/me`의 다른 회원 정보는 버림).
   - `refreshCoordinator.ts`: 같은 세대·같은 종류(Refresh 허용 여부)의 확인은 Promise 하나를 공유한다. Refresh를 허용하지 않는 확인은 진행 중인 허용 확인 결과를 써도 되지만,
     Refresh가 필요한 확인은 진행 중인 `/me` 전용 확인을 재사용하지 않고 그것이 끝난 뒤 이어서 실행한다. 잠금 안에서 `/me` → 401이면 결과 불명·진행 중 표시 확인(있으면 재인증 필요) → 진행 중 표시 →
@@ -198,9 +200,11 @@ FE-10(#55, 브랜치 `feature/55-frontend-logout-all`, 기준 main fc0c25d, 커�
     `revokeAllSessions`. 동기 플래그로 1건, 처리 중 두 버튼 비활성. 204면 같은 마이크로태스크 흐름에서 `completeSignOutAll(시작 세대)`가 true일 때 `/login`
     replace(잠금을 놓은 뒤 다른 작업이 끼어들지 않음). 실패는 `classifyLogoutAllFailure`: 취소면 `silent`(401 뒤 인증이 끝난 경우 포함), 그 밖의 전송 전 실패(`beforeSend`)는
     상태 코드와 관계없이 `retry`(CSRF 발급 500·503 포함, CodeRabbit CR-1), 전송 뒤에는 `retry`(session-renewed·인증 유지된 401·CSRF 403·세션 저장소 503·
-    429·그 밖 4xx)와 `unknown`(network·timeout·예상 밖 2xx·그 밖 503·5xx)이고 `role="alert"` 안내만 한다. 재시도 때 시작 `{세대, memberId}`와 현재 값이 다르면 보내지 않고 처음 상태로 돌아간다.
-    한계([FE-D079](decisions.md#1-확정-결정)): 요청에 쓰인 쿠키의 회원이 화면이 확인한 회원과 같은지는 검증하지 않는다(다른 탭 로그인을 알기 전에 보낸 요청).
-    Backend 예상 memberId 검증([MB-U11](../member/decisions.md#2-미결))으로 해결할 예정이다. `RedirectIfAuthenticated.tsx`:
+    429·그 밖 4xx)와 `unknown`(network·timeout·예상 밖 2xx·그 밖 503·5xx)이고 `role="alert"` 안내만 한다.
+    FE-13([FE-D080](decisions.md#1-확정-결정)): 화면 주체 `owner`(`{epoch, memberId}`, 내 정보 화면의 회원 프로필 주체)를 prop으로 받아 그 memberId를
+    `expectedMemberId`로 보낸다. 보낼 때마다(처음·다시 시도) 화면 주체와 현재 인증 주체(세대·memberId)가 다르면 보내지 않고 처음 상태로 돌아간다.
+    409 `MEMBER_EXPECTED_MEMBER_MISMATCH`는 `mismatch`로 분류해 `reportSessionEnd(화면 세대, 'reauthRequired')`만 부르고 이동은 가드가 한다(알림·추가 요청 없음).
+    한계: 회원 불일치의 서버 검증은 member MB-D048(BE-14 #59 예정)이 Merge된 뒤 켜진다. 그 전 main Backend는 본문을 읽지 않는다. `RedirectIfAuthenticated.tsx`:
     인증이면 `/app` replace, 초기화 중(오류 없음)이면 로딩, 그 밖은 자식 화면.
   - 앱 조립: `src/app/authAdapter.ts`의 `createAppAuthAdapter()`(앱 단일 Client + `navigator.locks`(없으면 미지원 규칙) + 브라우저 BroadcastChannel)를 `main.tsx`가 쓴다.
     `unavailableAuthAdapter`는 테스트에서만 쓴다.
@@ -228,7 +232,7 @@ FE-10(#55, 브랜치 `feature/55-frontend-logout-all`, 기준 main fc0c25d, 커�
     보유 상한은 lockSignal의 이유(`TimeoutError`)로만 판정한다. AuthProvider는 생명주기가 있을 때만 `runWithAuthLock`을 붙이고(잠금 안에서 인증 상태 재확인),
     생명주기의 `runExclusive`는 대기 초과 timeout·대기 중 취소 canceled를 beforeSend로 던지며 Web Locks 미지원이면 잠금 없이 실행한다.
   - `src/app/layout/AppLayout.tsx`(+CSS·`layoutText.ts`): `MemberProfileProvider`(앱 단일 Client) + Header(서비스 이름·`내 정보`·닉네임 말줄임·`LogoutButton`) + `Outlet`.
-    `src/app/pages/MyInfoPage.tsx`(+CSS): 표시 항목 `dl`, 조회 중 `status`, 실패 `alert`+`다시 시도`. FE-10부터 프로필이 있으면 `LogoutAllSection`(주체별 `key`).
+    `src/app/pages/MyInfoPage.tsx`(+CSS): 표시 항목 `dl`, 조회 중 `status`, 실패 `alert`+`다시 시도`. FE-10부터 프로필이 있으면 `LogoutAllSection`(주체별 `key`, FE-13부터 화면 주체 `owner` 전달).
   - 한계: 세대가 바뀌기 전에 서버에 전달된 PATCH는 취소되지 않는다. 다른 탭의 닉네임 변경은 새로고침·레이아웃 재마운트 때 반영된다.
 - 비밀번호 변경·재설정(FE-08, FE-D063~FE-D070), `src/features/password/`:
   - `passwordApi.ts`: `requestPasswordReset`(POST `/auth/password-reset` `{email}`, none, 202만 성공)·`confirmPasswordReset`(POST `/auth/password-reset/confirm`

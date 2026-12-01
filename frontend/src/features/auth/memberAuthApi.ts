@@ -83,13 +83,15 @@ function parseNoContent(_data: unknown, status: number): void {
  * 성공하면 Backend가 인증 쿠키를 지우므로 인증 쿠키 공통 잠금 안에서 보낸다(FE-D076 (1), FE-D061). 204만 성공이다.
  * 401 복구는 공통 Client가 하고 이 요청은 다시 보내지 않는다(FE-D047).
  */
-export function revokeAllSessions(client: ApiClient, signal?: AbortSignal): Promise<void> {
+export function revokeAllSessions(client: ApiClient, expectedMemberId: number, signal?: AbortSignal): Promise<void> {
   return client.request(
     {
       method: 'post',
       path: '/v1/members/me/sessions/revoke-all',
       authScope: 'session',
       authCookieLock: true,
+      // 화면이 확인한 회원 ID. 서버는 인증 주체와 일치하는지만 검증한다(FE-D080 (1), member MB-D048, BE-14 #59 예정).
+      data: { expectedMemberId },
       ...(signal === undefined ? {} : { signal }),
     },
     parseNoContent,
