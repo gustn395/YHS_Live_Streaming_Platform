@@ -9,9 +9,10 @@
 - 계층: `in`(REST `ApiV1BroadcastController`·`ApiV1BroadcastSpec`, JSP `BroadcastViewController`) → `app`(Facade·UseCase·조회 서비스,
   포트) → `domain`(Broadcast·BroadcastStatus·이벤트) ← `out`(JPA Repository). REST와 JSP는 같은 app 서비스와 권한 규칙을 쓴다(원문 5.3).
 - 상태 머신: READY→LIVE, LIVE→INTERRUPTED, LIVE→ENDED, INTERRUPTED→LIVE, INTERRUPTED→ENDED. ENDED 재시작은 거부한다. 전이는 조건부(`@Version`
-  또는 조건부 UPDATE)로 하고, 상태가 바뀌지 않은 요청은 이벤트를 내지 않는다.
+  또는 조건부 UPDATE)로 하고, 상태가 바뀌지 않은 요청은 이벤트를 내지 않는다. 전이 규칙은 Entity 메서드에 두고, 허용되지 않은 요청은
+  사유를 구분한 "변화 없음" 결과로 돌려준다([BC-D019](decisions.md#1-확정-결정)). 경쟁 방지 장치의 도입 순서는 [BC-D021](decisions.md#1-확정-결정).
 - 재연결: 마감 = `interruptedAt + 180초`(도메인 상수, global Clock), 허용 조건 `now < reconnectDeadlineAt`([BC-D010](decisions.md#1-확정-결정)).
-  재인증은 세션·소유자·ACTIVE([BC-D009](decisions.md#1-확정-결정)).
+  재인증은 세션·소유자·ACTIVE([BC-D009](decisions.md#1-확정-결정)). 재연결되면 마감을 비우고 중단 시각은 남긴다([BC-D020](decisions.md#1-확정-결정)).
 - 종료: ENDED를 먼저 커밋하고 Streaming이 송출을 끊는다. 중복 종료와 ENDED 이후 Hook은 상태·이벤트 변화가 없다([BC-D008](decisions.md#1-확정-결정)).
 - Streaming 연계: 시작·재연결·종료 API와 Hook 수신은 Streaming이 맡고, Broadcast 공개 계약으로 요청자 memberId·송출 세션 ID와 함께 전이를 요청한다.
   Broadcast는 MediaMTX를 직접 호출하지 않는다.
@@ -34,11 +35,18 @@
 
 ## 2. As-Is
 
-2026-11-25 저장소 기준.
+2026-12-01 BC-W01(Issue #56) 기준.
 
-- 빌드: [modules/broadcast/build.gradle.kts](../../backend/modules/broadcast/build.gradle.kts) — `yhs.domain-module-conventions`만 적용, 추가 의존성 없음.
-- 코드: `com.yhs.livestreaming.broadcast` 기본 패키지의 `package-info.java`만 있다. 계층 패키지(`in`·`app`·`domain`·`out`)는 아직 없다.
-- 테스트: 없음.
+- 빌드: [modules/broadcast/build.gradle.kts](../../backend/modules/broadcast/build.gradle.kts) — global·member 프로젝트 의존(member는 아직 코드에서 쓰지 않음),
+  테스트는 Testcontainers PostgreSQL·Flyway.
+- domain: `Broadcast`(Entity, `BaseTimeEntity`·`@Version`, 전이 메서드 `start`·`interrupt`·`resume`·`end`, 상수 `RECONNECT_GRACE`),
+  `BroadcastStatus`, `TransitionOutcome`([BC-D019](decisions.md#1-확정-결정)). 시각은 호출자가 넘기고 마이크로초로 잘라 저장·판정하며, null·역행 시각은 입력 오류(예외)다. 논리 삭제 메서드는 아직 없다(BC-W03).
+- app: 저장소 포트 `BroadcastRepository`(save·findById), `StreamPathIdGenerator`(Spring 빈 아님, BC-W02에서 연결).
+- out: `BroadcastJpaRepository`, `BroadcastRepositoryAdapter`.
+- 스키마: `db/migration/V20261201_1__broadcast_create_broadcasts.sql` — 15열, CHECK 5개([BC-D022](decisions.md#1-확정-결정)), UNIQUE `stream_path_id`,
+  부분 인덱스 3개([BC-D023](decisions.md#1-확정-결정)). FK 없음.
+- in·공개 계약(`app.api`)·이벤트: 없음(BC-W02~W08).
+- 테스트: BC-T036~T039([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이 시각은 호출자 Clock이다.
 
 ## 3. 공개 API
 
@@ -59,5 +67,6 @@ To-Be([BC-D007](decisions.md#1-확정-결정)). 구현 전이다.
 ## 5. 데이터 모델
 
 To-Be는 [source-plan.md](source-plan.md) 3장 `broadcasts` 표(15열)와 권장 인덱스 3개다. 바뀐 점: `stream_key`는 비밀이 아닌 송출 경로
-식별자이고 이름은 [BC-U04](decisions.md#2-미결)에서 정한다([BC-D006](decisions.md#1-확정-결정)). `owner_id`·`active_stream_session_id`는
-다른 모듈 데이터를 가리키는 논리 참조이며 FK·JPA 연관을 두지 않는다. 테이블은 아직 없다(구현 전).
+식별자이고([BC-D006](decisions.md#1-확정-결정)) 이름·형식은 `stream_path_id`다([BC-D018](decisions.md#1-확정-결정)). 상태별 DB 제약은 [BC-D022](decisions.md#1-확정-결정), 인덱스는 부분
+인덱스 3개다([BC-D023](decisions.md#1-확정-결정)). `owner_id`·`active_stream_session_id`는
+다른 모듈 데이터를 가리키는 논리 참조이며 FK·JPA 연관을 두지 않는다. 테이블은 BC-W01에서 만들었다(2장).
