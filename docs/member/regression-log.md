@@ -198,4 +198,8 @@
 | 2026-12-01 | `.\gradlew.bat :modules:member:test :app:test` (#59, 증분·clean 없음) | 성공(exit 0). member 534, app 226 통과 | 실패·건너뜀 0. member +4, app +8 |
 | 2026-12-01 19:29 | `.\gradlew.bat :modules:member:test :app:test` (#59 S6 반영 뒤 S5, 증분·clean 없음) | 성공(exit 0). member 534, app 227 통과 | 실패·건너뜀 0. S6 수용: 탈퇴·탈퇴 OTP의 401·403 순서와 본문 없는 요청 400 테스트 추가(구현 뒤 작성, RED 없음). 재실행 시 UP-TO-DATE 확인 |
 | 2026-12-01 19:38 | `.\gradlew.bat :app:build` (#59 Commit 전, 19:29 뒤 코드 변경 없음·문서만 변경) | 성공(exit 0) | WAR 생성, `:app:test`는 UP-TO-DATE(19:29 결과 재사용) |
+| 2026-12-02 | PR #61 CI(run 46629164332, 46678764046) `GoogleOAuthLoginIntegrationTest` 614행 실패, 227건 중 1건 | 로컬 재현 실패(같은 JVM 20회 통과) | CI 보고서·로그는 인증 필요(gh 없음, API 403)로 미확보 |
+| 2026-12-02 | 임시 진단 테스트(실제 Redis, 커밋 안 함·삭제): 1ms TTL 키 생성 직후 `RedisSnapshot` 300회 | 첫 스냅숏에 키 포함 283회, 5ms 뒤 스냅숏과 다름 283회. 만료 대기 뒤 스냅숏은 0회·0회 | 원인: 이 클래스의 OTP 발급 간격 1ms 설정으로 생기는 `last-issued`(PX 1)가 스냅숏 시점에 따라 포함됨(시간 의존 테스트 결함, 제품 코드 무관) |
+| 2026-12-02 | `:app:test --tests "*GoogleOAuthLoginIntegrationTest"` (#59 PR #61 수정: 스냅숏 전 1ms 간격 키 만료 대기, Assertion·비교 범위 유지) | 성공 33건 | 로컬에서는 실패를 재현하지 못해 실제 이음매의 RED는 CI 실패 2회와 진단 루프로 대신함 |
+| 2026-12-02 00:46 | `.\gradlew.bat :app:build` (#59 PR #61 수정 Commit 전, clean 없음) | 성공(exit 0). app 227 통과 | 실패·오류 0 |
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음).

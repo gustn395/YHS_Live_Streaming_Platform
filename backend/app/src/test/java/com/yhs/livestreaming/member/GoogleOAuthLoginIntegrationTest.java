@@ -595,6 +595,7 @@ class GoogleOAuthLoginIntegrationTest {
     void mismatchedExpectedMemberSendsNoWithdrawalOtpAndKeepsTheOtpUnconsumed() throws Exception { // MB-T130·T131
         LoggedIn alice = loginWithCsrf(ALICE);
         long id = jdbc.queryForObject("SELECT id FROM members", Long.class);
+        awaitOtpIssueIntervalExpired(id);
         Map<String, String> before = RedisSnapshot.of(redis);
 
         MockHttpServletResponse issued = mockMvc.perform(withdrawalOtp(alice, id + 1))
@@ -606,6 +607,7 @@ class GoogleOAuthLoginIntegrationTest {
 
         mockMvc.perform(withdrawalOtp(alice, id)).andExpect(status().isAccepted());
         String code = withdrawalMail.lastCodeFor("alice@example.com");
+        awaitOtpIssueIntervalExpired(id);
         Map<String, String> issuedState = RedisSnapshot.of(redis);
         MockHttpServletResponse rejected = mockMvc.perform(withdrawWithOtp(alice, code, id + 1))
                 .andExpect(status().isConflict())
@@ -615,6 +617,20 @@ class GoogleOAuthLoginIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT account_status FROM members", String.class)).isEqualTo("ACTIVE");
 
         mockMvc.perform(withdrawWithOtp(alice, code, id)).andExpect(status().isNoContent());
+    }
+
+    /**
+     * 이 클래스는 OTP 발급 간격을 1ms로 둔다(위 {@code @DynamicPropertySource}). 발급 직후의 {@code last-issued} 키(PX 1)는
+     * 스냅숏을 찍는 시점에 따라 들어가기도 빠지기도 해서, 빠른 환경(CI)에서는 요청과 관계없이 두 스냅숏이 달라진다. 스냅숏 전에
+     * 이 키가 만료될 때까지(최대 1초) 기다린다. 비교 범위는 줄이지 않는다.
+     */
+    private void awaitOtpIssueIntervalExpired(long memberId) throws InterruptedException {
+        String key = "auth:otp:member:" + memberId + ":last-issued";
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+        while (Boolean.TRUE.equals(redis.hasKey(key))) {
+            assertThat(System.nanoTime()).as("1ms 발급 간격 키가 1초 안에 만료되지 않음").isLessThan(deadline);
+            Thread.sleep(1);
+        }
     }
 
     private MockHttpServletRequestBuilder withdrawalOtp(LoggedIn browser, long expectedMemberId) {
