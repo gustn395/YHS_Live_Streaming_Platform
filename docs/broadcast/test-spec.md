@@ -10,11 +10,12 @@
 
 | ID | 요구사항 | 합격 기준 | 원문 | 근거 | 담당 |
 | --- | --- | --- | --- | --- | --- |
-| BC-T001 | 정상 생성 | 201, 상태 READY, ownerId는 인증 회원(요청 값 무시), 송출 경로 식별자 생성·UNIQUE, 응답에 식별자 없음 | B-01, BRD-01 | BC-D006 | BC-W02 |
-| BC-T002 | 비로그인 생성 | 401 `AUTH_UNAUTHENTICATED`(G-D003), 저장 0건 | B-01, BRD-02 | G-D004 | BC-W02 |
-| BC-T003 | 생성 입력 검증 | 제목 필수·길이 초과, 설명 길이 초과는 400 `errors[]` | B-01 | BC-U03 | BC-W02 |
-| BC-T004 | 공개 상세 | 비로그인 200. id·ownerId·ownerNickname·title·description·status·시작·중단·종료 시각·reconnectDeadlineAt. 식별자 없음. 탈퇴 회원 닉네임은 member 값 그대로 | B-03, 4.4 | BC-D011, BC-D013 | BC-W02 |
-| BC-T005 | 내 방송 | 비로그인 `/me`는 401(공개 상세 패턴에 걸리지 않음), 로그인하면 자기 방송만·삭제 방송 제외 | 4.1 | G-D004 | BC-W02 |
+| BC-T001 | 정상 생성 | 201·`Location: /api/v1/broadcasts/{id}`·상세 본문, 상태 READY, ownerId는 인증 회원(본문에 넣은 ownerId 무시), 송출 경로 식별자 생성·UNIQUE, 응답에 식별자 없음. `BroadcastApiIntegrationTest` | B-01, BRD-01 | BC-D006, BC-D026 | BC-W02 |
+| BC-T002 | 비로그인 생성 | 401 `AUTH_UNAUTHENTICATED`(G-D003), CSRF 토큰 없음 403 `AUTH_CSRF_INVALID`, 둘 다 저장 0건. `BroadcastApiIntegrationTest` | B-01, BRD-02 | G-D004, G-D014 | BC-W02 |
+| BC-T003 | 생성 입력 검증 | 400 `errors[]`: 제목 누락·공백만·151자(code point, 보조 평면 문자 포함)·Cc·Cf, 설명 501자·`\n`·`\r`·`\t` 외 Cc·Cf. 통과: 제목 150자, 설명 500자·줄바꿈·탭, 저장 값은 strip, 빈 설명은 null. `BroadcastCreateRequestTest`(규칙 경계), `BroadcastApiIntegrationTest`(웹 연결) | B-01 | BC-D024 | BC-W02 |
+| BC-T004 | 공개 상세 | 비로그인 200. id·ownerId·ownerNickname·title·description·status·시작·중단·종료 시각·reconnectDeadlineAt·createdAt. 식별자 없음. 탈퇴 회원 닉네임은 member 값 그대로. 없는 방송과 논리 삭제 방송(Fixture)은 404 `BROADCAST_NOT_FOUND`. `BroadcastApiIntegrationTest`, `BroadcastRepositoryAdapterTest` | B-03, 4.4 | BC-D011, BC-D013, BC-D026 | BC-W02 |
+| BC-T005 | 내 방송 | 비로그인 `/me`는 401(공개 상세 패턴에 걸리지 않음), 로그인하면 자기 방송만·타 회원과 삭제 방송(Fixture) 제외, createdAt·id 내림차순(같은 createdAt 안정 정렬), page<0·size 0·101·page×size > `Integer.MAX_VALUE`는 400 `COMMON_INVALID_INPUT`, 마지막 페이지. `BroadcastApiIntegrationTest`, `BroadcastRepositoryAdapterTest` | 4.1 | G-D004, BC-D025 | BC-W02 |
+| BC-T040 | 소유자 없음 | `MemberQueryApi`가 소유자를 찾지 못하면 상세 500 `COMMON_INTERNAL_ERROR`·ERROR 로그(broadcastId·ownerId), 생성은 500·저장 0건(롤백, 요청이 끝난 뒤 확인). `BroadcastApiIntegrationTest` | — | BC-D027 | BC-W02 |
 | BC-T006 | 공개 목록 | 비로그인 200, 삭제 방송 제외, LIVE 우선, INTERRUPTED 상태 표시, 방송자 닉네임 | B-02, BRD-03 | BC-U03 | BC-W04 |
 | BC-T007 | 검색·페이징 | 제목 검색, 페이지 크기 상한(100 이하) 초과 요청 처리, 정렬 안정성 | B-02 | BC-U03, MB-D029 | BC-W04 |
 | BC-T008 | 소유자 수정 | 제목·설명 수정 성공, updatedAt 갱신 | B-04, BRD-04 | — | BC-W03 |
@@ -40,8 +41,8 @@
 | BC-T028 | JSP 기반 | `/manage/**` 미인증 HTML 요청 처리(BC-U02), REST 미인증은 401 JSON 유지, 불필요한 JSESSIONID 없음, 폼 CSRF 없으면 거부, 실제 JSP 렌더링 | B-11 | BC-D004 | BC-W05 |
 | BC-T029 | JSP 등록·내 방송 목록 | 로그인 회원 등록 성공 뒤 PRG, 내 방송 목록과 현재 상태 표시, CSRF 보호, 제출 중 중복 클릭 방지 | B-11, BRD-17 | BC-D003, BC-D012 | BC-W06 |
 | BC-T030 | JSP 수정·삭제 | 소유자 수정·삭제(PRG), 타인 거부, LIVE·INTERRUPTED 삭제 거부 안내, REST와 같은 규칙 | B-11, BRD-17, 5.3 | BC-D003 | BC-W07 |
-| BC-T031 | Swagger 상태 Enum | Spec의 상태 Enum이 도메인 Enum과 일치 | 4.5, BRD-18 | G-D008 | BC-W02~W04, BC-W11 |
-| BC-T032 | 응답·오류 Spec | REST 6개의 응답과 401·403·404·409가 Spec과 일치 | 4.5, BRD-19 | G-D003 | BC-W02~W04, BC-W11 |
+| BC-T031 | Swagger 상태 Enum | Spec의 상태 Enum이 도메인 Enum과 일치. BC-W02: `BroadcastOpenApiIntegrationTest` | 4.5, BRD-18 | G-D008 | BC-W02~W04, BC-W11 |
+| BC-T032 | 응답·오류 Spec | REST 6개의 응답과 401·403·404·409가 Spec과 일치. BC-W02(생성·상세·내 방송): `BroadcastOpenApiIntegrationTest` | 4.5, BRD-19 | G-D003 | BC-W02~W04, BC-W11 |
 | BC-T033 | 모듈 경계 | 다른 모듈은 `broadcast.app.api`만 참조(ArchUnit), broadcast는 다른 모듈 Repository를 참조하지 않음 | 6장 | G-D015, BC-D007 | BC-W08, BC-W11 |
 | BC-T034 | React 목록·상세 | 목록·검색·페이징, 4가지 상태 표시, 남은 시간은 `reconnectDeadlineAt` 기준, 0초에도 ENDED로 확정하지 않음(MSW) | B-02, B-03 | BC-U07 | BC-FE-01, BC-FE-02 |
 | BC-T035 | Broadcast 독립 E2E | React↔JSP 흐름, 인증·권한·오류, Fixture로 준비한 4가지 상태 화면 | 10장 | BC-D014 | BC-FE-03 |
@@ -52,6 +53,6 @@
 
 ## 2. 집계
 
-- BC-T 39건. BC-T036~T039는 BC-W01에서 구현·통과([regression-log](regression-log.md)), 나머지는 구현 전이다. 원문 BRD-01~19는 모두 대응 행이 있다.
+- BC-T 40건. BC-T036~T039는 BC-W01, BC-T001~T005·T040은 BC-W02에서 구현·통과했고 BC-T031·T032는 BC-W02 범위(REST 3개)만 통과했다([regression-log](regression-log.md)). 나머지는 구현 전이다. 원문 BRD-01~19는 모두 대응 행이 있다.
 - 원문 완료 기준: 1·3·4는 BC-W11에서 확인한다. 2(실제 미디어 상태와 일관)는 streaming 작업의 완료 기준이다([BC-D014](decisions.md#1-확정-결정)).
 - React 화면(BC-T034·BC-T035)의 세부 합격 기준은 착수 때 frontend [test-spec](../frontend/test-spec.md)에 FE-T로 옮기고 이 행은 링크만 남긴다.

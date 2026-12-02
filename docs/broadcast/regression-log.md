@@ -19,3 +19,15 @@
 | 2026-12-01 | `.\gradlew.bat :modules:broadcast:test --tests "*BroadcastTest*"` (CodeRabbit PR 지적 회귀 테스트, 수정 전 RED) | 31건 중 2 실패(의도) | 중단 시각보다 이른 재연결·재중단이 예외 없이 처리됨. 정상 재연결·재중단 2건은 통과 |
 | 2026-12-01 | `.\gradlew.bat :modules:broadcast:test --rerun` (S5, 반영 후) | 성공(exit 0). 71건 통과 | |
 | 2026-12-01 | `.\gradlew.bat :app:build` (Commit 직전) | 성공(exit 0). app 테스트 218건 통과 | |
+| 2026-12-02 | (#64 BC-W02) `.\gradlew.bat :modules:broadcast:test` (RED, Docker 미기동) | DTO 25건 실패(의도, 빈 record). 영속성 3클래스 initializationError | Testcontainers가 Docker에 연결하지 못함(환경). Docker 기동 뒤 다시 실행 |
+| 2026-12-02 | `.\gradlew.bat :modules:broadcast:test --tests "*BroadcastCreateRequestTest"` (GREEN) | 성공(exit 0). 26건 통과 | BC-T003 |
+| 2026-12-02 | `.\gradlew.bat :modules:broadcast:test` (영속성 RED, 빈 조회 메서드) | 99건 중 2 실패(의도) | `findActiveById`·`findActiveByOwner` 빈 결과 |
+| 2026-12-02 | `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.broadcast.*"` (RED, 엔드포인트 없음) | 19건 중 16 실패(의도) | 통과 3건은 기존 보안 기본값(비로그인 401·CSRF 없음 403·공개 경로 경계) |
+| 2026-12-02 | `.\gradlew.bat :modules:broadcast:test` (GREEN) | 성공(exit 0). 99건 통과 | BC-T003·BC-T004·BC-T005 영속성, 기존 BC-T036~T039 |
+| 2026-12-02 | `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.broadcast.*"` (GREEN) | 성공(exit 0). 19건 통과(API 15, OpenAPI 4) | BC-T001~T005·T031·T032(이번 3개)·T040 |
+| 2026-12-02 | `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.security.*" --tests "com.yhs.livestreaming.architecture.*" --tests "com.yhs.livestreaming.openapi.*" --tests "*MemberOpenApiIntegrationTest" --tests "*AuthOpenApiIntegrationTest"` (회귀) | 성공(exit 0). 50건 통과 | 보안 체인·CSRF·Access 쿠키·모듈 경계·OpenAPI |
+| 2026-12-02 | `.\gradlew.bat :modules:broadcast:test --rerun`, `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.broadcast.*" --rerun` (S5) | 성공(exit 0). 99건·19건 통과 | |
+| 2026-12-02 | 같은 두 명령 `--rerun` (S6 반영 뒤 S5: 로그 단언 강화·변수 이름) | 성공(exit 0). 99건·19건 통과 | ERROR 로그 줄과 `broadcastId=<숫자>, ownerId=987654`를 테스트 출력에서 확인 |
+| 2026-12-02 | `.\gradlew.bat :modules:broadcast:test --rerun :app:build` (S10 뒤 S5, Commit 직전 App build, clean 없음) | 성공(exit 0). 모듈 99건, app 246건 통과(실패·건너뜀 0) | app 전체 테스트 포함 |
+| 2026-12-02 | `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.broadcast.BroadcastOpenApiIntegrationTest"` (CodeRabbit R1 Swagger 설명 수정 뒤) | 성공(exit 0). 4건 통과 | 컴파일·OpenAPI 생성 확인. R2는 문서만 |
+| 2026-12-02 | `.\gradlew.bat :app:build` (CodeRabbit R1·R2 반영 뒤 S5, Commit 직전, clean 없음) | 성공(exit 0). app 246건 통과(실패 0) | |

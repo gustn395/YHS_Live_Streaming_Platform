@@ -9,6 +9,8 @@ dependencies {
     implementation(project(":modules:global"))
     // 회원 공개 계약 member.app.api(닉네임 일괄 조회·활성 회원 여부, BC-D007·BC-D011). BC-W01 완료 기준으로 먼저 연결한다
     implementation(project(":modules:member"))
+    // REST Spec 애너테이션(ApiV1BroadcastSpec, G-D008). member와 같은 방식이다
+    implementation(libs.springdoc.openapi.starter.webmvc.ui)
 
     // 영속성 테스트: Testcontainers PostgreSQL + Flyway 마이그레이션(G-D009)
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")

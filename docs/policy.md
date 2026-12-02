@@ -27,7 +27,7 @@
 - LOCAL 로그인은 매번 비밀번호 1차 인증 → 이메일 OTP(4자리) → 토큰 발급이다(Google 로그인은 아래 Google 규칙). 인증 실패 응답은 계정 존재와 관계없이 같다([MB-D011](member/decisions.md#1-확정-결정), [MB-D015](member/decisions.md#1-확정-결정)).
 - Access Token은 HS256 JWT(15분), Refresh Token은 256비트 난수(7일 절대 만료, 해시만 저장)이고 HttpOnly·Secure·SameSite=Strict 쿠키로 전달한다([MB-D012](member/decisions.md#1-확정-결정)~[MB-D014](member/decisions.md#1-확정-결정)).
 - OTP 메일은 SMTP로 동기 발송하고 실패하면 503이다([MB-D016](member/decisions.md#1-확정-결정)).
-- 로그인 실패·회원 단위 OTP·IP 기준 요청 수를 제한하고(429), Redis를 쓸 수 없으면 인증 관련 요청을 503으로 거부한다([MB-D017](member/decisions.md#1-확정-결정)~[MB-D019](member/decisions.md#1-확정-결정)).
+- 로그인 실패·회원 단위 OTP·IP 기준 요청 수를 제한하고(429), Redis를 쓸 수 없으면 인증 관련 요청을 503으로 거부한다([MB-D017](member/decisions.md#1-확정-결정)~[MB-D019](member/decisions.md#1-확정-결정)) 단, 인증이 필요 없는 공개 경로는 로그인 세션을 확인할 수 없어도 비로그인으로 처리한다([G-D018](#3-공통-결정-이력)).
 - Google 로그인은 OIDC 인증을 1차 인증으로만 쓰고 LOCAL과 같이 이메일 OTP를 거친다. 처음 로그인하면 PENDING GOOGLE 회원으로 자동 가입하며 LOCAL 계정과 병합하지 않는다([MB-D023](member/decisions.md#1-확정-결정)~[MB-D025](member/decisions.md#1-확정-결정)).
 - 로그인한 회원은 자기 정보를 조회하고 닉네임만 바꿀 수 있다. 요청마다 계정 상태를 다시 확인해 정지·없는 회원의 세션을 폐기한다. 다른 모듈은 member의 공개 인터페이스로만 회원을 조회하고 이메일·username은 받지 않는다([MB-D028](member/decisions.md#1-확정-결정), [MB-D029](member/decisions.md#1-확정-결정)).
 - 만료 PENDING 회원은 1시간마다 배치로 정리하고, 그 회원이 쥔 username·이메일로 LOCAL 가입하면 그 자리에서 회수한다. 반복 가입은 IP 가입 제한과 24시간 만료로 대응한다([MB-D030](member/decisions.md#1-확정-결정), [MB-D031](member/decisions.md#1-확정-결정)).
@@ -47,6 +47,7 @@
 - 정지·탈퇴 회원은 방송을 관리·시작·재연결할 수 없고, 송출 자격증명 발급과 새 Publish도 허용하지 않는다. 진행 중인 방송의 즉시 강제 종료는 하지 않는다([BC-D011](broadcast/decisions.md#1-확정-결정)).
 - 송출 경로 식별자는 비밀이 아니며 공개 응답에 넣지 않는다. 송출 자격증명은 streaming이 발급·검증한다([BC-D006](broadcast/decisions.md#1-확정-결정)).
 - 방송 상세는 broadcast 소유 데이터만 제공하고, 다른 모듈 연계 영역은 그 모듈이 구현할 때 연결한다([BC-D013](broadcast/decisions.md#1-확정-결정)). 방송 생성의 중복 요청은 서버에서 막지 않는다([BC-D012](broadcast/decisions.md#1-확정-결정)).
+- 방송 제목·설명 입력 규칙과 상세·내 방송 응답은 [BC-D024](broadcast/decisions.md#1-확정-결정)~[BC-D027](broadcast/decisions.md#1-확정-결정)을 따른다.
 
 ## 3. 공통 결정 이력
 
@@ -69,6 +70,7 @@
 | G-D015 | 모듈 경계는 ArchUnit 테스트(app 모듈 테스트, 테스트 의존성만)로 자동 검사한다. 규칙: 다른 모듈은 member 중 `com.yhs.livestreaming.member.app.api` 패키지만 참조한다. global은 도메인 모듈을 참조하지 않는다(G-D001). 다른 도메인 모듈의 공개 패키지가 생기면 같은 테스트에 규칙을 더한다. 도입 버전은 [README 6장](../backend/README.md#6-의존성-도입-계획-q3)을 따른다. | [README 5장](../backend/README.md#5-모듈과-패키지-규칙)의 "다른 도메인은 `app` 공개 API로만" 규칙을 같은 Gradle 모듈 안의 Java 접근 제어만으로는 강제할 수 없다. 빌드 구조를 바꾸지 않고 CI에서 막는다. | BE-07 1라운드 Q7, Issue #27, 2026-11-27 |
 | G-D016 | 이 프로젝트(개인 사이드 프로젝트)는 Spring Boot 단일 인스턴스 배포를 전제로 하고 다중 인스턴스 운영을 전제로 설계하지 않는다. 스케줄 작업의 중복 실행을 막는 분산 잠금(PostgreSQL advisory lock, ShedLock 등)은 두지 않고 다중 서버 중복 실행 전용 테스트도 두지 않는다. 대신 스케줄 작업은 조건부·멱등으로 만들고, 단일 인스턴스 안에서 동시에 일어나는 요청·작업 사이의 DB 트랜잭션 정합성은 검증한다. 스케줄링 활성화(`@EnableScheduling`)는 global 공통 설정에 두고, 각 작업의 자동 실행 여부는 그 모듈의 설정값으로 끈다. 스케일아웃이 실제로 필요해지면 중복 실행 방지와 분산 잠금을 다시 검토한다. | 지금 필요하지 않은 확장성을 위해 구현 복잡도와 테스트 범위를 늘리지 않는다. 멱등 작업은 중복 실행돼도 결과가 같다. | BE-08 1라운드 Q2·Q3(사용자 범위 명시), Issue #30, 2026-11-27 |
 | G-D017 | `/api/v1/admin/**`는 ADMIN 역할(`ROLE_ADMIN`, 인증 필터가 Access Token `role`로 부여)이 있을 때만 허용한다. global 보안 체인의 URL 규칙(`hasRole("ADMIN")`)으로 하고, 공개 경로 규칙 뒤·나머지 인증 규칙 앞에 둔다. 관리자 경로는 공개 경로와 겹치지 않는다. 미인증은 401 `AUTH_UNAUTHENTICATED`, 역할 없음은 403 `AUTH_ACCESS_DENIED`로 기존 계약(G-D003)을 그대로 쓴다. `@EnableMethodSecurity`·`@PreAuthorize`는 쓰지 않는다. global은 경로 접두와 역할 이름 문자열만 알고 member 내부 타입에 의존하지 않는다(G-D001, G-D015 경계 검사 유지). | 역할 인가 규칙을 보안 체인 한 곳에 두면 새 관리자 메서드에 인가를 빠뜨릴 위험이 적다. 메서드 보안은 global 설정 변경과 중복 테스트를 늘린다. 변경 API의 요청자 재확인은 member가 잠금 안에서 따로 한다(MB-D037). | Member BE-10 3라운드 Q8, Issue #39, 2026-11-29 |
+| G-D018 | 로그인 세션 저장소 장애(G-D007의 "저장소 오류")가 공개 경로 요청에서 나면 인증 주체를 넣지 않고 익명으로 계속한다. 공개 경로는 보안 체인 `permitAll`과 같은 매처(HTTP 메서드 포함: 각 모듈의 `PublicEndpointContributor` 경로와 `/actuator/health`)로 판정한다. 그 밖의 경로는 G-D007대로 503이고 통과시키지 않는다. 응답 쿠키는 바꾸지 않는다. G-D007·MB-D019 본문은 유지하고 이 결정이 공개 경로에 한해 보완한다. 공개 API가 자체로 Redis를 쓰면(가입·로그인·OTP 등) 그 API는 MB-D019대로 503이다. | 공개 API는 인증이 필요 없으므로 세션 확인 실패로 막을 이유가 없고, 인증 주체를 넣지 않아 인증 우회가 아니다(장애 중 로그인 회원은 익명과 같다). 같은 매처를 써서 공개 경로 목록을 두 곳에 두지 않는다. 지금 공개 API 중 로그인 여부로 응답이 달라지는 것은 없다. | Broadcast BC-BE-02 Phase 5 CodeRabbit 2차 R2 Q1=a, Issue #64, 2026-12-02 |
 
 ## 4. 공통 미결
 

@@ -13,12 +13,14 @@ import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import java.time.Instant;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -29,7 +31,7 @@ import testsupport.StubBreachedPasswordCheckerConfiguration;
 
 /**
  * MB-T029: Redis를 쓸 수 없으면 가입·로그인·OTP·로그인 세션 검증을 503으로 거부하고 인증 쿠키를 주지 않는다(MB-D019, fail-closed).
- * Redis 컨테이너 없이 닿지 않는 주소로 띄운다.
+ * 공개 경로는 세션 저장소 장애에도 인증 주체 없이 계속한다(G-D018). Redis 컨테이너 없이 닿지 않는 주소로 띄운다.
  */
 @SpringBootTest(properties = {
         "spring.data.redis.host=127.0.0.1",
@@ -49,6 +51,15 @@ class RedisUnavailableIntegrationTest {
 
     @Autowired
     private AccessTokenIssuer issuer;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @AfterEach
+    void cleanUp() {
+        jdbc.update("DELETE FROM broadcasts");
+        jdbc.update("DELETE FROM members");
+    }
 
     @Test
     void signupIsRejectedWhenRateLimitStoreIsDown() throws Exception {
@@ -95,5 +106,59 @@ class RedisUnavailableIntegrationTest {
         mockMvc.perform(get("/api/v1/members/me").cookie(new Cookie(AuthCookieNames.ACCESS_TOKEN, token)))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("AUTH_SESSION_STORE_UNAVAILABLE"));
+    }
+    @Test
+    void publicBroadcastDetailWorksWithValidAccessTokenWhenSessionStoreIsDown() throws Exception { // G-D018
+        long id = insertBroadcast();
+
+        MockHttpServletResponse response = mockMvc.perform(get("/api/v1/broadcasts/" + id)
+                        .cookie(new Cookie(AuthCookieNames.ACCESS_TOKEN, validToken())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andReturn().getResponse();
+
+        assertThat(response.getHeaders("Set-Cookie")).noneMatch(value -> value.startsWith(AuthCookieNames.ACCESS_TOKEN));
+    }
+
+    @Test
+    void publicBroadcastDetailWorksWithoutAccessTokenWhenSessionStoreIsDown() throws Exception { // G-D018
+        long id = insertBroadcast();
+
+        mockMvc.perform(get("/api/v1/broadcasts/" + id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id));
+    }
+
+    @Test
+    void broadcastCreateIsServiceUnavailableWhenSessionStoreIsDown() throws Exception { // G-D007, G-D018
+        mockMvc.perform(post("/api/v1/broadcasts").with(csrf())
+                        .cookie(new Cookie(AuthCookieNames.ACCESS_TOKEN, validToken()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"방송\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("AUTH_SESSION_STORE_UNAVAILABLE"));
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM broadcasts", Integer.class)).isZero();
+    }
+
+    @Test
+    void myBroadcastsIsServiceUnavailableWhenSessionStoreIsDown() throws Exception { // G-D007, G-D018
+        mockMvc.perform(get("/api/v1/broadcasts/me").cookie(new Cookie(AuthCookieNames.ACCESS_TOKEN, validToken())))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("AUTH_SESSION_STORE_UNAVAILABLE"));
+    }
+
+    private String validToken() {
+        String sid = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
+        return issuer.issue(42L, "USER", sid, Instant.now().plus(Duration.ofDays(1))).value();
+    }
+
+    /** 도메인을 거치지 않는 READY 방송 Fixture(BC-D014). */
+    private long insertBroadcast() {
+        long ownerId = jdbc.queryForObject("INSERT INTO members (username, password_hash, email, email_verified, "
+                + "nickname, role, account_type, account_status, created_at, updated_at) VALUES ('owner01', 'x', "
+                + "'owner01@example.com', true, '방송자', 'USER', 'LOCAL', 'ACTIVE', now(), now()) RETURNING id", Long.class);
+        return jdbc.queryForObject("INSERT INTO broadcasts (owner_id, title, stream_path_id, status, version, created_at, "
+                + "updated_at) VALUES (?, '방송', 'path-redis-down', 'READY', 0, now(), now()) RETURNING id", Long.class,
+                ownerId);
     }
 }

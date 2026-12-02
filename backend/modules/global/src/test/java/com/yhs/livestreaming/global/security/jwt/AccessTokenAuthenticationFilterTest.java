@@ -21,12 +21,13 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.ModelAndView;
 
 /**
  * GL-T013: Access 쿠키 인증 필터(MB-D012, G-D007). Access 쿠키만 읽고, 잘못된 토큰은 익명으로 통과시키며(공개 API를 막지 않음),
- * 세션 저장소 오류는 체인을 멈추고 MVC 예외 처리기(ProblemDetail 503)로 넘긴다.
+ * 세션 저장소 오류는 체인을 멈추고 MVC 예외 처리기(ProblemDetail 503)로 넘긴다. 단 공개 경로는 인증 주체 없이 계속한다(G-D018).
  */
 class AccessTokenAuthenticationFilterTest {
 
@@ -54,8 +55,9 @@ class AccessTokenAuthenticationFilterTest {
         response.setStatus(503);
         return new ModelAndView();
     };
+    private final RequestMatcher publicRequests = request -> "/api/public".equals(request.getRequestURI());
     private final AccessTokenAuthenticationFilter filter =
-            new AccessTokenAuthenticationFilter(tokens, sessions, resolver);
+            new AccessTokenAuthenticationFilter(tokens, sessions, resolver, publicRequests);
 
     @AfterEach
     void clear() {
@@ -123,6 +125,22 @@ class AccessTokenAuthenticationFilterTest {
         assertThat(resolved.get()).isInstanceOf(LoginSessionStoreUnavailableException.class);
     }
 
+    @Test
+    void sessionStoreFailureOnPublicRequestContinuesAnonymously() throws Exception { // G-D018
+        sessionFailure = new LoginSessionStoreUnavailableException("redis down", new RuntimeException());
+        MockHttpServletRequest request = request(GOOD);
+        request.setRequestURI("/api/public");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        MockFilterChain chain = run(request, response);
+
+        assertThat(chain.getRequest()).isNotNull();
+        assertThat(seenByChain.get()).isNull();
+        assertThat(resolved.get()).isNull();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+    }
+
     private MockHttpServletRequest request(String token) {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/x");
         request.setCookies(new Cookie(AuthCookieNames.ACCESS_TOKEN, token));
@@ -130,6 +148,10 @@ class AccessTokenAuthenticationFilterTest {
     }
 
     private MockFilterChain run(MockHttpServletRequest request) throws Exception {
+        return run(request, new MockHttpServletResponse());
+    }
+
+    private MockFilterChain run(MockHttpServletRequest request, MockHttpServletResponse response) throws Exception {
         seenByChain.set(null);
         SecurityContextHolder.clearContext();
         MockFilterChain chain = new MockFilterChain() {
@@ -140,7 +162,7 @@ class AccessTokenAuthenticationFilterTest {
                 super.doFilter(req, res);
             }
         };
-        filter.doFilter(request, new MockHttpServletResponse(), chain);
+        filter.doFilter(request, response, chain);
         return chain;
     }
 }

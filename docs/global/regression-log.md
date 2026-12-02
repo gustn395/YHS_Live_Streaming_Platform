@@ -31,3 +31,7 @@
 | 2026-11-29 18:09 | `./gradlew :modules:global:test :modules:member:test :app:test --rerun --continue` (S6 반영 뒤) | 성공(exit 0). global 55, member 451, app 194 통과 | |
 
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음, CI가 실행), 실행 가능한 WAR 기동·외부 Tomcat 배포 확인.
+| 2026-12-02 | `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.member.RedisUnavailableIntegrationTest"` (G-D018 RED) | 8건 중 1 실패(의도): 장애+유효 토큰 공개 상세 503 | 나머지 3건 신규(토큰 없음 200·생성 503·/me 503)는 기존 동작 |
+| 2026-12-02 | `.\gradlew.bat :modules:global:test --tests "*AccessTokenAuthenticationFilterTest"` (G-D018 RED) | 컴파일 실패(의도): 공개 경로 매처 생성자 없음 | |
+| 2026-12-02 | `.\gradlew.bat :modules:global:test --rerun`, `:app:test --tests RedisUnavailable·security.*·broadcast.*·architecture.*` (G-D018 GREEN) | 성공(exit 0). global 56, app 64 통과 | GL-T013·GL-T022 |
+| 2026-12-02 | `.\gradlew.bat :modules:global:test :app:build` (G-D018, S10 지적 0 뒤 S5·Commit 직전, clean 없음) | 성공(exit 0). global 56, app 250 통과(실패 0) | |

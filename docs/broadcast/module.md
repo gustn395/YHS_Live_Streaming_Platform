@@ -35,26 +35,37 @@
 
 ## 2. As-Is
 
-2026-12-01 BC-W01(Issue #56) 기준.
+2026-12-02 BC-W02(Issue #64) 기준.
 
-- 빌드: [modules/broadcast/build.gradle.kts](../../backend/modules/broadcast/build.gradle.kts) — global·member 프로젝트 의존(member는 아직 코드에서 쓰지 않음),
+- 빌드: [modules/broadcast/build.gradle.kts](../../backend/modules/broadcast/build.gradle.kts) — global·member 프로젝트 의존(member는 `MemberQueryApi`만 사용), springdoc(Spec 애너테이션),
   테스트는 Testcontainers PostgreSQL·Flyway.
 - domain: `Broadcast`(Entity, `BaseTimeEntity`·`@Version`, 전이 메서드 `start`·`interrupt`·`resume`·`end`, 상수 `RECONNECT_GRACE`),
   `BroadcastStatus`, `TransitionOutcome`([BC-D019](decisions.md#1-확정-결정)). 시각은 호출자가 넘기고 마이크로초로 잘라 저장·판정하며, null·역행 시각은 입력 오류(예외)다. 논리 삭제 메서드는 아직 없다(BC-W03).
-- app: 저장소 포트 `BroadcastRepository`(save·findById), `StreamPathIdGenerator`(Spring 빈 아님, BC-W02에서 연결).
-- out: `BroadcastJpaRepository`, `BroadcastRepositoryAdapter`.
+- app: `BroadcastService`(생성·상세·내 방송, 소유자 닉네임은 `MemberQueryApi.findById`, 없으면 `IllegalStateException` → 500·생성 롤백 [BC-D027](decisions.md#1-확정-결정)),
+  `BroadcastDetail`, `BroadcastErrorCode`(`BROADCAST_NOT_FOUND`), 저장소 포트 `BroadcastRepository`(save·findById·findActiveById·findActiveByOwner),
+  `StreamPathIdGenerator`(`@Component`). page·size·곱 범위 검사는 서비스가 한다([BC-D025](decisions.md#1-확정-결정)).
+- out: `BroadcastJpaRepository`(삭제 제외 조회 파생 쿼리), `BroadcastRepositoryAdapter`(내 방송 정렬 createdAt·id 내림차순).
 - 스키마: `db/migration/V20261201_1__broadcast_create_broadcasts.sql` — 15열, CHECK 5개([BC-D022](decisions.md#1-확정-결정)), UNIQUE `stream_path_id`,
   부분 인덱스 3개([BC-D023](decisions.md#1-확정-결정)). FK 없음.
-- in·공개 계약(`app.api`)·이벤트: 없음(BC-W02~W08).
-- 테스트: BC-T036~T039([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이 시각은 호출자 Clock이다.
+- in: `ApiV1BroadcastController`·`ApiV1BroadcastSpec`(3장), DTO `BroadcastCreateRequest`(strip·정규식 검증, ownerId 없음 [BC-D024](decisions.md#1-확정-결정)),
+  `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`, `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`만 공개),
+  `BroadcastOpenApiConfig`(생성의 쿠키·CSRF 요구를 하나로 합침).
+- 공개 계약(`app.api`)·이벤트·수정·삭제: 없음(BC-W03~W08).
+- 테스트: BC-T001~T005·T040·T036~T039, BC-T031·T032 일부([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이 시각은 호출자 Clock이다.
 
 ## 3. 공개 API
 
-- 해당 없음 (구현 전)
+REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions.md#1-확정-결정)). 다른 모듈용 공개 계약(`app.api`)은 아직 없다(BC-W08).
+
+| Method | 경로 | 인증 | 응답 |
+| --- | --- | --- | --- |
+| POST | `/api/v1/broadcasts` | Access 쿠키 + CSRF | 201 + Location + 상세. 400·401·403·500 |
+| GET | `/api/v1/broadcasts/{id}` (숫자) | 공개 | 200 상세. 404 `BROADCAST_NOT_FOUND`·500 |
+| GET | `/api/v1/broadcasts/me` | Access 쿠키 | 200 페이지(page·size). 400·401 |
 
 ## 4. 다른 모듈 의존
 
-To-Be([BC-D007](decisions.md#1-확정-결정)). 구현 전이다.
+To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W02까지 구현한 것: broadcast → global(인증 주체·공개 경로·오류 응답)과 broadcast → member(`MemberQueryApi.findById`). 나머지는 구현 전이다.
 
 | 방향 | 내용 |
 | --- | --- |
