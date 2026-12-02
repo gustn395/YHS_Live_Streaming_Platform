@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.global.security;
 
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -13,6 +14,9 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import com.yhs.livestreaming.global.auth.LoginSessionVerifier;
 import com.yhs.livestreaming.global.security.csrf.SpaCsrfTokenRequestHandler;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenAuthenticationFilter;
@@ -51,6 +55,15 @@ public class GlobalSecurityConfig {
         List<PublicEndpoint> publicEndpoints = contributors.orderedStream()
                 .flatMap(contributor -> contributor.publicEndpoints().stream())
                 .toList();
+        // permitAll과 인증 필터의 장애 처리(G-D018)가 같은 매처(메서드 포함)를 쓴다
+        PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        List<RequestMatcher> publicMatchers = new ArrayList<>();
+        publicMatchers.add(paths.matcher(HttpMethod.GET, "/actuator/health"));
+        publicMatchers.add(paths.matcher(HttpMethod.GET, "/actuator/health/**"));
+        for (PublicEndpoint endpoint : publicEndpoints) {
+            publicMatchers.add(paths.matcher(endpoint.method(), endpoint.pattern()));
+        }
+        RequestMatcher publicRequests = new OrRequestMatcher(publicMatchers);
 
         http
                 // G-D014: SPA 이중 제출. 공개 경로(로그인·가입·OTP)의 상태 변경 요청도 보호한다(무시 경로 없음).
@@ -68,16 +81,13 @@ public class GlobalSecurityConfig {
                 .requestCache(AbstractHttpConfigurer::disable)
                 // MB-D012·G-D007: Access 쿠키 인증. Bean으로 만들지 않고 여기서 한 번만 등록한다(서블릿 필터 중복 방지).
                 .addFilterBefore(new AccessTokenAuthenticationFilter(
-                                accessTokenVerifier, loginSessionVerifier, handlerExceptionResolver),
+                                accessTokenVerifier, loginSessionVerifier, handlerExceptionResolver, publicRequests),
                         AnonymousAuthenticationFilter.class)
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(new ProblemDetailAuthenticationEntryPoint(handlerExceptionResolver))
                         .accessDeniedHandler(new ProblemDetailAccessDeniedHandler(handlerExceptionResolver)))
                 .authorizeHttpRequests(authorize -> {
-                    authorize.requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll();
-                    for (PublicEndpoint endpoint : publicEndpoints) {
-                        authorize.requestMatchers(endpoint.method(), endpoint.pattern()).permitAll();
-                    }
+                    authorize.requestMatchers(publicRequests).permitAll();
                     authorize.requestMatchers(ADMIN_PATHS).hasRole(ADMIN_ROLE);
                     authorize.anyRequest().authenticated();
                 });
