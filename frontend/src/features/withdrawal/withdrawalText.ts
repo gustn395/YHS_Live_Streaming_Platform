@@ -36,6 +36,8 @@ export const WITHDRAWAL_TEXT = {
   retryLoad: '다시 시도',
   backToMyInfo: '내 정보로 돌아가기',
   // 실패 안내
+  /** 칸 오류가 있는 제출 실패의 오류 요약(FE-D028). 칸 옆 오류와 함께 보인다. */
+  fieldSummary: '입력값을 확인해 주세요. 표시된 항목을 고친 뒤 다시 시도해 주세요.',
   retry: '회원 탈퇴를 하지 못했습니다. 잠시 후 다시 시도해 주세요.',
   csrfUnavailable: COMMON_TEXT.csrfUnavailable,
   methodMismatch: '계정의 로그인 방식과 맞지 않는 확인 방식입니다. 화면을 새로 고친 뒤 다시 시도해 주세요.',

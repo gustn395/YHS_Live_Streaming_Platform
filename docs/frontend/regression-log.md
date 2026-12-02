@@ -896,3 +896,16 @@ AR-1([FE-D079](decisions.md#1-확정-결정)) 해결 근거: 409 `MEMBER_EXPECTE
 | S10 | `security-review`, 범위 `git diff origin/main`(87525be)과 새 파일 | 후보 0건(비밀번호·OTP가 storage·URL·history·로그에 없음, expectedMemberId 출처, 인증 범위·잠금·CSRF 불변, 위험 렌더링 API 없음, 인증 전환의 세대 조건, `/login` 고정 이동). 후보가 없어 오탐 검증 단계 해당 없음 |
 | 로컬 E2E 3회차(S6 반영 뒤 FULL) | 2회차와 같은 조건(메일 호스트 이름 덮어쓰기 포함) | **15 통과(4.7m)**, E2E-15 10.3s. `hibp_stub_check --min-ok 13` ok 15·unexpected 0, `oidc_stub_check` authorization_ok 3·denied 1·token_ok 2·jwks_ok 2·unexpected 0. 정리: 컨테이너·볼륨 0 |
 | S5(S6·S10 뒤) | lint / typecheck / `npx vitest run` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 67파일 1160건 통과 / 성공·가안 표지 없음 / 0 / 3건(테스트 고정 비밀번호 값, 비밀 아님) |
+| ⑤ 1차 | Commit 1a2bb9e(부모 87525be, 29파일) → `git push -u origin feature/63-frontend-withdrawal` | 원격 1a2bb9e 일치 |
+
+#### CodeRabbit 리뷰 대응(2026-12-02, 기준 1a2bb9e + 작업 트리)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| S8 검증 | 지적을 코드와 Backend로 확인 | CR-1 유효: 칸 오류로 끝난 제출(현재 비밀번호 규칙 위반, 서버의 비밀번호·OTP 불일치)에 오류 요약이 없음([FE-D028](decisions.md#1-확정-결정) 위반). CR-2 유효: `withdrawal_otp_issue.lua`가 새 발급 전에 이전 탈퇴 OTP를 `DEL`하고, `WithdrawalService.issueOtp`는 메일 실패면 새 발급을 취소하고 503 → 유효 OTP 없음, 간격 카운터는 유지. Architecture 1(같은 503)은 CR-2와 같음. Architecture 2(메일 발송 동안 공통 쿠키 잠금 보유)는 [FE-D061](decisions.md#1-확정-결정)의 기존 trade-off로 유지(사용자 지시, 대기 상한으로 제한), 코드 변경 없음 |
+| RED | `WithdrawalPage.test.tsx`에 오류 요약 단언 3곳(규칙 위반·비밀번호 불일치·OTP 불일치)과 메일 발송 실패 2건(재발급·첫 발급) 추가 → 실행 | 문구 추가 뒤 4건 실패(오류 요약 alert 없음 3, 재발급 503 뒤 OTP 칸 남음 1). 기대한 이유. 첫 발급 503은 이미 맞는 동작을 고정 |
+| GREEN | `WithdrawalForm`: 칸 오류 때 `FormBanner` 오류 요약(`fieldSummary`) + 기존 칸 오류·포커스 유지, 칸을 고치면 요약도 지움. 발급 503 `MEMBER_OTP_DELIVERY_UNAVAILABLE`이면 `discardOtp`(재발급 대기 유지, [FE-D087](decisions.md#1-확정-결정)) | withdrawal 4파일 93/93 |
+| S5 | lint / typecheck / `npx vitest run` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 67파일 1162건 통과 / 성공·가안 표지 없음 / 0 / 1건(테스트 고정 비밀번호 값) |
+| E2E | 실행하지 않음 | 바뀐 경로(칸 오류 요약, GOOGLE 발급 503)는 E2E-15(LOCAL 성공 흐름)에 없다. 사용자 지시 범위(lint·typecheck·Vitest·build) |
+| S10 | `security-review`, 범위 `git diff HEAD`(1a2bb9e)의 `WithdrawalForm.tsx`·`withdrawalText.ts` | 후보 0건(요약 문구는 고정 문자열·위험 렌더링 없음, 비밀번호·OTP 값 노출 없음, `discardOtp`는 화면 상태만, 요청·CSRF 불변) |
+| S5(S10 뒤) | lint / typecheck / withdrawal 4파일 Vitest / `git diff --check`(S5 뒤 코드 변경 없음, 문서만) | 0 / 0 / 93건 통과 / 0 |

@@ -158,6 +158,9 @@ describe('진입과 확인(FE-T075)', () => {
     await user.type(passwordInput(), 'short');
     await user.click(submitButton());
     expect(await screen.findByText(/10~30자/)).toBeInTheDocument();
+    // 오류 요약(role=alert)과 첫 오류 칸 포커스(FE-D028, CodeRabbit CR-1)
+    expect(await screen.findByRole('alert')).toHaveTextContent(WITHDRAWAL_TEXT.fieldSummary);
+    expect(passwordInput()).toHaveFocus();
     expect(bodies).toEqual([]);
   });
 
@@ -230,6 +233,7 @@ describe('LOCAL 결과 처리(FE-T077)', () => {
     await fillLocal(user);
     await user.click(submitButton());
     expect(await screen.findByText(WITHDRAWAL_TEXT.passwordMismatch)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(WITHDRAWAL_TEXT.fieldSummary);
     expect(passwordInput()).toHaveValue('');
     expect(passwordInput()).toHaveFocus();
     expect(router.state.location.pathname).toBe('/app/me/withdrawal');
@@ -366,6 +370,7 @@ describe('GOOGLE 탈퇴 OTP(FE-T076)', () => {
     await issueAndFill(user, '1111');
     await user.click(submitButton());
     expect(await screen.findByText(WITHDRAWAL_TEXT.otpMismatch)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(WITHDRAWAL_TEXT.fieldSummary);
     expect(otpInput()).toHaveValue('');
     expect(otpInput()).toHaveFocus();
   });
@@ -522,5 +527,39 @@ describe('S6 보완(FE-D086)', () => {
     expect(await screen.findByText('로그아웃했습니다.')).toBeInTheDocument();
     expect(screen.queryByText(WITHDRAWAL_TEXT.done)).toBeNull();
     expect(fake.posted).toEqual([]);
+  });
+});
+
+describe('CodeRabbit 반영(FE-D087)', () => {
+  it('재발급 메일 발송 실패(503 MEMBER_OTP_DELIVERY_UNAVAILABLE)면 기존 발급 상태(입력·만료 표시)를 버리고 안내한다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      meSequence(() => HttpResponse.json(google()));
+      const issues = onPost(WITHDRAWAL_OTP, issued, problem(503, 'MEMBER_OTP_DELIVERY_UNAVAILABLE'));
+      const { user } = renderApp('/app/me/withdrawal', { advanceTimers: vi.advanceTimersByTime });
+      await issueAndFill(user, '0420');
+      await act(async () => {
+        vi.advanceTimersByTime(61_000);
+      });
+      await user.click(screen.getByRole('button', { name: WITHDRAWAL_TEXT.reissueOtp }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(WITHDRAWAL_TEXT.deliveryUnavailable);
+      expect(screen.queryByRole('textbox', { name: WITHDRAWAL_TEXT.otpLabel })).toBeNull();
+      expect(screen.queryByText(/남은 시간/)).toBeNull();
+      expect(submitButton()).toBeDisabled();
+      expect(issues).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('첫 발급의 메일 발송 실패는 발급 상태를 만들지 않고, 그 밖의 발급 실패 안내는 그대로다', async () => {
+    meSequence(() => HttpResponse.json(google()));
+    onPost(WITHDRAWAL_OTP, problem(503, 'MEMBER_OTP_DELIVERY_UNAVAILABLE'));
+    const { user } = renderApp('/app/me/withdrawal');
+    await user.click(await screen.findByRole('checkbox', { name: WITHDRAWAL_TEXT.agree }));
+    await user.click(issueButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(WITHDRAWAL_TEXT.deliveryUnavailable);
+    expect(screen.queryByRole('textbox', { name: WITHDRAWAL_TEXT.otpLabel })).toBeNull();
+    expect(issueButton()).toBeEnabled();
   });
 });

@@ -171,6 +171,11 @@ export function WithdrawalForm({ client, owner, accountType }: { client: ApiClie
       return;
     }
     if (failure.kind !== 'notice') return;
+    if (failure.message === 'deliveryUnavailable') {
+      // 서버는 새 발급 전에 이전 탈퇴 OTP를 지우고, 메일을 보내지 못하면 새 발급도 취소한다(member MB-D046 ④). 남은 유효 OTP가
+      // 없으므로 기존 발급 상태(입력·만료 표시)를 버린다. 재발급 대기는 그대로 둔다(FE-D087, CodeRabbit CR-2).
+      discardOtp();
+    }
     if (failure.message === 'tooMany' && failure.retryAfterSeconds !== undefined) {
       setReissueDeadline(deadlineAfter(failure.retryAfterSeconds));
       show(statusBanner(WITHDRAWAL_TEXT.tooManyWithTime(retryMinutes(failure.retryAfterSeconds))));
@@ -191,6 +196,8 @@ export function WithdrawalForm({ client, owner, accountType }: { client: ApiClie
       const error = validateCurrentPassword(password);
       setPasswordError(error);
       if (error !== null) {
+        // 제출 실패 오류 요약(role=alert)과 첫 오류 칸 포커스(FE-D028, CodeRabbit CR-1)
+        show(errorBanner(WITHDRAWAL_TEXT.fieldSummary));
         focusOn('password');
         return;
       }
@@ -228,11 +235,13 @@ export function WithdrawalForm({ client, owner, accountType }: { client: ApiClie
     if (failure.kind !== 'notice') return;
     if (failure.field === 'password') {
       setPasswordError(WITHDRAWAL_TEXT.passwordMismatch);
+      show(errorBanner(WITHDRAWAL_TEXT.fieldSummary));
       focusOn('password');
       return;
     }
     if (failure.field === 'otp') {
       setCodeError(WITHDRAWAL_TEXT.otpMismatch);
+      show(errorBanner(WITHDRAWAL_TEXT.fieldSummary));
       focusOn('otp');
       return;
     }
@@ -282,7 +291,10 @@ export function WithdrawalForm({ client, owner, accountType }: { client: ApiClie
           inputRef={passwordRef}
           onChange={(value) => {
             setPassword(value);
-            setPasswordError(null);
+            if (passwordError !== null) {
+              setPasswordError(null);
+              clear();
+            }
           }}
         />
       ) : (
@@ -305,7 +317,10 @@ export function WithdrawalForm({ client, owner, accountType }: { client: ApiClie
                 value={code}
                 onChange={(e) => {
                   setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, OTP_LENGTH));
-                  setCodeError(null);
+                  if (codeError !== null) {
+                    setCodeError(null);
+                    clear();
+                  }
                 }}
               />
               <p id={`${otpId}-hint`} className={styles.hint}>
