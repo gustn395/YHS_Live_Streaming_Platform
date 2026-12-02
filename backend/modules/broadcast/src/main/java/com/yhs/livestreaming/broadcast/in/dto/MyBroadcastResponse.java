@@ -15,7 +15,7 @@ public record MyBroadcastResponse(
         @Schema(description = "방송 상태") BroadcastStatus status,
         @Schema(description = "최초 시작 시각(READY면 null)") Instant startedAt,
         @Schema(description = "최근 비정상 중단 시각") Instant interruptedAt,
-        @Schema(description = "서버 기준 재연결 마감 시각(INTERRUPTED일 때만 값)") Instant reconnectDeadlineAt,
+        @Schema(description = "서버 기준 재연결 마감 시각. 비정상 중단 때 정해지고 재연결하면 비며, 중단 상태에서 종료하면 ENDED에도 남는다. 재연결은 status가 INTERRUPTED이고 이 시각 전일 때만 가능하다") Instant reconnectDeadlineAt,
         @Schema(description = "종료 시각") Instant endedAt,
         @Schema(description = "등록 시각") Instant createdAt) {
 

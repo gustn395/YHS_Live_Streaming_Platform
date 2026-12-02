@@ -12,9 +12,7 @@
 | --- | --- | --- | --- | --- | --- |
 | BC-T001 | 정상 생성 | 201·`Location: /api/v1/broadcasts/{id}`·상세 본문, 상태 READY, ownerId는 인증 회원(본문에 넣은 ownerId 무시), 송출 경로 식별자 생성·UNIQUE, 응답에 식별자 없음. `BroadcastApiIntegrationTest` | B-01, BRD-01 | BC-D006, BC-D026 | BC-W02 |
 | BC-T002 | 비로그인 생성 | 401 `AUTH_UNAUTHENTICATED`(G-D003), CSRF 토큰 없음 403 `AUTH_CSRF_INVALID`, 둘 다 저장 0건. `BroadcastApiIntegrationTest` | B-01, BRD-02 | G-D004, G-D014 | BC-W02 |
-| BC-T003 | 생성 입력 검증 | 400 `errors[]`: 제목 누락·공백만·151자(code point, 보조 평면 문자 포함)·Cc·Cf, 설명 501자·`
-`·`
-`·`	` 외 Cc·Cf. 통과: 제목 150자, 설명 500자·줄바꿈·탭, 저장 값은 strip, 빈 설명은 null. `BroadcastCreateRequestTest`(규칙 경계), `BroadcastApiIntegrationTest`(웹 연결) | B-01 | BC-D024 | BC-W02 |
+| BC-T003 | 생성 입력 검증 | 400 `errors[]`: 제목 누락·공백만·151자(code point, 보조 평면 문자 포함)·Cc·Cf, 설명 501자·`\n`·`\r`·`\t` 외 Cc·Cf. 통과: 제목 150자, 설명 500자·줄바꿈·탭, 저장 값은 strip, 빈 설명은 null. `BroadcastCreateRequestTest`(규칙 경계), `BroadcastApiIntegrationTest`(웹 연결) | B-01 | BC-D024 | BC-W02 |
 | BC-T004 | 공개 상세 | 비로그인 200. id·ownerId·ownerNickname·title·description·status·시작·중단·종료 시각·reconnectDeadlineAt·createdAt. 식별자 없음. 탈퇴 회원 닉네임은 member 값 그대로. 없는 방송과 논리 삭제 방송(Fixture)은 404 `BROADCAST_NOT_FOUND`. `BroadcastApiIntegrationTest`, `BroadcastRepositoryAdapterTest` | B-03, 4.4 | BC-D011, BC-D013, BC-D026 | BC-W02 |
 | BC-T005 | 내 방송 | 비로그인 `/me`는 401(공개 상세 패턴에 걸리지 않음), 로그인하면 자기 방송만·타 회원과 삭제 방송(Fixture) 제외, createdAt·id 내림차순(같은 createdAt 안정 정렬), page<0·size 0·101·page×size > `Integer.MAX_VALUE`는 400 `COMMON_INVALID_INPUT`, 마지막 페이지. `BroadcastApiIntegrationTest`, `BroadcastRepositoryAdapterTest` | 4.1 | G-D004, BC-D025 | BC-W02 |
 | BC-T040 | 소유자 없음 | `MemberQueryApi`가 소유자를 찾지 못하면 상세 500 `COMMON_INTERNAL_ERROR`·ERROR 로그(broadcastId·ownerId), 생성은 500·저장 0건(롤백, 요청이 끝난 뒤 확인). `BroadcastApiIntegrationTest` | — | BC-D027 | BC-W02 |
