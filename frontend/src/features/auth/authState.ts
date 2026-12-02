@@ -19,9 +19,12 @@ export type InitError =
 
 /**
  * 인증이 끝난 사유(FE-D048·FE-D049·FE-D052·FE-D077). reauthRequired는 명시적 로그인·OTP 성공 전까지 자동 복원하지 않는다.
- * signedOutAll은 이 탭에서 모든 기기 로그아웃이 성공한 것이다. 다른 탭은 로그아웃 알림으로 signedOut이 된다.
+ * signedOutAll은 이 탭에서 모든 기기 로그아웃이, withdrawn은 이 탭에서 회원 탈퇴가 성공한 것이다(FE-D084). 다른 탭은 로그아웃
+ * 알림으로 signedOut이 된다.
  */
-export type SessionEndReason = 'sessionLost' | 'reauthRequired' | 'signedOut' | 'signedOutAll' | 'accountDisabled';
+export type SessionEndReason = 'sessionLost' | 'reauthRequired' | 'signedOut' | 'signedOutAll' | 'withdrawn' | 'accountDisabled';
+/** 서버가 이 브라우저의 세션 종료를 확인한 요청(모든 기기 로그아웃·회원 탈퇴)이 이 탭에 남기는 사유. */
+export type ServerSignOutReason = Extract<SessionEndReason, 'signedOutAll' | 'withdrawn'>;
 export type UnauthenticatedReason = 'initial' | SessionEndReason;
 /** 화면 요청이 받은 응답으로 알리는 종료 사유(FE-D057 (3)). */
 export type ReportedSessionEnd = Extract<SessionEndReason, 'accountDisabled' | 'reauthRequired'>;

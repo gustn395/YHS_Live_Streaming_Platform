@@ -116,7 +116,7 @@ test('E2E-14 내 정보에서 모든 기기 로그아웃하면 로그인 화면�
   const sent = await request;
   // CSRF 헤더는 값이 아니라 있는지만 본다(단언 실패 출력에 토큰 값이 찍히지 않게, fe06-e2e-ci.md Q10)
   expect(sent.headers()['x-xsrf-token'] !== undefined).toBe(true);
-  // FE-13: 본문에 화면이 확인한 회원 ID를 싣는다. BE-14(#59) Merge 전 main Backend는 본문을 읽지 않고 204를 준다(MB-D048 ⑤)
+  // FE-13: 본문에 화면이 확인한 회원 ID를 싣는다. Backend가 인증 주체와 일치하는지 검증한다(MB-D048, BE-14 #61)
   expect(sent.postDataJSON()).toEqual({ expectedMemberId: me.memberId });
   expect((await response).status()).toBe(204);
 

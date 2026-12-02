@@ -11,6 +11,7 @@ import { PasswordResetRequestPage } from './pages/PasswordResetRequestPage';
 import { RouteError } from './pages/RouteError';
 import { SignupCompletePage } from './pages/SignupCompletePage';
 import { SignupPage } from './pages/SignupPage';
+import { WithdrawalPage } from './pages/WithdrawalPage';
 import { Forbidden, NotFound, ProtectedHome, PublicHome } from './pages/SimplePages';
 
 /** React Router data 모드 경로(FE-D012). 공개 경로와 인증 필요 경로(RequireAuth 아래)를 나눈다. */
@@ -47,6 +48,7 @@ export const appRoutes: RouteObject[] = [
               { path: 'app', element: <ProtectedHome /> },
               { path: 'app/me', element: <MyInfoPage /> },
               { path: 'app/me/password', element: <PasswordChangePage /> },
+              { path: 'app/me/withdrawal', element: <WithdrawalPage /> },
             ],
           },
         ],

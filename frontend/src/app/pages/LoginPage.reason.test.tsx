@@ -19,6 +19,7 @@ describe('로그인 화면 사유 안내', () => {
   it.each<[UnauthenticatedReason, string]>([
     ['signedOut', '로그아웃했습니다.'],
     ['signedOutAll', '모든 기기에서 로그아웃했습니다.'],
+    ['withdrawn', '회원 탈퇴가 완료되었습니다.'],
     ['reauthRequired', '로그인 상태를 확인할 수 없어 다시 로그인이 필요합니다.'],
     ['accountDisabled', '사용할 수 없는 계정입니다.'],
     ['sessionLost', '로그인이 만료되었습니다. 다시 로그인해 주세요.'],

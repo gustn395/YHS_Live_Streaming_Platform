@@ -15,7 +15,7 @@ import { ApiRequestError } from '../../shared/api/requestOptions';
  */
 export type LogoutAllOutcome = 'retry' | 'unknown' | 'silent' | 'mismatch';
 
-/** 예상 memberId 불일치 오류 코드(member MB-D048, BE-14 #59 예정). */
+/** 예상 memberId 불일치 오류 코드(member MB-D048, BE-14 #61). 회원 탈퇴 분류도 쓴다(FE-D082). */
 export const MEMBER_EXPECTED_MEMBER_MISMATCH = 'MEMBER_EXPECTED_MEMBER_MISMATCH';
 
 export function classifyLogoutAllFailure(error: unknown): LogoutAllOutcome {

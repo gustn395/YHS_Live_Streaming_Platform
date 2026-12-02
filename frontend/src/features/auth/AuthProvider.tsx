@@ -4,7 +4,7 @@ import { ApiError } from '../../shared/api/apiError';
 import type { AuthAdapter } from './authAdapter';
 import type { AuthMessage } from './authChannel';
 import { AuthContext, type AuthContextValue, type LogoutResult } from './authContext';
-import { authReducer, initialAuthState, type AuthState, type ReportedSessionEnd, type SessionEndReason } from './authState';
+import { authReducer, initialAuthState, type AuthState, type ReportedSessionEnd, type ServerSignOutReason, type SessionEndReason } from './authState';
 import { classifyInitFailure } from './classifyInitFailure';
 import type { AuthPrincipal } from './memberAuthApi';
 import type { CheckResult } from './refreshCoordinator';
@@ -348,7 +348,7 @@ export function AuthProvider<P>({
    * 지운 것은 확정이므로 기존 로그아웃처럼 표시 해제와 알림은 전환 여부와 관계없이 한다.
    */
   const finishSignOut = useCallback(
-    (epoch: number, reason: 'signedOut' | 'signedOutAll'): boolean => {
+    (epoch: number, reason: 'signedOut' | ServerSignOutReason): boolean => {
       if (!lifecycle) return false;
       lifecycle.markers.clearRefreshState();
       const ended = scope.endSession(epoch, reason);
@@ -375,12 +375,12 @@ export function AuthProvider<P>({
     }
   }, [lifecycle, scope, finishSignOut]);
 
-  // 모든 기기 로그아웃은 요청을 시작한 세대가 그대로 인증 상태일 때만 전환한다. 이전 세대 응답으로 지금 세션을 끝내거나
-  // 알림을 보내지 않는다(FE-D077 (2), 기존 Auth Epoch 검증 유지).
+  // 모든 기기 로그아웃·회원 탈퇴는 요청을 시작한 세대가 그대로 인증 상태일 때만 전환한다. 이전 세대 응답으로 지금 세션을
+  // 끝내거나 알림을 보내지 않는다(FE-D077 (2)·FE-D084, 기존 Auth Epoch 검증 유지).
   const completeSignOutAll = useCallback(
-    (epoch: number): boolean => {
+    (epoch: number, reason: ServerSignOutReason = 'signedOutAll'): boolean => {
       if (!lifecycle || !scope.isAuthenticated() || scope.currentEpoch() !== epoch) return false;
-      return finishSignOut(epoch, 'signedOutAll');
+      return finishSignOut(epoch, reason);
     },
     [lifecycle, scope, finishSignOut],
   );

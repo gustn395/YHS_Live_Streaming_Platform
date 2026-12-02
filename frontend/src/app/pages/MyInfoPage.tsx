@@ -5,6 +5,7 @@ import { PASSWORD_TEXT } from '../../features/password/passwordText';
 import { NicknameEditor } from '../../features/profile/NicknameEditor';
 import { PROFILE_TEXT } from '../../features/profile/profileText';
 import { useMemberProfile } from '../../features/profile/useMemberProfile';
+import { WITHDRAWAL_TEXT } from '../../features/withdrawal/withdrawalText';
 import { apiClient } from '../apiClient';
 import styles from './MyInfoPage.module.css';
 import { myInfoNoticeOf } from './myInfoFlowState';
@@ -12,7 +13,7 @@ import { myInfoNoticeOf } from './myInfoFlowState';
 /**
  * 내 정보 화면 `/app/me`(FE-D055·FE-D058). 표시 항목은 닉네임·이메일·로그인 방식이고 LOCAL만 아이디를 더한다.
  * memberId·role·accountStatus·emailVerified는 표시하지 않는다. LOCAL만 비밀번호 변경 링크를 둔다(FE-D063 (3)).
- * 모든 기기 로그아웃은 회원 종류와 관계없이 둔다(FE-D075).
+ * 모든 기기 로그아웃과 회원 탈퇴 링크는 회원 종류와 관계없이 둔다(FE-D075·FE-D081).
  * 비밀번호 변경 성공 안내는 history state로 받아 한 번 보인 뒤 지운다(FE-D066 (1)).
  */
 export function MyInfoPage() {
@@ -66,6 +67,12 @@ export function MyInfoPage() {
       {profile !== null && owner !== null && (
         // 계정 관리: 모든 기기 로그아웃은 LOCAL·GOOGLE 공통이다(FE-D075). 주체가 바뀌면 확인·결과 상태를 새로 시작한다.
         <LogoutAllSection key={`${owner.epoch}:${owner.memberId}`} client={apiClient} owner={owner} />
+      )}
+      {profile !== null && owner !== null && (
+        // 계정 관리: 회원 탈퇴는 별도 화면이다(FE-D081 (1))
+        <p>
+          <Link to="/app/me/withdrawal">{WITHDRAWAL_TEXT.link}</Link>
+        </p>
       )}
     </main>
   );

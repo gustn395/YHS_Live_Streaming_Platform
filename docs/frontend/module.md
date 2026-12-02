@@ -66,6 +66,8 @@ FE-10(#55, 브랜치 `feature/55-frontend-logout-all`, 기준 main fc0c25d, 커�
 요청·결과 분류·성공 전환 `completeSignOutAll`·미인증 사유 `signedOutAll`)과 E2E-14다.
 FE-13(#60, 브랜치 `feature/60-frontend-expected-member-id`, 기준 main db5cdf4, 커밋 전 작업 트리)에서 바뀐 것은 모든 기기 로그아웃 요청 본문의
 `expectedMemberId`, 409 불일치의 재인증 필요 처리, 화면 주체 확인과 E2E-14 본문 단언이다.
+FE-11(#63, 브랜치 `feature/63-frontend-withdrawal`, 기준 main 87525be, 커밋 전 작업 트리)에서 바뀐 것은 회원 탈퇴 화면(`/app/me/withdrawal`, 새
+`features/withdrawal`), 미인증 사유 `withdrawn`과 그 가드 이동, 내 정보 화면의 탈퇴 링크, E2E-15다.
 
 - 빌드: Vite 8.3.8 + TypeScript 6.0.3, React 19.3.1, React Router 7.18.5(data 모드), Axios 1.21.1. 의존성 버전·선정 근거는
   [regression-log.md](regression-log.md). Node `^24.15.0`(`engines`), `.nvmrc` 24.
@@ -154,7 +156,7 @@ FE-13(#60, 브랜치 `feature/60-frontend-expected-member-id`, 기준 main db5cd
   아니면 `scope.markAuthenticated(현재 세대)`로 이전 세대 session 요청을 취소한 뒤 Reducer `LOGIN_SUCCEEDED`(`unauthenticated`·`authenticated`에서
   세대 +1, 다른 세대·`initializing`은 무시).
 - 인증 생명주기(FE-05, [FE-D045](decisions.md#1-확정-결정)~[FE-D053](decisions.md#1-확정-결정)):
-  - 상태: 미인증 사유 `initial`·`sessionLost`·`reauthRequired`·`signedOut`·`signedOutAll`(FE-10)·`accountDisabled`. `SESSION_LOST`는 사유를 받고(생략하면 sessionLost) 세대 +1,
+  - 상태: 미인증 사유 `initial`·`sessionLost`·`reauthRequired`·`signedOut`·`signedOutAll`(FE-10)·`withdrawn`(FE-11)·`accountDisabled`. `SESSION_LOST`는 사유를 받고(생략하면 sessionLost) 세대 +1,
     `PRINCIPAL_UPDATED`는 세대 유지(memberId 비교는 Provider). 초기화 결과 미인증도 사유(`reauthRequired`·`accountDisabled`)를
     가질 수 있다. `sessionScope.endSession(세대, 사유)`가 인증 상태에서만 세대를 올리고 리스너에 (세대, 사유)를 알린다(`reportSessionLost`는 sessionLost).
   - `authMarkers.ts`: 재인증 필요 표시(sessionStorage `yhs.auth.reauthRequired`=`1`, 탭별)와 Refresh 진행 중·결과 불명 표시(localStorage
@@ -192,6 +194,7 @@ FE-13(#60, 브랜치 `feature/60-frontend-expected-member-id`, 기준 main db5cd
     `pageshow`(persisted)에 인증 상태면 재확인(401이면 Refresh 절차). `logout()`은 진행 중이면 `busy`, 생명주기가 없거나 미인증이면 `failed`, 204면 결과 불명 표시 해제·`endSession(signedOut)`·로그아웃 알림, 실패면 `failed`(상태 유지).
     FE-10에서 204 뒤 전환을 내부 `finishSignOut(세대, 사유)`로 묶어 `logout()`과 `completeSignOutAll(세대)`가 함께 쓴다(`logout()` 동작은 그대로). `completeSignOutAll`은
     인증 상태이고 세대가 같을 때만 결과 불명 표시 해제·`endSession(signedOutAll)`·로그아웃 알림을 하고 true, 요청은 보내지 않는다.
+    FE-11에서 `completeSignOutAll(세대, 사유 = 'signedOutAll')`로 사유(`ServerSignOutReason`: `signedOutAll`·`withdrawn`)를 받는다. 알림 종류는 그대로다.
     `completeLogin`은 두 표시를 지우고 로그인 알림을 보낸다. Context에 `logout`·`verifyOtp`(lifecycle이 있을 때만)를 더했다. FE-07에서 `reportSessionEnd(epoch, reason)`을
     더했다: 인증 상태이고 세대가 같을 때만, `accountDisabled`는 `endSession`+결과 불명 표시 해제(FE-D048 (5))+세션 상실 알림, `reauthRequired`는 재인증 표시+`endSession`(알림 없음), 서버 로그아웃 없음. lifecycle이 없는 어댑터(테스트 가안)는
     401이면 FE-04처럼 세션 상실만 한다.
@@ -204,7 +207,8 @@ FE-13(#60, 브랜치 `feature/60-frontend-expected-member-id`, 기준 main db5cd
     FE-13([FE-D080](decisions.md#1-확정-결정)): 화면 주체 `owner`(`{epoch, memberId}`, 내 정보 화면의 회원 프로필 주체)를 prop으로 받아 그 memberId를
     `expectedMemberId`로 보낸다. 보낼 때마다(처음·다시 시도) 화면 주체와 현재 인증 주체(세대·memberId)가 다르면 보내지 않고 처음 상태로 돌아간다.
     409 `MEMBER_EXPECTED_MEMBER_MISMATCH`는 `mismatch`로 분류해 `reportSessionEnd(화면 세대, 'reauthRequired')`만 부르고 이동은 가드가 한다(알림·추가 요청 없음).
-    한계: 회원 불일치의 서버 검증은 member MB-D048(BE-14 #59 예정)이 Merge된 뒤 켜진다. 그 전 main Backend는 본문을 읽지 않는다. `RedirectIfAuthenticated.tsx`:
+    회원 불일치의 서버 검증은 member MB-D048(BE-14 #61)이 한다. `RequireAuth.tsx`: 미인증이면 `/login?from=` replace, 사유가 `withdrawn`(FE-11)이면
+    from 없이 `/login` replace(탈퇴 성공 뒤 이동은 가드 한 곳). `RedirectIfAuthenticated.tsx`:
     인증이면 `/app` replace, 초기화 중(오류 없음)이면 로딩, 그 밖은 자식 화면.
   - 앱 조립: `src/app/authAdapter.ts`의 `createAppAuthAdapter()`(앱 단일 Client + `navigator.locks`(없으면 미지원 규칙) + 브라우저 BroadcastChannel)를 `main.tsx`가 쓴다.
     `unavailableAuthAdapter`는 테스트에서만 쓴다.
@@ -232,7 +236,23 @@ FE-13(#60, 브랜치 `feature/60-frontend-expected-member-id`, 기준 main db5cd
     보유 상한은 lockSignal의 이유(`TimeoutError`)로만 판정한다. AuthProvider는 생명주기가 있을 때만 `runWithAuthLock`을 붙이고(잠금 안에서 인증 상태 재확인),
     생명주기의 `runExclusive`는 대기 초과 timeout·대기 중 취소 canceled를 beforeSend로 던지며 Web Locks 미지원이면 잠금 없이 실행한다.
   - `src/app/layout/AppLayout.tsx`(+CSS·`layoutText.ts`): `MemberProfileProvider`(앱 단일 Client) + Header(서비스 이름·`내 정보`·닉네임 말줄임·`LogoutButton`) + `Outlet`.
-    `src/app/pages/MyInfoPage.tsx`(+CSS): 표시 항목 `dl`, 조회 중 `status`, 실패 `alert`+`다시 시도`. FE-10부터 프로필이 있으면 `LogoutAllSection`(주체별 `key`, FE-13부터 화면 주체 `owner` 전달).
+    `src/app/pages/MyInfoPage.tsx`(+CSS): 표시 항목 `dl`, 조회 중 `status`, 실패 `alert`+`다시 시도`. FE-10부터 프로필이 있으면 `LogoutAllSection`(주체별 `key`, FE-13부터 화면 주체 `owner` 전달),
+    FE-11부터 `회원 탈퇴` 링크(LOCAL·GOOGLE 공통).
+  - 회원 탈퇴(FE-11, [FE-D081](decisions.md#1-확정-결정)~[FE-D084](decisions.md#1-확정-결정)·[FE-D086](decisions.md#1-확정-결정)): `src/app/pages/WithdrawalPage.tsx`(공유 프로필로 로딩·실패·다시 시도,
+    폼은 주체별 `key`, `내 정보로 돌아가기` 링크). `features/withdrawal/`: `withdrawalApi.ts`(`issueWithdrawalOtp`: `POST /members/me/withdrawal/otp`,
+    본문 `{expectedMemberId}`, 202와 `otpExpiresAt` ISO 시각만 성공. `withdraw`: `POST /members/me/withdrawal`, 본문 `{password | otp, expectedMemberId}`, 204만.
+    둘 다 session 범위·`authCookieLock`), `withdrawalOutcome.ts`(`classifyWithdrawFailure`: `silent`·`mismatch`·`disabled`·`notice`(문구 키·필드·`Retry-After`)·`unknown`과
+    OTP 처리 `keep`·`clearInput`·`discard`. `classifyIssueFailure`: 발급 결과 불명은 `issueUnknown`), `withdrawalText.ts`, `WithdrawalForm.tsx`(경고 목록·필수
+    체크박스·LOCAL `PasswordField`(FE-D067 (3) 검사)·GOOGLE 발급 버튼(체크 전 비활성, 60초 재발급 대기·429 `Retry-After` 대기)과 4자리 입력·남은 시간·만료 안내.
+    비밀번호·OTP는 컴포넌트 상태에만 있고 언마운트·주체 변경(`key`)으로 사라진다. 보내기 전에 화면 주체와 인증 주체(세대·memberId)를 비교해 다르면
+    보내지 않고 입력을 모두 지운다. 화면 상태는 화면이 남아 있고 시작 세대·주체가 지금과 같을 때만 바꾼다(발급 응답 포함). 동기 플래그로 1건.
+    언마운트하면 발급 요청만 abort하고 탈퇴 요청은 계속한다. 재발급 결과 불명이면 기존 발급 상태도 버리고 남은 재발급 대기는 유지하며, 발급 버튼은
+    대기 중이면 남은 초를 보인다(FE-D086 (1)·(2)). 발급을 보낸 뒤 503 `MEMBER_OTP_DELIVERY_UNAVAILABLE`·`AUTH_SESSION_STORE_UNAVAILABLE`이면 기존 발급 상태도 버린다(FE-D087·FE-D088). 칸 오류로 끝난 제출은
+    `FormBanner` 오류 요약(`fieldSummary`)과 칸 오류를 함께 보이고 그 칸으로 포커스, 칸을 고치면 요약을 지운다(FE-D028).
+    204면 같은 흐름에서 `completeSignOutAll(시작 세대, 'withdrawn')`만 부르고 이동은 `RequireAuth`가 한다. 화면을 떠난 뒤의 204는 화면 주체 비교 없이
+    Provider의 세대 검사만 거친다(같은 세대는 같은 회원, FE-D086 (3)). 실패 응답은 화면이 없으면 버린다. 409 불일치·403 사용 중지는 입력을 지우고
+    `reportSessionEnd(시작 세대, reauthRequired | accountDisabled)`. GOOGLE에서 OTP가 소비됐을 수 있는 실패는 발급 상태를 버리고 재발급을 안내한다(마지막 ADMIN은
+    사유만). 자동 재요청·자동 `/me`·결과 불명 알림 없음).
   - 한계: 세대가 바뀌기 전에 서버에 전달된 PATCH는 취소되지 않는다. 다른 탭의 닉네임 변경은 새로고침·레이아웃 재마운트 때 반영된다.
 - 비밀번호 변경·재설정(FE-08, FE-D063~FE-D070), `src/features/password/`:
   - `passwordApi.ts`: `requestPasswordReset`(POST `/auth/password-reset` `{email}`, none, 202만 성공)·`confirmPasswordReset`(POST `/auth/password-reset/confirm`
@@ -259,7 +279,7 @@ FE-13(#60, 브랜치 `feature/60-frontend-expected-member-id`, 기준 main db5cd
     abort로 취소되지 않는다.
 - 라우팅(`src/app/router.tsx`): `/`(공개, 가입 링크), `/login`(로그인), `/login/otp`(OTP, 일반·Google 공용), `/signup`·`/signup/complete`(공개, `RedirectIfAuthenticated`로 감쌈, FE-D053),
   `/password-reset/request`·`/password-reset`(공개, FE-D063),
-  `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보 링크)·`/app/me`(`MyInfoPage`)·`/app/me/password`(`PasswordChangePage`), `*`(404),
+  `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보 링크)·`/app/me`(`MyInfoPage`)·`/app/me/password`(`PasswordChangePage`)·`/app/me/withdrawal`(`WithdrawalPage`, FE-11), `*`(404),
   루트 `errorElement`(`RouteError`, 오류 상세 미노출).
 - 빌드 검사: `scripts/forbidTestModules.ts`(Vite build 플러그인, `enforce: 'pre'`, `src/test`·`*.test.*`·`msw` 모듈 load 시 실패. `?raw`·`?url` 포함),
   `scripts/checkDist.ts`(dist에서 가안 표지·경로 검색).
@@ -268,7 +288,7 @@ FE-13(#60, 브랜치 `feature/60-frontend-expected-member-id`, 기준 main db5cd
 ## 3. 공개 API
 
 - 다른 모듈이 import하는 공개 API는 없다. frontend 안에서 화면 코드가 쓰는 진입점은 `app/apiClient.ts`의 `apiClient`, `features/auth`의
-  `useAuth`(`completeLogin`·`logout`·`completeSignOutAll`·`verifyOtp`·`reportSessionEnd` 포함)·`RequireAuth`·`RedirectIfAuthenticated`·`LogoutButton`·`LogoutAllSection`, `features/profile`의 `MemberProfileProvider`·`useMemberProfile`·`NicknameEditor`(client 주입), `features/signup`의 `SignupForm`·`features/login`의 `LoginForm`·`features/otp`의 `OtpForm`(client 주입),
+  `useAuth`(`completeLogin`·`logout`·`completeSignOutAll`·`verifyOtp`·`reportSessionEnd` 포함)·`RequireAuth`·`RedirectIfAuthenticated`·`LogoutButton`·`LogoutAllSection`, `features/profile`의 `MemberProfileProvider`·`useMemberProfile`·`NicknameEditor`(client 주입), `features/withdrawal`의 `WithdrawalForm`(client 주입), `features/signup`의 `SignupForm`·`features/login`의 `LoginForm`·`features/otp`의 `OtpForm`(client 주입),
 `shared/api`의 `ApiRequest`·`ApiError`·`presentApiFailure`, `shared/time`의 마감 대기 함수다.
 
 ## 4. 다른 모듈 의존

@@ -82,4 +82,39 @@ describe('RequireAuth', () => {
     });
     expect(navigations.filter((p) => p === '/login')).toHaveLength(1);
   });
+
+  // FE-T077·FE-D084(④ 보완 4): 탈퇴 성공 뒤 이동은 가드 한 곳만 한다. 되돌아갈 곳(from)을 붙이지 않는다(탈퇴한 계정의 화면).
+  it('탈퇴로 미인증(withdrawn) → from 없이 /login으로 replace 이동 한 번', async () => {
+    const router = createMemoryRouter(
+      [
+        { path: '/login', element: <p>login page</p> },
+        { element: <RequireAuth />, children: [{ path: '/app/me/withdrawal', element: <p>protected content</p> }] },
+      ],
+      { initialEntries: ['/app/me/withdrawal'] },
+    );
+    const navigations: string[] = [];
+    router.subscribe((s) => navigations.push(s.location.pathname + s.location.search));
+    const value = (state: AuthState<unknown>) => ({
+      state,
+      retry: vi.fn(),
+      reportSessionEnd: vi.fn(() => false),
+      completeLogin: vi.fn(),
+      logout: vi.fn(async () => 'busy' as const),
+      completeSignOutAll: vi.fn(() => false),
+    });
+    const { rerender } = render(
+      <AuthContext value={value({ status: 'authenticated', epoch: 1, principal: {} })}>
+        <RouterProvider router={router} />
+      </AuthContext>,
+    );
+    await act(async () => {
+      rerender(
+        <AuthContext value={value({ status: 'unauthenticated', epoch: 2, reason: 'withdrawn' })}>
+          <RouterProvider router={router} />
+        </AuthContext>,
+      );
+    });
+    expect(navigations).toEqual(['/login']);
+    expect(router.state.historyAction).toBe('REPLACE');
+  });
 });
