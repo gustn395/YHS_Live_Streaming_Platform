@@ -552,6 +552,50 @@ describe('CodeRabbit 반영(FE-D087)', () => {
     }
   });
 
+  // CodeRabbit 2차 AR-1(FE-D088): 서버는 이전 OTP를 교체한 뒤 발송 확인 기록 단계에서도 저장소 503을 낼 수 있다
+  it('재발급이 503 AUTH_SESSION_STORE_UNAVAILABLE이면 기존 발급 상태를 버리고 재발급 대기는 유지한다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      meSequence(() => HttpResponse.json(google()));
+      const issues = onPost(WITHDRAWAL_OTP, issued, problem(503, 'AUTH_SESSION_STORE_UNAVAILABLE'));
+      const { user } = renderApp('/app/me/withdrawal', { advanceTimers: vi.advanceTimersByTime });
+      await issueAndFill(user, '0420');
+      await act(async () => {
+        vi.advanceTimersByTime(61_000);
+      });
+      await user.click(screen.getByRole('button', { name: WITHDRAWAL_TEXT.reissueOtp }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(WITHDRAWAL_TEXT.unavailable);
+      expect(screen.queryByRole('textbox', { name: WITHDRAWAL_TEXT.otpLabel })).toBeNull();
+      expect(screen.queryByText(/남은 시간/)).toBeNull();
+      expect(submitButton()).toBeDisabled();
+      expect(issues).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('전송 전에 끝난 재발급 실패는 기존 발급 상태를 유지한다(전송 전 실패 정책 유지)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      meSequence(() => HttpResponse.json(google()));
+      const issues = onPost(WITHDRAWAL_OTP, issued);
+      const { user } = renderApp('/app/me/withdrawal', { advanceTimers: vi.advanceTimersByTime });
+      await issueAndFill(user, '0420');
+      await act(async () => {
+        vi.advanceTimersByTime(61_000);
+      });
+      // CSRF 토큰 확보가 503으로 끝나 발급 요청은 서버에 가지 않는다(beforeSend)
+      document.cookie = 'XSRF-TOKEN=; path=/; max-age=0';
+      server.use(http.get('*/api/v1/auth/csrf', problem(503, 'AUTH_SESSION_STORE_UNAVAILABLE')));
+      await user.click(screen.getByRole('button', { name: WITHDRAWAL_TEXT.reissueOtp }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(WITHDRAWAL_TEXT.issueRetry);
+      expect(otpInput()).toHaveValue('0420');
+      expect(issues).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('첫 발급의 메일 발송 실패는 발급 상태를 만들지 않고, 그 밖의 발급 실패 안내는 그대로다', async () => {
     meSequence(() => HttpResponse.json(google()));
     onPost(WITHDRAWAL_OTP, problem(503, 'MEMBER_OTP_DELIVERY_UNAVAILABLE'));

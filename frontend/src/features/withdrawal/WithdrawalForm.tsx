@@ -171,9 +171,10 @@ export function WithdrawalForm({ client, owner, accountType }: { client: ApiClie
       return;
     }
     if (failure.kind !== 'notice') return;
-    if (failure.message === 'deliveryUnavailable') {
-      // 서버는 새 발급 전에 이전 탈퇴 OTP를 지우고, 메일을 보내지 못하면 새 발급도 취소한다(member MB-D046 ④). 남은 유효 OTP가
-      // 없으므로 기존 발급 상태(입력·만료 표시)를 버린다. 재발급 대기는 그대로 둔다(FE-D087, CodeRabbit CR-2).
+    if (failure.message === 'deliveryUnavailable' || failure.message === 'unavailable') {
+      // 서버는 새 발급 전에 이전 탈퇴 OTP를 지우고, 메일을 보내지 못하면 새 발급도 취소한다(member MB-D046 ④, FE-D087). 발송 확인
+      // 기록 단계의 저장소 장애(503 AUTH_SESSION_STORE_UNAVAILABLE)도 교체 뒤에 날 수 있다(FE-D088). 두 경우 모두 남은 유효 OTP가
+      // 없을 수 있어 기존 발급 상태(입력·만료 표시)를 버리고 재발급 대기는 그대로 둔다. 전송 전 실패는 'issueRetry'라 여기 오지 않는다.
       discardOtp();
     }
     if (failure.message === 'tooMany' && failure.retryAfterSeconds !== undefined) {

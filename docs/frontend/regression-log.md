@@ -909,3 +909,16 @@ AR-1([FE-D079](decisions.md#1-확정-결정)) 해결 근거: 409 `MEMBER_EXPECTE
 | E2E | 실행하지 않음 | 바뀐 경로(칸 오류 요약, GOOGLE 발급 503)는 E2E-15(LOCAL 성공 흐름)에 없다. 사용자 지시 범위(lint·typecheck·Vitest·build) |
 | S10 | `security-review`, 범위 `git diff HEAD`(1a2bb9e)의 `WithdrawalForm.tsx`·`withdrawalText.ts` | 후보 0건(요약 문구는 고정 문자열·위험 렌더링 없음, 비밀번호·OTP 값 노출 없음, `discardOtp`는 화면 상태만, 요청·CSRF 불변) |
 | S5(S10 뒤) | lint / typecheck / withdrawal 4파일 Vitest / `git diff --check`(S5 뒤 코드 변경 없음, 문서만) | 0 / 0 / 93건 통과 / 0 |
+| ⑤ 2차 | Commit d809282(부모 1a2bb9e, 7파일) → `git push origin feature/63-frontend-withdrawal` | 원격 d809282 일치. S6·S7은 이 반영분에 한해 사용자 승인으로 생략(PASS 아님) |
+
+#### CodeRabbit 2차 리뷰 대응(2026-12-02, 기준 d809282 + 작업 트리)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| S8 검증 | 지적을 코드와 Backend로 확인 | AR-1 유효: `WithdrawalService.issueOtp`는 발급 Lua(이전 OTP `DEL`, 새 OTP 미확인) → 메일 → `confirmDelivered` 순이고, 마지막 Redis 실패는 `LoginSessionStoreUnavailableException` → 503 `AUTH_SESSION_STORE_UNAVAILABLE`. 이때 유효 OTP가 없는데 폼은 발급 상태를 유지했음. AR-2(공통 쿠키 잠금)는 1차와 같은 지적이라 [FE-D061](decisions.md#1-확정-결정) 유지. AR-3(탈퇴 204 유실 뒤 인증 정리 없음)은 [FE-D082](decisions.md#1-확정-결정) (5) 결과 불명 정책 유지(자동 확인·재요청·로그아웃·탭 알림 추가 없음, 사용자 지시) |
+| RED | `WithdrawalPage.test.tsx`에 재발급 503 `AUTH_SESSION_STORE_UNAVAILABLE`과 전송 전 실패(CSRF 확보 503) 2건 추가 → 실행 | 1건 실패(503 뒤 OTP 칸 남음). 기대한 이유. 전송 전 실패는 이미 맞는 동작을 고정 |
+| GREEN | `WithdrawalForm` 발급 실패에서 `unavailable`도 `discardOtp`(재발급 대기 유지, 전송 전 실패는 `issueRetry`라 해당 없음, [FE-D088](decisions.md#1-확정-결정)) | withdrawal 4파일 95/95 |
+| S5 | lint / typecheck / `npx vitest run` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 67파일 1164건 통과 / 성공·가안 표지 없음 / 0 / 1건(테스트 고정 비밀번호 값) |
+| E2E | 실행하지 않음 | 사용자 지시(로컬 FULL E2E 재실행 안 함). 바뀐 경로는 E2E-15 밖 |
+| S10 | `security-review`, 범위 `git diff HEAD`(d809282)의 `WithdrawalForm.tsx` | 후보 0건(클라이언트 OTP 상태를 지우는 조건 1개만 바뀜, 요청·쿠키·세션·렌더링 불변, 전송 전 실패는 이 분기에 오지 않음) |
+| S5(S10 뒤) | lint / typecheck / withdrawal 4파일 Vitest / `git diff --check`(코드 변경 없음, 문서만) | 0 / 0 / 95건 통과 / 0 |
