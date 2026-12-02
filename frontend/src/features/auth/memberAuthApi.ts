@@ -90,7 +90,7 @@ export function revokeAllSessions(client: ApiClient, expectedMemberId: number, s
       path: '/v1/members/me/sessions/revoke-all',
       authScope: 'session',
       authCookieLock: true,
-      // 화면이 확인한 회원 ID. 서버는 인증 주체와 일치하는지만 검증한다(FE-D080 (1), member MB-D048, BE-14 #59 예정).
+      // 화면이 확인한 회원 ID. 서버는 인증 주체와 일치하는지만 검증한다(FE-D080 (1), member MB-D048, BE-14 #61).
       data: { expectedMemberId },
       ...(signal === undefined ? {} : { signal }),
     },

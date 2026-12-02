@@ -868,3 +868,31 @@ Windows, Node 24.19.0, Docker, Chromium. 결정 원본은 [FE-D080](decisions.md
 | S10 | `security-review`, 범위 `git diff origin/main`(db5cdf4) | 후보 0건(expectedMemberId 출처와 화면·인증 주체 비교, 409 분류와 재인증 필요의 세대 확인, 인증 범위·잠금·CSRF 불변, memberId가 URL·storage·로그·탭 알림으로 새지 않음, 위험 렌더링 API 없음). 후보가 없어 오탐 검증 단계 해당 없음 |
 | S5(⑤ 전) | lint / typecheck / `npm test` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 63파일 중 1건 실패(`AuthProvider.test.tsx` "retry 연달아 두 번", 전체 실행에서 두 번째) / 성공·가안 표지 없음 / 0 / 0건 |
 | S4(간헐 실패) | 그 파일 단독 3회, `src/features/auth` 3회, 전체 2회 다시 실행 | 모두 통과(재현 안 됨, 실패 메시지 미확보). 전체 실행 기준 5회 중 2회 실패. 원인 추정: 이 테스트는 FE-13 변경 파일을 실행 코드로 import하지 않아 main과 같은 코드를 실행하고, 초기화 마감 `deadlineMs` 1초와 `waitFor` 기본 1초에 묶여 있어 병렬 부하로 이벤트 루프가 밀리면 실패하는 시간 의존 테스트로 보임(확인 안 됨). FE-13 범위 밖, 고치지 않음 |
+
+### 2026-12-02 FE-11(Issue #63) 회원 탈퇴 화면 — 브랜치 `feature/63-frontend-withdrawal`, 기준 커밋 87525be + 작업 트리(커밋 전)
+
+Windows, Node 24, Docker, Chromium. 결정 원본은 [FE-D081](decisions.md#1-확정-결정)~[FE-D085](decisions.md#1-확정-결정), 계약은 member MB-D045·MB-D046·MB-D048(BE-13 #51, BE-14 #61로 main에 있음), 요구사항은 [test-spec.md](test-spec.md) FE-T075~FE-T077·E2E-15.
+AR-1([FE-D079](decisions.md#1-확정-결정)) 해결 근거: 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`의 실제 Backend 검증은 BE-14 통합 테스트(member MB-T129~MB-T132)와 BE-14 Merge 뒤 main FULL E2E 통과(사용자 확인, 2026-12-02, 실행 기록은 직접 확인하지 않음)다([FE-D080](decisions.md#1-확정-결정) (5)). FE E2E는 불일치 409를 만들지 않는다(FE-D085).
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 준비 | Worktree에서 `npm ci` | 설치 성공 |
+| RED | 새 테스트 4파일(`withdrawalApi`·`withdrawalOutcome`·`WithdrawalForm`·`WithdrawalPage`)과 기존 3파일에 사례 추가(`RequireAuth` withdrawn 이동, `AuthProvider.lifecycle` withdrawn 전환, `LoginPage.reason` 문구) → 7파일 `npx vitest run` | 4파일 모듈 없음 + 3건 실패(`withdrawn` 사유·문구·가드 이동 없음). 기대한 이유 |
+| GREEN | `features/withdrawal`(API·분류·문구·폼), `WithdrawalPage`·경로·내 정보 링크, `SessionEndReason` `withdrawn`·`completeSignOutAll(세대, 사유)`·`RequireAuth` withdrawn 이동 | 7파일 134/135. 1건(401 뒤 Refresh 401)은 테스트 준비 오류(복구가 Refresh 전에 `/me`를 먼저 확인하는데 `/me`를 계속 200으로 둠) → 모든 기기 로그아웃 테스트와 같은 `/me` 순서로 고쳐 135/135 |
+| 변이 확인 | `WithdrawalForm`의 응답 반영 전 세대·주체 확인 2곳을 지운 상태로 `WithdrawalForm.test.tsx` 실행 뒤 원복 | 2건 실패(이전 세대 202·204 반영) → 원복 뒤 통과. 임시 백업이 스크래치패드가 아닌 사용자 Temp에 생겨 사용자 승인 뒤 그 파일 1개만 삭제(원본과 동일성 확인) |
+| 정적 검사 | lint / typecheck / Playwright 목록 | 0 / 0 / 15건(PR 범위 `--grep-invert @slow` 9건) |
+| Vitest 전체 1회차 | `npx vitest run` | 67파일 중 1건 실패(`AuthProvider.test.tsx` "retry 연달아 두 번", FE-13 S4에서 기록한 병렬 부하 간헐 실패와 같은 테스트) |
+| Vitest 재확인 | 그 파일 단독 3회, 전체 2회차, 전체 JSON 실행 | 31/31 ×3, 67파일 1156건 통과, 67파일 1156건 통과. 이번 변경은 `completeSignOutAll`에 선택 매개변수를 더한 것뿐이고 retry 경로는 바꾸지 않음. 원인 미확인(간헐), S4 미호출 |
+| 로컬 E2E 시도 1·2 | 저장소 밖 실행 스크립트(스크래치패드) | 테스트 실행 전 중단: PowerShell 5.1이 BOM 없는 UTF-8 스크립트를 잘못 읽음, `Stop` 설정에서 docker stderr를 오류로 처리. 정리 뒤 컨테이너·볼륨 0 |
+| 로컬 E2E 1회차(FULL) | 3장 절차 + HIBP·OIDC 스텁, 비밀 값은 실행 프로세스 환경에서만 난수. **FE-08부터 쓰던 로컬 전용 메일 호스트 이름 조건을 빠뜨림** | 2 통과(E2E-12·13)·13 실패: LOCAL 로그인을 거치는 모든 테스트가 `인증 번호 확인` 제목 없음. trace: `POST /auth/login`이 10초 동안 응답 없음(status -1), 가입·`/me`·Refresh는 정상 |
+| S4 원인 분석 | 환경을 띄운 채 가입 → 로그인 1차 인증 시간 측정 루프(Python, 값 미출력) + 로그인 중 `jcmd Thread.print` | 로그인 21.0초·20.9초. 요청 스레드가 OTP 메일 발송 중 `SMTPTransport.getLocalHost` → `InetAddress.getCanonicalHostName`(역방향 DNS)에서 대기. `mail.smtp.localhost=localhost`만 주면 11.8~12.0초, 다시 덤프하면 Message-ID 생성 `InternetAddress.getLocalHostName`의 같은 조회. `mail.host=localhost`를 더하면 2.7~3.0초(3회). 원인 = 이 PC의 로컬 호스트 이름 역방향 조회 지연(FE-08 S4와 같음, 위 FE-08 표). FE-11 코드와 무관 |
+| 진단 환경 정리 | 진단용 기동 3회마다 프로세스 트리 종료 + `docker compose -p yhs-e2e … down -v` | 한 번은 compose 필수 변수 없이 `down`이 실패해 진단용 컨테이너 3개가 남음(생성 시각으로 이번 진단 것 확인) → 정리 전용 임시 값으로 다시 `down` → 0 |
+| 로컬 E2E 2회차(최종 FULL) | 1회차 조건 + Backend 기동 환경에만 `SPRING_MAIL_PROPERTIES_MAIL_SMTP_LOCALHOST=localhost`·`SPRING_MAIL_PROPERTIES_MAIL_HOST=localhost`(FE-08의 `SPRING_APPLICATION_JSON`과 같은 값, 저장소 코드·설정 변경 없음) | **15 통과(4.7m)**, E2E-15 9.7s. `oidc_env_check` passed, `hibp_stub_check --min-ok 13` ok 15·unexpected 0, `oidc_stub_check`(실행 뒤 통계 파일로 확인) authorization_ok 3·denied 1·token_ok 2·jwks_ok 2·unexpected 0. 정리: 컨테이너·볼륨 0 |
+| S5(Phase 3 끝) | lint / typecheck / `npx vitest run` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 67파일 1156건 통과 / 성공·가안 표지 없음 / 0 / 3건(테스트 고정 비밀번호 값, 비밀 아님) |
+| S6 리뷰 | Standards·Spec 하위 리뷰(기준 origin/main 87525be, 작업 트리) | 규칙 위반 0. 지적 13건: Spec 결정 필요 3(재발급 결과 불명 때 이전 발급 상태 유지, 화면 이탈 때 탈퇴 요청 중단으로 204 전환 누락, 발급 버튼 체크박스 조건), Spec 유지 2(만료 뒤 제출 비활성은 ④ 승인 세부, 주체 불일치 때 동의 체크 제거는 ④ 보완 2), Standards 반영 3(오류 코드 상수 재사용, `logoutAllOutcome.ts`·`memberAuthApi.ts`의 "BE-14 #59 예정" 주석 정정, `ProfileOwner` 타입 사용), Standards 유지 5(`useCountdown`·`clock`·`OTP_LENGTH` 중복과 `completeSignOutAll` 이름은 후속 후보, 문구 중복·`MessageKey` 타입 결합·페이지 CSS 공유는 기존 관례) |
+| S6 결정(사용자) | Q1=a·Q2=a·Q3=a와 보완 → [FE-D086](decisions.md#1-확정-결정) | 재발급 결과 불명이면 기존 발급 상태도 버리고 남은 재발급 대기는 유지, 화면 상태 갱신과 인증 전환을 구분해 화면을 떠난 뒤 같은 세대의 204도 전환, 발급 버튼은 동의 체크 뒤에만 |
+| S6 반영 RED | `WithdrawalPage.test.tsx`에 회귀 4건 추가(재발급 결과 불명, 화면 이탈 뒤 204 전환, 이탈 뒤 세대 변경이면 전환 없음, 체크 전 발급 버튼 비활성)와 발급 상태 폐기 4건에 재발급 대기 유지 단언 → 실행 | 6건 실패(대기 문구 없음 4, 재발급 결과 불명에 OTP 칸 남음 1, 이탈 뒤 `/app/me`에 머묾 1). 기대한 이유. 나머지 2건은 이미 맞는 동작을 고정 |
+| S6 반영 GREEN | `WithdrawalForm`: 발급 요청만 언마운트 때 abort, 화면 상태는 `mountedRef`·주체가 같을 때만, 204는 화면이 없으면 Provider 세대 검사만 거쳐 전환, 재발급 결과 불명이면 `discardOtp`(재발급 대기 유지), 발급 버튼은 대기 중 남은 초 표시. 상수 import, 주석 정정 | withdrawal 4파일 91/91. lint 0·typecheck 0. Vitest 전체 67파일 1160건 통과 |
+| S10 | `security-review`, 범위 `git diff origin/main`(87525be)과 새 파일 | 후보 0건(비밀번호·OTP가 storage·URL·history·로그에 없음, expectedMemberId 출처, 인증 범위·잠금·CSRF 불변, 위험 렌더링 API 없음, 인증 전환의 세대 조건, `/login` 고정 이동). 후보가 없어 오탐 검증 단계 해당 없음 |
+| 로컬 E2E 3회차(S6 반영 뒤 FULL) | 2회차와 같은 조건(메일 호스트 이름 덮어쓰기 포함) | **15 통과(4.7m)**, E2E-15 10.3s. `hibp_stub_check --min-ok 13` ok 15·unexpected 0, `oidc_stub_check` authorization_ok 3·denied 1·token_ok 2·jwks_ok 2·unexpected 0. 정리: 컨테이너·볼륨 0 |
+| S5(S6·S10 뒤) | lint / typecheck / `npx vitest run` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 67파일 1160건 통과 / 성공·가안 표지 없음 / 0 / 3건(테스트 고정 비밀번호 값, 비밀 아님) |

@@ -28,6 +28,8 @@ export function RequireAuth() {
         </div>
       );
     case 'unauthenticated': {
+      // 회원 탈퇴 성공(FE-D084): 이동은 이 가드 한 곳만 한다. 탈퇴한 계정의 화면으로 돌아갈 곳(from)은 붙이지 않는다.
+      if (state.reason === 'withdrawn') return <Navigate to="/login" replace />;
       const from = location.pathname + location.search + location.hash;
       return <Navigate to={`/login?${new URLSearchParams({ from }).toString()}`} replace />;
     }

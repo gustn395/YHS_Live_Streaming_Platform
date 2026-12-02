@@ -537,6 +537,22 @@ describe('AuthProvider 인증 생명주기', () => {
       expect(localStorage.getItem(REFRESH_STATE_KEY)).toBe('unknown');
     });
 
+    // FE-T077·FE-D084: 탈퇴 성공도 같은 전환이고 이 탭 사유만 withdrawn이다(다른 탭은 logout 알림으로 signedOut).
+    it('사유 withdrawn을 주면 withdrawn으로 끝내고 같은 알림·표시 해제를 한다', async () => {
+      localStorage.setItem(REFRESH_STATE_KEY, 'unknown');
+      server.use(http.get(ME, () => HttpResponse.json(profile())));
+      const { fake } = renderLifecycle();
+      await waitFor(() => expect(stateText()).toBe('auth:7:USER:1'));
+      let ended: unknown;
+      act(() => {
+        ended = latest?.completeSignOutAll(1, 'withdrawn');
+      });
+      expect(ended).toBe(true);
+      expect(stateText()).toBe('unauth:withdrawn:2');
+      expect(fake.posted).toMatchObject([{ type: 'logout' }]);
+      expect(localStorage.getItem(REFRESH_STATE_KEY)).toBeNull();
+    });
+
     it('이미 미인증이면 false이고 알림을 보내지 않는다', async () => {
       server.use(http.get(ME, () => problem(401, 'AUTH_UNAUTHENTICATED')), http.post(REFRESH, () => problem(401, 'AUTH_REFRESH_INVALID')));
       const { fake } = renderLifecycle();
