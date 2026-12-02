@@ -82,7 +82,7 @@ public class Broadcast extends BaseTimeEntity {
 
     /**
      * READY 방송을 만든다. ownerId는 인증 정보에서, streamPathId는 app의 생성기에서 받는다. 제목·설명 길이 규칙은 입력 계층에서
-     * 검증한다(BC-U03).
+     * 검증한다(BC-D024).
      */
     public static Broadcast create(Long ownerId, String title, String description, String streamPathId) {
         if (ownerId == null) {
