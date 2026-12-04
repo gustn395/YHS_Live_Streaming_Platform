@@ -16,8 +16,9 @@
 | BC-T004 | 공개 상세 | 비로그인 200. id·ownerId·ownerNickname·title·description·status·시작·중단·종료 시각·reconnectDeadlineAt·createdAt. 식별자 없음. 탈퇴 회원 닉네임은 member 값 그대로. 없는 방송과 논리 삭제 방송(Fixture)은 404 `BROADCAST_NOT_FOUND`. `BroadcastApiIntegrationTest`, `BroadcastRepositoryAdapterTest` | B-03, 4.4 | BC-D011, BC-D013, BC-D026 | BC-W02 |
 | BC-T005 | 내 방송 | 비로그인 `/me`는 401(공개 상세 패턴에 걸리지 않음), 로그인하면 자기 방송만·타 회원과 삭제 방송(Fixture) 제외, createdAt·id 내림차순(같은 createdAt 안정 정렬), page<0·size 0·101·page×size > `Integer.MAX_VALUE`는 400 `COMMON_INVALID_INPUT`, 마지막 페이지. `BroadcastApiIntegrationTest`, `BroadcastRepositoryAdapterTest` | 4.1 | G-D004, BC-D025 | BC-W02 |
 | BC-T040 | 소유자 없음 | `MemberQueryApi`가 소유자를 찾지 못하면 상세 500 `COMMON_INTERNAL_ERROR`·ERROR 로그(broadcastId·ownerId), 생성은 500·저장 0건(롤백, 요청이 끝난 뒤 확인). `BroadcastApiIntegrationTest` | — | BC-D027 | BC-W02 |
-| BC-T006 | 공개 목록 | 비로그인 200, 삭제 방송 제외, LIVE 우선, INTERRUPTED 상태 표시, 방송자 닉네임 | B-02, BRD-03 | BC-U03 | BC-W04 |
-| BC-T007 | 검색·페이징 | 제목 검색, 페이지 크기 상한(100 이하) 초과 요청 처리, 정렬 안정성 | B-02 | BC-U03, MB-D029 | BC-W04 |
+| BC-T006 | 공개 목록 | 비로그인 200, LIVE·INTERRUPTED만 노출(READY·ENDED·논리 삭제 방송(Fixture) 제외), LIVE 다음 INTERRUPTED·startedAt·id 내림차순, status로 INTERRUPTED 표시, 항목에 description·송출 경로 식별자 없음, 방송자 닉네임(ownerId 중복 제거 뒤 일괄 조회 1회, 빈 페이지는 조회 없음), 소유자 없음은 500 `COMMON_INTERNAL_ERROR`·ERROR 로그. 로그인 세션 저장소 장애 때 공개 목록은 익명 200이고 기존 보호 경로(`/me`·생성)는 인증 필요·503 유지(G-D018). `BroadcastPublicListApiIntegrationTest`, `BroadcastRepositoryAdapterTest`(노출·삭제 제외·정렬), `RedisUnavailableIntegrationTest`(G-D018) | B-02, BRD-03 | BC-D031, BC-D033, G-D018 | BC-W04 |
+| BC-T007 | 검색·페이징 | `keyword` 대소문자 무시 부분 일치, `%`·`_`·`\` 리터럴 검색과 파라미터 바인딩(통합 테스트), strip 뒤 빈 값은 검색 없음, 151자(code point)·Cc·Cf는 400 `COMMON_INVALID_INPUT`. page<0·size 0·101·page×size > `Integer.MAX_VALUE`는 400, 마지막·빈 페이지. 같은 데이터 상태에서 페이지 경계 안정(같은 startedAt은 id로). Content Query와 Count Query의 상태·논리 삭제·검색 필터 일치(totalElements = 조건에 맞는 실제 건수). `BroadcastRepositoryAdapterTest`(검색·리터럴·실제 SQL·필터 일치·페이지 경계), `BroadcastPublicListApiIntegrationTest`(웹 연결·400 경계) | B-02 | BC-D031, BC-D032, BC-D033, MB-D029 | BC-W04 |
+| BC-T042 | 공개 목록 성능 측정 | 1만 건 Fixture(4가지 상태·논리 삭제 포함)·ANALYZE 뒤 Content·Count Query(첫 페이지·검색·깊은 페이지)의 `EXPLAIN (ANALYZE, BUFFERS)` 실행 계획·시간을 regression-log에 기록. 시간 상한·인덱스 강제 없음(측정 기록이 합격 기준). `BroadcastPublicListPlanTest` | 3장 | BC-D023, BC-D034 | BC-W04 |
 | BC-T008 | 소유자 수정 | 미삭제 READY·LIVE·INTERRUPTED·ENDED에서 제목·설명 수정 204·본문 없음. 정규화 후 실제 변경 시 updatedAt·version 갱신, 동일 값 요청은 204·updatedAt·version 유지. 기존 JPA Dirty Checking을 사용하고 강제 UPDATE·버전 증가 없음. 동일 값 요청에서 UPDATE가 없을 때 충돌 검출을 요구하지 않음. 제목 누락·null·빈 요청 400, 설명 생략·null·공백은 삭제. BC-D024 정규화·길이·금지 문자 경계 검증. Swagger에 제목 필수·설명 삭제 의미 명시 | B-04, BRD-04 | BC-D024, BC-D028 | BC-W03 |
 | BC-T009 | 수정·삭제 권한 | 삭제 제외 조회 → 소유권 → 상태. 없는/삭제된 방송 404, 존재하는 타인 방송은 LIVE 포함 403, 비로그인 401(유효 CSRF), CSRF 누락·불일치 403. 거부 시 데이터 변경·이벤트 소비 없음 | B-04, B-05, BRD-05, 5.3 | BC-D029, G-D014 | BC-W03 |
 | BC-T010 | 변경 불가 필드 | ownerId·상태·식별자는 요청으로 바뀌지 않음 | B-04 | — | BC-W03 |
@@ -42,8 +43,8 @@
 | BC-T028 | JSP 기반 | `/manage/**` 미인증 HTML 요청 처리(BC-U02), REST 미인증은 401 JSON 유지, 불필요한 JSESSIONID 없음, 폼 CSRF 없으면 거부, 실제 JSP 렌더링 | B-11 | BC-D004 | BC-W05 |
 | BC-T029 | JSP 등록·내 방송 목록 | 로그인 회원 등록 성공 뒤 PRG, 내 방송 목록과 현재 상태 표시, CSRF 보호, 제출 중 중복 클릭 방지 | B-11, BRD-17 | BC-D003, BC-D012 | BC-W06 |
 | BC-T030 | JSP 수정·삭제 | 소유자 수정·삭제(PRG), 타인 거부, LIVE·INTERRUPTED 삭제 거부 안내, REST와 같은 규칙 | B-11, BRD-17, 5.3 | BC-D003 | BC-W07 |
-| BC-T031 | Swagger 상태 Enum | Spec의 상태 Enum이 도메인 Enum과 일치. BC-W02: `BroadcastOpenApiIntegrationTest` | 4.5, BRD-18 | G-D008 | BC-W02~W04, BC-W11 |
-| BC-T032 | 응답·오류 Spec | REST 6개의 응답과 401·403·404·409가 Spec과 일치. BC-W02(생성·상세·내 방송): `BroadcastOpenApiIntegrationTest` | 4.5, BRD-19 | G-D003 | BC-W02~W04, BC-W11 |
+| BC-T031 | Swagger 상태 Enum | Spec의 상태 Enum이 도메인 Enum과 일치. BC-W02·BC-W04: `BroadcastOpenApiIntegrationTest` | 4.5, BRD-18 | G-D008 | BC-W02~W04, BC-W11 |
+| BC-T032 | 응답·오류 Spec | REST 6개의 응답과 401·403·404·409가 Spec과 일치. BC-W02(생성·상세·내 방송)·BC-W04(공개 목록): `BroadcastOpenApiIntegrationTest` | 4.5, BRD-19 | G-D003 | BC-W02~W04, BC-W11 |
 | BC-T033 | 모듈 경계 | 다른 모듈은 `broadcast.app.api`만 참조(ArchUnit), broadcast는 다른 모듈 Repository를 참조하지 않음. BC-W03: `ModuleBoundaryTest`에서 공개 이벤트 경계·내부 타입 노출 금지 및 양성·음성 fixture 검증 | 6장 | G-D015, BC-D007 | BC-W03, BC-W08, BC-W11 |
 | BC-T034 | React 목록·상세 | 목록·검색·페이징, 4가지 상태 표시, 남은 시간은 `reconnectDeadlineAt` 기준, 0초에도 ENDED로 확정하지 않음(MSW) | B-02, B-03 | BC-U07 | BC-FE-01, BC-FE-02 |
 | BC-T035 | Broadcast 독립 E2E | React↔JSP 흐름, 인증·권한·오류, Fixture로 준비한 4가지 상태 화면 | 10장 | BC-D014 | BC-FE-03 |
@@ -54,7 +55,7 @@
 
 ## 2. 집계
 
-- BC-T 41건. BC-T036~T039는 BC-W01, BC-T001~T005·T040은 BC-W02에서 구현·통과했다. 원문 BRD-01~19는 모두 대응 행이 있다.
+- BC-T 42건. BC-T036~T039는 BC-W01, BC-T001~T005·T040은 BC-W02, BC-T006·T007·T042는 BC-W04에서 구현·통과했고 BC-T031·T032는 merge 뒤 BC-W02~W04 범위(REST 6개)를 확인한다([regression-log](regression-log.md)). BC-T013의 공개 목록 제외는 BC-T006 검증에 포함된다. 나머지는 구현 전이다. 원문 BRD-01~19는 모두 대응 행이 있다.
 - BC-W03 구현·검증: BC-T008~T013은 `BroadcastMutationApiIntegrationTest`·`BroadcastMutationTest`·`BroadcastUpdateRequestTest`, BC-T014의 Deleted 및 BC-T041은 `BroadcastMutationTransactionIntegrationTest`, BC-T031·T032의 현재 REST 5개는 `BroadcastOpenApiIntegrationTest`로 확인한다. 실제 결과는 [regression-log](regression-log.md)를 따른다. 전체 Workflow 검증은 진행 중이다. 공개 목록(BC-W04), 나머지 이벤트(BC-W08~W10) 등 후속 담당 범위는 완료로 보지 않는다.
 - 원문 완료 기준: 1·3·4는 BC-W11에서 확인한다. 2(실제 미디어 상태와 일관)는 streaming 작업의 완료 기준이다([BC-D014](decisions.md#1-확정-결정)).
 - React 화면(BC-T034·BC-T035)의 세부 합격 기준은 착수 때 frontend [test-spec](../frontend/test-spec.md)에 FE-T로 옮기고 이 행은 링크만 남긴다.
