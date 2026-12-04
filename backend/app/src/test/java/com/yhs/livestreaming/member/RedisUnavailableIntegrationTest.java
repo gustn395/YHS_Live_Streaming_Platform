@@ -130,6 +130,28 @@ class RedisUnavailableIntegrationTest {
     }
 
     @Test
+    void publicBroadcastListWorksWithValidAccessTokenWhenSessionStoreIsDown() throws Exception { // G-D018, BC-T006
+        long id = insertLiveBroadcast();
+
+        MockHttpServletResponse response = mockMvc.perform(get("/api/v1/broadcasts")
+                        .cookie(new Cookie(AuthCookieNames.ACCESS_TOKEN, validToken())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(id))
+                .andReturn().getResponse();
+
+        assertThat(response.getHeaders("Set-Cookie")).noneMatch(value -> value.startsWith(AuthCookieNames.ACCESS_TOKEN));
+    }
+
+    @Test
+    void publicBroadcastListWorksWithoutAccessTokenWhenSessionStoreIsDown() throws Exception { // G-D018, BC-T006
+        long id = insertLiveBroadcast();
+
+        mockMvc.perform(get("/api/v1/broadcasts"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(id));
+    }
+
+    @Test
     void broadcastCreateIsServiceUnavailableWhenSessionStoreIsDown() throws Exception { // G-D007, G-D018
         mockMvc.perform(post("/api/v1/broadcasts").with(csrf())
                         .cookie(new Cookie(AuthCookieNames.ACCESS_TOKEN, validToken()))
@@ -150,6 +172,14 @@ class RedisUnavailableIntegrationTest {
     private String validToken() {
         String sid = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
         return issuer.issue(42L, "USER", sid, Instant.now().plus(Duration.ofDays(1))).value();
+    }
+
+    /** 공개 목록에 보이는 LIVE 방송 Fixture(BC-D014·BC-D022·BC-D031). */
+    private long insertLiveBroadcast() {
+        long id = insertBroadcast();
+        jdbc.update("UPDATE broadcasts SET status = 'LIVE', active_stream_session_id = gen_random_uuid(), "
+                + "started_at = now() WHERE id = ?", id);
+        return id;
     }
 
     /** 도메인을 거치지 않는 READY 방송 Fixture(BC-D014). */

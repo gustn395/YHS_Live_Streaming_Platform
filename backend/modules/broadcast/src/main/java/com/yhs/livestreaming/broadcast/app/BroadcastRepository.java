@@ -17,4 +17,10 @@ public interface BroadcastRepository {
 
     /** 소유자의 논리 삭제되지 않은 방송 한 페이지. createdAt 내림차순, 같으면 id 내림차순(BC-D025). */
     Page<Broadcast> findActiveByOwner(Long ownerId, int page, int size);
+
+    /**
+     * 공개 목록 한 페이지(BC-D031·BC-D032): 논리 삭제되지 않은 LIVE·INTERRUPTED, LIVE 먼저·startedAt·id 내림차순.
+     * keyword가 null이면 검색하지 않고, 있으면 제목 부분 일치·대소문자 무시(와일드카드는 글자 그대로)다.
+     */
+    Page<Broadcast> findPublic(String keyword, int page, int size);
 }

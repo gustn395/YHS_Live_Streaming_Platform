@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.hibernate.StaleObjectStateException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -29,10 +30,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * BC-T038: 저장·재조회 왕복, 시간 정밀도, 낙관적 잠금(BC-D021). BC-T004·BC-T005 영속성: 논리 삭제 제외 조회, 내 방송 페이지 정렬(BC-D025). 각 save가 자기 트랜잭션에서 커밋되도록 테스트 트랜잭션을 끈다
+ * BC-T038: 저장·재조회 왕복, 시간 정밀도, 낙관적 잠금(BC-D021). BC-T004·BC-T005 영속성: 논리 삭제 제외 조회, 내 방송 페이지 정렬(BC-D025).
+ * BC-T006·BC-T007 영속성: 공개 목록 노출·정렬·검색·Content·Count 일치(BC-D031~BC-D033). 각 save가 자기 트랜잭션에서 커밋되도록 테스트 트랜잭션을 끈다
  * (같은 영속성 컨텍스트에 남으면 낡은 사본을 만들 수 없다). Hibernate는 ddl-auto=validate라 엔티티와 DDL이 다르면 컨텍스트가 뜨지 않는다.
  */
-@DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
+@DataJpaTest(properties = {"spring.jpa.hibernate.ddl-auto=validate",
+        "spring.jpa.properties.hibernate.session_factory.statement_inspector="
+                + "com.yhs.livestreaming.broadcast.out.CapturedSql"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({BroadcastRepositoryAdapter.class, GlobalJpaConfig.class})
@@ -179,5 +183,139 @@ class BroadcastRepositoryAdapterTest {
 
     private static List<Long> ids(Page<Broadcast> page) {
         return page.getContent().stream().map(Broadcast::getId).toList();
+    }
+
+    // ---- 공개 목록(BC-T006·BC-T007, BC-D031~BC-D033) ----
+
+    private int pathSeq;
+
+    private String nextPath() {
+        return String.format("%032d", ++pathSeq);
+    }
+
+    private Long ready(String title) {
+        return repository.save(Broadcast.create(7L, title, null, nextPath())).getId();
+    }
+
+    private Long live(String title, Instant startedAt) {
+        Broadcast b = Broadcast.create(7L, title, null, nextPath());
+        b.start(UUID.randomUUID(), startedAt);
+        return repository.save(b).getId();
+    }
+
+    private Long interrupted(String title, Instant startedAt) {
+        Broadcast b = Broadcast.create(7L, title, null, nextPath());
+        UUID session = UUID.randomUUID();
+        b.start(session, startedAt);
+        b.interrupt(session, startedAt.plusSeconds(1));
+        return repository.save(b).getId();
+    }
+
+    private Long ended(String title, Instant startedAt) {
+        Broadcast b = Broadcast.create(7L, title, null, nextPath());
+        b.start(UUID.randomUUID(), startedAt);
+        b.end(startedAt.plusSeconds(1));
+        return repository.save(b).getId();
+    }
+
+    @Test
+    void publicListShowsOnlyLiveAndInterruptedExcludingDeleted() { // BC-T006, BC-T013 목록 제외
+        Long live = live("라이브", T0);
+        Long interrupted = interrupted("중단", T0);
+        ready("준비");
+        ended("종료", T0);
+        Long deletedReady = ready("삭제 준비");
+        Long deletedEnded = ended("삭제 종료", T0);
+        markDeleted(deletedReady);
+        markDeleted(deletedEnded);
+
+        Page<Broadcast> page = repository.findPublic(null, 0, 20);
+
+        assertThat(ids(page)).containsExactly(live, interrupted);
+        assertThat(page.getTotalElements()).isEqualTo(2);
+    }
+
+    @Test
+    void publicListOrdersLiveFirstThenStartedAtThenIdAndPagesStably() { // BC-T006·BC-T007
+        Long oldLive = live("1", T0);
+        Long newLive = live("2", T0.plusSeconds(10));
+        Long sameA = live("3", T0.plusSeconds(5));
+        Long sameB = live("4", T0.plusSeconds(5));
+        Long newestInterrupted = interrupted("5", T0.plusSeconds(100));
+
+        List<Long> expected = List.of(newLive, Math.max(sameA, sameB), Math.min(sameA, sameB), oldLive,
+                newestInterrupted);
+        assertThat(ids(repository.findPublic(null, 0, 20))).containsExactlyElementsOf(expected);
+
+        // 같은 데이터 상태에서 페이지를 이어 붙이면 전체 순서와 같다(중복·누락 없음)
+        Page<Broadcast> p0 = repository.findPublic(null, 0, 2);
+        Page<Broadcast> p1 = repository.findPublic(null, 1, 2);
+        Page<Broadcast> p2 = repository.findPublic(null, 2, 2);
+        assertThat(Stream.of(p0, p1, p2).flatMap(p -> ids(p).stream()).toList())
+                .containsExactlyElementsOf(expected);
+        assertThat(p0.getTotalElements()).isEqualTo(5);
+        assertThat(p0.getTotalPages()).isEqualTo(3);
+        assertThat(repository.findPublic(null, 3, 2).getContent()).isEmpty();
+    }
+
+    @Test
+    void keywordMatchesTitleIgnoringCase() { // BC-T007(BC-D032)
+        Long java = live("Java 라이브", T0);
+        Long upper = live("오늘의 JAVA 강의", T0.plusSeconds(1));
+        live("자바", T0.plusSeconds(2));
+
+        Page<Broadcast> page = repository.findPublic("java", 0, 20);
+
+        assertThat(ids(page)).containsExactlyInAnyOrder(java, upper);
+        assertThat(page.getTotalElements()).isEqualTo(2);
+    }
+
+    @Test
+    void keywordWildcardCharactersAreSearchedLiterally() { // BC-T007(BC-D032)
+        Long percent = live("100% 달성", T0);
+        live("1000 달성", T0.plusSeconds(1));
+        Long underscore = live("a_b", T0.plusSeconds(2));
+        live("axb", T0.plusSeconds(3));
+        Long backslash = live("c\\d", T0.plusSeconds(4));
+        live("cd", T0.plusSeconds(5));
+
+        assertThat(ids(repository.findPublic("%", 0, 20))).containsExactly(percent);
+        assertThat(ids(repository.findPublic("_", 0, 20))).containsExactly(underscore);
+        assertThat(ids(repository.findPublic("\\", 0, 20))).containsExactly(backslash);
+        assertThat(repository.findPublic("%", 0, 20).getTotalElements()).isEqualTo(1);
+        assertThat(repository.findPublic("_", 0, 20).getTotalElements()).isEqualTo(1);
+        assertThat(repository.findPublic("\\", 0, 20).getTotalElements()).isEqualTo(1);
+    }
+
+    @Test
+    void countQueryAppliesSameFiltersAsContentQuery() { // BC-T007: Content·Count 필터 일치
+        live("공통 1", T0);
+        live("공통 2", T0.plusSeconds(1));
+        interrupted("공통 3", T0.plusSeconds(2));
+        live("다른 제목", T0.plusSeconds(3));
+        ready("공통 준비");
+        Long deleted = ended("공통 삭제", T0);
+        markDeleted(deleted);
+
+        Page<Broadcast> searched = repository.findPublic("공통", 0, 2);
+        Page<Broadcast> all = repository.findPublic(null, 0, 2);
+
+        assertThat(searched.getContent()).hasSize(2);
+        assertThat(searched.getTotalElements()).isEqualTo(3);
+        assertThat(all.getContent()).hasSize(2);
+        assertThat(all.getTotalElements()).isEqualTo(4);
+    }
+
+    @Test
+    void searchQueryUsesIlikeWithEscapeAndBindsKeyword() { // BC-D032: 실제 생성 SQL·바인딩
+        live("검색어바인딩", T0);
+        CapturedSql.clear();
+
+        repository.findPublic("검색어바인딩", 0, 20);
+
+        List<String> sql = CapturedSql.broadcastQueries();
+        assertThat(sql).isNotEmpty();
+        String content = sql.get(0).toLowerCase();
+        assertThat(content).contains(" ilike ?").contains("escape '\\'").doesNotContain("검색어바인딩");
     }
 }

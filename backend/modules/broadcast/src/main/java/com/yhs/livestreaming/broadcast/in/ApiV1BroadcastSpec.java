@@ -4,6 +4,7 @@ import com.yhs.livestreaming.broadcast.in.dto.BroadcastCreateRequest;
 import com.yhs.livestreaming.broadcast.in.dto.BroadcastResponse;
 import com.yhs.livestreaming.broadcast.in.dto.BroadcastUpdateRequest;
 import com.yhs.livestreaming.broadcast.in.dto.MyBroadcastPageResponse;
+import com.yhs.livestreaming.broadcast.in.dto.PublicBroadcastPageResponse;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
 import io.swagger.v3.oas.annotations.Operation;
@@ -20,7 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 
 /**
  * 방송 API의 Swagger Spec(원문 4.5, G-D008). 컨트롤러가 이 인터페이스를 구현하고, 문서와 실제 응답이 같은지는 통합 테스트로 확인한다.
- * 생성·수정·삭제는 Access 쿠키와 CSRF 헤더({@code X-XSRF-TOKEN}, G-D014)가 모두 필요하고, 상세는 공개, 내 방송은 Access 쿠키가 필요하다.
+ * 생성·수정·삭제는 Access 쿠키와 CSRF 헤더({@code X-XSRF-TOKEN}, G-D014)가 모두 필요하고, 상세·공개 목록은 공개, 내 방송은 Access 쿠키가 필요하다.
  */
 @Tag(name = "Broadcast", description = "방송 생성·조회·수정·삭제")
 public interface ApiV1BroadcastSpec {
@@ -29,7 +30,9 @@ public interface ApiV1BroadcastSpec {
     String PROBLEM_JSON = "application/problem+json";
     String ACCESS_SCHEME = OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME;
     String CSRF_SCHEME = OpenApiConfig.CSRF_HEADER_SCHEME;
-    String OWNER_MISSING_DESC = "방송 소유자 회원을 찾을 수 없음(데이터 손상, BC-D027). code=COMMON_INTERNAL_ERROR";
+    String PAGE_PARAM_DESC = "페이지 번호(0 이상, 기본 0). page×size가 2147483647을 넘으면 400";
+    String SIZE_PARAM_DESC = "페이지 크기(1~100, 기본 20)";
+    String OWNER_MISSING_DESC ="방송 소유자 회원을 찾을 수 없음(데이터 손상, BC-D027). code=COMMON_INTERNAL_ERROR";
 
     // 두 요구사항은 애너테이션만으로는 "또는"으로 나가므로 BroadcastOpenApiConfig가 "쿠키 그리고 CSRF" 하나로 합친다
     @Operation(summary = "방송 생성",
@@ -116,7 +119,25 @@ public interface ApiV1BroadcastSpec {
     })
     ResponseEntity<MyBroadcastPageResponse> getMine(
             @Parameter(hidden = true) AuthenticatedMember me,
-            @Parameter(description = "페이지 번호(0 이상, 기본 0). page×size가 2147483647을 넘으면 400", example = "0")
-            Integer page,
-            @Parameter(description = "페이지 크기(1~100, 기본 20)", example = "20") Integer size);
+            @Parameter(description = PAGE_PARAM_DESC, example = "0") Integer page,
+            @Parameter(description = SIZE_PARAM_DESC, example = "20") Integer size);
+
+    @Operation(summary = "공개 방송 목록",
+            description = "누구나 조회할 수 있다. 삭제되지 않은 LIVE·INTERRUPTED 방송만 LIVE 먼저, 같은 상태는 시작 시각 내림차순(같으면 "
+                    + "ID 내림차순)으로 돌려준다. READY·ENDED 방송은 나오지 않는다. 검색어는 제목 부분 일치이고 대소문자를 구분하지 "
+                    + "않으며, %·_·\\도 글자 그대로 찾는다. 같은 데이터에서는 페이지 경계가 안정적이지만, 요청 사이에 방송 상태가 "
+                    + "바뀌면 페이지 사이에 중복·누락이 생길 수 있다.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "공개 방송 한 페이지"),
+            @ApiResponse(responseCode = "400", description = "검색어 형식 오류 또는 page·size 범위 밖. code=COMMON_INVALID_INPUT",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "500", description = OWNER_MISSING_DESC,
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<PublicBroadcastPageResponse> getPublicList(
+            @Parameter(description = "제목 검색어(선택). 앞뒤 공백을 제거한 뒤 비면 검색하지 않는다. 1~150자, 제어·서식 문자 불가",
+                    example = "개발")
+            String keyword,
+            @Parameter(description = PAGE_PARAM_DESC, example = "0") Integer page,
+            @Parameter(description = SIZE_PARAM_DESC, example = "20") Integer size);
 }
