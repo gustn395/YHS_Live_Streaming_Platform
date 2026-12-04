@@ -935,3 +935,15 @@ AR-1([FE-D079](decisions.md#1-확정-결정)) 해결 근거: 409 `MEMBER_EXPECTE
 | S5 | 같은 세 명령 | 1188건 통과 / 0 / 0 |
 | Commit 직전 build | `npm run build` (2026-12-04 23:38) | 성공(exit 0). `check-dist: 가안 표지 없음` |
 | E2E | 실행하지 않음 | 로컬 FULL E2E 미실행. 관리 화면 경로는 E2E 범위 밖 |
+
+### 2026-12-05 BC-BE-06(Issue #75) 방송 관리 링크 — 브랜치 `feature/75-broadcast-jsp-create-list`, 기준 커밋 0a10421 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run src/app/layout/AppLayout.test.tsx` | 9건 중 1 실패(의도): FE-T086 "방송 관리" 링크 없음 |
+| GREEN | 같은 명령 | 9건 통과 |
+| 변이 확인 | 링크를 router `Link`로 바꿔 `-t "FE-T086"` 실행 뒤 원복 | 실패(`expected true to be false`, 클릭 기본 동작이 막힘) → 원복 확인 |
+| S5 | `npx vitest run src/app` / `npm run lint` / `npm run typecheck` | 13파일 157건 통과 / exit 0 / exit 0 |
+| build (2026-12-05 01:48~01:49) | `npm run build` (Commit 직전) | 성공(exit 0), `check-dist: 가안 표지 없음` |
+| 전체 Vitest | 미실행 | 범위 밖(④: src/app 범위) |
+| E2E | 실행하지 않음 | 관리 화면 브라우저 흐름은 BC-FE-03(BC-T035) |

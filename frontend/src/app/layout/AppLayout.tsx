@@ -15,6 +15,8 @@ function AppHeader() {
       </Link>
       <nav className={styles.nav}>
         <Link to="/app/me">{LAYOUT_TEXT.myInfo}</Link>
+        {/* 관리 화면은 JSP 문서라 router Link가 아니라 문서 이동이다(FE-D099) */}
+        <a href="/manage/broadcasts">{LAYOUT_TEXT.manageBroadcasts}</a>
         {/* 조회 전·실패면 닉네임 자리만 비운다(FE-D058 (3)). 긴 닉네임은 말줄임하고 전체는 title로 보인다 */}
         {profile !== null && (
           <span className={styles.nickname} title={profile.nickname}>

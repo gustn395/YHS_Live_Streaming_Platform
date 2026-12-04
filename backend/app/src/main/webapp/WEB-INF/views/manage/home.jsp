@@ -6,5 +6,5 @@
 <c:if test="${not empty result}">
   <p role="status" data-result="<c:out value='${result.code}'/>"><c:out value="${result.message}"/></p>
 </c:if>
-<p>방송 관리 기능은 이 화면에서 이어집니다.</p>
+<p><a href="/manage/broadcasts">내 방송</a></p>
 <%@ include file="layout-bottom.jspf" %>

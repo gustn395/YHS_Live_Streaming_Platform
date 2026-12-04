@@ -51,7 +51,7 @@
 - 방송 상세는 broadcast 소유 데이터만 제공하고, 다른 모듈 연계 영역은 그 모듈이 구현할 때 연결한다([BC-D013](broadcast/decisions.md#1-확정-결정)). 방송 생성의 중복 요청은 서버에서 막지 않는다([BC-D012](broadcast/decisions.md#1-확정-결정)).
 - 방송 제목·설명 입력 규칙과 상세·내 방송 응답은 [BC-D024](broadcast/decisions.md#1-확정-결정)~[BC-D027](broadcast/decisions.md#1-확정-결정)을 따른다. 공개 목록은 LIVE·INTERRUPTED 방송만 비로그인으로 보이고 노출·정렬·검색·페이지는 [BC-D031](broadcast/decisions.md#1-확정-결정)~[BC-D034](broadcast/decisions.md#1-확정-결정)을 따른다.
 - 방송 수정·삭제는 삭제 제외 조회 → 소유권 → 상태 순서로 판정한다(없거나 삭제된 방송 404, 존재하는 타인 방송 403). 수정은 삭제되지 않은 모든 상태에서 제목·설명만 바꾸고, 논리 삭제는 READY·ENDED만 허용한다(LIVE·INTERRUPTED는 409). 수정·삭제 경쟁의 낙관적 잠금 충돌은 409이며 자동 재시도하지 않는다([BC-D028](broadcast/decisions.md#1-확정-결정)~[BC-D030](broadcast/decisions.md#1-확정-결정)).
-- 관리 화면(JSP)의 PRG 결과 전달, 인증 만료 뒤 폼 입력, HTML 오류 화면, 실행·검증 방식은 [BC-D035](broadcast/decisions.md#1-확정-결정)~[BC-D037](broadcast/decisions.md#1-확정-결정)을 따른다.
+- 관리 화면(JSP)의 PRG 결과 전달, 인증 만료 뒤 폼 입력, HTML 오류 화면, 실행·검증 방식은 [BC-D035](broadcast/decisions.md#1-확정-결정)~[BC-D037](broadcast/decisions.md#1-확정-결정)을 따른다. 관리 화면 방송 등록(폼 검증 실패·PRG·중복 클릭 방지)과 내 방송 목록은 [BC-D038](broadcast/decisions.md#1-확정-결정)~[BC-D041](broadcast/decisions.md#1-확정-결정)을 따른다.
 
 ## 3. 공통 결정 이력
 
