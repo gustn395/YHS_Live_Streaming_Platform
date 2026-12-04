@@ -2,6 +2,7 @@ import { createBrowserRouter, Outlet, type RouteObject } from 'react-router';
 import { RedirectIfAuthenticated } from '../features/auth/RedirectIfAuthenticated';
 import { RequireAuth } from '../features/auth/RequireAuth';
 import { AppLayout } from './layout/AppLayout';
+import { BroadcastListPage } from './pages/BroadcastListPage';
 import { LoginPage } from './pages/LoginPage';
 import { MyInfoPage } from './pages/MyInfoPage';
 import { OtpPage } from './pages/OtpPage';
@@ -35,6 +36,8 @@ export const appRoutes: RouteObject[] = [
           // 비밀번호 재설정(FE-D063). 인증 상태와 관계없이 보인다. 확정 화면 경로는 메일 링크 형식(MB-D034)과 같다
           { path: 'password-reset/request', element: <PasswordResetRequestPage /> },
           { path: 'password-reset', element: <PasswordResetPage /> },
+          // 공개 방송 목록(FE-D093). 비로그인으로 보고 인증 초기화를 기다리지 않는다
+          { path: 'broadcasts', element: <BroadcastListPage /> },
           { path: 'forbidden', element: <Forbidden /> },
         ],
       },

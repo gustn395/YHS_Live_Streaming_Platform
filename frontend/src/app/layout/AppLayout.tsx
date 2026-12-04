@@ -14,6 +14,7 @@ function AppHeader() {
         {LAYOUT_TEXT.serviceName}
       </Link>
       <nav className={styles.nav}>
+        <Link to="/broadcasts">{LAYOUT_TEXT.broadcastsLink}</Link>
         <Link to="/app/me">{LAYOUT_TEXT.myInfo}</Link>
         {/* 관리 화면은 JSP 문서라 router Link가 아니라 문서 이동이다(FE-D099) */}
         <a href="/manage/broadcasts">{LAYOUT_TEXT.manageBroadcasts}</a>

@@ -70,6 +70,7 @@
 | 2026-12-05 01:10 | `./gradlew :app:test --tests "com.yhs.livestreaming.manage.ManageBroadcast*"` (S6 반영: 폼 숨김 필드 변조 403, offset 경계 page 107374183·107374184 추가, `BASE_PATH` 이름, JSP `formErrors`) | 성공(exit 0). 22건 통과(Rendering 9, Security 13) | 변이 확인: `normalizePage`의 offset 검사를 빼면 `listPagesByTwentyAndNormalizesInvalidPages` 실패 → 원복 |
 | 2026-12-05 01:13~01:15 | `./gradlew :modules:broadcast:test :app:test --tests "com.yhs.livestreaming.manage.*" --tests "com.yhs.livestreaming.broadcast.*" --tests "com.yhs.livestreaming.architecture.*" --console=plain` (S6 반영 뒤 S5, clean 없음) | 성공(exit 0). broadcast 141, app 126 통과, 실패·오류·건너뜀 0 | global 변경 없음(01:00 S5 59건 유지) |
 | 2026-12-05 01:42~01:48 | `./gradlew :app:build --console=plain` (Commit 직전 App build, clean 없음) | 성공(exit 0, 6m 12s). app 테스트 352건 통과, 실패·오류·건너뜀 0 | 실행 task 4, up-to-date 32 |
+| 2026-12-05 02:07 | origin/main 11c5fe9(#76) 일반 merge 뒤 `./gradlew :app:build --console=plain` | 성공(exit 0). 실행 task 1, up-to-date 35 | main 병합은 backend 변경 없음(frontend·문서만). 테스트 재실행 없음(입력 불변) |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 

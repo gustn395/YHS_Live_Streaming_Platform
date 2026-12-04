@@ -1,6 +1,6 @@
 # frontend — 문서 INDEX
 
-frontend(React SPA) 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
+frontend(React SPA) 공통 문서의 시작점이다. FE 모듈 문서는 `docs/frontend/<module>/`에 둔다([FE-D090](decisions.md#1-확정-결정)). 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
 
 ## 1. 문서 목록
 
@@ -13,6 +13,8 @@ frontend(React SPA) 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4�
 | [test-spec.md](test-spec.md) | 요구사항·합격 기준(`FE-T###`) |
 | [regression-log.md](regression-log.md) | 실제 실행한 테스트 결과 |
 | [PROGRESS.md](PROGRESS.md) | 작업 상태(`FE-W##`)·차단 요소 |
+| [member/INDEX.md](member/INDEX.md) | FE member 모듈 문서(member Backend 계약 화면, 같은 7종) |
+| [broadcast/INDEX.md](broadcast/INDEX.md) | FE broadcast 모듈 문서(broadcast Backend 계약 화면, 같은 7종) |
 
 ## 2. 읽는 순서
 
@@ -30,6 +32,7 @@ frontend(React SPA) 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4�
 | 구현 계획·구현 | [module.md](module.md), [test-spec.md](test-spec.md), [AGENTS.md](../../frontend/AGENTS.md), [decisions.md](decisions.md) 1장 |
 | 테스트 결과 기록 | [regression-log.md](regression-log.md), [test-spec.md](test-spec.md) |
 | 진행 상태 확인 | [PROGRESS.md](PROGRESS.md) |
+| 모듈 화면(member·broadcast) 작업 | 해당 모듈 INDEX([member](member/INDEX.md)·[broadcast](broadcast/INDEX.md)), 공통 결정은 이 문서의 표 |
 
 ## 4. 원본 관계
 
@@ -37,6 +40,8 @@ frontend(React SPA) 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4�
 
 - frontend는 Backend 모듈이 아니므로 모듈 전용 규칙의 원본은 `backend/modules/<module>/AGENTS.md`가 아니라
   [frontend/AGENTS.md](../../frontend/AGENTS.md)다.
+- 공통·모듈 분류와 ID 규칙은 [FE-D090](decisions.md#1-확정-결정)·[FE-D091](decisions.md#1-확정-결정)이다. 결정·요구사항·작업 행은 분류된 한 파일에만 두고, 옮긴 행은 각 공통 문서의 이동 표로 찾는다.
+  실행 기록은 2026-12-05 이전은 공통 [regression-log.md](regression-log.md)(원문 보존), 이후 모듈 화면 기록은 모듈 regression-log에 적는다.
 
 ## 5. 수정 기준
 
