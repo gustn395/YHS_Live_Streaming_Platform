@@ -31,7 +31,7 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 | 별칭 | 우선 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
-| BC-FE-01 | P0 | Broadcast API 연동·React 방송 목록 | BC-W04 | 공통 API Client·인증 기반 재사용, FE-U06 결정([BC-U07](decisions.md#2-미결)), 목록·검색·페이징·상태 표시, 비로그인 조회 | — | 대기 |
+| BC-FE-01 | P0 | Broadcast API 연동·React 방송 목록 | BC-W04 | 공통 API Client·인증 기반 재사용, FE-U06 결정([BC-U07](decisions.md#2-미결)), 목록·검색·페이징·상태 표시, 비로그인 조회 | #73 | 진행 중([FE-W13](../frontend/broadcast/PROGRESS.md#1-작업-상태)) |
 | BC-FE-02 | P0 | React 방송 상세·상태별 UI·재연결 안내 | BC-FE-01, BC-W02 | 상태 갱신 방식 결정(BC-U07), 남은 시간은 서버의 `reconnectDeadlineAt` 기준, 0초가 돼도 ENDED로 확정하지 않음, 4가지 상태 MSW 테스트 | — | 대기 |
 | BC-FE-03 | P2 | Broadcast 독립 E2E | BC-FE-01, BC-FE-02, BC-W07 | React↔JSP 흐름(로그인 뒤 `/manage` 복귀 포함), 인증·권한·오류, 불변식을 지키는 SQL Fixture로 4가지 상태([BC-D014](decisions.md#1-확정-결정)) | — | 대기 |
 
@@ -50,4 +50,4 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 ## 2. 차단 요소
 
 - BC-W08~W10의 실제 미디어 연동과 원문 완료 기준 2는 Streaming 모듈 구현이 필요하다([BC-D014](decisions.md#1-확정-결정)). Broadcast 독립 구현·검증은 막지 않는다.
-- BC-FE-01은 frontend Worktree 작업 순서(FE-09 진행 중) 뒤에 시작한다.
+- ~~BC-FE-01은 frontend Worktree 작업 순서(FE-09 진행 중) 뒤에 시작한다.~~ — 해소: FE-W13(#73)으로 착수.

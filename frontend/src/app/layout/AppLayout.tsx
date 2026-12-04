@@ -14,6 +14,7 @@ function AppHeader() {
         {LAYOUT_TEXT.serviceName}
       </Link>
       <nav className={styles.nav}>
+        <Link to="/broadcasts">{LAYOUT_TEXT.broadcastsLink}</Link>
         <Link to="/app/me">{LAYOUT_TEXT.myInfo}</Link>
         {/* 조회 전·실패면 닉네임 자리만 비운다(FE-D058 (3)). 긴 닉네임은 말줄임하고 전체는 title로 보인다 */}
         {profile !== null && (

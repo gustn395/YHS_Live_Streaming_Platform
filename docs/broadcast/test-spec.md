@@ -50,7 +50,7 @@
 | BC-T031 | Swagger 상태 Enum | Spec의 상태 Enum이 도메인 Enum과 일치. BC-W02·BC-W04: `BroadcastOpenApiIntegrationTest` | 4.5, BRD-18 | G-D008 | BC-W02~W04, BC-W11 |
 | BC-T032 | 응답·오류 Spec | REST 6개의 응답과 401·403·404·409가 Spec과 일치. BC-W02(생성·상세·내 방송)·BC-W04(공개 목록): `BroadcastOpenApiIntegrationTest` | 4.5, BRD-19 | G-D003 | BC-W02~W04, BC-W11 |
 | BC-T033 | 모듈 경계 | 다른 모듈은 `broadcast.app.api`만 참조(ArchUnit), broadcast는 다른 모듈 Repository를 참조하지 않음. BC-W03: `ModuleBoundaryTest`에서 공개 이벤트 경계·내부 타입 노출 금지 및 양성·음성 fixture 검증 | 6장 | G-D015, BC-D007 | BC-W03, BC-W08, BC-W11 |
-| BC-T034 | React 목록·상세 | 목록·검색·페이징, 4가지 상태 표시, 남은 시간은 `reconnectDeadlineAt` 기준, 0초에도 ENDED로 확정하지 않음(MSW) | B-02, B-03 | BC-U07 | BC-FE-01, BC-FE-02 |
+| BC-T034 | React 목록·상세 | 목록·검색·페이징·상태 표시: 합격 기준 원본은 frontend [FE-T080~FE-T085](../frontend/broadcast/test-spec.md#1-요구사항과-합격-기준)([FE-D091](../frontend/decisions.md#1-확정-결정) (3)). 상세·4가지 상태 표시, 남은 시간은 `reconnectDeadlineAt` 기준, 0초에도 ENDED로 확정하지 않음(MSW): BC-FE-02에서 FE-T로 둔다 | B-02, B-03 | BC-U07 | BC-FE-01, BC-FE-02 |
 | BC-T035 | Broadcast 독립 E2E | React↔JSP 흐름, 인증·권한·오류, Fixture로 준비한 4가지 상태 화면 | 10장 | BC-D014 | BC-FE-03 |
 | BC-T036 | 상태 머신·불변식 | 5개 전이와 결과(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED), ENDED 재시작 거부, 비정상 중단은 현재 세션만, 재연결은 현재 세션과 다른 세션·`now < deadline`(정각 1µs 전 허용·정각 거부, 나노초 입력은 마이크로초로 자름), 재연결 뒤 마감 NULL·중단 시각 유지, 경계는 고정 `Clock`으로 확인, 시각 null·역행(시작·중단보다 이른 중단·재중단·재연결·종료)은 입력 오류로 상태·세션·마감 유지, 송출 경로 식별자 형식. `BroadcastTest`, `StreamPathIdGeneratorTest` | B-06~B-09, 5.2 | BC-D010, BC-D018, BC-D019, BC-D020 | BC-W01 |
 | BC-T037 | DB 상태 제약 | 정상 4가지 상태(삭제 포함)는 저장, 상태 값·상태별 필수·금지 열·마감과 중단·시각 선후·LIVE·INTERRUPTED 삭제 위반 SQL과 `stream_path_id` 중복은 거부, 제약에 180초 정의 없음. `BroadcastSchemaConstraintTest` | 3장 | BC-D014, BC-D022 | BC-W01 |
