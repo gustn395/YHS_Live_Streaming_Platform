@@ -48,6 +48,7 @@ frontend/
 | 앱 레이아웃·내 정보 (FE-07) | 인증 필요 영역에만 앱 레이아웃(Header: 서비스 이름·내 정보·닉네임·로그아웃), `/app` 홈, `/app/me` 내 정보 화면(계정 유형별 표시·닉네임 인라인 수정). 회원 프로필은 앱 레이아웃 범위 공유 Context(`session` 범위 GET, PATCH 응답으로 갱신, 메모리만), 응답 반영·렌더링 두 시점의 세대·`memberId` 검사. 다른 탭 변경은 실시간으로 맞추지 않음(한계) | [FE-D055](decisions.md#1-확정-결정)~[FE-D058](decisions.md#1-확정-결정) |
 | 모든 기기 로그아웃 (FE-10) | `/app/me` 계정 관리 영역(LOCAL·GOOGLE 공통)에서 화면 안 확인(초기 포커스 `취소`) 뒤 revoke-all(`session` 범위·쿠키 잠금). 204면 로그아웃과 같은 전환(`signedOutAll`)·`/login`, 실패는 재시도·결과 불명으로 나눠 인증 유지, 재시도는 같은 세대·회원일 때만 | [FE-D075](decisions.md#1-확정-결정)~[FE-D078](decisions.md#1-확정-결정) |
 | 비밀번호 변경·재설정 (FE-08) | 공개 `/password-reset/request`(로그인 화면 링크, 202 같은 안내)·`/password-reset`(fragment 토큰을 메모리에만 두고 주소에서 제거, 유지·폐기 기준, 성공 뒤 `/login`, 인증 상태 불변), 인증 필요 `/app/me/password`(LOCAL만 링크, GOOGLE 안내, 성공 뒤 `/app/me`). 새 비밀번호·확인 칸과 가입 검증 재사용, 현재 비밀번호 10~30자, 결과 불명 구분, 429 메모리 대기. 변경 PUT만 `session` 범위·쿠키 잠금 | [FE-D063](decisions.md#1-확정-결정)~[FE-D070](decisions.md#1-확정-결정) |
+| 공개 방송 목록 (BC-FE-01) | 공개 `/broadcasts`(인증 초기화를 기다리지 않음, 첫 화면·로그인 뒤 홈·앱 Header 링크). URL 쿼리(`keyword`, 1부터 `page`)가 조회 조건의 원본, 제출할 때 검색, 이동은 push·정규화는 replace. 상태 배지 글자·제목·닉네임·시작 시각, 수동 새로고침. 검색어는 Java strip 기준 검사, `none` 범위, 자동 재시도 없음, 늦은 응답 무시. 조회 중에는 마지막 성공 목록을 busy로 유지, 끝 버튼은 `aria-disabled`, 오류 때 포커스 이동 | [FE-D093](decisions.md#1-확정-결정)~[FE-D096](decisions.md#1-확정-결정), [FE-D098](decisions.md#1-확정-결정) |
 | 로그인·OTP 화면 (FE-04) | `/login`: 빈 값만 검사하는 로그인 폼, Google 시작 버튼, `?error=` 고정 문구 안내. `/login/otp`: 화면 지역 상태(만료 시각·재발송 대기), 입력 칸 하나·문자열 OTP, 확인·재발송, 코드별 오류 처리, 성공 뒤 `from` 또는 `/app` | [FE-D035](decisions.md#1-확정-결정)~[FE-D038](decisions.md#1-확정-결정) |
 | 로컬 E2E (FE-04, 실행 기록은 regression-log) | Playwright(Chromium, CI 제외), `infrastructure/docker/e2e/compose.yml`(`yhs-e2e`), Mailpit API로 OTP 확인, `down -v` 초기화 | [FE-D039](decisions.md#1-확정-결정) |
 | 401·오류 처리 | 요청별 인증 영향 범위 필수 지정, 인증 세대·초기화 요청 ID, 선택적 취소, 단계별 세대 비교(이미 전달된 요청·Set-Cookie는 취소 불가) | [FE-D010](decisions.md#1-확정-결정), [FE-D011](decisions.md#1-확정-결정), [FE-D050](decisions.md#1-확정-결정) |
@@ -68,6 +69,8 @@ FE-13(#60, 브랜치 `feature/60-frontend-expected-member-id`, 기준 main db5cd
 `expectedMemberId`, 409 불일치의 재인증 필요 처리, 화면 주체 확인과 E2E-14 본문 단언이다.
 FE-11(#63, 브랜치 `feature/63-frontend-withdrawal`, 기준 main 87525be, 커밋 전 작업 트리)에서 바뀐 것은 회원 탈퇴 화면(`/app/me/withdrawal`, 새
 `features/withdrawal`), 미인증 사유 `withdrawn`과 그 가드 이동, 내 정보 화면의 탈퇴 링크, E2E-15다.
+BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a375, 커밋 전 작업 트리)에서 바뀐 것은 공개 방송 목록(`/broadcasts`, 새
+`features/broadcast`)과 첫 화면·로그인 뒤 홈·앱 Header의 진입 링크다.
 
 - 빌드: Vite 8.3.8 + TypeScript 6.0.3, React 19.3.1, React Router 7.18.5(data 모드), Axios 1.21.1. 의존성 버전·선정 근거는
   [regression-log.md](regression-log.md). Node `^24.15.0`(`engines`), `.nvmrc` 24.
@@ -235,7 +238,7 @@ FE-11(#63, 브랜치 `feature/63-frontend-withdrawal`, 기준 main 87525be, 커�
     수신을 하고, 401 복구는 잠금을 놓은 뒤 한다(GET 재요청은 다시 잠금). 잠금 메서드가 없으면 `ApiRequestError`로 보내지 않는다. 실패 분류는 FE-D061 (4)이고,
     보유 상한은 lockSignal의 이유(`TimeoutError`)로만 판정한다. AuthProvider는 생명주기가 있을 때만 `runWithAuthLock`을 붙이고(잠금 안에서 인증 상태 재확인),
     생명주기의 `runExclusive`는 대기 초과 timeout·대기 중 취소 canceled를 beforeSend로 던지며 Web Locks 미지원이면 잠금 없이 실행한다.
-  - `src/app/layout/AppLayout.tsx`(+CSS·`layoutText.ts`): `MemberProfileProvider`(앱 단일 Client) + Header(서비스 이름·`내 정보`·닉네임 말줄임·`LogoutButton`) + `Outlet`.
+  - `src/app/layout/AppLayout.tsx`(+CSS·`layoutText.ts`): `MemberProfileProvider`(앱 단일 Client) + Header(서비스 이름·`방송 보기`(BC-FE-01)·`내 정보`·닉네임 말줄임·`LogoutButton`) + `Outlet`.
     `src/app/pages/MyInfoPage.tsx`(+CSS): 표시 항목 `dl`, 조회 중 `status`, 실패 `alert`+`다시 시도`. FE-10부터 프로필이 있으면 `LogoutAllSection`(주체별 `key`, FE-13부터 화면 주체 `owner` 전달),
     FE-11부터 `회원 탈퇴` 링크(LOCAL·GOOGLE 공통).
   - 회원 탈퇴(FE-11, [FE-D081](decisions.md#1-확정-결정)~[FE-D084](decisions.md#1-확정-결정)·[FE-D086](decisions.md#1-확정-결정)): `src/app/pages/WithdrawalPage.tsx`(공유 프로필로 로딩·실패·다시 시도,
@@ -253,6 +256,11 @@ FE-11(#63, 브랜치 `feature/63-frontend-withdrawal`, 기준 main 87525be, 커�
     Provider의 세대 검사만 거친다(같은 세대는 같은 회원, FE-D086 (3)). 실패 응답은 화면이 없으면 버린다. 409 불일치·403 사용 중지는 입력을 지우고
     `reportSessionEnd(시작 세대, reauthRequired | accountDisabled)`. GOOGLE에서 OTP가 소비됐을 수 있는 실패는 발급 상태를 버리고 재발급을 안내한다(마지막 ADMIN은
     사유만). 자동 재요청·자동 `/me`·결과 불명 알림 없음).
+    한계(FE-11 CodeRabbit 3차 AR-3, 코드 변경 없음): 탈퇴 OTP 발급 상태는 폼 컴포넌트 지역 상태이고 탭 간 알림([FE-D051](decisions.md#1-확정-결정))은
+    login·logout·session-lost만 보내므로 탭끼리 발급 상태가 맞춰지지 않는다. Backend는 클라이언트가 발급 ID를 보내지 않아 최신 발급 기준으로 검증하므로,
+    같은 브라우저(같은 로그인 세션)의 한 탭에서 재발급한 뒤 다른 탭에서 옛 번호를 내면 불일치로 새 OTP의 시도 횟수와 24시간 실패 횟수(로그인 OTP와
+    합산)가 소모된다. 후속 개선 후보: ① 탭 알림에 발급 사실 공유(FE-D051 계약 변경) ② Backend가 발급 ID를 받아 다른 발급이면 무효 처리(member 결정
+    필요) ③ 화면에 "다른 탭에서 다시 받았다면 최신 메일의 번호를 입력" 안내.
   - 한계: 세대가 바뀌기 전에 서버에 전달된 PATCH는 취소되지 않는다. 다른 탭의 닉네임 변경은 새로고침·레이아웃 재마운트 때 반영된다.
 - 비밀번호 변경·재설정(FE-08, FE-D063~FE-D070), `src/features/password/`:
   - `passwordApi.ts`: `requestPasswordReset`(POST `/auth/password-reset` `{email}`, none, 202만 성공)·`confirmPasswordReset`(POST `/auth/password-reset/confirm`
@@ -277,9 +285,32 @@ FE-11(#63, 브랜치 `feature/63-frontend-withdrawal`, 기준 main 87525be, 커�
     정해지지 않은 503을 `unknown`으로 본다(보내지 않았으므로 반영 안 됨이 맞다). 아직 고치지 않았다.
   - 한계: 재설정 확정 뒤 이 탭이 재설정한 회원이었다면 인증 상태는 다음 인증 요청의 401·Refresh 실패로 정리된다(FE-D065). 서버에 이미 전달된 요청은
     abort로 취소되지 않는다.
+- 공개 방송 목록(BC-FE-01, FE-D093~FE-D096), `src/features/broadcast/`:
+  - `keywordRule.ts`: `javaStrip`(Java `Character.isWhitespace` 집합으로 앞뒤 제거. JS `trim()`과 달리 U+001C~U+001F는 지우고 U+00A0·U+2007·U+202F·U+FEFF는 남김)·
+    `checkKeyword`(strip 뒤 비면 `none`, Cc·Cf 문자·150 code point 초과는 `invalid`). 짝 없는 서로게이트 거부는 Backend 규칙이 아니라 UTF-8 URL로 보낼 수 없는
+    FE 직렬화 제약이다. 최종 판정은 Backend다.
+  - `listQuery.ts`: `readListQuery`(URL 쿼리 → `{keyword, page}`, 값은 첫 번째 것, page는 1부터. `^[0-9]+$`가 아니거나 1 미만이거나 `MAX_PAGE`(107374183, Backend의
+    `(page−1)×20 ≤ Integer.MAX_VALUE`)를 넘으면 1(앞자리 0은 같은 숫자), 규칙을 어긴 keyword는 해제, 앞뒤 공백은 strip. page·keyword가 표준 표기(기본값 생략·하나만·
+    앞자리 0 없음)와 다르면 그 둘만 고친 `normalized`(다른 쿼리 유지), FE-D098 (2))·`toSearchParams`(1페이지·검색어 없음은 생략).
+  - `broadcastApi.ts`: `fetchPublicBroadcasts`(GET `/v1/broadcasts`, `none` 범위, `page`는 URL page−1, `keyword`는 있을 때만, `size`는 보내지 않음)·`isInvalidListInput`
+    (400 `COMMON_INVALID_INPUT`)·`parsePublicBroadcastPage`(200만, status는 LIVE·INTERRUPTED만, id·ownerId 양의 안전한 정수, 시각은 공용 `parseIsoInstant`(FE-D043, UTC `Z`만,
+    원문 문자열 유지, nullable 3개는 null 허용),
+    `page`가 요청과 같음, size 1~100, 항목 수 ≤ size, totalPages = ceil(totalElements / size). 어긋나면 던져 `invalid-response`).
+  - `BroadcastSearchForm.tsx`(제출할 때만 검사, 위반이면 요청하지 않고 `aria-invalid`·`aria-describedby`·`role="alert"` 오류와 입력 칸 포커스, 서버 400도 같은 문구·포커스,
+    입력을 고치면 오류를 지움), `BroadcastList.tsx`(조회 중 `aria-busy`, 응답 순서대로 상태 배지 글자·제목·닉네임·`<time dateTime>` 시작 시각(`Intl` ko-KR 날짜·시:분), 상세 링크 없음), `broadcastText.ts`,
+    `BroadcastList.module.css`.
+  - `src/app/pages/BroadcastListPage.tsx`(+`BroadcastListPage.module.css`): `useSearchParams`가 조회 조건의 원본이다. `normalized`가 있으면 `<Navigate replace>`만 하고 조회하지 않는다. 검색·페이지 이동은
+    `setSearchParams`(push), 같은 조건으로 다시 제출하면 새로고침과 같이 다시 조회한다. 결과는 요청 키(조건 + 다시 조회 횟수)와 함께 두고 키가 다른 결과는 보이지 않으며,
+    조건이 바뀌거나 화면을 떠나면 이전 요청을 abort하고 abort된 요청의 결과는 반영하지 않는다. 400 `COMMON_INVALID_INPUT`은 입력 오류, 그 밖의 실패는 오류 안내와
+    `다시 시도`(자동 재요청 없음, `canceled`는 abort로만 생겨 반영 안 됨). 빈 결과는 검색어 유무로 문구를 나누고, 2페이지 이상이 비면 목록이 바뀌었다는 안내와 첫 페이지
+    링크를 보인다. 검색 폼은 URL keyword를 `key`로 받아 뒤로 가기 때 입력값을 다시 만든다.
+    조회 중에는 마지막 성공 응답(`lastLoaded`)의 목록·`n / N`을 busy로 남기고 항상 DOM에 있는 `role="status"`에 로딩 문구만 바꾼다. 표시는 그 응답 기준, 이전·다음 이동은 URL의 현재
+    page 기준(응답 전 연속 이동 가능), 끝 버튼은 `aria-disabled`(클릭 무시). 실패면 목록을 지우고 오류를 보이며, 결과 영역 안의 포커스가 사라졌으면(활성 요소가 문서 본문)
+    `다시 시도` 또는 결과 영역(`tabIndex=-1`)으로 옮긴다(FE-D098 (1)).
+  - 진입 링크: `PublicHome`·`ProtectedHome`·`AppLayout` Header의 `방송 보기`(`LAYOUT_TEXT.broadcastsLink`).
 - 라우팅(`src/app/router.tsx`): `/`(공개, 가입 링크), `/login`(로그인), `/login/otp`(OTP, 일반·Google 공용), `/signup`·`/signup/complete`(공개, `RedirectIfAuthenticated`로 감쌈, FE-D053),
-  `/password-reset/request`·`/password-reset`(공개, FE-D063),
-  `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보 링크)·`/app/me`(`MyInfoPage`)·`/app/me/password`(`PasswordChangePage`)·`/app/me/withdrawal`(`WithdrawalPage`, FE-11), `*`(404),
+  `/password-reset/request`·`/password-reset`(공개, FE-D063), `/broadcasts`(공개, 인증 초기화를 기다리지 않음, FE-D093),
+  `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보·방송 보기 링크)·`/app/me`(`MyInfoPage`)·`/app/me/password`(`PasswordChangePage`)·`/app/me/withdrawal`(`WithdrawalPage`, FE-11), `*`(404),
   루트 `errorElement`(`RouteError`, 오류 상세 미노출).
 - 빌드 검사: `scripts/forbidTestModules.ts`(Vite build 플러그인, `enforce: 'pre'`, `src/test`·`*.test.*`·`msw` 모듈 load 시 실패. `?raw`·`?url` 포함),
   `scripts/checkDist.ts`(dist에서 가안 표지·경로 검색).

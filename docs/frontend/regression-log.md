@@ -909,6 +909,39 @@ AR-1([FE-D079](decisions.md#1-확정-결정)) 해결 근거: 409 `MEMBER_EXPECTE
 | E2E | 실행하지 않음 | 바뀐 경로(칸 오류 요약, GOOGLE 발급 503)는 E2E-15(LOCAL 성공 흐름)에 없다. 사용자 지시 범위(lint·typecheck·Vitest·build) |
 | S10 | `security-review`, 범위 `git diff HEAD`(1a2bb9e)의 `WithdrawalForm.tsx`·`withdrawalText.ts` | 후보 0건(요약 문구는 고정 문자열·위험 렌더링 없음, 비밀번호·OTP 값 노출 없음, `discardOtp`는 화면 상태만, 요청·CSRF 불변) |
 | S5(S10 뒤) | lint / typecheck / withdrawal 4파일 Vitest / `git diff --check`(S5 뒤 코드 변경 없음, 문서만) | 0 / 0 / 93건 통과 / 0 |
+
+### 2026-12-04 BC-FE-01(Issue #73) 공개 방송 목록 — 브랜치 `feature/73-broadcast-public-list-fe`, 기준 커밋 623a375 + 작업 트리(커밋 전)
+
+Windows, Node 24. 결정 원본은 [FE-D093](decisions.md#1-확정-결정)~[FE-D097](decisions.md#1-확정-결정), 계약은 broadcast BC-D031~BC-D033(BC-BE-04 #72로 main에 있음), 요구사항은 [test-spec.md](test-spec.md) FE-T080~FE-T085.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED 1 | 새 테스트 4파일(`keywordRule`·`listQuery`·`broadcastApi`·`BroadcastListPage`) → `npx vitest run src/features/broadcast src/app/pages/BroadcastListPage.test.tsx` | 4파일 모듈 없음(`Failed to resolve import`) |
+| RED 2 | 동작 없는 골격(export·문구 키만, 경로 없음)으로 다시 실행 | 47건 중 44건 실패(기능·경로 없음). 기대한 이유. 통과 3건이 어느 사례인지는 기록하지 않음 |
+| GREEN | `features/broadcast`(검색어 규칙·URL 쿼리·API·파서·문구·폼·목록), `BroadcastListPage`, `/broadcasts` 경로, 첫 화면·로그인 뒤 홈·Header 링크 | 47건 중 1건 실패: "인증 초기화가 끝나지 않아도" 테스트가 CSRF 발급 요청(`GET /api/v1/auth/csrf`) handler 없이 실제 어댑터로 Refresh를 기다림 → 테스트 준비 오류. 초기화를 끝내지 않는 테스트용 어댑터로 바꿔 47/47 |
+| 변이 확인 1 | `BroadcastListPage`의 abort 확인과 요청 키 비교를 지운 상태로 페이지 테스트 실행 뒤 원복(백업은 스크래치패드, 해시 일치 확인) | 1건 실패(이전 요청 실패가 최신 요청의 로딩을 덮음) |
+| 변이 확인 2 | abort(cleanup)와 요청 키 비교를 지운 상태로 실행 뒤 원복 | 2건 실패(늦은 성공·늦은 실패). 원복 뒤 해시 일치 |
+| 정적 검사 | lint / typecheck | 0 / 0 |
+| Vitest 전체 | `npx vitest run` | 71파일 1211건 통과 |
+| build | `npm run build`(check-dist) | 성공, 가안 표지 없음. 로그를 스크래치패드가 아닌 `D:\scratch_build.log`에 잘못 남김 → 사용자 승인 뒤 경로·크기·생성 시각·내용을 확인하고 그 파일 1개만 삭제 |
+| E2E 영향 | 기존 E2E의 Header·첫 화면 선택자 검색 | Header `내 정보` 링크(`exact`)·닉네임 `[title]`만 써서 링크 추가와 무관. E2E는 실행하지 않음(④ 검증 범위 [FE-D097](decisions.md#1-확정-결정)) |
+| M-04 사전 확인 | 컨테이너·볼륨·포트 목록 | `yhs-e2e` 리소스 0, 15432·16379·11025·18025·18080·5173 리스닝 0. 실행 중이던 임의 포트 postgres·redis(Testcontainers)는 다른 작업 것이라 건드리지 않음 |
+| M-04 기동 | 3장 2·4번(가짜 OIDC 공급자 대신 Google 주소만 로컬로 지정, 비밀 값은 실행 프로세스 환경의 난수), Backend는 이 브랜치 작업 트리(기준 main 623a375, Backend 변경 없음) `:app:bootRun`, Frontend dev 서버 | compose healthy, `oidc_env_check` passed, Backend·dev 서버 응답 200 |
+| M-04 화면 확인 | 브라우저 자동화 | **실행하지 못함**: Chrome 확장이 연결되어 있지 않음. 실제 브라우저 화면·Network 탭 확인은 하지 않았다. 화면 동작의 근거는 Vitest(FE-T080~FE-T085)다 |
+| M-04 계약 확인 | dev 서버 프록시(`http://localhost:5173/api/v1/broadcasts`)로 화면과 같은 요청을 직접 보냄(스크래치패드 Python, UTF-8 쿼리) | 비로그인 `page=0`(size 미지정): 200 JSON, 키 items·page·size·totalElements·totalPages 정확히 일치, size 20, 0건·totalPages 0. `page=1`: page 1 그대로. 검색어: 한글·150자·이모지 150자 200, 151자·U+200B 400 `COMMON_INVALID_INPUT`, 공백뿐(U+3000) 200(검색 없음), 앞 NBSP 200(Backend도 지우지 않음), 앞뒤 U+001C 200(strip 대상). `page=107374183` 400·`107374182` 200(`MAX_PAGE` 경계와 일치). 모든 응답 Set-Cookie 없음 |
+| M-04 한계 | — | LIVE·INTERRUPTED를 만드는 API가 아직 없어(생성은 READY, 시작 API 없음) 빈 결과까지만 확인했다. 항목 필드(id·ownerNickname·status·시각)의 실제 직렬화는 확인하지 못함(근거는 BC-BE-04 계약 테스트와 FE 파서 테스트). DB 직접 입력은 하지 않음 |
+| M-04 발견(Backend, FE 범위 밖) | Git Bash curl이 한글을 CP949로 퍼센트 인코딩해 보낸 요청 2건 | **500 `COMMON_INTERNAL_ERROR`**: Tomcat `InvalidParameterException`(UTF-8 디코딩 실패)을 `GlobalExceptionHandler`가 처리하지 않은 예외로 봄. 잘못된 인코딩은 400이 맞아 보임 → 후속 후보(global 오류 처리 담당 결정). 브라우저 화면은 `URLSearchParams`로 항상 UTF-8을 보내고 짝 없는 서로게이트는 FE가 막아 이 경로로 가지 않음 |
+| M-04 정리 | 프로세스 트리 종료 + `docker compose -p yhs-e2e … down -v`(정리 전용 임시 값) | 컨테이너 0·볼륨 0·사용 포트 리스닝 0 |
+| S5(Phase 3 끝) | lint / typecheck / `npx vitest run` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 71파일 1211건 통과 / 성공·가안 표지 없음 / 0 / 0 |
+| S6 리뷰 | Standards·Spec 하위 리뷰(기준 origin/main 623a375, 작업 트리, 문서 개편 제외) + 지적 검증 | 지적 14건(직접 발견 1 포함): 반영 9(공용 시각 파서 미사용·FE-D043 위반, 검색 오류 `role="alert"`·포커스 없음(FE-D028), 로딩 status 영역 삽입, URL 정규화가 첫 값만 봄, timeout 사례 테스트 없음, 오류 코드 판정 위치, CSS 책임·중복, `keyword`·`page` 묶음, 쓰지 않는 export), 결정 2(페이지 이동 중 포커스, `page=02`), 유지 3(API 파서 공통 검사 중복은 기존 패턴·후속 후보, `ListQuery` 이름, M-04 일부 미완료는 기록대로) |
+| S6 결정(사용자) | Q1=a·Q2=a와 추가 조건 → [FE-D098](decisions.md#1-확정-결정) | 조회 중 마지막 성공 응답 목록·`n / N`을 busy로 유지, 연속 이동은 URL 기준, 실패면 목록을 지우고 포커스를 다시 시도로, 끝 버튼 `aria-disabled`. `page=02` → `page=2`, `page=01` → 생략, 기존 범위 검증·replace 유지 |
+| S6 반영 RED | `listQuery`·`broadcastApi`·`BroadcastListPage` 테스트에 사례 추가(앞자리 0·기본값·중복 쿼리, 오프셋·시간대 없음·없는 날짜, alert·포커스, aria-disabled, 조회 중 busy·연속 이동, 실패 뒤 포커스, `page=02` 화면, timeout) → 4파일 실행 | 53건 중 9건 실패(기능 없음). 기대한 이유. timeout 1건은 이미 맞는 동작을 고정(공통 Client 실패를 `apiClient.request` 대체로 재현) |
+| S6 반영 GREEN | `listQuery`(10진 숫자·앞자리 0·표준 표기 비교, page·keyword만 고침), `broadcastApi`(`parseIsoInstant`, `isInvalidListInput`, export 정리), `BroadcastSearchForm`(alert·포커스), `BroadcastList`(`aria-busy`), `BroadcastListPage`(+새 CSS 모듈: `lastLoaded`, 항상 있는 status, 결과 영역 포커스 복원, `aria-disabled`) | 4파일 53/53 |
+| 변이 확인 3 | 포커스 복원 제거 + 끝 버튼을 `disabled`로 바꾼 상태로 페이지 테스트 실행 뒤 원복(스크래치패드 백업, 해시 일치) | 3건 실패(끝 버튼 포커스, 조회 중 포커스, 실패 뒤 다시 시도 포커스) |
+| 정적 검사(S6 뒤) | lint / typecheck | 0 / 0. 사용자 지시로 build·Vitest 전체는 다시 실행하지 않음. test-spec 집계 1217건은 1211건에 이번에 더한 6건을 더한 값(전체 재실행으로 확인한 수 아님) |
+| S5(S6 반영 뒤) | 바뀐 테스트 4파일 / lint / typecheck / `git diff --check` / 비밀 값 grep | 53/53 / 0 / 0 / 0 / 0 |
+| S7 | `quiz-me` 6문항 계획, 2문항 출제 | 사용자 지시로 전부 건너뜀(답 0, 3~6 미출제). `check_skills` 종료 코드 1(S7 미완료), 사용자 승인으로 생략 |
+| build(Commit 직전) | `npm run build`(check-dist) | 성공, 가안 표지 없음(S6 반영 뒤 코드 기준). Vitest 전체는 사용자 지시로 다시 실행하지 않음. M-04는 부분 완료(브라우저 화면 미확인), E2E 미실행 |
 | ⑤ 2차 | Commit d809282(부모 1a2bb9e, 7파일) → `git push origin feature/63-frontend-withdrawal` | 원격 d809282 일치. S6·S7은 이 반영분에 한해 사용자 승인으로 생략(PASS 아님) |
 
 #### CodeRabbit 2차 리뷰 대응(2026-12-02, 기준 d809282 + 작업 트리)

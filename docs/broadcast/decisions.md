@@ -55,7 +55,7 @@ broadcast 모듈 결정 이력·이유·미결의 원본이다. 현재 유효한
 | BC-U04 | 송출 경로 식별자의 열·필드 이름(`stream_key` 대신 `stream_path_id` 등, [BC-D006](#1-확정-결정)) | 결정([BC-D018](#1-확정-결정)) | 계획 2라운드 Q2 조건. 결정: BC-BE-01 Phase 1 |
 | BC-U05 | 진행 중인 방송의 즉시 강제 종료(회원 정지·탈퇴 때)와 관리자 방송 제재. 필요해지면 member 상태 변경 알림과 Streaming 차단을 함께 설계한다([BC-D011](#1-확정-결정) 한계) | 미결 (범위 밖, 잔여 위험) | 계획 2라운드 Q7. 결정 시점: 공개 운영 전 |
 | BC-U06 | 이벤트 유실 허용 범위 재검토: AFTER_COMMIT 소비 실패·서버 장애로 이벤트가 유실될 수 있다. 실제 소비자가 생길 때 그 소비자 기준으로 다시 정한다 | 미결 | 계획 3라운드 검토 2.4. 결정 시점: Chat·Donation·Recording 등 첫 실제 소비자 구현 때 |
-| BC-U07 | React 데이터 조회·상태 갱신 방식: TanStack Query 도입([FE-U06](../frontend/decisions.md#2-미결)), 방송 상태 갱신(REST polling·SSE·WebSocket), Broadcast 상태와 실제 미디어 연결 상태의 구분, 남은 시간 표시. 서버 상태가 최종 기준이고 클라이언트 타이머 0초로 ENDED를 확정하지 않는다. 결정 주체는 frontend이며 결정은 frontend decisions(`FE-D`)에 기록한다 | 미결 | 계획 1라운드 F13. 결정 시점: BC-FE-01(FE-U06)·BC-FE-02(상태 갱신) Phase 1 |
+| BC-U07 | React 데이터 조회·상태 갱신 방식: TanStack Query 도입([FE-U06](../frontend/decisions.md#2-미결)), 방송 상태 갱신(REST polling·SSE·WebSocket), Broadcast 상태와 실제 미디어 연결 상태의 구분, 남은 시간 표시. 서버 상태가 최종 기준이고 클라이언트 타이머 0초로 ENDED를 확정하지 않는다. 결정 주체는 frontend이며 결정은 frontend decisions(`FE-D`)에 기록한다 | 미결 (FE-U06 몫: BC-FE-01은 도입 보류, [FE-D092](../frontend/decisions.md#1-확정-결정), BC-FE-02에서 재검토. 상태 갱신·미디어 상태 구분·남은 시간은 BC-FE-02에 남음) | 계획 1라운드 F13. 결정 시점: BC-FE-01(FE-U06)·BC-FE-02(상태 갱신) Phase 1 |
 | BC-U08 | 재시작 대사에서 LIVE인데 활성 송출이 "비활성"으로 확인된 방송의 처리(INTERRUPTED 전이와 중단 시각 기준) | 미결 | 원문 B-10·5.4. 결정 시점: BC-BE-10 Phase 1 |
 | BC-U09 | 재연결 때 "이 방송에서 쓴 적 없는 새 세션" 판정 방식(사용한 세션 기록, 세션 생성 시각과 중단 시각 비교, 시간 순 세션 ID 등). 상태 머신은 바꾸지 않는다 | 미결 | PR #52 CodeRabbit 리뷰(과거 세션 재사용). 결정 시점: BC-BE-09 Phase 1(Streaming 세션 ID 계약과 함께) |
 | BC-U10 | 회원 탈퇴와 방송 생성 경합의 근본 대응. BC-BE-12(BC-W12, P1)에서 BC-U05와 연계 설계한다. BC-W03 이후, 공개 운영 전 처리하며 BC-BE-03에서는 기록만 한다. 구체적인 해법은 미확정이다. | 미결 | Issue #64 PR #65 CodeRabbit R3 후속 결정 이월. Issue #68 Phase 2-5 기록 승인, 2026-12-03 |
@@ -70,3 +70,4 @@ broadcast 모듈 결정 이력·이유·미결의 원본이다. 현재 유효한
 | 2026-12-02 | BC-D024~BC-D027 추가, BC-U03 일부 결정(입력·내 방송 페이지) | BC-BE-02(Issue #64) Phase 1 |
 | 2026-12-03 | BC-D028~030 추가, BC-U01을 G-D019로 해소, BC-U06 유지, BC-D015 표현 정합성, BC-U10(BC-BE-12) 이월 기록 | BC-BE-03(Issue #68) Phase 1·Phase 2-5 승인 |
 | 2026-12-04 | BC-D031~BC-D034 추가, BC-U03 결정(공개 목록) | BC-BE-04(Issue #69) Phase 1 |
+| 2026-12-04 | BC-U07 중 FE-U06 몫 진행 표시(도입 보류 FE-D092, 미결 유지) | BC-FE-01(Issue #73) Phase 1 |

@@ -7,7 +7,7 @@ export function PublicHome() {
   return (
     <main>
       <h1>YHS Live Streaming</h1>
-      <Link to="/app">내 화면</Link> · <Link to="/signup">회원가입</Link>
+      <Link to="/broadcasts">{LAYOUT_TEXT.broadcastsLink}</Link> · <Link to="/app">내 화면</Link> · <Link to="/signup">회원가입</Link>
     </main>
   );
 }
@@ -18,7 +18,7 @@ export function ProtectedHome() {
     <main>
       <h1>내 화면</h1>
       <p>{LAYOUT_TEXT.welcome}</p>
-      <Link to="/app/me">{LAYOUT_TEXT.myInfoLink}</Link>
+      <Link to="/app/me">{LAYOUT_TEXT.myInfoLink}</Link> · <Link to="/broadcasts">{LAYOUT_TEXT.broadcastsLink}</Link>
     </main>
   );
 }
