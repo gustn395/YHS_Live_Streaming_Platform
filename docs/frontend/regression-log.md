@@ -910,6 +910,31 @@ AR-1([FE-D079](decisions.md#1-확정-결정)) 해결 근거: 409 `MEMBER_EXPECTE
 | S10 | `security-review`, 범위 `git diff HEAD`(1a2bb9e)의 `WithdrawalForm.tsx`·`withdrawalText.ts` | 후보 0건(요약 문구는 고정 문자열·위험 렌더링 없음, 비밀번호·OTP 값 노출 없음, `discardOtp`는 화면 상태만, 요청·CSRF 불변) |
 | S5(S10 뒤) | lint / typecheck / withdrawal 4파일 Vitest / `git diff --check`(S5 뒤 코드 변경 없음, 문서만) | 0 / 0 / 93건 통과 / 0 |
 
+#### CodeRabbit 2차 리뷰 대응(2026-12-02, 기준 d809282 + 작업 트리)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| S8 검증 | 지적을 코드와 Backend로 확인 | AR-1 유효: `WithdrawalService.issueOtp`는 발급 Lua(이전 OTP `DEL`, 새 OTP 미확인) → 메일 → `confirmDelivered` 순이고, 마지막 Redis 실패는 `LoginSessionStoreUnavailableException` → 503 `AUTH_SESSION_STORE_UNAVAILABLE`. 이때 유효 OTP가 없는데 폼은 발급 상태를 유지했음. AR-2(공통 쿠키 잠금)는 1차와 같은 지적이라 [FE-D061](decisions.md#1-확정-결정) 유지. AR-3(탈퇴 204 유실 뒤 인증 정리 없음)은 [FE-D082](decisions.md#1-확정-결정) (5) 결과 불명 정책 유지(자동 확인·재요청·로그아웃·탭 알림 추가 없음, 사용자 지시) |
+| RED | `WithdrawalPage.test.tsx`에 재발급 503 `AUTH_SESSION_STORE_UNAVAILABLE`과 전송 전 실패(CSRF 확보 503) 2건 추가 → 실행 | 1건 실패(503 뒤 OTP 칸 남음). 기대한 이유. 전송 전 실패는 이미 맞는 동작을 고정 |
+| GREEN | `WithdrawalForm` 발급 실패에서 `unavailable`도 `discardOtp`(재발급 대기 유지, 전송 전 실패는 `issueRetry`라 해당 없음, [FE-D088](decisions.md#1-확정-결정)) | withdrawal 4파일 95/95 |
+| S5 | lint / typecheck / `npx vitest run` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 67파일 1164건 통과 / 성공·가안 표지 없음 / 0 / 1건(테스트 고정 비밀번호 값) |
+| E2E | 실행하지 않음 | 사용자 지시(로컬 FULL E2E 재실행 안 함). 바뀐 경로는 E2E-15 밖 |
+| S10 | `security-review`, 범위 `git diff HEAD`(d809282)의 `WithdrawalForm.tsx` | 후보 0건(클라이언트 OTP 상태를 지우는 조건 1개만 바뀜, 요청·쿠키·세션·렌더링 불변, 전송 전 실패는 이 분기에 오지 않음) |
+| S5(S10 뒤) | lint / typecheck / withdrawal 4파일 Vitest / `git diff --check`(코드 변경 없음, 문서만) | 0 / 0 / 95건 통과 / 0 |
+
+### 2026-12-04 BC-BE-05(Issue #71) 관리 화면 문서 이동 — 브랜치 `feature/71-broadcast-jsp-foundation`, 기준 커밋 97fac0d + 작업 트리(커밋 전)
+
+환경: Windows 10, `node_modules`가 없어 `npm ci`(FE-D008, lockfile 그대로, 추적 파일 변경 없음).
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED(모듈 없음) | `npx vitest run src/features/auth/managePath.test.ts src/app/pages/OtpPage.manage.test.tsx src/app/pages/LoginPage.manage.test.tsx` | 3파일 import 실패(의도) |
+| RED(빈 골격, `isManagePath` 항상 false) | 같은 명령 | 24건 중 9 실패(의도): 관리 경로 판정 7, 버튼 1, 문서 이동 1. 관리 경로가 아닌 경우 15건 통과 |
+| GREEN | `npx vitest run` / `npm run lint` / `npm run typecheck` | 70파일 1188건 통과 / 0 / 0 |
+| S5 | 같은 세 명령 | 1188건 통과 / 0 / 0 |
+| Commit 직전 build | `npm run build` (2026-12-04 23:38) | 성공(exit 0). `check-dist: 가안 표지 없음` |
+| E2E | 실행하지 않음 | 로컬 FULL E2E 미실행. 관리 화면 경로는 E2E 범위 밖 |
+
 ### 2026-12-04 BC-FE-01(Issue #73) 공개 방송 목록 — 브랜치 `feature/73-broadcast-public-list-fe`, 기준 커밋 623a375 + 작업 트리(커밋 전)
 
 Windows, Node 24. 결정 원본은 [FE-D093](decisions.md#1-확정-결정)~[FE-D097](decisions.md#1-확정-결정), 계약은 broadcast BC-D031~BC-D033(BC-BE-04 #72로 main에 있음), 요구사항은 [test-spec.md](test-spec.md) FE-T080~FE-T085.
@@ -944,27 +969,13 @@ Windows, Node 24. 결정 원본은 [FE-D093](decisions.md#1-확정-결정)~[FE-D
 | build(Commit 직전) | `npm run build`(check-dist) | 성공, 가안 표지 없음(S6 반영 뒤 코드 기준). Vitest 전체는 사용자 지시로 다시 실행하지 않음. M-04는 부분 완료(브라우저 화면 미확인), E2E 미실행 |
 | ⑤ 2차 | Commit d809282(부모 1a2bb9e, 7파일) → `git push origin feature/63-frontend-withdrawal` | 원격 d809282 일치. S6·S7은 이 반영분에 한해 사용자 승인으로 생략(PASS 아님) |
 
-#### CodeRabbit 2차 리뷰 대응(2026-12-02, 기준 d809282 + 작업 트리)
+### 2026-12-05 BC-BE-05(Issue #71) 사후 회귀 검증 — main 0a10421(PR #74 Squash Merge) push E2E CI
 
-| 단계 | 명령 | 결과 |
+BC-BE-05 PR CodeRabbit 지적(이 문서 BC-BE-05 절의 "E2E 실행하지 않음" 행)에 대한 처리다. [FE-D044](decisions.md#1-확정-결정) (3)을 BC-BE-05에 적용한다는 사용자 결정(BC-FE-01 Q1=a, 2026-12-05)에 따라 기록한다. **Merge 뒤 main에서 실행된 결과이므로 Merge 전 검증을 충족했다고 보지 않는다.** BC-FE-01 자체의 E2E 미실행([FE-D097](broadcast/decisions.md#1-확정-결정))은 그대로다.
+
+| 단계 | 근거 | 결과 |
 | --- | --- | --- |
-| S8 검증 | 지적을 코드와 Backend로 확인 | AR-1 유효: `WithdrawalService.issueOtp`는 발급 Lua(이전 OTP `DEL`, 새 OTP 미확인) → 메일 → `confirmDelivered` 순이고, 마지막 Redis 실패는 `LoginSessionStoreUnavailableException` → 503 `AUTH_SESSION_STORE_UNAVAILABLE`. 이때 유효 OTP가 없는데 폼은 발급 상태를 유지했음. AR-2(공통 쿠키 잠금)는 1차와 같은 지적이라 [FE-D061](decisions.md#1-확정-결정) 유지. AR-3(탈퇴 204 유실 뒤 인증 정리 없음)은 [FE-D082](decisions.md#1-확정-결정) (5) 결과 불명 정책 유지(자동 확인·재요청·로그아웃·탭 알림 추가 없음, 사용자 지시) |
-| RED | `WithdrawalPage.test.tsx`에 재발급 503 `AUTH_SESSION_STORE_UNAVAILABLE`과 전송 전 실패(CSRF 확보 503) 2건 추가 → 실행 | 1건 실패(503 뒤 OTP 칸 남음). 기대한 이유. 전송 전 실패는 이미 맞는 동작을 고정 |
-| GREEN | `WithdrawalForm` 발급 실패에서 `unavailable`도 `discardOtp`(재발급 대기 유지, 전송 전 실패는 `issueRetry`라 해당 없음, [FE-D088](decisions.md#1-확정-결정)) | withdrawal 4파일 95/95 |
-| S5 | lint / typecheck / `npx vitest run` / build(check-dist) / `git diff --check` / 비밀 값 grep | 0 / 0 / 67파일 1164건 통과 / 성공·가안 표지 없음 / 0 / 1건(테스트 고정 비밀번호 값) |
-| E2E | 실행하지 않음 | 사용자 지시(로컬 FULL E2E 재실행 안 함). 바뀐 경로는 E2E-15 밖 |
-| S10 | `security-review`, 범위 `git diff HEAD`(d809282)의 `WithdrawalForm.tsx` | 후보 0건(클라이언트 OTP 상태를 지우는 조건 1개만 바뀜, 요청·쿠키·세션·렌더링 불변, 전송 전 실패는 이 분기에 오지 않음) |
-| S5(S10 뒤) | lint / typecheck / withdrawal 4파일 Vitest / `git diff --check`(코드 변경 없음, 문서만) | 0 / 0 / 95건 통과 / 0 |
-
-### 2026-12-04 BC-BE-05(Issue #71) 관리 화면 문서 이동 — 브랜치 `feature/71-broadcast-jsp-foundation`, 기준 커밋 97fac0d + 작업 트리(커밋 전)
-
-환경: Windows 10, `node_modules`가 없어 `npm ci`(FE-D008, lockfile 그대로, 추적 파일 변경 없음).
-
-| 단계 | 명령 | 결과 |
-| --- | --- | --- |
-| RED(모듈 없음) | `npx vitest run src/features/auth/managePath.test.ts src/app/pages/OtpPage.manage.test.tsx src/app/pages/LoginPage.manage.test.tsx` | 3파일 import 실패(의도) |
-| RED(빈 골격, `isManagePath` 항상 false) | 같은 명령 | 24건 중 9 실패(의도): 관리 경로 판정 7, 버튼 1, 문서 이동 1. 관리 경로가 아닌 경우 15건 통과 |
-| GREEN | `npx vitest run` / `npm run lint` / `npm run typecheck` | 70파일 1188건 통과 / 0 / 0 |
-| S5 | 같은 세 명령 | 1188건 통과 / 0 / 0 |
-| Commit 직전 build | `npm run build` (2026-12-04 23:38) | 성공(exit 0). `check-dist: 가안 표지 없음` |
-| E2E | 실행하지 않음 | 로컬 FULL E2E 미실행. 관리 화면 경로는 E2E 범위 밖 |
+| E2E CI(main push) | GitHub Actions run 47361428709, head 0a10421, 2026-12-04 15:08~15:16 UTC. 공개 API(`/actions/runs?head_sha=…`, `/runs/47361428709/jobs`)로 확인 | 결론 success. Job `e2e-changes`·`e2e-run`·`e2e-ci`(Gate) 모두 success |
+| FULL 실행 | `e2e-run` 단계 `Run Playwright (FULL)`·`Verify E2E result (count·scope)`·`Verify HIBP stub calls`·`Verify OIDC stub calls` | 모두 success. 실행 건수 숫자는 로그(열람에 인증 필요)를 보지 않아 직접 확인하지 않았고, 건수·범위 판정은 `Verify E2E result` 단계 성공으로만 확인 |
+| 같은 커밋의 다른 CI | Backend CI·Frontend CI(같은 head) | success |
+| 로컬 Full E2E | 실행하지 않음 | CI 결과로 갈음(사용자 지시: CI 성공 시 중복 실행 안 함) |

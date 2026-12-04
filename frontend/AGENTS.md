@@ -42,7 +42,7 @@ frontend(React SPA) 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md]
 - 인증 쿠키를 바꿀 수 있는 요청은 공통 인증 잠금 정책과 Web Locks 미지원 환경의 예외를 따른다([FE-D046](../docs/frontend/decisions.md#1-확정-결정)).
   session 범위의 인증 오류 복구는 [FE-D047](../docs/frontend/decisions.md#1-확정-결정)을 따른다: 원래 요청의 자동 재요청은 같은 인증 주체·같은
   세대의 GET에 한해 최대 1회이고, 상태 변경 요청은 인증을 갱신한 뒤에도 다시 보내지 않고 다시 시도하도록 안내한다. 로그인·OTP 연동은
-  [FE-D034](../docs/frontend/decisions.md#1-확정-결정)~[FE-D038](../docs/frontend/decisions.md#1-확정-결정)을 따른다.
+  [FE-D034](../docs/frontend/decisions.md#1-확정-결정)~[FE-D038](../docs/frontend/member/decisions.md#1-확정-결정)을 따른다.
 
 ## 6. 미정 규칙 상태
 
