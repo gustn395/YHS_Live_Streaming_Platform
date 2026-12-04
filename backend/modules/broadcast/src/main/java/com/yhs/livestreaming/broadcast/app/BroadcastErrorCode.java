@@ -6,7 +6,9 @@ import org.springframework.http.HttpStatus;
 /** broadcast 모듈 오류 코드(G-D003). detail은 사용자에게 보여 줄 기본 문구다. */
 public enum BroadcastErrorCode implements ErrorCode {
     /** 없는 방송과 논리 삭제된 방송을 구분하지 않는다(BC-D026). */
-    BROADCAST_NOT_FOUND(HttpStatus.NOT_FOUND, "BROADCAST_NOT_FOUND", "방송을 찾을 수 없습니다.");
+    BROADCAST_NOT_FOUND(HttpStatus.NOT_FOUND, "BROADCAST_NOT_FOUND", "방송을 찾을 수 없습니다."),
+    BROADCAST_DELETE_NOT_ALLOWED(HttpStatus.CONFLICT, "BROADCAST_DELETE_NOT_ALLOWED", "방송 중이거나 재연결 대기 중에는 삭제할 수 없습니다."),
+    BROADCAST_CHANGE_CONFLICT(HttpStatus.CONFLICT, "BROADCAST_CHANGE_CONFLICT", "방송이 변경되었습니다. 최신 상태를 확인한 뒤 다시 요청해 주세요.");
 
     private final HttpStatus status;
     private final String code;

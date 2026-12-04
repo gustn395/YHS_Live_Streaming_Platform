@@ -11,7 +11,13 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
 import com.yhs.livestreaming.architecture.fixture.AllowedMemberConsumer;
+import com.yhs.livestreaming.architecture.fixture.AllowedBroadcastConsumer;
+import com.yhs.livestreaming.architecture.fixture.ForbiddenBroadcastConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenMemberConsumer;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastDeletedEvent;
+import com.yhs.livestreaming.broadcast.app.api.archfixture.LeakyBroadcastContract;
+import com.yhs.livestreaming.broadcast.domain.Broadcast;
+import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
 import com.yhs.livestreaming.global.archfixture.ForbiddenGlobalDependency;
 import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
@@ -40,6 +46,19 @@ class ModuleBoundaryTest {
                     .and(not(resideInAPackage(BASE + ".member.app.api.."))))
             .as("member 밖의 코드는 member.app.api 패키지만 참조한다(G-D015)");
 
+    /** 방송 삭제 이벤트 공개 패키지 도입 시 같은 경계 규칙을 적용한다(G-D015). */
+    static final ArchRule ONLY_BROADCAST_PUBLIC_API = noClasses()
+            .that().resideOutsideOfPackage(BASE + ".broadcast..")
+            .should().dependOnClassesThat(resideInAPackage(BASE + ".broadcast..")
+                    .and(not(resideInAPackage(BASE + ".broadcast.app.api.."))))
+            .as("broadcast 밖의 코드는 broadcast.app.api 패키지만 참조한다(G-D015)");
+
+    static final ArchRule BROADCAST_PUBLIC_API_IS_SELF_CONTAINED = noClasses()
+            .that().resideInAPackage(BASE + ".broadcast.app.api..")
+            .should().dependOnClassesThat(resideInAPackage(BASE + "..")
+                    .and(not(resideInAPackage(BASE + ".broadcast.app.api.."))))
+            .as("broadcast.app.api는 broadcast 내부·다른 모듈 타입을 드러내지 않는다(G-D015)");
+
     /** global은 도메인 모듈을 참조하지 않는다(G-D001). */
     static final ArchRule GLOBAL_DOES_NOT_DEPEND_ON_DOMAINS = noClasses()
             .that().resideInAPackage(BASE + ".global..")
@@ -61,11 +80,45 @@ class ModuleBoundaryTest {
     void productionClassesOfEveryModuleAreImported() { // 클래스를 못 읽어 규칙이 빈 집합에 통과하는 일을 막는다
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(Member.class)).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(MemberQueryApi.class)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(Broadcast.class)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(BroadcastDeletedEvent.class)).isTrue();
         org.assertj.core.api.Assertions.assertThat(
                 PRODUCTION.contain(com.yhs.livestreaming.global.auth.AuthenticatedMember.class)).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ForbiddenMemberConsumer.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ForbiddenGlobalDependency.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(LeakyPublicContract.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ForbiddenBroadcastConsumer.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(LeakyBroadcastContract.class)).isFalse();
+    }
+
+    @Test
+    void otherModulesUseOnlyTheBroadcastPublicApi() {
+        ONLY_BROADCAST_PUBLIC_API.check(PRODUCTION);
+    }
+
+    @Test
+    void broadcastPublicApiExposesNoInternalTypes() {
+        BROADCAST_PUBLIC_API_IS_SELF_CONTAINED.check(PRODUCTION);
+    }
+
+    @Test
+    void ruleCatchesAReferenceToBroadcastInternals() {
+        JavaClasses forbidden = new ClassFileImporter().importClasses(ForbiddenBroadcastConsumer.class, Broadcast.class);
+        JavaClasses allowed = new ClassFileImporter().importClasses(AllowedBroadcastConsumer.class, BroadcastDeletedEvent.class);
+
+        assertThatThrownBy(() -> ONLY_BROADCAST_PUBLIC_API.check(forbidden)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(ForbiddenBroadcastConsumer.class.getName());
+        assertThatCode(() -> ONLY_BROADCAST_PUBLIC_API.check(allowed)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void ruleCatchesBroadcastContractLeakingInternalTypes() {
+        JavaClasses leaky = new ClassFileImporter().importClasses(LeakyBroadcastContract.class, BroadcastStatus.class);
+        JavaClasses clean = new ClassFileImporter().importClasses(BroadcastDeletedEvent.class);
+
+        assertThatThrownBy(() -> BROADCAST_PUBLIC_API_IS_SELF_CONTAINED.check(leaky)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(LeakyBroadcastContract.class.getName());
+        assertThatCode(() -> BROADCAST_PUBLIC_API_IS_SELF_CONTAINED.check(clean)).doesNotThrowAnyException();
     }
 
     @Test
