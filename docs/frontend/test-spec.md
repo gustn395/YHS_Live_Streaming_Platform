@@ -31,6 +31,7 @@
 | FE-T021 | CSRF 대기 중 취소·세대 | 기다리던 요청 하나를 취소하면 그 요청만 `canceled`·미전송이고 나머지는 보낸다(`/csrf`는 1회, 중단되지 않음). 기다리는 동안 세대가 바뀌면 session 요청을 보내지 않는다. 기존 세대·취소 테스트(FE-T009·FE-T011)가 그대로 통과한다 | FE-D011, FE-D031 | `apiClient.csrf.test.ts`(CSRF 대기 중 취소), `apiClient.session.test.ts` |
 | FE-T022 | CSRF 403 | 403 `AUTH_CSRF_INVALID`는 `csrf-retry`로 분류하고 그 밖의 403은 `forbidden`이다. 원래 요청을 다시 보내지 않고(1회), 다음 상태 변경 요청 전에 쿠키가 있어도 `/csrf`를 부르고 새 값을 붙이며, 성공한 뒤에는 다시 강제하지 않는다. 경쟁: 일반 발급 중 403 뒤의 요청은 그 발급 뒤 새 발급을 한 번 더 거치고, 강제 발급 중 동시 요청은 합류하며, 강제 발급 중 새 403 뒤의 요청은 한 번 더 발급하고, 강제 발급이 실패하면 복구 요구가 남는다. 403을 받은 토큰이 이미 바뀌었으면 강제하지 않고, 세대가 바뀐 응답이어도 보낸 토큰이 그대로면 복구 요구를 남긴다(응답은 `canceled`). 대기 중 취소는 그 요청만 빠진다. `csrf-unavailable`은 공통 오류, 초기화에서는 미인증이 아닌 initError | FE-D021, FE-D031 | `apiClient.csrf.test.ts`(CSRF 403 이후), `csrfToken.test.ts`, `errorPresentation.test.ts`, `classifyInitFailure.test.ts` |
 | FE-T023 | Retry-After 파싱 | 1 이상의 안전한 정수 초만 `retryAfterSeconds`로 둔다. 누락·0·음수·소수·문자·HTTP-date·안전 정수 초과는 없음 | FE-D025, FE-D031 | `apiClient.csrf.test.ts`(Retry-After) |
+| FE-T032 | 로그인 성공 전환 | Reducer `LOGIN_SUCCEEDED`: `unauthenticated`(최초·세션 상실 뒤)·`authenticated`에서 세대 +1·주체 교체, `initializing`·다른 세대는 같은 참조. Provider `completeLogin`: 초기화 결과 전이면 false·반영 없음, 성공하면 세대 관리(sessionScope)와 같은 세대로 전이, 로그인 전 세대 session 요청 취소, 로그인 뒤 401은 같은 세대로 세션 상실 반영 | FE-D034, FE-D011, FE-D016 | `authState.test.ts`(LOGIN_SUCCEEDED), `AuthProvider.test.tsx`(로그인 성공 전환) |
 | FE-T040 | HIBP 스텁 계약(CI E2E) | Backend HibpPwnedPasswordsClient와 같은 `GET /range/{대문자 16진수 5자}` + `Add-Padding: true` + `User-Agent: yhs-live-streaming-backend`에만 200과 건수 0인 패딩 줄(Backend 정규식 `[0-9A-Fa-f]{35}:\d+`에 맞음, "유출 없음")을 준다. 소문자·길이·16진수 아님·쿼리·헤더 누락·다른 값·GET 아님은 400, 다른 경로는 404이고 unexpected로 센다. `/healthz`는 200이고 정상 호출로 세지 않는다. 통계(`ok`·`unexpected`·`health`)는 기동 때 0으로 초기화하고 요청마다 원자적으로 다시 써서 서버가 떠 있는 동안에도 최신이다. 127.0.0.1에만 바인드하고 포트가 쓰이고 있으면 실패한다. 실제 HIBP로 대신 요청하지 않는다 | FE-D044 (4), fe06 Q5 | `e2e/support/hibpStub.test.ts` |
 | FE-T041 | E2E CI | E2E 대상 변경(fe06 3장)이 있으면 `e2e-ci` Workflow가 서버를 띄워 PR은 `@slow`(E2E-03·09·10·11·14·15)를 뺀 E2E 9건(01·02·04~08·12·13), main push·수동 실행은 전체 15건(01~15, FE-D059·FE-D070·FE-D071·FE-D078·FE-D085)을 실행한다. 건수는 실행 전 목록으로 만든 필수 집합에서 동적으로 정하고 Workflow에 적지 않는다. 0건·skipped·flaky·unexpected·필수 누락·범위 밖 실행이면 실패, HIBP 스텁 정상 호출이 `@google`이 아닌 실행 수(`hibp_min_ok`)보다 적거나 예상 밖 요청이 있으면 실패, OIDC 스텁 설정 사전 검사·차단 확인·호출 검사(FE-T072)가 실패하면 실패, 하나라도 실패하면 Gate `e2e-ci`가 FAILED다. 공개 로그에는 결과·집계 줄과 거른 제한 로그만 남고 Artifact가 없다. 실패하면 Step Summary에 첫 실패 단계(고정 이름)를 남긴다. GitHub 실행 검증은 fe06 Q15 범위(L3 구현 PR, L4 main push)이고 나머지는 FE-U12 | FE-D044, FE-D071, FE-D078, FE-D085, fe06 Q1~Q13·Q15 | `.github/ci/tests/`(감지·Gate·결과 검증·로그 필터·스텁 검증·실패 단계), `.github/workflows/e2e-ci.yml` |
 | FE-T042 | 공통 인증 잠금 | 같은 이름의 Exclusive 잠금으로 직렬화한다. 잠금을 쥔 절차 안의 호출은 다시 얻지 않는다(중첩 없음). 대기 30초를 넘으면 `lock-timeout` 실패로 끝나고 fn을 실행하지 않는다. 보유 25초를 넘으면 fn에 넘긴 signal이 abort된다. `steal` 옵션을 쓰지 않는다. Web Locks가 없으면 미지원으로 알린다 | FE-D046 | `authLock.test.ts` |
@@ -66,7 +67,7 @@
   CI 스크립트 unittest(`.github/ci/tests/`)는 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 4장 L1·L2다.
   FE-T001은 명령 실행으로 검증한다. 실행 결과는 [regression-log.md](regression-log.md).
 
-- 파일별([FE-D090](decisions.md#1-확정-결정)): 공통 요구사항 41건·E2E 6건(E2E-04~E2E-08, E2E-ENV)·수동 1건(M-01), [member](member/test-spec.md#2-집계) 요구사항 38건·E2E 10건·수동 2건, [broadcast](broadcast/test-spec.md#2-집계) 요구사항 6건·E2E 0건·수동 1건. 합은 위 FE 전체 집계와 같다.
+- 파일별([FE-D090](decisions.md#1-확정-결정)): 공통 요구사항 42건·E2E 6건(E2E-04~E2E-08, E2E-ENV)·수동 1건(M-01), [member](member/test-spec.md#2-집계) 요구사항 37건·E2E 10건·수동 2건, [broadcast](broadcast/test-spec.md#2-집계) 요구사항 6건·E2E 0건·수동 1건. 합은 위 FE 전체 집계와 같다.
   Vitest 수는 FE 전체로만 센다(모듈 화면의 테스트 파일이 공통 `app/`에도 있다).
 
 ## 3. E2E 실행 절차 (FE-D039, FE-D040)
@@ -127,9 +128,9 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
 
 ## 4. 이동 표
 
-[FE-D090](decisions.md#1-확정-결정) (3)에 따라 옮긴 행이다(ID 그대로).
+[FE-D090](decisions.md#1-확정-결정) (3)에 따라 옮긴 행이다(ID 그대로). FE-T032(로그인 성공 전환)는 근거 결정(FE-D011·FE-D016·FE-D034)과 테스트(`features/auth`)가 공통 인증 상태·세대 전이라 공통에 둔다(2026-12-05, 처음에 member로 옮겼다가 되돌림).
 
 | ID | 새 위치 |
 | --- | --- |
-| E2E-01~E2E-03, E2E-09~E2E-15, FE-T024~FE-T039, FE-T050, FE-T054~FE-T060, FE-T062~FE-T070, FE-T073~FE-T077, M-02~M-03 | [member/test-spec.md](member/test-spec.md) |
+| E2E-01~E2E-03, E2E-09~E2E-15, FE-T024~FE-T031, FE-T033~FE-T039, FE-T050, FE-T054~FE-T060, FE-T062~FE-T070, FE-T073~FE-T077, M-02~M-03 | [member/test-spec.md](member/test-spec.md) |
 | FE-T080~FE-T085, M-04 | [broadcast/test-spec.md](broadcast/test-spec.md) |

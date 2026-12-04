@@ -47,3 +47,14 @@ FE broadcast 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 | S7 | 생략 | 이번 CodeRabbit 대응분은 사용자 승인으로 생략 |
 | Skill 게이트 | `check_skills.py --since 2026-12-05T01:05:00+09:00 --gates S3,S4,S5,S6,S7,S8,E1,C1 --findings S6,S8 --review-fixed S6 --security no` | 종료 코드 1: S3 누락, S7 누락(승인 생략), S6 전 S5 없음, S6의 E1·C1이 S4 원인 설명과 한 번에 불려 S4 몫으로 집계. 세 가지(S3·순서·E1·C1 귀속)는 사용자 승인으로 건너뜀(근거: 위 red 행·반영 뒤 S5). 기준 시각은 S8 호출(01:05:12)이 빠져 01:05:13에서 01:05:00으로 정정 |
 | build(Commit 직전) | `npm run build`(check-dist) | 성공, 가안 표지 없음. Vitest 전체는 실행하지 않음 |
+
+### 2026-12-05 BC-FE-01(Issue #73) CodeRabbit 2차 대응 — 브랜치 `feature/73-broadcast-public-list-fe`, 기준 커밋 f5349f2 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| S8 판단 | Nitpick 1건(FE-T032 위치) 확인 | 수용: FE-T032 근거 결정 FE-D011·FE-D016·FE-D034가 모두 공통 decisions, 테스트도 공통 `features/auth`(authState·AuthProvider)라 공통 인증 상태·세대 전이 기준. 문서 개편 때 member 범위(FE-T024~FE-T039)에 묶여 옮겨졌던 것 |
+| 문서 이동 | 스크래치패드 일회성 스크립트 | member test-spec에서 공통 test-spec(FE-T023 다음)으로 행 이동, 행 원문 동일(diff 비교). 공통 이동 표 member 범위를 FE-T024~FE-T031, FE-T033~FE-T039로, 이동 표 머리말에 되돌린 이유. 집계 공통 41→42·member 38→37 |
+| 문서 정합성 | 같은 ID·링크 검증 스크립트 | FE-T 85(누락 0·초과 0), 공통 42·member 37·broadcast 6. 링크 오류는 알려진 backend README 앵커 한계 16건뿐, FE-W13 중복은 공통 PROGRESS 이동 안내 행(오탐). 과거 regression-log 원문 변경 없음 |
+| 공백 | `git diff --check` | 0 |
+| Vitest·lint·typecheck·build | 실행하지 않음 | 문서 전용 변경(사용자 지시) |
+| Skill 게이트 | `check_skills.py --since 2026-12-05T01:52:00+09:00 --gates S5,S6,S7,S8,E1,C1 --findings S8 --security no` | 종료 코드 1: S6·S7 누락. 문서 전용·행 원문 동일·정합성 검증 통과를 근거로 사용자 승인으로 건너뜀. S8·S5·E1·C1 호출 |
