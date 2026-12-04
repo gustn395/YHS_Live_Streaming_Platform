@@ -40,4 +40,19 @@ public class BroadcastRepositoryAdapter implements BroadcastRepository {
     public Page<Broadcast> findActiveByOwner(Long ownerId, int page, int size) {
         return jpa.findByOwnerIdAndDeletedAtIsNull(ownerId, PageRequest.of(page, size, MY_BROADCASTS_ORDER));
     }
+
+    /** 공개 목록(BC-D031·BC-D032). 정렬은 쿼리에 고정돼 있다. keyword가 null이면 검색하지 않는다. */
+    @Override
+    public Page<Broadcast> findPublic(String keyword, int page, int size) {
+        PageRequest pageable = PageRequest.of(page, size);
+        if (keyword == null) {
+            return jpa.findPublic(pageable);
+        }
+        return jpa.findPublicByTitle("%" + escapeLike(keyword) + "%", pageable);
+    }
+
+    /** LIKE 와일드카드를 글자 그대로 찾도록 이스케이프한다. 이스케이프 문자 자신을 먼저 바꾼다. */
+    private static String escapeLike(String keyword) {
+        return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
 }

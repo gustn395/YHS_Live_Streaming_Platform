@@ -29,6 +29,7 @@ class BroadcastOpenApiIntegrationTest {
     private static final String CREATE = "$.paths['/api/v1/broadcasts'].post";
     private static final String DETAIL = "$.paths['/api/v1/broadcasts/{id}'].get";
     private static final String MINE = "$.paths['/api/v1/broadcasts/me'].get";
+    private static final String LIST = "$.paths['/api/v1/broadcasts'].get";
     private static final String PROBLEM = ".content['application/problem+json'].schema['$ref']";
     private static final String PROBLEM_REF = "#/components/schemas/ProblemDetail";
 
@@ -86,6 +87,25 @@ class BroadcastOpenApiIntegrationTest {
     }
 
     @Test
+    void publicListSpecIsPublicAndDocumentsSearchAndPaging() throws Exception { // BC-T032(BC-W04)
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(LIST + ".tags[0]").value("Broadcast"))
+                .andExpect(jsonPath(LIST + ".security").doesNotExist())
+                .andExpect(jsonPath(LIST + ".parameters[?(@.name == 'keyword')]").exists())
+                .andExpect(jsonPath(LIST + ".parameters[?(@.name == 'page')]").exists())
+                .andExpect(jsonPath(LIST + ".parameters[?(@.name == 'size')]").exists())
+                .andExpect(jsonPath(LIST + ".responses['200']").exists())
+                .andExpect(jsonPath(LIST + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(LIST + ".responses['500']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(LIST + ".responses['401']").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.PublicBroadcastResponse.properties.ownerNickname").exists())
+                .andExpect(jsonPath("$.components.schemas.PublicBroadcastResponse.properties.description").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.PublicBroadcastResponse.properties.streamPathId").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.PublicBroadcastPageResponse.properties.totalPages").exists());
+    }
+
+    @Test
     void statusEnumMatchesDomain() throws Exception { // BC-T031
         String docs = mockMvc.perform(get("/v3/api-docs")).andReturn().getResponse()
                 .getContentAsString(StandardCharsets.UTF_8);
@@ -93,7 +113,10 @@ class BroadcastOpenApiIntegrationTest {
 
         List<String> detail = JsonPath.read(docs, "$.components.schemas.BroadcastResponse.properties.status.enum");
         List<String> mine = JsonPath.read(docs, "$.components.schemas.MyBroadcastResponse.properties.status.enum");
+        List<String> publicList = JsonPath.read(docs,
+                "$.components.schemas.PublicBroadcastResponse.properties.status.enum");
         assertThat(detail).containsExactlyElementsOf(expected);
         assertThat(mine).containsExactlyElementsOf(expected);
+        assertThat(publicList).containsExactlyElementsOf(expected);
     }
 }

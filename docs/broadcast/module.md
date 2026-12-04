@@ -32,36 +32,41 @@
 - 이벤트: Started·Interrupted·Resumed·Ended·Deleted, 커밋 뒤 전달. 발행 방식은 [BC-U01](decisions.md#2-미결)(BC-W03에서 결정).
 - 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정).
 - 상세 응답에는 Broadcast 소유 데이터만 담는다([BC-D013](decisions.md#1-확정-결정)).
+- 공개 목록: 노출·정렬 [BC-D031](decisions.md#1-확정-결정), 검색어 [BC-D032](decisions.md#1-확정-결정), 페이지·항목·닉네임 일괄 조회 [BC-D033](decisions.md#1-확정-결정), JPA 조회와 성능 확인 [BC-D034](decisions.md#1-확정-결정).
 
 ## 2. As-Is
 
-2026-12-02 BC-W02(Issue #64) 기준.
+2026-12-04 BC-W04(Issue #69) 기준(BC-W03 변경은 아직 이 브랜치에 없음).
 
 - 빌드: [modules/broadcast/build.gradle.kts](../../backend/modules/broadcast/build.gradle.kts) — global·member 프로젝트 의존(member는 `MemberQueryApi`만 사용), springdoc(Spec 애너테이션),
   테스트는 Testcontainers PostgreSQL·Flyway.
 - domain: `Broadcast`(Entity, `BaseTimeEntity`·`@Version`, 전이 메서드 `start`·`interrupt`·`resume`·`end`, 상수 `RECONNECT_GRACE`),
   `BroadcastStatus`, `TransitionOutcome`([BC-D019](decisions.md#1-확정-결정)). 시각은 호출자가 넘기고 마이크로초로 잘라 저장·판정하며, null·역행 시각은 입력 오류(예외)다. 논리 삭제 메서드는 아직 없다(BC-W03).
-- app: `BroadcastService`(생성·상세·내 방송, 소유자 닉네임은 `MemberQueryApi.findById`, 없으면 `IllegalStateException` → 500·생성 롤백 [BC-D027](decisions.md#1-확정-결정)),
-  `BroadcastDetail`, `BroadcastErrorCode`(`BROADCAST_NOT_FOUND`), 저장소 포트 `BroadcastRepository`(save·findById·findActiveById·findActiveByOwner),
-  `StreamPathIdGenerator`(`@Component`). page·size·곱 범위 검사는 서비스가 한다([BC-D025](decisions.md#1-확정-결정)).
-- out: `BroadcastJpaRepository`(삭제 제외 조회 파생 쿼리), `BroadcastRepositoryAdapter`(내 방송 정렬 createdAt·id 내림차순).
+- app: `BroadcastService`(생성·상세·내 방송·공개 목록, 소유자 닉네임은 `MemberQueryApi.findById`, 없으면 `IllegalStateException` → 500·생성 롤백 [BC-D027](decisions.md#1-확정-결정).
+  공개 목록은 검색어 정규화·검사, 소유자 ID 중복 제거 뒤 `findAllByIds` 1회·빈 페이지는 생략, 없는 소유자는 같은 예외 [BC-D032](decisions.md#1-확정-결정)·[BC-D033](decisions.md#1-확정-결정)),
+  `BroadcastDetail`, `BroadcastErrorCode`(`BROADCAST_NOT_FOUND`), 저장소 포트 `BroadcastRepository`(save·findById·findActiveById·findActiveByOwner·findPublic),
+  `StreamPathIdGenerator`(`@Component`). page·size·곱 범위 검사는 서비스의 private `PageArgs`가 내 방송·공개 목록에 같이 쓴다([BC-D025](decisions.md#1-확정-결정)·[BC-D033](decisions.md#1-확정-결정)).
+- out: `BroadcastJpaRepository`(삭제 제외 조회 파생 쿼리, 공개 목록 JPQL `@Query` 2개(검색 없음·있음)와 명시적 countQuery. 검색은 Hibernate HQL 확장 `ilike ... escape '\'`),
+  `BroadcastRepositoryAdapter`(내 방송 정렬 createdAt·id 내림차순, 공개 목록 검색어 `\`·`%`·`_` 이스케이프 뒤 `%…%` 바인딩) [BC-D031](decisions.md#1-확정-결정)·[BC-D034](decisions.md#1-확정-결정).
 - 스키마: `db/migration/V20261201_1__broadcast_create_broadcasts.sql` — 15열, CHECK 5개([BC-D022](decisions.md#1-확정-결정)), UNIQUE `stream_path_id`,
   부분 인덱스 3개([BC-D023](decisions.md#1-확정-결정)). FK 없음.
 - in: `ApiV1BroadcastController`·`ApiV1BroadcastSpec`(3장), DTO `BroadcastCreateRequest`(strip·정규식 검증, ownerId 없음 [BC-D024](decisions.md#1-확정-결정)),
-  `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`, `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`만 공개),
+  `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`·`PublicBroadcastResponse`·`PublicBroadcastPageResponse`,
+  `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
   `BroadcastOpenApiConfig`(생성의 쿠키·CSRF 요구를 하나로 합침).
 - 공개 계약(`app.api`)·이벤트·수정·삭제: 없음(BC-W03~W08).
-- 테스트: BC-T001~T005·T040·T036~T039, BC-T031·T032 일부([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이 시각은 호출자 Clock이다.
+- 테스트: BC-T001~T007·T040·T036~T039·T042, BC-T031·T032 일부([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이 시각은 호출자 Clock이다.
 
 ## 3. 공개 API
 
-REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions.md#1-확정-결정)). 다른 모듈용 공개 계약(`app.api`)은 아직 없다(BC-W08).
+REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions.md#1-확정-결정)·[BC-D031](decisions.md#1-확정-결정)~[BC-D033](decisions.md#1-확정-결정)). 다른 모듈용 공개 계약(`app.api`)은 아직 없다(BC-W08).
 
 | Method | 경로 | 인증 | 응답 |
 | --- | --- | --- | --- |
 | POST | `/api/v1/broadcasts` | Access 쿠키 + CSRF | 201 + Location + 상세. 400·401·403·500 |
 | GET | `/api/v1/broadcasts/{id}` (숫자) | 공개 | 200 상세. 404 `BROADCAST_NOT_FOUND`·500 |
 | GET | `/api/v1/broadcasts/me` | Access 쿠키 | 200 페이지(page·size). 400·401 |
+| GET | `/api/v1/broadcasts` | 공개 | 200 공개 목록 페이지(keyword·page·size, LIVE·INTERRUPTED만). 400·500 |
 
 ## 4. 다른 모듈 의존
 

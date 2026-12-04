@@ -4,6 +4,7 @@ import com.yhs.livestreaming.broadcast.app.BroadcastService;
 import com.yhs.livestreaming.broadcast.in.dto.BroadcastCreateRequest;
 import com.yhs.livestreaming.broadcast.in.dto.BroadcastResponse;
 import com.yhs.livestreaming.broadcast.in.dto.MyBroadcastPageResponse;
+import com.yhs.livestreaming.broadcast.in.dto.PublicBroadcastPageResponse;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.CurrentMember;
 import jakarta.validation.Valid;
@@ -44,6 +45,14 @@ public class ApiV1BroadcastController implements ApiV1BroadcastSpec {
     @GetMapping("/{id:\\d+}")
     public ResponseEntity<BroadcastResponse> getDetail(@PathVariable long id) {
         return ResponseEntity.ok(BroadcastResponse.from(broadcasts.getDetail(id)));
+    }
+
+    @Override
+    @GetMapping
+    public ResponseEntity<PublicBroadcastPageResponse> getPublicList(@RequestParam(required = false) String keyword,
+                                                                     @RequestParam(required = false) Integer page,
+                                                                     @RequestParam(required = false) Integer size) {
+        return ResponseEntity.ok(PublicBroadcastPageResponse.from(broadcasts.findPublic(keyword, page, size)));
     }
 
     @Override
