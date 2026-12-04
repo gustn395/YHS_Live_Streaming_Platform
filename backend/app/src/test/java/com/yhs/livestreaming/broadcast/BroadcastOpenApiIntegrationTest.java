@@ -29,11 +29,42 @@ class BroadcastOpenApiIntegrationTest {
     private static final String CREATE = "$.paths['/api/v1/broadcasts'].post";
     private static final String DETAIL = "$.paths['/api/v1/broadcasts/{id}'].get";
     private static final String MINE = "$.paths['/api/v1/broadcasts/me'].get";
+    private static final String UPDATE = "$.paths['/api/v1/broadcasts/{id}'].patch";
+    private static final String DELETE = "$.paths['/api/v1/broadcasts/{id}'].delete";
     private static final String PROBLEM = ".content['application/problem+json'].schema['$ref']";
     private static final String PROBLEM_REF = "#/components/schemas/ProblemDetail";
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Test
+    void mutationSpecsRequireCookieAndCsrfAndDocumentConflicts() throws Exception {
+        for (String operation : List.of(UPDATE, DELETE)) {
+            mockMvc.perform(get("/v3/api-docs"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath(operation + ".security.length()").value(1))
+                    .andExpect(jsonPath(operation + ".security[0].accessTokenCookie").exists())
+                    .andExpect(jsonPath(operation + ".security[0].csrfHeader").exists())
+                    .andExpect(jsonPath(operation + ".responses['204'].content").doesNotExist())
+                    .andExpect(jsonPath(operation + ".responses['401']" + PROBLEM).value(PROBLEM_REF))
+                    .andExpect(jsonPath(operation + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
+                    .andExpect(jsonPath(operation + ".responses['404']" + PROBLEM).value(PROBLEM_REF))
+                    .andExpect(jsonPath(operation + ".responses['409']" + PROBLEM).value(PROBLEM_REF));
+        }
+    }
+
+    @Test
+    void updateSpecRequiresTitleAndExplainsDescriptionDeletion() throws Exception {
+        String docs = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(UPDATE + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath("$.components.schemas.BroadcastUpdateRequest.properties.ownerId").doesNotExist())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        List<String> required = JsonPath.read(docs, "$.components.schemas.BroadcastUpdateRequest.required");
+        assertThat(required).contains("title").doesNotContain("description");
+        String description = JsonPath.read(docs, "$.components.schemas.BroadcastUpdateRequest.properties.description.description");
+        assertThat(description).contains("생략", "null", "공백", "삭제");
+    }
 
     @Test
     void createSpecRequiresCookieAndCsrfAndDocumentsResponses() throws Exception {

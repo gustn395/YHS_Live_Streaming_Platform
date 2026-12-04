@@ -2,6 +2,7 @@ package com.yhs.livestreaming.broadcast.in;
 
 import com.yhs.livestreaming.broadcast.in.dto.BroadcastCreateRequest;
 import com.yhs.livestreaming.broadcast.in.dto.BroadcastResponse;
+import com.yhs.livestreaming.broadcast.in.dto.BroadcastUpdateRequest;
 import com.yhs.livestreaming.broadcast.in.dto.MyBroadcastPageResponse;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
@@ -19,9 +20,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 
 /**
  * 방송 API의 Swagger Spec(원문 4.5, G-D008). 컨트롤러가 이 인터페이스를 구현하고, 문서와 실제 응답이 같은지는 통합 테스트로 확인한다.
- * 생성은 Access 쿠키와 CSRF 헤더({@code X-XSRF-TOKEN}, G-D014)가 모두 필요하고, 상세는 공개, 내 방송은 Access 쿠키가 필요하다.
+ * 생성·수정·삭제는 Access 쿠키와 CSRF 헤더({@code X-XSRF-TOKEN}, G-D014)가 모두 필요하고, 상세는 공개, 내 방송은 Access 쿠키가 필요하다.
  */
-@Tag(name = "Broadcast", description = "방송 생성·조회")
+@Tag(name = "Broadcast", description = "방송 생성·조회·수정·삭제")
 public interface ApiV1BroadcastSpec {
 
     String PROBLEM_DETAIL_REF = "#/components/schemas/ProblemDetail";
@@ -52,6 +53,45 @@ public interface ApiV1BroadcastSpec {
     })
     ResponseEntity<BroadcastResponse> create(@Parameter(hidden = true) AuthenticatedMember me,
                                              @RequestBody BroadcastCreateRequest request);
+
+    @Operation(summary = "방송 수정",
+            description = "본인의 삭제되지 않은 방송은 모든 상태에서 제목·설명을 수정할 수 있다. 제목은 필수이고 설명 생략·null·공백은 "
+                    + "기존 설명 삭제다. 정규화 후 값이 같으면 204이며 수정 시각·버전을 유지한다. 경쟁 충돌은 409이며 자동 재시도하지 않는다.",
+            security = {@SecurityRequirement(name = ACCESS_SCHEME), @SecurityRequirement(name = CSRF_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "수정 성공 또는 동일 값", content = @Content),
+            @ApiResponse(responseCode = "400", description = "제목·설명 형식 오류(COMMON_INVALID_INPUT) 또는 본문·JSON 오류(COMMON_BAD_REQUEST)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "타인 방송(AUTH_ACCESS_DENIED) 또는 CSRF 실패(AUTH_CSRF_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "수정·삭제 경쟁 충돌. code=BROADCAST_CHANGE_CONFLICT",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<Void> update(@Parameter(description = "방송 ID") long id,
+                                @Parameter(hidden = true) AuthenticatedMember me,
+                                @RequestBody BroadcastUpdateRequest request);
+
+    @Operation(summary = "방송 삭제",
+            description = "본인의 READY·ENDED 방송을 논리 삭제한다. LIVE·INTERRUPTED는 409다. 없는 방송과 이미 삭제된 방송은 404, "
+                    + "존재하는 타인 방송은 상태와 관계없이 403이다. 경쟁 충돌은 409이며 자동 재시도하지 않는다.",
+            security = {@SecurityRequirement(name = ACCESS_SCHEME), @SecurityRequirement(name = CSRF_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "삭제 성공", content = @Content),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "타인 방송(AUTH_ACCESS_DENIED) 또는 CSRF 실패(AUTH_CSRF_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "삭제 불가 상태(BROADCAST_DELETE_NOT_ALLOWED) 또는 경쟁 충돌(BROADCAST_CHANGE_CONFLICT)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<Void> delete(@Parameter(description = "방송 ID") long id,
+                                @Parameter(hidden = true) AuthenticatedMember me);
 
     @Operation(summary = "방송 상세",
             description = "누구나 조회할 수 있다. 상태와 서버 기준 재연결 마감 시각을 돌려준다. 없는 방송과 삭제된 방송은 모두 404다.")

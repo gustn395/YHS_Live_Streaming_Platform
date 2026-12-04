@@ -99,6 +99,28 @@ public class Broadcast extends BaseTimeEntity {
         return broadcast;
     }
 
+    /** 제목·설명만 바꾼다. 동일 값이면 JPA Dirty Checking이 UPDATE를 생략한다(BC-D028). */
+    public void updateDetails(String title, String description) {
+        requireText(title, "title");
+        if (deletedAt != null) {
+            throw new IllegalStateException("deleted broadcast cannot be updated");
+        }
+        this.title = title;
+        this.description = description;
+    }
+
+    /** READY·ENDED만 논리 삭제한다. 이미 삭제된 경우 최초 삭제 시각을 유지한다(BC-D029). */
+    public TransitionOutcome softDelete(Instant now) {
+        if (deletedAt != null) {
+            return TransitionOutcome.ALREADY_APPLIED;
+        }
+        if (status != BroadcastStatus.READY && status != BroadcastStatus.ENDED) {
+            return TransitionOutcome.REJECTED;
+        }
+        deletedAt = micros(now);
+        return TransitionOutcome.CHANGED;
+    }
+
     /** 최초 시작(실제 송출 확인): READY → LIVE. */
     public TransitionOutcome start(UUID sessionId, Instant now) {
         requireSession(sessionId);
