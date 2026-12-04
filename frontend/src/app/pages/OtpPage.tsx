@@ -1,4 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router';
+import { isManagePath, replaceDocument } from '../../features/auth/managePath';
 import { safeRedirect } from '../../features/auth/safeRedirect';
 import { useAuth } from '../../features/auth/useAuth';
 import { OtpForm } from '../../features/otp/OtpForm';
@@ -41,8 +42,9 @@ export function OtpPage() {
           onVerified={(principal) => {
             // 반영하지 못했으면 보호 화면으로 가지 않는다. 안내는 폼이 한다(FE-D042 (1))
             if (!completeLogin(principal)) return false;
-            // replace: 뒤로 가기로 OTP 화면에 돌아가지 않는다(FE-D036)
-            void navigate(from ?? DEFAULT_AFTER_LOGIN, { replace: true });
+            // replace: 뒤로 가기로 OTP 화면에 돌아가지 않는다(FE-D036). 관리 화면(JSP)은 문서로 이동한다(FE-D089 (1))
+            if (from !== null && isManagePath(from)) replaceDocument(from);
+            else void navigate(from ?? DEFAULT_AFTER_LOGIN, { replace: true });
             return true;
           }}
           onResent={(result, availableAt) => {

@@ -16,8 +16,10 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       strictPort: true,
+      // /manage: 관리 화면(JSP)도 Backend가 렌더링한다. 같은 출처로 써야 Backend의 302 /login이 React 화면에 닿는다(FE-D089 (3))
       proxy: {
         '/api': { target: env.FRONTEND_API_PROXY_TARGET || DEFAULT_API_PROXY_TARGET },
+        '^/manage(?:[/?]|$)': { target: env.FRONTEND_API_PROXY_TARGET || DEFAULT_API_PROXY_TARGET },
       },
     },
     test: {

@@ -29,9 +29,21 @@ public final class SpaCsrfTokenRequestHandler implements CsrfTokenRequestHandler
         xor.handle(request, response, csrfToken);
     }
 
+    /**
+     * 헤더가 있으면 원문 비교, 없으면 폼 숨김 필드 {@code _csrf}의 XOR 값을 푼다(G-D021). Spring의 XOR 처리기는 XOR을 푼
+     * 바이트가 올바른 UTF-8이 아니면 {@code IllegalArgumentException}을 던지는데, 변조 값이 무작위로 그런 바이트를 만들 수
+     * 있다. 이때는 토큰이 없는 것으로 보고 {@code null}을 돌려 다른 변조 값과 같이 403이 되게 한다.
+     */
     @Override
     public String resolveCsrfTokenValue(HttpServletRequest request, CsrfToken csrfToken) {
         String headerValue = request.getHeader(csrfToken.getHeaderName());
-        return (StringUtils.hasText(headerValue) ? plain : xor).resolveCsrfTokenValue(request, csrfToken);
+        if (StringUtils.hasText(headerValue)) {
+            return plain.resolveCsrfTokenValue(request, csrfToken);
+        }
+        try {
+            return xor.resolveCsrfTokenValue(request, csrfToken);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 }
