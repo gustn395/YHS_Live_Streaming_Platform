@@ -1,0 +1,16 @@
+<%-- 관리 화면 공통 레이아웃 윗부분(BC-D037). 포함하는 JSP가 page 지시자에 session="false"를 둔다(G-D004).
+     CSRF 토큰은 본문보다 먼저 읽어 응답이 전송되기 전에 XSRF-TOKEN 쿠키가 발급되게 한다(G-D021). 폼은 같은 값을 숨김 필드
+     _csrf로 보낸다(조각 csrf-field.jspf). 오류 화면은 폼이 없어 토큰을 읽지 않는다. --%><%@ taglib prefix="c" uri="jakarta.tags.core" %><!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<c:if test="${empty errorStatus and not empty _csrf}"><meta name="_csrf" content="<c:out value='${_csrf.token}'/>"></c:if>
+<title><c:out value="${pageTitle}"/> - YHS Live 관리</title>
+</head>
+<body data-layout="manage">
+<header>
+  <a href="/manage">YHS Live 관리</a>
+  <a href="/app">서비스로 돌아가기</a>
+</header>
+<main>

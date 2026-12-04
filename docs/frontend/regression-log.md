@@ -955,3 +955,16 @@ Windows, Node 24. 결정 원본은 [FE-D093](decisions.md#1-확정-결정)~[FE-D
 | E2E | 실행하지 않음 | 사용자 지시(로컬 FULL E2E 재실행 안 함). 바뀐 경로는 E2E-15 밖 |
 | S10 | `security-review`, 범위 `git diff HEAD`(d809282)의 `WithdrawalForm.tsx` | 후보 0건(클라이언트 OTP 상태를 지우는 조건 1개만 바뀜, 요청·쿠키·세션·렌더링 불변, 전송 전 실패는 이 분기에 오지 않음) |
 | S5(S10 뒤) | lint / typecheck / withdrawal 4파일 Vitest / `git diff --check`(코드 변경 없음, 문서만) | 0 / 0 / 95건 통과 / 0 |
+
+### 2026-12-04 BC-BE-05(Issue #71) 관리 화면 문서 이동 — 브랜치 `feature/71-broadcast-jsp-foundation`, 기준 커밋 97fac0d + 작업 트리(커밋 전)
+
+환경: Windows 10, `node_modules`가 없어 `npm ci`(FE-D008, lockfile 그대로, 추적 파일 변경 없음).
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED(모듈 없음) | `npx vitest run src/features/auth/managePath.test.ts src/app/pages/OtpPage.manage.test.tsx src/app/pages/LoginPage.manage.test.tsx` | 3파일 import 실패(의도) |
+| RED(빈 골격, `isManagePath` 항상 false) | 같은 명령 | 24건 중 9 실패(의도): 관리 경로 판정 7, 버튼 1, 문서 이동 1. 관리 경로가 아닌 경우 15건 통과 |
+| GREEN | `npx vitest run` / `npm run lint` / `npm run typecheck` | 70파일 1188건 통과 / 0 / 0 |
+| S5 | 같은 세 명령 | 1188건 통과 / 0 / 0 |
+| Commit 직전 build | `npm run build` (2026-12-04 23:38) | 성공(exit 0). `check-dist: 가안 표지 없음` |
+| E2E | 실행하지 않음 | 로컬 FULL E2E 미실행. 관리 화면 경로는 E2E 범위 밖 |

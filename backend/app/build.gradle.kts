@@ -24,6 +24,11 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
 
+    // 관리 화면 JSP(BC-D037, README 7장 검증 조합). 외부 Tomcat은 자체 Jasper를 쓰므로 providedRuntime.
+    providedRuntime("org.apache.tomcat.embed:tomcat-embed-jasper")
+    implementation("jakarta.servlet.jsp.jstl:jakarta.servlet.jsp.jstl-api")
+    implementation("org.glassfish.web:jakarta.servlet.jsp.jstl")
+
     // DB: Flyway 마이그레이션(각 모듈의 db/migration), PostgreSQL 드라이버(G-D010). 접속 정보는 SPRING_DATASOURCE_* 환경변수
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")

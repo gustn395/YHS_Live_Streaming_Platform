@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.global.security;
 
+import jakarta.servlet.DispatcherType;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
@@ -15,6 +16,8 @@ import org.springframework.security.web.authentication.AnonymousAuthenticationFi
 import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.AndRequestMatcher;
+import org.springframework.security.web.util.matcher.DispatcherTypeRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import com.yhs.livestreaming.global.auth.LoginSessionVerifier;
@@ -32,7 +35,11 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  *     않는다. global은 경로와 역할 이름 문자열만 알고 도메인 모듈 타입에 의존하지 않는다.</li>
  *     <li>CSRF: SPA 이중 제출({@code XSRF-TOKEN} 쿠키 + {@code X-XSRF-TOKEN} 헤더)로 켠다(G-D014). 쿠키 인증은 이 보호가
  *     켜진 상태에서만 쓴다(G-D005).</li>
- *     <li>401·403은 ProblemDetail로 응답한다(G-D003).</li>
+ *     <li>401·403은 ProblemDetail로 응답한다(G-D003). 관리 화면 경로 {@code /manage/**}는 MVC 예외 처리기의
+ *     {@code ManageExceptionResolver}가 로그인 리다이렉트·HTML 오류 화면으로 바꾼다(G-D021).</li>
+ *     <li>JSP View: 서버가 {@code /WEB-INF/views/**}로 forward한 요청(FORWARD 디스패치)만 허용한다. 내장 Tomcat은 forward에도
+ *     인가 필터를 다시 적용하므로, 없으면 원래 요청에서 이미 인가된 화면이나 오류 화면이 401이 된다. 클라이언트가 직접 보낸
+ *     요청(REQUEST 디스패치)은 이 규칙에 걸리지 않는다(BC-D036·BC-D037).</li>
  * </ul>
  * Access 쿠키 인증 필터({@link AccessTokenAuthenticationFilter})는 익명 인증 필터 앞에 둔다(MB-D012).
  */
@@ -41,6 +48,8 @@ public class GlobalSecurityConfig {
 
     /** 관리자 경로(G-D017). */
     static final String ADMIN_PATHS = "/api/v1/admin/**";
+    /** 서버 내부 forward로만 렌더링하는 JSP 위치(BC-D037). */
+    static final String JSP_VIEWS = "/WEB-INF/views/**";
     /** 관리자 역할 이름(G-D017). 인증 필터가 Access Token {@code role}로 {@code ROLE_<role>} 권한을 부여한다. */
     static final String ADMIN_ROLE = "ADMIN";
 
@@ -64,6 +73,8 @@ public class GlobalSecurityConfig {
             publicMatchers.add(paths.matcher(endpoint.method(), endpoint.pattern()));
         }
         RequestMatcher publicRequests = new OrRequestMatcher(publicMatchers);
+        RequestMatcher jspViewForwards = new AndRequestMatcher(
+                new DispatcherTypeRequestMatcher(DispatcherType.FORWARD), paths.matcher(JSP_VIEWS));
 
         http
                 // G-D014: SPA 이중 제출. 공개 경로(로그인·가입·OTP)의 상태 변경 요청도 보호한다(무시 경로 없음).
@@ -87,6 +98,7 @@ public class GlobalSecurityConfig {
                         .authenticationEntryPoint(new ProblemDetailAuthenticationEntryPoint(handlerExceptionResolver))
                         .accessDeniedHandler(new ProblemDetailAccessDeniedHandler(handlerExceptionResolver)))
                 .authorizeHttpRequests(authorize -> {
+                    authorize.requestMatchers(jspViewForwards).permitAll();
                     authorize.requestMatchers(publicRequests).permitAll();
                     authorize.requestMatchers(ADMIN_PATHS).hasRole(ADMIN_ROLE);
                     authorize.anyRequest().authenticated();

@@ -36,6 +36,13 @@
 - 오류 코드: `COMMON_INVALID_INPUT`(400 검증), `COMMON_INTERNAL_ERROR`(500), `AUTH_UNAUTHENTICATED`(401), `AUTH_ACCESS_DENIED`(403), `AUTH_CSRF_INVALID`(403), `COMMON_TOO_MANY_REQUESTS`(429, `TooManyRequestsException`이면 `Retry-After` 초 올림·최소 1), `AUTH_SESSION_STORE_UNAVAILABLE`(503), `COMMON_RATE_LIMIT_UNAVAILABLE`(503). 프레임워크가 만든 오류는 `COMMON_<HTTP 상태 이름>`(예: `COMMON_NOT_FOUND`, `COMMON_BAD_REQUEST`).
 - 설정: `auth.jwt.key`·`key-id`(환경변수 `AUTH_JWT_KEY`·`AUTH_JWT_KEY_ID`, 기본값 없음, 256비트·키 ID 형식이 아니면 기동 실패).
 - JPA 공통(GL-W06, Issue #10): global이 `spring-boot-starter-data-jpa`를 `api`로 내놓는다. 감사 기능 동작은 member 영속성 테스트(MB-T010)가 확인한다.
+- 관리 화면(JSP, BC-W05 Issue #71 작업 트리, [G-D021](../policy.md#3-공통-결정-이력)): `security.manage` 패키지 — `ManagePaths`(`/manage/**` PathPattern 매처,
+  `/management`·`/manage-other` 제외), `ManageResult`(PRG 결과 코드 허용 목록), `ManageExceptionResolver`(`/manage/**`만 처리: 미인증은 GET·HEAD 302 /
+  그 밖 303 `/login?from=…`, 403·404·500·503(세션 저장소 장애)은 실제 상태 코드로 `error/manage-error.jsp` forward. 다른 경로는 null을 돌려 기존
+  `GlobalExceptionHandler`가 처리), `ManageWebConfig`(`extendHandlerExceptionResolvers`로 그 처리기를 맨 앞에 둠). `GlobalSecurityConfig`는 FORWARD 디스패치
+  이면서 `/WEB-INF/views/**`인 요청만 허용한다(내장 Tomcat은 forward에도 인가를 다시 적용. 클라이언트 직접 요청은 기존 규칙). 그래서 View의 인가는
+  원래 요청 경로의 규칙이 정한다: 공개 경로의 Controller가 JSP View를 돌려주면 그 JSP도 인증 없이 렌더링된다. `SpaCsrfTokenRequestHandler`는
+  폼 `_csrf`의 XOR 해제 결과가 올바른 UTF-8이 아니면(Spring이 `IllegalArgumentException`) 토큰 없음으로 보고 403이 되게 한다(`SpaCsrfTokenRequestHandlerTest`).
 - 테스트: global 단위 테스트(외부 인프라 없음)와 app 통합 테스트. 건수는 [test-spec.md](test-spec.md) 2장이 원본이다. BE-02부터 app 통합 테스트는 Testcontainers PostgreSQL을 쓰므로 Docker가 필요하다(`testsupport.AppIntegrationTest`). 통합 테스트 전용 엔드포인트는 스캔 범위 밖 패키지 `testsupport`에 있다.
 
 ## 3. 공개 API
@@ -50,6 +57,8 @@
 | `auth.AuthenticatedMember` / `@CurrentMember` | 컨트롤러 인자 `@CurrentMember AuthenticatedMember member`. 인증 주체가 없으면 401 |
 | `auth.LoginSessionVerifier` | member가 구현한다. 계약은 인터페이스 Javadoc과 G-D007 |
 | `openapi.OpenApiConfig.PROBLEM_DETAIL_SCHEMA` | API Spec의 오류 응답에서 참조할 스키마 이름 |
+| `security.manage.ManagePaths` | 관리 화면(JSP) 경로 상수 `HOME`(`/manage`)과 `/manage/**` 판정. 관리 화면 Controller의 `@GetMapping` 경로에 쓴다([G-D021](../policy.md#3-공통-결정-이력)) |
+| `security.manage.ManageResult` | PRG 결과 코드 허용 목록. `fromCode(쿼리 값)`이 비어 있지 않을 때만 화면에 결과 문구를 보인다([BC-D035](../broadcast/decisions.md#1-확정-결정)) |
 | `persistence.BaseTimeEntity` | 엔티티가 상속하면 `created_at`·`updated_at`이 자동으로 채워진다. 테이블에 두 컬럼(TIMESTAMPTZ NOT NULL)을 둔다 |
 | `error.TooManyRequestsException` | `throw new TooManyRequestsException(errorCode, detail, retryAfter)` → 429 + `Retry-After` |
 | `auth.AuthCookieNames` | Access Token 쿠키 이름(`__Host-yhs_at`) |

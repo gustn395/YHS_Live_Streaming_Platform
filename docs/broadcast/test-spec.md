@@ -40,7 +40,11 @@
 | BC-T025 | 재시작 복구·대사 | 재시작 뒤 미완료 중단 방송의 마감 처리. LIVE 대사: 활성은 유지, 비활성은 BC-U08 결정대로, 조회 불가는 상태 유지, 포트 구현체가 없으면 건너뛰고 WARN·정상 기동 | B-10, BRD-15, 5.4 | BC-D007, BC-U08 | BC-W10 |
 | BC-T026 | 중복 전이 | 같은 전이 요청을 반복해도 상태 변경·이벤트는 1회 | 5.4, BRD-16 | — | BC-W08~W10, BC-W11 |
 | BC-T027 | 종료와 중단 경합 | 명시적 종료와 비정상 중단 Hook이 경합하면 먼저 커밋된 전이만 유효, 이벤트 중복 없음 | 5.4 | BC-D008 | BC-W09, BC-W11 |
-| BC-T028 | JSP 기반 | `/manage/**` 미인증 HTML 요청 처리(BC-U02), REST 미인증은 401 JSON 유지, 불필요한 JSESSIONID 없음, 폼 CSRF 없으면 거부, 실제 JSP 렌더링 | B-11 | BC-D004 | BC-W05 |
+| BC-T028 | JSP 기반 | 세부 합격 기준은 BC-T043~BC-T046, React 쪽은 frontend [FE-T078·FE-T079](../frontend/test-spec.md#1-요구사항과-합격-기준) | B-11 | BC-D004, G-D021, BC-D035~BC-D037 | BC-W05 |
+| BC-T043 | 관리 화면 미인증 흐름 | `/manage`·`/manage/**` 미인증 GET(쿠키 없음·잘못된 토큰·만료 Access)은 302 `Location: /login?from=<원래 경로와 쿼리, 인코딩>`, 유효 CSRF가 있는 미인증 비GET은 303 `/login?from=/manage`(자동 재제출 없음). `/management`·`/manage-other`는 관리 경로 처리 대상이 아님(기존 401 JSON). `/api/**` 미인증은 401 ProblemDetail 유지. `from`에 외부 주소·`//`로 시작하는 값이 들어가지 않음. Refresh 쿠키 Path `/api/v1/auth` 변경 없음 | B-11 | G-D021, MB-D013 | BC-W05 |
+| BC-T044 | 폼·SPA CSRF 공존 | JSP 렌더링 응답에 meta `_csrf`(쿠키 원값과 다른 XOR 값). 폼 숨김 필드는 공통 조각 `manage/csrf-field.jspf`로 제공하고, 폼 안 렌더링 확인은 처음 폼을 만드는 BC-W06에서 한다. `XSRF-TOKEN` 쿠키가 없으면 렌더링 응답에서 발급(Secure·SameSite=Strict·Path=/, HttpOnly 아님). 테스트 전용 POST에 정상 토큰은 통과(303 PRG), 누락·변조는 인증 여부와 관계없이 403 HTML 오류 화면. SPA 헤더(`X-XSRF-TOKEN`) 요청, 로그인 최종 성공·로그아웃 때 갱신, Refresh 때 유지는 회귀 없음 | B-11 | G-D021, G-D014 | BC-W05 |
+| BC-T045 | 세션 없음·PRG·장애 | 관리 화면 렌더링·미인증 리다이렉트·PRG·오류 화면 응답에 `JSESSIONID` 없고 서버에서 실제 HttpSession도 생성되지 않음. PRG 결과 코드는 허용 목록만 반영(모르는 코드 무시, 임의 문구 없음). 로그인 세션 저장소 장애 때 `/manage/**`는 503 HTML 오류 화면(인증 주체 없이 통과하지 않음), 공개 경로 익명 처리 유지(G-D018). 테스트 전용 POST Controller는 운영 WAR에 없음 | B-11 | G-D004, G-D018, BC-D035, BC-D037 | BC-W05 |
+| BC-T046 | 실제 렌더링·오류 화면 | `RANDOM_PORT` 내장 Tomcat에서 `/manage` 첫 화면 200 HTML(공통 레이아웃, 출력은 JSTL `c:out`. 이번 화면이 출력하는 값은 허용 목록 결과 문구뿐이라 사용자 입력 이스케이프 검증은 사용자 입력을 처음 출력하는 BC-W06에서 한다). 403·404(존재하지 않는 관리 경로)·500은 HTML 오류 화면이고 실제 상태 코드 유지(200 아님), 내부 예외 정보 없음. `/api/**` 오류는 ProblemDetail 유지 | B-11 | BC-D036, BC-D037 | BC-W05 |
 | BC-T029 | JSP 등록·내 방송 목록 | 로그인 회원 등록 성공 뒤 PRG, 내 방송 목록과 현재 상태 표시, CSRF 보호, 제출 중 중복 클릭 방지 | B-11, BRD-17 | BC-D003, BC-D012 | BC-W06 |
 | BC-T030 | JSP 수정·삭제 | 소유자 수정·삭제(PRG), 타인 거부, LIVE·INTERRUPTED 삭제 거부 안내, REST와 같은 규칙 | B-11, BRD-17, 5.3 | BC-D003 | BC-W07 |
 | BC-T031 | Swagger 상태 Enum | Spec의 상태 Enum이 도메인 Enum과 일치. BC-W02·BC-W04: `BroadcastOpenApiIntegrationTest` | 4.5, BRD-18 | G-D008 | BC-W02~W04, BC-W11 |
@@ -55,7 +59,7 @@
 
 ## 2. 집계
 
-- BC-T 42건. BC-T036~T039는 BC-W01, BC-T001~T005·T040은 BC-W02, BC-T006·T007·T042는 BC-W04에서 구현·통과했고 BC-T031·T032는 merge 뒤 BC-W02~W04 범위(REST 6개)를 확인한다([regression-log](regression-log.md)). BC-T013의 공개 목록 제외는 BC-T006 검증에 포함된다. 나머지는 구현 전이다. 원문 BRD-01~19는 모두 대응 행이 있다.
+- BC-T 46건. BC-T036~T039는 BC-W01, BC-T001~T005·T040은 BC-W02, BC-T006·T007·T042는 BC-W04, BC-T043~T046은 BC-W05에서 구현·통과했고 BC-T031·T032는 merge 뒤 BC-W02~W04 범위(REST 6개)를 확인한다([regression-log](regression-log.md)). BC-T013의 공개 목록 제외는 BC-T006 검증에 포함된다. 나머지는 구현 전이다. 원문 BRD-01~19는 모두 대응 행이 있다.
 - BC-W03 구현·검증: BC-T008~T013은 `BroadcastMutationApiIntegrationTest`·`BroadcastMutationTest`·`BroadcastUpdateRequestTest`, BC-T014의 Deleted 및 BC-T041은 `BroadcastMutationTransactionIntegrationTest`, BC-T031·T032의 현재 REST 5개는 `BroadcastOpenApiIntegrationTest`로 확인한다. 실제 결과는 [regression-log](regression-log.md)를 따른다. 전체 Workflow 검증은 진행 중이다. 공개 목록(BC-W04), 나머지 이벤트(BC-W08~W10) 등 후속 담당 범위는 완료로 보지 않는다.
 - 원문 완료 기준: 1·3·4는 BC-W11에서 확인한다. 2(실제 미디어 상태와 일관)는 streaming 작업의 완료 기준이다([BC-D014](decisions.md#1-확정-결정)).
 - React 화면(BC-T034·BC-T035)의 세부 합격 기준은 착수 때 frontend [test-spec](../frontend/test-spec.md)에 FE-T로 옮기고 이 행은 링크만 남긴다.
