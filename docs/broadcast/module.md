@@ -32,12 +32,12 @@
   - 명시적 종료: 세션이 아니라 소유자와 상태로 판정한다.
 - 수정·삭제: [BC-D028~BC-D030](decisions.md#1-확정-결정)에 따라 app 서비스에서 삭제 제외 조회·소유권·상태를 판정한다. 수정 DTO의 제목 필수·설명 삭제 의미를 Spec에 명시하고 성공 본문은 없다. 경쟁은 기존 `@Version`으로 판정한다.
 - 이벤트: Started·Interrupted·Resumed·Ended·Deleted. 발행·소비 방식은 [G-D019](../policy.md#3-공통-결정-이력), 필드는 [BC-T014](test-spec.md#1-요구사항과-합격-기준)를 따른다. BC-W03에서 Deleted부터 구현하며 실제 소비자는 해당 모듈 작업에서 연결한다. [BC-U06](decisions.md#2-미결)은 미결로 유지한다.
-- 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정).
+- 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정). 관리 화면 경로 보안 처리는 [G-D021](../policy.md#3-공통-결정-이력), 화면 흐름·오류 화면·실행 검증은 [BC-D035~BC-D037](decisions.md#1-확정-결정).
 - 상세 응답에는 Broadcast 소유 데이터만 담는다([BC-D013](decisions.md#1-확정-결정)).
 
 ## 2. As-Is
 
-2026-12-04 BC-W03(Issue #68) 작업 트리 기준. 구현·검증 진행 중이며 실제 실행 결과는 [regression-log.md](regression-log.md)를 따른다.
+2026-12-04 BC-W05(Issue #71) 작업 트리 기준(BC-W03은 PR #70으로 main 반영). 구현·검증 진행 중이며 실제 실행 결과는 [regression-log.md](regression-log.md)를 따른다.
 
 - 빌드: [modules/broadcast/build.gradle.kts](../../backend/modules/broadcast/build.gradle.kts) — global·member 프로젝트 의존(member는 `MemberQueryApi`만 사용), springdoc(Spec 애너테이션),
   테스트는 Testcontainers PostgreSQL·Flyway.
@@ -55,6 +55,13 @@
   `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`, `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`만 공개),
   `BroadcastOpenApiConfig`(생성·수정·삭제의 쿠키·CSRF 요구를 하나로 합침). Controller의 지역 예외 처리기가 `OptimisticLockingFailureException`을 409로 변환한다.
 - 공개 이벤트: `app.api.BroadcastDeletedEvent`(불변 record). 서비스의 삭제 트랜잭션 안에서 발행한다. 실제 업무 소비자는 아직 없고 테스트 소비자는 `AFTER_COMMIT`을 사용한다(G-D019·BC-U06). 전이·조회 공개 API는 BC-W08 구현 전이다.
+- 관리 화면(JSP) 기반(BC-W05, Issue #71 작업 트리): in `ManageHomeViewController`(GET `/manage` → View `manage/home`, `?result=`은 global
+  `ManageResult` 허용 목록일 때만 모델에 넣음, [BC-D035](decisions.md#1-확정-결정)). JSP는 app `src/main/webapp/WEB-INF/views/`
+  (`manage/layout-top.jspf`·`layout-bottom.jspf`·`home.jsp`, `error/manage-error.jsp`, 모두 `session="false"`, 출력은 `c:out`,
+  [BC-D037](decisions.md#1-확정-결정)). 미인증 리다이렉트·HTML 오류 화면·폼 CSRF는 global `security.manage` 패키지가 맡는다(global module.md As-Is,
+  [G-D021](../policy.md#3-공통-결정-이력)·[BC-D036](decisions.md#1-확정-결정)). 테스트: app `ManageSecurityIntegrationTest`(MockMvc, 운영 체인)·
+  `ManageRenderingIntegrationTest`(RANDOM_PORT Tomcat·Jasper, 실제 HttpSession 생성 수 0)·`ManageSessionStoreUnavailableIntegrationTest`(RANDOM_PORT, 503 HTML),
+  테스트 전용 POST·예외 Controller는 스캔 밖 `testsupport.ManageTestEndpoints`(운영 WAR 제외). BC-T043~T046.
 - 테스트: 기존 BC-T001~T005·T040·T036~T039 외에 BC-W03 범위의 BC-T008~T014·T041 및 BC-T031·T032를 검증한다([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이·삭제 시각은 호출자 Clock이다.
 
 ## 3. 공개 API

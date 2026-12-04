@@ -40,3 +40,14 @@
 | 2026-12-04 19:50 | 같은 S5 명령 (S6 반영 뒤: 거부 응답 code 단언·401·404 이벤트 미소비·softDelete 순서) | 실패(exit 1). 모듈 134건 통과, App 66건 중 1건 실패 | 새로 추가한 테스트 준비 SQL이 LIVE 행에 `deleted_at`을 넣어 `ck_broadcasts_deletable_status` 위반. 운영 코드 결함 아님 |
 | 2026-12-04 19:53 | 같은 명령 (테스트 준비를 ENDED 삭제 행으로 수정) | 성공(exit 0). App 66건 통과, 모듈은 직전 실행 결과(134건 통과)로 UP-TO-DATE, 실패·오류·건너뜀 0 | `:app:build`는 아직 미실행 |
 | 2026-12-04 20:41 | `.\gradlew.bat :app:build --console=plain` (S6·S10·S7 뒤 Commit 직전 App build, clean 없음) | 성공(exit 0). app 290건 통과, 실패·오류·건너뜀 0 | policy.md 문구 수정 이후 상태 포함 |
+| 2026-12-04 | (#71 BC-W05) `./gradlew :app:test --tests "com.yhs.livestreaming.manage.*"` (RED, 운영 코드 없음) | 27건 중 20 실패(의도) | 401 대신 302 기대, JSON 대신 HTML 기대, `/manage` 404. 통과 7건은 REST 401·`/management` 등 기존 동작 |
+| 2026-12-04 | 같은 명령 (GREEN, MockMvc·RANDOM_PORT) | 성공(exit 0). 27건 통과 | BC-T043~T046 |
+| 2026-12-04 | `./gradlew :app:test --tests "...ManageRenderingIntegrationTest.anonymousMissingCsrfRendersForbiddenPageOnceWithoutRedirect"` (재진입 단언 추가, S4) | 실패(의도 밖): 403 HTML 대신 401 ProblemDetail, `instance`가 `/WEB-INF/views/error/manage-error.jsp` | 원인: 내장 Tomcat이 forward(FORWARD 디스패치)에도 인가 적용 → 익명 `anyRequest().authenticated()`. MockMvc는 forward하지 않아 못 잡음 |
+| 2026-12-04 | `./gradlew :app:test --tests "...ManageSessionStoreUnavailableIntegrationTest"` (RANDOM_PORT로 전환) | 3건 중 1 실패: 503 기대, 401 | 같은 원인이 503 오류 화면에도 있음을 확인 |
+| 2026-12-04 | `./gradlew :app:test --tests "com.yhs.livestreaming.manage.*"` (FORWARD + `/WEB-INF/views/**`만 허용 뒤) | 성공(exit 0). 28건 통과(Rendering 9, Security 16, SessionStore 3) | 직접 JSP 요청 차단 테스트 유지 |
+| 2026-12-04 | `./gradlew :modules:global:test :modules:broadcast:test :app:test` (회귀) | 실패(exit 1). global 56·broadcast 134 통과, app 318건 중 1 실패 | `tamperedFormTokenIsForbidden`: `IllegalArgumentException: Decoding failed`(XOR 해제 결과가 잘못된 UTF-8, 무작위 변조 값 때문에 간헐) |
+| 2026-12-04 | `./gradlew :modules:global:test --tests "*SpaCsrfTokenRequestHandlerTest"` (S4 결정적 재현, 2회) | 2회 모두 실패(의도): `IllegalArgumentException` | 수정 뒤 성공(exit 0). 3건 통과 |
+| 2026-12-04 | `./gradlew :app:test --tests "...ManageSecurityIntegrationTest" --rerun` ×3 (결정적 변조 값 추가 뒤) / 수정 되돌려 `tamperedFormTokenIsForbidden` | 3회 성공 / 되돌린 상태 실패(`IllegalArgumentException`), 복구 뒤 성공 | 회귀 테스트가 결함을 잡는지 확인 |
+| 2026-12-04 22:55~23:01 | `./gradlew :modules:global:test :modules:broadcast:test :app:test --console=plain` (S5, clean 없음) | 성공(exit 0). global 59, broadcast 134, app 318 통과, 실패·오류·건너뜀 0 | frontend 결과는 frontend regression-log |
+| 2026-12-04 23:14~23:21 | `./gradlew :modules:global:test :app:test --console=plain` (S6 반영 뒤 S5: 주석·문서·`csrf-field.jspf`) | 성공(exit 0). global 59, app 318 통과, 실패·오류·건너뜀 0 | |
+| 2026-12-04 23:38 | `./gradlew :app:build --console=plain` (S6·S10·S7 뒤 Commit 직전 App build, clean 없음) | 성공(exit 0). `:app:test`는 직전 실행(23:14~23:21, 318건 통과) 결과로 UP-TO-DATE, WAR 2개 | WAR에 `WEB-INF/views/**`·JSTL 포함, Jasper는 `lib-provided`, 테스트 전용 Controller 없음 확인 |

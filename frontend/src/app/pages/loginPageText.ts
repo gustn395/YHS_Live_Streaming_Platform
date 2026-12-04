@@ -22,3 +22,6 @@ export const LOGIN_PAGE_TEXT: Record<OtpRestartReason | SessionEndReason, string
 
 /** 로그인 폼과 Google 버튼 사이 구분 문구. */
 export const LOGIN_PAGE_OR = '또는';
+
+/** 세션이 회복된 로그인 화면에서 관리 화면(JSP)으로 돌아가는 버튼(FE-D089 (2)). */
+export const LOGIN_PAGE_MANAGE_CONTINUE = '관리 화면으로 계속';

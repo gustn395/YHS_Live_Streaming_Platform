@@ -151,7 +151,8 @@ FE-11(#63, 브랜치 `feature/63-frontend-withdrawal`, 기준 main 87525be, 커�
   AbortController, StrictMode에서 이전 초기화 취소, 진행 중인 재시도가 있으면 `retry`를 동기적으로 무시, 초기화가 결과로 끝난 뒤에는
   adapter가 바뀌어도 재초기화하지 않음 — 초기화 중 adapter·deadlineMs가 바뀌면 커밋 시점(layout effect)에 기록한 설정 토큰과 다른 이전 요청의 결과를 버리고
   새 설정으로 다시 시작, Suspense 숨김에도 진행 중 초기화를 유지, [FE-D016](decisions.md#1-확정-결정)), `createSessionScope`(세대·세대별 AbortController·세션 상실 중복 방지, 리스너 1개),
-  `classifyInitFailure`, `unavailableAuthAdapter`(네트워크 없음, 항상 미인증), `RequireAuth`, `safeRedirect`.
+  `classifyInitFailure`, `unavailableAuthAdapter`(네트워크 없음, 항상 미인증), `RequireAuth`, `safeRedirect`, `managePath`(`isManagePath` 세그먼트 경계 판정·`replaceDocument` = `location.replace`,
+  [FE-D089](decisions.md#1-확정-결정), #71 작업 트리: `OtpPage` 성공 때 관리 경로면 문서 이동, `LoginPage`는 인증됨일 때만 "관리 화면으로 계속" 버튼, `vite.config.ts` 프록시 `^/manage(?:[/?]|$)`).
   로그인 성공은 Context의 `completeLogin(principal)`이 반영한다([FE-D034](decisions.md#1-확정-결정)): 초기화가 결과로 끝나기 전이면 false,
   아니면 `scope.markAuthenticated(현재 세대)`로 이전 세대 session 요청을 취소한 뒤 Reducer `LOGIN_SUCCEEDED`(`unauthenticated`·`authenticated`에서
   세대 +1, 다른 세대·`initializing`은 무시).

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { isManagePath, replaceDocument } from '../../features/auth/managePath';
 import { safeRedirect } from '../../features/auth/safeRedirect';
 import { useAuth } from '../../features/auth/useAuth';
 import { googleLoginErrorMessage } from '../../features/login/googleLoginError';
@@ -14,7 +15,7 @@ import { errorBanner, statusBanner, type Banner } from '../../shared/ui/formFeed
 import { apiClient } from '../apiClient';
 import styles from './AuthLayout.module.css';
 import { PASSWORD_RESET_NOTICE, type LoginPageState, type OtpPageState } from './loginFlowState';
-import { GOOGLE_LOGIN_START, LOGIN_PAGE_OR, LOGIN_PAGE_TEXT } from './loginPageText';
+import { GOOGLE_LOGIN_START, LOGIN_PAGE_MANAGE_CONTINUE, LOGIN_PAGE_OR, LOGIN_PAGE_TEXT } from './loginPageText';
 
 /** history state는 조작될 수 있으므로 정해진 사유만 받는다. */
 function noticeOf(raw: unknown): LoginPageState['notice'] | null {
@@ -58,6 +59,12 @@ export function LoginPage() {
       <div className={styles.card}>
         <h1 className={styles.title}>로그인</h1>
         {auth.status === 'unauthenticated' && auth.reason !== 'initial' && <p role="status">{LOGIN_PAGE_TEXT[auth.reason]}</p>}
+        {/* 관리 화면에서 만료로 왔는데 세션이 회복됐으면 자동 이동하지 않고 버튼으로만 돌아간다(FE-D089 (2)). 초기화 중에는 보이지 않는다 */}
+        {auth.status === 'authenticated' && from !== null && isManagePath(from) && (
+          <button type="button" className={formStyles.secondary} onClick={() => replaceDocument(from)}>
+            {LOGIN_PAGE_MANAGE_CONTINUE}
+          </button>
+        )}
         <FormBanner banner={noticeBanner(notice)} bannerKey={0} />
         <FormBanner banner={googleError === null ? null : errorBanner(googleError)} bannerKey={0} />
         <LoginForm
