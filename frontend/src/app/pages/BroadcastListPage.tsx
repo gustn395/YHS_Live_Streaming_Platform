@@ -76,6 +76,8 @@ export function BroadcastListPage() {
     else setSearchParams(next);
   };
   const goTo = (nextPage: number) => setSearchParams(toSearchParams({ keyword, page: nextPage }));
+  // 조회 중이면 로딩 문구, 받은 결과가 비었으면 빈 결과 안내. 빈 결과 문장은 이 영역에만 두어 한 번만 보이고 한 번만 읽힌다(FE-D028)
+  const statusText = loading ? BROADCAST_TEXT.loading : outcome.kind === 'loaded' ? (emptyText({ query, data: outcome.data }) ?? '') : '';
 
   return (
     <main className={styles.page}>
@@ -87,7 +89,7 @@ export function BroadcastListPage() {
       </div>
       <BroadcastSearchForm key={keyword ?? ''} initialKeyword={keyword} serverInvalid={outcome?.kind === 'invalidInput'} onSearch={search} />
       {/* live region은 미리 DOM에 두고 문구만 바꾼다(삽입과 동시에 채운 영역은 낭독되지 않을 수 있음) */}
-      <p role="status">{loading ? BROADCAST_TEXT.loading : ''}</p>
+      <p role="status">{statusText}</p>
       <div
         ref={resultsRef}
         tabIndex={-1}
@@ -111,21 +113,27 @@ export function BroadcastListPage() {
   );
 }
 
+/** 빈 결과 안내 문구. 결과가 있으면 null. */
+function emptyText({ query, data }: Shown): string | null {
+  if (data.items.length > 0) return null;
+  if (query.page > 1) return BROADCAST_TEXT.pageOutOfRange;
+  return query.keyword === null ? BROADCAST_TEXT.emptyAll : BROADCAST_TEXT.emptySearch;
+}
+
 /**
  * 목록과 페이지 이동. 표시(`n / N`·빈 결과 문구)는 화면에 보이는 응답 기준, 이동은 URL의 현재 페이지 기준이라 응답 전 연속 이동도 이어진다.
  * 끝 버튼은 disabled가 아니라 aria-disabled로 둔다. disabled로 바꾸면 방금 누른 버튼의 포커스가 사라진다(FE-D098 (1)).
+ * 빈 결과 문장은 status 영역이 보이고 알리므로 여기서는 범위 밖일 때의 1페이지 링크만 보인다.
  */
 function ListResult({ shown, busy, targetPage, onPage }: { shown: Shown; busy: boolean; targetPage: number; onPage: (page: number) => void }) {
   const { query, data } = shown;
   if (data.items.length === 0) {
-    if (query.page > 1) {
-      return (
-        <p>
-          {BROADCAST_TEXT.pageOutOfRange} <Link to={toPath(toSearchParams({ keyword: query.keyword, page: 1 }))}>{BROADCAST_TEXT.firstPage}</Link>
-        </p>
-      );
-    }
-    return <p>{query.keyword === null ? BROADCAST_TEXT.emptyAll : BROADCAST_TEXT.emptySearch}</p>;
+    if (query.page === 1) return null;
+    return (
+      <p>
+        <Link to={toPath(toSearchParams({ keyword: query.keyword, page: 1 }))}>{BROADCAST_TEXT.firstPage}</Link>
+      </p>
+    );
   }
   const atFirst = targetPage <= 1;
   const atLast = targetPage >= data.totalPages;

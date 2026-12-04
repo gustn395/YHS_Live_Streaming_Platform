@@ -24,14 +24,14 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
     원문 문자열 유지, nullable 3개는 null 허용),
     `page`가 요청과 같음, size 1~100, 항목 수 ≤ size, totalPages = ceil(totalElements / size). 어긋나면 던져 `invalid-response`).
   - `BroadcastSearchForm.tsx`(제출할 때만 검사, 위반이면 요청하지 않고 `aria-invalid`·`aria-describedby`·`role="alert"` 오류와 입력 칸 포커스, 서버 400도 같은 문구·포커스,
-    입력을 고치면 오류를 지움), `BroadcastList.tsx`(조회 중 `aria-busy`, 응답 순서대로 상태 배지 글자·제목·닉네임·`<time dateTime>` 시작 시각(`Intl` ko-KR 날짜·시:분), 상세 링크 없음), `broadcastText.ts`,
+    입력을 고치면 오류를 지움. 같은 검색어로 다시 제출하면 편집 표시를 지워 다시 받은 서버 400을 보이고, 다른 검색어면 이전 400을 다시 띄우지 않음), `BroadcastList.tsx`(조회 중 `aria-busy`, 응답 순서대로 상태 배지 글자·제목·닉네임·`<time dateTime>` 시작 시각(`Intl` ko-KR 날짜·시:분), 상세 링크 없음), `broadcastText.ts`,
     `BroadcastList.module.css`.
   - `src/app/pages/BroadcastListPage.tsx`(+`BroadcastListPage.module.css`): `useSearchParams`가 조회 조건의 원본이다. `normalized`가 있으면 `<Navigate replace>`만 하고 조회하지 않는다. 검색·페이지 이동은
     `setSearchParams`(push), 같은 조건으로 다시 제출하면 새로고침과 같이 다시 조회한다. 결과는 요청 키(조건 + 다시 조회 횟수)와 함께 두고 키가 다른 결과는 보이지 않으며,
     조건이 바뀌거나 화면을 떠나면 이전 요청을 abort하고 abort된 요청의 결과는 반영하지 않는다. 400 `COMMON_INVALID_INPUT`은 입력 오류, 그 밖의 실패는 오류 안내와
     `다시 시도`(자동 재요청 없음, `canceled`는 abort로만 생겨 반영 안 됨). 빈 결과는 검색어 유무로 문구를 나누고, 2페이지 이상이 비면 목록이 바뀌었다는 안내와 첫 페이지
     링크를 보인다. 검색 폼은 URL keyword를 `key`로 받아 뒤로 가기 때 입력값을 다시 만든다.
-    조회 중에는 마지막 성공 응답(`lastLoaded`)의 목록·`n / N`을 busy로 남기고 항상 DOM에 있는 `role="status"`에 로딩 문구만 바꾼다. 표시는 그 응답 기준, 이전·다음 이동은 URL의 현재
+    조회 중에는 마지막 성공 응답(`lastLoaded`)의 목록·`n / N`을 busy로 남기고 항상 DOM에 있는 `role="status"`의 문구만 바꾼다(조회 중 로딩 문구, 받은 결과가 비었으면 빈 결과 안내, 그 밖은 빈 값, FE-D028). 빈 결과 문장은 이 영역에만 두고, 범위 밖이면 그 아래에 1페이지 링크만 보인다. 같은 URL 재조회(새로고침·다시 시도·같은 검색어 재제출)도 요청 키의 다시 조회 횟수로 회차를 구분한다. 표시는 그 응답 기준, 이전·다음 이동은 URL의 현재
     page 기준(응답 전 연속 이동 가능), 끝 버튼은 `aria-disabled`(클릭 무시). 실패면 목록을 지우고 오류를 보이며, 결과 영역 안의 포커스가 사라졌으면(활성 요소가 문서 본문)
     `다시 시도` 또는 결과 영역(`tabIndex=-1`)으로 옮긴다(FE-D098 (1)).
   - 진입 링크: `PublicHome`·`ProtectedHome`·`AppLayout` Header의 `방송 보기`(`LAYOUT_TEXT.broadcastsLink`).

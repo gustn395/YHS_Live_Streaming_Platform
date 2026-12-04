@@ -49,18 +49,55 @@ interface Call {
   page: string | null;
 }
 
+/** 목록 요청마다 handler가 응답을 돌려줬을 때 풀리는 신호(요청 순서). onList가 새로 채운다. */
+let handled: Promise<void>[] = [];
+
 /** 목록 요청을 기록하고 resolver의 응답을 돌려준다. */
 function onList(resolver: (call: Call) => Response | Promise<Response>) {
   const calls: Call[] = [];
+  handled = [];
   server.use(
     http.get(LIST, ({ request }) => {
       const url = new URL(request.url);
       const call = { keyword: url.searchParams.get('keyword'), page: url.searchParams.get('page') };
       calls.push(call);
-      return resolver(call);
+      const response = Promise.resolve(resolver(call));
+      handled.push(response.then(noop, noop));
+      return response;
     }),
   );
   return calls;
+}
+
+const noop = () => undefined;
+
+/**
+ * 공통 Client의 목록 요청이 끝날 때(성공·실패·abort) 풀리는 신호를 요청 순서대로 모은다. 다른 경로 요청은 세지 않는다
+ * (spy는 restoreMocks로 테스트마다 복원).
+ */
+function trackClientRequests() {
+  const settled: Promise<void>[] = [];
+  const original = apiClient.request.bind(apiClient);
+  vi.spyOn(apiClient, 'request').mockImplementation(((...args: Parameters<typeof apiClient.request>) => {
+    const pending = original(...args);
+    if (args[0].path === '/v1/broadcasts') settled.push(pending.then(noop, noop));
+    return pending;
+  }) as typeof apiClient.request);
+  return settled;
+}
+
+/**
+ * index번째 목록 요청이 서버(handler)의 응답 반환과 공통 Client의 종료(abort된 요청은 abort 시점) 둘 다 끝날 때까지 기다리고
+ * React 반영을 마친다. 고정 시간 대기 대신 이 신호 뒤에 "늦은 응답이 반영되지 않았다"를 단언한다.
+ * abort가 빠지면 Client 종료가 응답 처리 뒤로 밀리므로, 반영 방어가 없을 때 단언이 실패한다(변이 확인).
+ */
+async function untilListSettled(settled: Promise<void>[], index: number) {
+  await waitFor(() => expect(handled.length).toBeGreaterThan(index));
+  await waitFor(() => expect(settled.length).toBeGreaterThan(index));
+  await act(async () => {
+    await handled[index];
+    await settled[index];
+  });
 }
 
 function deferred() {
@@ -104,6 +141,42 @@ describe('목록 조회·표시 (FE-T080)', () => {
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1]).toEqual({ keyword: 'abc', page: '0' });
     expect(router.state.historyAction).toBe('POP');
+  });
+
+  it('같은 URL을 다시 조회하는 동안 마지막 목록을 busy로 두고, 응답 전에 다시 누르면 앞선 회차 응답은 반영하지 않는다', async () => {
+    const gates: Array<ReturnType<typeof deferred>> = [];
+    let served = 0;
+    const calls = onList(async () => {
+      const n = served++;
+      if (n > 0) {
+        const gate = deferred();
+        gates.push(gate);
+        await gate.promise;
+      }
+      return HttpResponse.json(pageBody([item(n + 1)]));
+    });
+    const settled = trackClientRequests();
+    const { router, user } = renderApp('/broadcasts');
+    await screen.findByText('방송 1');
+
+    await user.click(screen.getByRole('button', { name: BROADCAST_TEXT.refresh }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(screen.getByRole('status')).toHaveTextContent(BROADCAST_TEXT.loading);
+    expect(screen.getByRole('list')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByText('방송 1')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: BROADCAST_TEXT.refresh })); // 응답 전 한 번 더
+    await waitFor(() => expect(calls).toHaveLength(3));
+    gates[0]?.resolve(); // 앞선 회차(방송 2)는 같은 URL이어도 버린다
+    await untilListSettled(settled, 1);
+    expect(screen.queryByText('방송 2')).not.toBeInTheDocument();
+    expect(screen.getByRole('list')).toHaveAttribute('aria-busy', 'true');
+
+    gates[1]?.resolve();
+    expect(await screen.findByText('방송 3')).toBeInTheDocument();
+    expect(screen.getByRole('list')).not.toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent('');
+    expect(location(router)).toBe('/broadcasts');
   });
 
   it('LIVE·INTERRUPTED가 아닌 status가 오면 형식 오류로 안내한다', async () => {
@@ -154,8 +227,48 @@ describe('검색 (FE-T081)', () => {
     await waitFor(() => expect(searchBox()).toHaveAttribute('aria-invalid', 'true'));
     expect(searchBox()).toHaveAccessibleDescription(BROADCAST_TEXT.invalidKeyword);
     expect(screen.getByRole('alert')).toHaveTextContent(BROADCAST_TEXT.invalidKeyword);
-    expect(searchBox()).toHaveFocus();
+    await waitFor(() => expect(searchBox()).toHaveFocus()); // 포커스는 커밋 뒤 effect에서 옮겨지므로 기다린다
     expect(screen.queryByRole('button', { name: BROADCAST_TEXT.retry })).not.toBeInTheDocument();
+  });
+
+  it('서버 400 뒤 고치다 같은 검색어로 다시 제출해도 다시 받은 400을 보이고, 다시 고치면 숨긴다', async () => {
+    const calls = onList(() => HttpResponse.json({ status: 400, code: 'COMMON_INVALID_INPUT' }, { status: 400, headers: PROBLEM }));
+    const { user } = renderApp('/broadcasts?keyword=abc');
+    await waitFor(() => expect(searchBox()).toHaveAttribute('aria-invalid', 'true'));
+
+    await user.type(searchBox(), 'x{Backspace}'); // 고쳤다가 같은 검색어로 되돌림
+    expect(searchBox()).toHaveAttribute('aria-invalid', 'false');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await waitFor(() => expect(searchBox()).toHaveAttribute('aria-invalid', 'true'));
+    expect(screen.getByRole('alert')).toHaveTextContent(BROADCAST_TEXT.invalidKeyword);
+    await waitFor(() => expect(searchBox()).toHaveFocus());
+
+    await user.type(searchBox(), 'd');
+    expect(searchBox()).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('서버 400 뒤 다른 검색어를 제출하면 이전 400 오류를 다시 띄우지 않는다', async () => {
+    const calls = onList(({ keyword }) =>
+      keyword === 'abc' ? HttpResponse.json({ status: 400, code: 'COMMON_INVALID_INPUT' }, { status: 400, headers: PROBLEM }) : HttpResponse.json(pageBody([item(1)])),
+    );
+    const { user } = renderApp('/broadcasts?keyword=abc');
+    await waitFor(() => expect(searchBox()).toHaveAttribute('aria-invalid', 'true'));
+    await user.type(searchBox(), 'd');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    const inserted: Element[] = []; // 한 번의 렌더라도 alert가 다시 붙으면 기록
+    const observer = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes) if (node instanceof Element && (node.matches('[role="alert"]') || node.querySelector('[role="alert"]'))) inserted.push(node);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('방송 1')).toBeInTheDocument();
+    observer.disconnect();
+    expect(calls.map((call) => call.keyword)).toEqual(['abc', 'abcd']);
+    expect(inserted).toHaveLength(0);
   });
 
   it('공백만 제출하면 검색을 해제한다', async () => {
@@ -210,6 +323,7 @@ describe('페이징·URL (FE-T082)', () => {
       }
       return HttpResponse.json(pageBody(twentyItems(Number(page) * 20 + 1), Number(page), 45));
     });
+    const settled = trackClientRequests();
     const { router, user } = renderApp('/broadcasts');
     expect(await screen.findByText(BROADCAST_TEXT.pageStatus(1, 3))).toBeInTheDocument();
 
@@ -227,8 +341,10 @@ describe('페이징·URL (FE-T082)', () => {
     expect(calls.at(-1)).toEqual({ keyword: null, page: '2' });
 
     gates.get('1')?.resolve(); // 늦게 온 2페이지 응답은 버린다
-    await new Promise((r) => setTimeout(r, 30));
+    await untilListSettled(settled, 1);
     expect(screen.queryByText('방송 21')).not.toBeInTheDocument();
+    expect(screen.getByText('방송 1')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(BROADCAST_TEXT.loading);
     gates.get('2')?.resolve();
     expect(await screen.findByText(BROADCAST_TEXT.pageStatus(3, 3))).toBeInTheDocument();
     expect(screen.getByText('방송 41')).toBeInTheDocument();
@@ -273,7 +389,8 @@ describe('페이징·URL (FE-T082)', () => {
   it('범위를 넘은 빈 페이지면 목록이 바뀌었다고 안내하고 1페이지 링크를 보인다', async () => {
     onList(({ page }) => HttpResponse.json(page === '4' ? pageBody([], 4, 3) : pageBody([item(1)], 0)));
     const { router, user } = renderApp('/broadcasts?keyword=k&page=5');
-    expect(await screen.findByText(BROADCAST_TEXT.pageOutOfRange)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(BROADCAST_TEXT.pageOutOfRange));
+    expect(screen.getAllByText(BROADCAST_TEXT.pageOutOfRange)).toEqual([screen.getByRole('status')]);
     await user.click(screen.getByRole('link', { name: BROADCAST_TEXT.firstPage }));
     await waitFor(() => expect(location(router)).toBe('/broadcasts?keyword=k'));
     expect(await screen.findByText('방송 1')).toBeInTheDocument();
@@ -344,31 +461,41 @@ describe('오류·빈 결과 (FE-T083)', () => {
     expect(await screen.findByRole('button', { name: '로그아웃' })).toBeInTheDocument(); // 여전히 인증됨
   });
 
-  it('결과가 없으면 검색어 유무로 문구를 구분한다', async () => {
+  it('결과가 없으면 검색어 유무로 문구를 구분해 상주 status 영역으로 알리고, 그 문장은 화면에 한 번만 있다', async () => {
     onList(() => HttpResponse.json(pageBody([])));
     const { user } = renderApp('/broadcasts');
-    expect(await screen.findByText(BROADCAST_TEXT.emptyAll)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(BROADCAST_TEXT.emptyAll));
+    expect(screen.getAllByText(BROADCAST_TEXT.emptyAll)).toEqual([screen.getByRole('status')]);
     expect(screen.queryByText(BROADCAST_TEXT.pageStatus(1, 0))).not.toBeInTheDocument();
 
     await user.type(searchBox(), 'none{Enter}');
-    expect(await screen.findByText(BROADCAST_TEXT.emptySearch)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(BROADCAST_TEXT.emptySearch));
+  });
+
+  it('결과가 있으면 status 영역은 비어 있다', async () => {
+    onList(() => HttpResponse.json(pageBody([item(1)])));
+    renderApp('/broadcasts');
+    await screen.findByText('방송 1');
+    expect(screen.getByRole('status')).toHaveTextContent('');
   });
 });
 
 describe('늦은 응답 무시 (FE-T084)', () => {
   it('늦게 도착한 이전 검색의 성공 응답은 최신 결과를 덮어쓰지 않는다', async () => {
     const slow = deferred();
-    onList(async ({ keyword }) => {
+    const calls = onList(async ({ keyword }) => {
       if (keyword === 'old') await slow.promise;
       return HttpResponse.json(pageBody([item(keyword === 'old' ? 1 : 2)]));
     });
+    const settled = trackClientRequests();
     const { user } = renderApp('/broadcasts?keyword=old');
+    await waitFor(() => expect(calls).toHaveLength(1)); // 이전 요청이 실제로 나간 뒤 검색
     await user.clear(searchBox());
     await user.type(searchBox(), 'new{Enter}');
     expect(await screen.findByText('방송 2')).toBeInTheDocument();
 
     slow.resolve();
-    await new Promise((r) => setTimeout(r, 30));
+    await untilListSettled(settled, 0);
     expect(screen.getByText('방송 2')).toBeInTheDocument();
     expect(screen.queryByText('방송 1')).not.toBeInTheDocument();
   });
@@ -376,7 +503,7 @@ describe('늦은 응답 무시 (FE-T084)', () => {
   it('최신 요청이 진행 중일 때 이전 요청의 실패·종료는 오류 표시나 로딩 종료로 반영되지 않는다', async () => {
     const oldGate = deferred();
     const newGate = deferred();
-    onList(async ({ page }) => {
+    const calls = onList(async ({ page }) => {
       if (page === '0') {
         await oldGate.promise;
         return HttpResponse.json({ status: 500, code: 'COMMON_INTERNAL_ERROR' }, { status: 500, headers: PROBLEM });
@@ -384,10 +511,13 @@ describe('늦은 응답 무시 (FE-T084)', () => {
       await newGate.promise;
       return HttpResponse.json(pageBody([item(21)], 1, 21));
     });
+    const settled = trackClientRequests();
     const { router } = renderApp('/broadcasts');
+    await waitFor(() => expect(calls).toHaveLength(1)); // 이전 요청이 실제로 나간 뒤 이동
     await act(() => router.navigate('/broadcasts?page=2'));
+    await waitFor(() => expect(calls).toHaveLength(2));
     oldGate.resolve();
-    await new Promise((r) => setTimeout(r, 30));
+    await untilListSettled(settled, 0);
     expect(screen.getByRole('status')).toHaveTextContent(BROADCAST_TEXT.loading);
     expect(screen.queryByText(BROADCAST_TEXT.loadError)).not.toBeInTheDocument();
 
@@ -398,14 +528,16 @@ describe('늦은 응답 무시 (FE-T084)', () => {
 
   it('화면을 떠난 뒤 도착한 응답은 반영하지 않는다', async () => {
     const gate = deferred();
-    onList(async () => {
+    const calls = onList(async () => {
       await gate.promise;
       return HttpResponse.json(pageBody([item(1)]));
     });
+    const settled = trackClientRequests();
     const { router } = renderApp('/broadcasts');
+    await waitFor(() => expect(calls).toHaveLength(1)); // 요청이 실제로 나간 뒤 이탈
     await act(() => router.navigate('/'));
     gate.resolve();
-    await new Promise((r) => setTimeout(r, 30));
+    await untilListSettled(settled, 0);
     expect(screen.getByRole('heading', { name: 'YHS Live Streaming' })).toBeInTheDocument();
     expect(screen.queryByText('방송 1')).not.toBeInTheDocument();
   });

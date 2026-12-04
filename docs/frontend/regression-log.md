@@ -909,6 +909,7 @@ AR-1([FE-D079](decisions.md#1-확정-결정)) 해결 근거: 409 `MEMBER_EXPECTE
 | E2E | 실행하지 않음 | 바뀐 경로(칸 오류 요약, GOOGLE 발급 503)는 E2E-15(LOCAL 성공 흐름)에 없다. 사용자 지시 범위(lint·typecheck·Vitest·build) |
 | S10 | `security-review`, 범위 `git diff HEAD`(1a2bb9e)의 `WithdrawalForm.tsx`·`withdrawalText.ts` | 후보 0건(요약 문구는 고정 문자열·위험 렌더링 없음, 비밀번호·OTP 값 노출 없음, `discardOtp`는 화면 상태만, 요청·CSRF 불변) |
 | S5(S10 뒤) | lint / typecheck / withdrawal 4파일 Vitest / `git diff --check`(S5 뒤 코드 변경 없음, 문서만) | 0 / 0 / 93건 통과 / 0 |
+| ⑤ 2차 | Commit d809282(부모 1a2bb9e, 7파일) → `git push origin feature/63-frontend-withdrawal` | 원격 d809282 일치. S6·S7은 이 반영분에 한해 사용자 승인으로 생략(PASS 아님) |
 
 #### CodeRabbit 2차 리뷰 대응(2026-12-02, 기준 d809282 + 작업 트리)
 
@@ -967,7 +968,6 @@ Windows, Node 24. 결정 원본은 [FE-D093](decisions.md#1-확정-결정)~[FE-D
 | S5(S6 반영 뒤) | 바뀐 테스트 4파일 / lint / typecheck / `git diff --check` / 비밀 값 grep | 53/53 / 0 / 0 / 0 / 0 |
 | S7 | `quiz-me` 6문항 계획, 2문항 출제 | 사용자 지시로 전부 건너뜀(답 0, 3~6 미출제). `check_skills` 종료 코드 1(S7 미완료), 사용자 승인으로 생략 |
 | build(Commit 직전) | `npm run build`(check-dist) | 성공, 가안 표지 없음(S6 반영 뒤 코드 기준). Vitest 전체는 사용자 지시로 다시 실행하지 않음. M-04는 부분 완료(브라우저 화면 미확인), E2E 미실행 |
-| ⑤ 2차 | Commit d809282(부모 1a2bb9e, 7파일) → `git push origin feature/63-frontend-withdrawal` | 원격 d809282 일치. S6·S7은 이 반영분에 한해 사용자 승인으로 생략(PASS 아님) |
 
 ### 2026-12-05 BC-BE-05(Issue #71) 사후 회귀 검증 — main 0a10421(PR #74 Squash Merge) push E2E CI
 

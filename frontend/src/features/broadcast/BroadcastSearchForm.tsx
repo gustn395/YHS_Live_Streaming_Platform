@@ -39,7 +39,11 @@ export function BroadcastSearchForm({
       inputRef.current?.focus();
       return;
     }
-    onSearch(check.type === 'valid' ? check.keyword : null);
+    const keyword = check.type === 'valid' ? check.keyword : null;
+    // 같은 검색어 재제출은 폼을 다시 만들지 않으므로, 이번 제출의 서버 400을 보이도록 편집 표시를 지운다.
+    // 다른 검색어면 지우지 않는다(URL이 바뀌기 전 렌더에서 이전 400이 다시 보이지 않도록. 폼은 key로 다시 만들어진다)
+    if (keyword === initialKeyword) setEdited(false);
+    onSearch(keyword);
   }
 
   return (

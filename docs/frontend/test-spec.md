@@ -4,7 +4,7 @@
 
 ## 1. 요구사항과 합격 기준
 
-"테스트" 칸은 `frontend/` 기준 테스트 파일이다.
+"테스트" 칸은 테스트 파일 경로다. `app/`·`features/`·`shared/`는 `frontend/src/`, `e2e/`·`scripts/`는 `frontend/`, `.github/`는 저장소 루트 기준이다.
 
 | ID | 요구사항 | 합격 기준 | 근거 | 테스트 |
 | --- | --- | --- | --- | --- |
@@ -60,8 +60,8 @@
 ## 2. 집계
 
 - 요구사항 85건(FE-T001~FE-T085, FE-T018·FE-T041·FE-T072의 GitHub 실행 검증은 PR 이후) + E2E 16건(E2E-01~15, E2E-ENV) + 수동 4건(M-01~M-04).
-  Vitest 74파일 1241건(shared/api 156, shared/time 8, features/auth 325, features/login 44, features/otp 65, features/signup 133, features/profile 50,
-  features/password 90, features/withdrawal 60, features/broadcast 25, app 184, src/test 25, scripts 14, e2e/support 62). E2E는 Playwright 15건이고 CI 실행 범위는 [FE-D044](decisions.md#1-확정-결정) (2)와
+  Vitest 74파일 1245건(전체 1241건 실행 뒤 CodeRabbit 대응으로 페이지 테스트 4건 추가, 전체 재실행 아님. shared/api 156, shared/time 8, features/auth 325, features/login 44, features/otp 65, features/signup 133, features/profile 50,
+  features/password 90, features/withdrawal 60, features/broadcast 25, app 188, src/test 25, scripts 14, e2e/support 62). E2E는 Playwright 15건이고 CI 실행 범위는 [FE-D044](decisions.md#1-확정-결정) (2)와
   [FE-D059](member/decisions.md#1-확정-결정)·[FE-D070](member/decisions.md#1-확정-결정)·[FE-D071](member/decisions.md#1-확정-결정)·[FE-D078](member/decisions.md#1-확정-결정)·[FE-D085](member/decisions.md#1-확정-결정)이다(PR 9건, FULL 15건).
   CI 스크립트 unittest(`.github/ci/tests/`)는 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 4장 L1·L2다.
   FE-T001은 명령 실행으로 검증한다. 실행 결과는 [regression-log.md](regression-log.md).
