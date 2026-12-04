@@ -7,7 +7,8 @@
 설계 원문은 [source-plan.md](source-plan.md) 3~7장이고, 아래는 확정 결정으로 바뀌거나 보완된 요지다.
 
 - 계층: `in`(REST `ApiV1BroadcastController`·`ApiV1BroadcastSpec`, JSP `BroadcastViewController`) → `app`(Facade·UseCase·조회 서비스,
-  포트) → `domain`(Broadcast·BroadcastStatus·이벤트) ← `out`(JPA Repository). REST와 JSP는 같은 app 서비스와 권한 규칙을 쓴다(원문 5.3).
+  포트·공개 이벤트 계약) → `domain`(Broadcast·BroadcastStatus) ← `out`(JPA Repository). REST와 JSP는 같은 app 서비스와 권한 규칙을 쓴다(원문 5.3).
+  다른 모듈이 소비할 이벤트는 [backend/README 5장](../../backend/README.md#5-모듈과-패키지-규칙)의 공개 API 경계에 따라 `broadcast.app.api`에 둔다.
 - 상태 머신: READY→LIVE, LIVE→INTERRUPTED, LIVE→ENDED, INTERRUPTED→LIVE, INTERRUPTED→ENDED. ENDED 재시작은 거부한다. 전이는 조건부(`@Version`
   또는 조건부 UPDATE)로 하고, 상태가 바뀌지 않은 요청은 이벤트를 내지 않는다. 전이 규칙은 Entity 메서드에 두고, 허용되지 않은 요청은
   사유를 구분한 "변화 없음" 결과로 돌려준다([BC-D019](decisions.md#1-확정-결정)). 경쟁 방지 장치의 도입 순서는 [BC-D021](decisions.md#1-확정-결정).
@@ -29,37 +30,40 @@
     다른 세션의 활성 송출이 있음)는 Streaming이 그 세션의 송출 확인을 다시 요청해 위 재연결 규칙으로 복구하고, 마감이 지나 ENDED면 그 송출을
     차단한다([ST-U02](../streaming/decisions.md#2-미결)·[ST-U04](../streaming/decisions.md#2-미결)).
   - 명시적 종료: 세션이 아니라 소유자와 상태로 판정한다.
-- 이벤트: Started·Interrupted·Resumed·Ended·Deleted, 커밋 뒤 전달. 발행 방식은 [BC-U01](decisions.md#2-미결)(BC-W03에서 결정).
+- 수정·삭제: [BC-D028~BC-D030](decisions.md#1-확정-결정)에 따라 app 서비스에서 삭제 제외 조회·소유권·상태를 판정한다. 수정 DTO의 제목 필수·설명 삭제 의미를 Spec에 명시하고 성공 본문은 없다. 경쟁은 기존 `@Version`으로 판정한다.
+- 이벤트: Started·Interrupted·Resumed·Ended·Deleted. 발행·소비 방식은 [G-D019](../policy.md#3-공통-결정-이력), 필드는 [BC-T014](test-spec.md#1-요구사항과-합격-기준)를 따른다. BC-W03에서 Deleted부터 구현하며 실제 소비자는 해당 모듈 작업에서 연결한다. [BC-U06](decisions.md#2-미결)은 미결로 유지한다.
 - 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정).
 - 상세 응답에는 Broadcast 소유 데이터만 담는다([BC-D013](decisions.md#1-확정-결정)).
 - 공개 목록: 노출·정렬 [BC-D031](decisions.md#1-확정-결정), 검색어 [BC-D032](decisions.md#1-확정-결정), 페이지·항목·닉네임 일괄 조회 [BC-D033](decisions.md#1-확정-결정), JPA 조회와 성능 확인 [BC-D034](decisions.md#1-확정-결정).
 
 ## 2. As-Is
 
-2026-12-04 BC-W04(Issue #69) 기준(BC-W03 변경은 아직 이 브랜치에 없음).
+2026-12-04 BC-W03(Issue #68)·BC-W04(Issue #69) 기준. 실제 실행 결과는 [regression-log.md](regression-log.md)를 따른다.
 
 - 빌드: [modules/broadcast/build.gradle.kts](../../backend/modules/broadcast/build.gradle.kts) — global·member 프로젝트 의존(member는 `MemberQueryApi`만 사용), springdoc(Spec 애너테이션),
   테스트는 Testcontainers PostgreSQL·Flyway.
 - domain: `Broadcast`(Entity, `BaseTimeEntity`·`@Version`, 전이 메서드 `start`·`interrupt`·`resume`·`end`, 상수 `RECONNECT_GRACE`),
-  `BroadcastStatus`, `TransitionOutcome`([BC-D019](decisions.md#1-확정-결정)). 시각은 호출자가 넘기고 마이크로초로 잘라 저장·판정하며, null·역행 시각은 입력 오류(예외)다. 논리 삭제 메서드는 아직 없다(BC-W03).
-- app: `BroadcastService`(생성·상세·내 방송·공개 목록, 소유자 닉네임은 `MemberQueryApi.findById`, 없으면 `IllegalStateException` → 500·생성 롤백 [BC-D027](decisions.md#1-확정-결정).
+  `BroadcastStatus`, `TransitionOutcome`([BC-D019](decisions.md#1-확정-결정)), 제목·설명 수정 `updateDetails`와 논리 삭제 `softDelete`.
+  시각은 호출자가 넘기고 마이크로초로 잘라 저장·판정한다. 상태 전이의 null·역행 시각은 입력 오류(예외)이며, 삭제 시각은 서비스의 Clock에서 받는다.
+- app: `BroadcastService`(생성·상세·내 방송·수정·삭제·공개 목록, 소유자 닉네임은 `MemberQueryApi.findById`, 없으면 `IllegalStateException` → 500·생성 롤백 [BC-D027](decisions.md#1-확정-결정).
   공개 목록은 검색어 정규화·검사, 소유자 ID 중복 제거 뒤 `findAllByIds` 1회·빈 페이지는 생략, 없는 소유자는 같은 예외 [BC-D032](decisions.md#1-확정-결정)·[BC-D033](decisions.md#1-확정-결정)),
-  `BroadcastDetail`, `BroadcastErrorCode`(`BROADCAST_NOT_FOUND`), 저장소 포트 `BroadcastRepository`(save·findById·findActiveById·findActiveByOwner·findPublic),
+  `BroadcastDetail`, `BroadcastErrorCode`(`BROADCAST_NOT_FOUND`·`BROADCAST_DELETE_NOT_ALLOWED`·`BROADCAST_CHANGE_CONFLICT`), 저장소 포트 `BroadcastRepository`(save·findById·findActiveById·findActiveByOwner·findPublic),
   `StreamPathIdGenerator`(`@Component`). page·size·곱 범위 검사는 서비스의 private `PageArgs`가 내 방송·공개 목록에 같이 쓴다([BC-D025](decisions.md#1-확정-결정)·[BC-D033](decisions.md#1-확정-결정)).
+  수정·삭제는 `@Transactional`과 JPA Dirty Checking을 사용하며 소유권 거부는 공통 `ACCESS_DENIED`다. 정규화된 동일 값 수정은 강제 갱신하지 않는다(BC-D028).
 - out: `BroadcastJpaRepository`(삭제 제외 조회 파생 쿼리, 공개 목록 JPQL `@Query` 2개(검색 없음·있음)와 명시적 countQuery. 검색은 Hibernate HQL 확장 `ilike ... escape '\'`),
   `BroadcastRepositoryAdapter`(내 방송 정렬 createdAt·id 내림차순, 공개 목록 검색어 `\`·`%`·`_` 이스케이프 뒤 `%…%` 바인딩) [BC-D031](decisions.md#1-확정-결정)·[BC-D034](decisions.md#1-확정-결정).
 - 스키마: `db/migration/V20261201_1__broadcast_create_broadcasts.sql` — 15열, CHECK 5개([BC-D022](decisions.md#1-확정-결정)), UNIQUE `stream_path_id`,
   부분 인덱스 3개([BC-D023](decisions.md#1-확정-결정)). FK 없음.
-- in: `ApiV1BroadcastController`·`ApiV1BroadcastSpec`(3장), DTO `BroadcastCreateRequest`(strip·정규식 검증, ownerId 없음 [BC-D024](decisions.md#1-확정-결정)),
+- in: `ApiV1BroadcastController`·`ApiV1BroadcastSpec`(3장), DTO `BroadcastCreateRequest`·`BroadcastUpdateRequest`(strip·정규식 검증, ownerId 없음 [BC-D024](decisions.md#1-확정-결정)),
   `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`·`PublicBroadcastResponse`·`PublicBroadcastPageResponse`,
   `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
-  `BroadcastOpenApiConfig`(생성의 쿠키·CSRF 요구를 하나로 합침).
-- 공개 계약(`app.api`)·이벤트·수정·삭제: 없음(BC-W03~W08).
-- 테스트: BC-T001~T007·T040·T036~T039·T042, BC-T031·T032 일부([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이 시각은 호출자 Clock이다.
+  `BroadcastOpenApiConfig`(생성·수정·삭제의 쿠키·CSRF 요구를 하나로 합침). Controller의 지역 예외 처리기가 `OptimisticLockingFailureException`을 409로 변환한다.
+- 공개 이벤트: `app.api.BroadcastDeletedEvent`(불변 record). 서비스의 삭제 트랜잭션 안에서 발행한다. 실제 업무 소비자는 아직 없고 테스트 소비자는 `AFTER_COMMIT`을 사용한다(G-D019·BC-U06). 전이·조회 공개 API는 BC-W08 구현 전이다.
+- 테스트: 기존 BC-T001~T005·T040·T036~T039 외에 BC-W03 범위의 BC-T008~T014·T041, BC-W04 범위의 BC-T006·T007·T042 및 BC-T031·T032를 검증한다([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이·삭제 시각은 호출자 Clock이다.
 
 ## 3. 공개 API
 
-REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions.md#1-확정-결정)·[BC-D031](decisions.md#1-확정-결정)~[BC-D033](decisions.md#1-확정-결정)). 다른 모듈용 공개 계약(`app.api`)은 아직 없다(BC-W08).
+REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions.md#1-확정-결정)·[BC-D031](decisions.md#1-확정-결정)~[BC-D033](decisions.md#1-확정-결정)). 다른 모듈용 공개 이벤트는 `BroadcastDeletedEvent`이며, 전이·조회 공개 API는 아직 없다(BC-W08).
 
 | Method | 경로 | 인증 | 응답 |
 | --- | --- | --- | --- |
@@ -68,9 +72,18 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 | GET | `/api/v1/broadcasts/me` | Access 쿠키 | 200 페이지(page·size). 400·401 |
 | GET | `/api/v1/broadcasts` | 공개 | 200 공개 목록 페이지(keyword·page·size, LIVE·INTERRUPTED만). 400·500 |
 
+### 수정·삭제 API (BC-W03 / Issue #68)
+
+| Method | 경로 | 인증 | 응답·계약 원본 |
+| --- | --- | --- | --- |
+| PATCH | `/api/v1/broadcasts/{id}` | Access 쿠키 + CSRF | 204, 400·401·403·404·409. BC-D028~030 |
+| DELETE | `/api/v1/broadcasts/{id}` | Access 쿠키 + CSRF | 204, 401·403·404·409. BC-D029~030 |
+
+위 두 API·삭제 이벤트의 검증 진행 상태는 [regression-log.md](regression-log.md)를 따른다.
+
 ## 4. 다른 모듈 의존
 
-To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W02까지 구현한 것: broadcast → global(인증 주체·공개 경로·오류 응답)과 broadcast → member(`MemberQueryApi.findById`). 나머지는 구현 전이다.
+To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broadcast → global(인증 주체·공개 경로·오류 응답·Clock)과 broadcast → member(`MemberQueryApi.findById`). 다른 모듈의 이벤트 소비·Streaming 연계는 구현 전이다.
 
 | 방향 | 내용 |
 | --- | --- |

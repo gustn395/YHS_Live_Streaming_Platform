@@ -31,6 +31,15 @@
 | 2026-12-02 | `.\gradlew.bat :modules:broadcast:test --rerun :app:build` (S10 뒤 S5, Commit 직전 App build, clean 없음) | 성공(exit 0). 모듈 99건, app 246건 통과(실패·건너뜀 0) | app 전체 테스트 포함 |
 | 2026-12-02 | `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.broadcast.BroadcastOpenApiIntegrationTest"` (CodeRabbit R1 Swagger 설명 수정 뒤) | 성공(exit 0). 4건 통과 | 컴파일·OpenAPI 생성 확인. R2는 문서만 |
 | 2026-12-02 | `.\gradlew.bat :app:build` (CodeRabbit R1·R2 반영 뒤 S5, Commit 직전, clean 없음) | 성공(exit 0). app 246건 통과(실패 0) | |
+| 2026-12-03 22:41 | (#68 BC-W03) `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.broadcast.BroadcastMutationApiIntegrationTest"` | 실패(exit 1). 23건 컨텍스트 초기화 실패 | Docker 연결 불가. 기능 미구현 RED로 인정하지 않음 |
+| 2026-12-04 08:19 | 같은 명령 (Docker 연결 확인 후 RED) | 실패(exit 1). 23건 중 19건 의도한 실패, 4건 통과 | PATCH·DELETE 미구현으로 기대한 204·400·403·409 대신 405. 기존 인증·CSRF 4건 통과 |
+| 2026-12-04 08:23 | 같은 명령 (기본 API GREEN) | 성공(exit 0). 23건 통과 | 상태별 수정·삭제, 설명 삭제·제목 필수, 동일 값 PATCH 시 version·updatedAt 유지, 소유권·CSRF. 이벤트·경쟁은 다음 검증 |
+| 2026-12-04 | `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.broadcast.BroadcastMutationTransactionIntegrationTest" --tests "com.yhs.livestreaming.broadcast.BroadcastOpenApiIntegrationTest"` (이벤트·충돌 응답·Spec RED) | 실패(exit 1). 14건 중 8건 의도한 실패 | 이벤트 2건 미소비, 경쟁 4건 기대 409 대신 500, Swagger 2건 오류 스키마·보안 계약 누락. 실제 롤백·후속 404와 기존 Swagger 4건은 통과 |
+| 2026-12-04 08:33~14:30 | `.\gradlew.bat :modules:broadcast:test --tests com.yhs.livestreaming.broadcast.domain.BroadcastMutationTest --tests com.yhs.livestreaming.broadcast.in.dto.BroadcastUpdateRequestTest :app:test --tests com.yhs.livestreaming.broadcast.BroadcastMutationApiIntegrationTest --tests com.yhs.livestreaming.broadcast.BroadcastMutationTransactionIntegrationTest --tests com.yhs.livestreaming.broadcast.BroadcastOpenApiIntegrationTest --console=plain` (집중 GREEN) | 성공(exit 0). 75건 통과(모듈 9+26, app 23+11+6), 실패·오류 0 | 실행 중 장시간 중단 후 재개. 실제 커밋·롤백·발행/소비 실패·4가지 경쟁·Swagger 포함. 이후 추가한 모듈 경계 검사와 주석·import 정리는 아직 미검증 |
+| 2026-12-04 14:34 | `.\gradlew.bat :modules:broadcast:test :app:test --tests "com.yhs.livestreaming.broadcast.*" --tests "com.yhs.livestreaming.architecture.ModuleBoundaryTest" --console=plain` (S5) | 성공(exit 0). 모듈 134건·App 66건 통과, 실패·오류·건너뜀 0 | 마지막 모듈 경계 검사·fixture 및 주석·import 정리 포함. `:app:build`는 아직 미실행 |
+| 2026-12-04 19:50 | 같은 S5 명령 (S6 반영 뒤: 거부 응답 code 단언·401·404 이벤트 미소비·softDelete 순서) | 실패(exit 1). 모듈 134건 통과, App 66건 중 1건 실패 | 새로 추가한 테스트 준비 SQL이 LIVE 행에 `deleted_at`을 넣어 `ck_broadcasts_deletable_status` 위반. 운영 코드 결함 아님 |
+| 2026-12-04 19:53 | 같은 명령 (테스트 준비를 ENDED 삭제 행으로 수정) | 성공(exit 0). App 66건 통과, 모듈은 직전 실행 결과(134건 통과)로 UP-TO-DATE, 실패·오류·건너뜀 0 | `:app:build`는 아직 미실행 |
+| 2026-12-04 20:41 | `.\gradlew.bat :app:build --console=plain` (S6·S10·S7 뒤 Commit 직전 App build, clean 없음) | 성공(exit 0). app 290건 통과, 실패·오류·건너뜀 0 | policy.md 문구 수정 이후 상태 포함 |
 | 2026-12-04 | (#69 BC-W04) `.\gradlew.bat :modules:broadcast:compileTestJava` (RED) | 컴파일 실패(의도) | `findPublic` 심볼 없음 |
 | 2026-12-04 | `.\gradlew.bat :modules:broadcast:test --tests "*BroadcastRepositoryAdapterTest" --tests "*BroadcastPublicListPlanTest"` (RED, 빈 페이지를 돌려주는 골격) | 13건 중 7 실패(의도) | 새 공개 목록 7건이 빈 결과로 실패. 기존 6건 통과 |
 | 2026-12-04 | `.\gradlew.bat :app:test --tests "*BroadcastPublicListApiIntegrationTest" --tests "*BroadcastOpenApiIntegrationTest" --tests "*RedisUnavailableIntegrationTest"` (RED, 엔드포인트·공개 경로 없음) | 24건 중 12 실패(의도) | GET 목록 401(세션 저장소 장애 시 503), Spec 경로 없음. 통과 12건은 기존 테스트 11건(OpenAPI 3·RedisUnavailable 8)과 같은 경로 POST 401 회귀 1건(기존 동작) |
@@ -40,6 +49,8 @@
 | 2026-12-04 | 위와 같은 대상(`--rerun` 없이, 소스 변경으로 다시 실행) (S6 반영 뒤 S5) | 성공(exit 0). 모듈 106건, app 46건 통과(실패·건너뜀 0) | Swagger 설명 상수화·테스트 이름·주석·import만 바뀌어 동작 변경 없음 |
 | 2026-12-04 | 첫 S5와 같은 명령(`--rerun`) (S6·S10 뒤 S5 재검증) | 성공(exit 0). 모듈 106건, app 46건 통과(실패·건너뜀 0) | `git diff --check` 이상 없음. S10 지적 0건 |
 | 2026-12-04 | `.\gradlew.bat :app:build` (Commit 직전, clean 없음) | 성공(exit 0). app 테스트 262건 통과(실패·건너뜀 0) | main merge 전 상태. merge 뒤 다시 실행 예정 |
+| 2026-12-04 | (origin/main 97fac0d BC-W03 merge 뒤) `.\gradlew.bat :modules:broadcast:test --rerun :app:test --rerun --tests "com.yhs.livestreaming.broadcast.*" --tests "*RedisUnavailableIntegrationTest" --tests "*ModuleBoundaryTest"` | 성공(exit 0). 모듈 141건, app 86건 통과(실패·건너뜀 0) | BC-W03(수정·삭제·이벤트)·BC-W04(공개 목록) 테스트를 함께 실행 |
+| 2026-12-04 | `.\gradlew.bat :app:build` (merge 뒤 Push 직전, clean 없음) | 성공(exit 0). app 테스트 302건 통과(실패·건너뜀 0) | |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 
