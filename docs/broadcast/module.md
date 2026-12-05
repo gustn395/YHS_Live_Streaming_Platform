@@ -16,7 +16,11 @@
   재인증은 세션·소유자·ACTIVE([BC-D009](decisions.md#1-확정-결정)). 재연결되면 마감을 비우고 중단 시각은 남긴다([BC-D020](decisions.md#1-확정-결정)).
 - 종료: ENDED를 먼저 커밋하고 Streaming이 송출을 끊는다. 중복 종료와 ENDED 이후 Hook은 상태·이벤트 변화가 없다([BC-D008](decisions.md#1-확정-결정)).
 - Streaming 연계: 시작·재연결·종료 API와 Hook 수신은 Streaming이 맡고, Broadcast 공개 계약으로 요청자 memberId·송출 세션 ID와 함께 전이를 요청한다.
-  Broadcast는 MediaMTX를 직접 호출하지 않는다.
+  Broadcast는 MediaMTX를 직접 호출하지 않는다. 공개 계약은 전이 명령과 조회 두 개이고 송출 생명주기 app 서비스가 구현한다([BC-D051](decisions.md#1-확정-결정)).
+  전이 명령(송출 확인·비정상 중단, [BC-D054](decisions.md#1-확정-결정))은 결과 enum으로 업무 결과를 돌려주고([BC-D050](decisions.md#1-확정-결정)),
+  호출자 트랜잭션 밖에서 자기 트랜잭션을 commit까지 마치며 낙관적 잠금 충돌은 롤백 뒤 충돌 결과로 돌려준다([BC-D052](decisions.md#1-확정-결정)·[BC-D053](decisions.md#1-확정-결정)).
+  조회는 송출 허용([BC-D055](decisions.md#1-확정-결정))과 상태·소유([BC-D056](decisions.md#1-확정-결정)), 대사 포트는 계약만([BC-D057](decisions.md#1-확정-결정)),
+  Started·Interrupted 이벤트 필드는 [BC-D058](decisions.md#1-확정-결정).
 - 송출 세션 판정([BC-D008](decisions.md#1-확정-결정)·[BC-D009](decisions.md#1-확정-결정)의 적용): 현재 세션(`active_stream_session_id`)은
   LIVE 전이가 커밋될 때만 바뀐다. 최초 시작이면 그 세션으로 정하고, 재연결이면 새 세션으로 바꾼다. INTERRUPTED·ENDED로 바뀔 때는 마지막
   세션을 그대로 둔다. 요청별 판정은 다음과 같다.
@@ -61,7 +65,13 @@
   `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`·`PublicBroadcastResponse`·`PublicBroadcastPageResponse`,
   `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
   `BroadcastOpenApiConfig`(생성·수정·삭제의 쿠키·CSRF 요구를 하나로 합침). Controller의 지역 예외 처리기가 `OptimisticLockingFailureException`을 409로 변환한다.
-- 공개 이벤트: `app.api.BroadcastDeletedEvent`(불변 record). 서비스의 삭제 트랜잭션 안에서 발행한다. 실제 업무 소비자는 아직 없고 테스트 소비자는 `AFTER_COMMIT`을 사용한다(G-D019·BC-U06). 전이·조회 공개 API는 BC-W08 구현 전이다.
+- 공개 이벤트: `app.api.BroadcastDeletedEvent`(불변 record). 서비스의 삭제 트랜잭션 안에서 발행한다. 실제 업무 소비자는 아직 없고 테스트 소비자는 `AFTER_COMMIT`을 사용한다(G-D019·BC-U06).
+- Streaming 연계 공개 계약(BC-W08, Issue #79 작업 트리): 계약 타입은 3장 "다른 모듈용 공개 계약" 표. 대사 포트는 구현체·호출 없음(BC-W10).
+  구현은 app `BroadcastLifecycleService`([BC-D050](decisions.md#1-확정-결정)~[BC-D058](decisions.md#1-확정-결정)):
+  전이 명령은 `@Transactional(propagation = NEVER)` 안에서 `TransactionOperations`(Spring Boot 기본 `TransactionTemplate` Bean)로 트랜잭션을 열고,
+  commit 실패로 롤백이 끝난 뒤 그 바깥에서 `ObjectOptimisticLockingFailureException`만 `CONFLICT`로 바꾼다(실제 commit flush 예외 체인: `StaleObjectStateException` → `StaleStateException`).
+  변경은 JPA Dirty Checking, 전이 규칙은 Entity `start`·`interrupt` 재사용, 회원 확인은 `MemberQueryApi.isActive`(송출 확인·허용 조회만), 시각은 global Clock.
+  조회는 `@Transactional(readOnly = true)`. 테스트: 모듈 `BroadcastLifecycleServiceTest`, app `BroadcastLifecycleIntegrationTest`·`BroadcastLifecycleConcurrencyIntegrationTest`(BC-T060~T065).
 - 관리 화면(JSP) 기반(BC-W05, Issue #71 작업 트리): in `ManageHomeViewController`(GET `/manage` → View `manage/home`, `?result=`은 global
   `ManageResult` 허용 목록일 때만 모델에 넣음, [BC-D035](decisions.md#1-확정-결정)). JSP는 app `src/main/webapp/WEB-INF/views/`
   (`manage/layout-top.jspf`·`layout-bottom.jspf`·`home.jsp`, `error/manage-error.jsp`, 모두 `session="false"`, 출력은 `c:out`,
@@ -94,7 +104,16 @@
 
 ## 3. 공개 API
 
-REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions.md#1-확정-결정)·[BC-D031](decisions.md#1-확정-결정)~[BC-D033](decisions.md#1-확정-결정)). 다른 모듈용 공개 이벤트는 `BroadcastDeletedEvent`이며, 전이·조회 공개 API는 아직 없다(BC-W08).
+REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions.md#1-확정-결정)·[BC-D031](decisions.md#1-확정-결정)~[BC-D033](decisions.md#1-확정-결정)). 다른 모듈용 공개 이벤트는 `BroadcastDeletedEvent`·`BroadcastStartedEvent`·`BroadcastInterruptedEvent`다.
+
+### 다른 모듈용 공개 계약 (BC-W08 / Issue #79, `broadcast.app.api`)
+
+| 계약 | 메서드·타입 | 결과·조건 원본 |
+| --- | --- | --- |
+| `BroadcastTransitionApi` | `confirmPublish(broadcastId, memberId, streamSessionId)`, `interrupt(broadcastId, streamSessionId)` → `BroadcastTransitionResult`(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·CONFLICT). 호출자 트랜잭션 밖에서만 호출 | BC-D050·D052~D054 |
+| `BroadcastQueryApi` | `findStatus(broadcastId)` → `Optional<BroadcastStatusView>`(broadcastId·ownerId·status·reconnectDeadlineAt), `checkPublishAllowance(broadcastId, memberId)` → `PublishAllowance`(ALLOWED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·ALREADY_LIVE·ENDED·RECONNECT_DEADLINE_PASSED) | BC-D055·D056 |
+| `ActiveStreamLookup`(포트, streaming 구현) | `findActiveStream(broadcastId)` → `ActiveStreamStatus`(ACTIVE·INACTIVE·UNAVAILABLE) | BC-D057 |
+| 이벤트 | `BroadcastStartedEvent`·`BroadcastInterruptedEvent`(eventId·broadcastId·ownerId·streamSessionId·occurredAt) | BC-D058 |
 
 | Method | 경로 | 인증 | 응답 |
 | --- | --- | --- | --- |
@@ -114,14 +133,14 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 
 ## 4. 다른 모듈 의존
 
-To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broadcast → global(인증 주체·공개 경로·오류 응답·Clock)과 broadcast → member(`MemberQueryApi.findById`). 다른 모듈의 이벤트 소비·Streaming 연계는 구현 전이다.
+To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broadcast → global(인증 주체·공개 경로·오류 응답·Clock)과 broadcast → member(`MemberQueryApi.findById`). BC-W08(Issue #79 작업 트리)에서 `MemberQueryApi.isActive` 사용과 streaming용 공개 계약(3장)을 더했다. 계약의 실제 호출자(streaming)와 다른 모듈의 이벤트 소비는 구현 전이다.
 
 | 방향 | 내용 |
 | --- | --- |
 | broadcast → global | 인증 주체(`@CurrentMember`), 공개 경로 등록(`PublicEndpointContributor`), 오류 응답, Clock, 스케줄링 |
 | broadcast → member | `member.app.api`의 `MemberQueryApi`(닉네임 일괄 조회 최대 100개, 활성 회원 여부, MB-D029) |
-| streaming → broadcast | `broadcast.app.api`(상태 전환 명령, 상태·소유·송출 허용 조회) |
-| 포트(broadcast 정의, streaming 구현) | 활성 송출 조회(활성·비활성·조회 불가). 구현체가 없으면 LIVE 대사를 건너뛴다 |
+| streaming → broadcast | `broadcast.app.api`(상태 전환 명령, 상태·소유·송출 허용 조회). 전이 명령은 트랜잭션 밖에서 호출([BC-D051](decisions.md#1-확정-결정)~[BC-D056](decisions.md#1-확정-결정)) |
+| 포트(broadcast 정의, streaming 구현) | 활성 송출 조회(활성·비활성·조회 불가). 구현체가 없으면 LIVE 대사를 건너뛴다. 계약 정의는 BC-W08, 호출은 BC-W10([BC-D057](decisions.md#1-확정-결정)) |
 | chat·comment·donation·recording → broadcast | 이벤트 수신, 공개 상태 조회([BC-D015](decisions.md#1-확정-결정)) |
 
 ## 5. 데이터 모델

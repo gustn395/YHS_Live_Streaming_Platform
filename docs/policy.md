@@ -47,6 +47,7 @@
 - 방송 상태는 READY·LIVE·INTERRUPTED·ENDED이고, LIVE 전환·재연결은 실제 송출 확인 뒤에만 한다. 시작·재연결·종료 API는 streaming이 제공하고, 소유권·상태 판정은 broadcast가 한다. 명시적 종료는 ENDED를 먼저 확정하고 그 뒤의 중복 종료·Hook은 상태를 바꾸지 않는다([BC-D008](broadcast/decisions.md#1-확정-결정)).
 - 재연결 유예는 비정상 중단 시각 + 180초이고 그 전(`now < 마감`)에만 재연결할 수 있다. 다른 모듈은 이 유예를 따로 정하지 않는다([BC-D010](broadcast/decisions.md#1-확정-결정)). 재연결에는 유효한 로그인 세션·방송 소유자·회원 ACTIVE 확인이 필요하다([BC-D009](broadcast/decisions.md#1-확정-결정)).
 - 정지·탈퇴 회원은 방송을 관리·시작·재연결할 수 없고, 송출 자격증명 발급과 새 Publish도 허용하지 않는다. 진행 중인 방송의 즉시 강제 종료는 하지 않는다([BC-D011](broadcast/decisions.md#1-확정-결정)).
+- streaming은 broadcast 공개 계약(전이 명령·조회)으로만 상태 전이와 송출 허용 여부를 요청하고, 전이 명령은 호출자 트랜잭션 밖에서 부른다. 결과·충돌·조회 세부는 [BC-D050](broadcast/decisions.md#1-확정-결정)~[BC-D058](broadcast/decisions.md#1-확정-결정)을 따른다.
 - 송출 경로 식별자는 비밀이 아니며 공개 응답에 넣지 않는다. 송출 자격증명은 streaming이 발급·검증한다([BC-D006](broadcast/decisions.md#1-확정-결정)).
 - 방송 상세는 broadcast 소유 데이터만 제공하고, 다른 모듈 연계 영역은 그 모듈이 구현할 때 연결한다([BC-D013](broadcast/decisions.md#1-확정-결정)). 방송 생성의 중복 요청은 서버에서 막지 않는다([BC-D012](broadcast/decisions.md#1-확정-결정)).
 - 방송 제목·설명 입력 규칙과 상세·내 방송 응답은 [BC-D024](broadcast/decisions.md#1-확정-결정)~[BC-D027](broadcast/decisions.md#1-확정-결정)을 따른다. 공개 목록은 LIVE·INTERRUPTED 방송만 비로그인으로 보이고 노출·정렬·검색·페이지는 [BC-D031](broadcast/decisions.md#1-확정-결정)~[BC-D034](broadcast/decisions.md#1-확정-결정)을 따른다.

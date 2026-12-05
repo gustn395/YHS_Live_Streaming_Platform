@@ -1,0 +1,145 @@
+package com.yhs.livestreaming.broadcast.app;
+
+import com.yhs.livestreaming.broadcast.app.api.BroadcastInterruptedEvent;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastStartedEvent;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionResult;
+import com.yhs.livestreaming.broadcast.app.api.PublishAllowance;
+import com.yhs.livestreaming.broadcast.domain.Broadcast;
+import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
+import com.yhs.livestreaming.broadcast.domain.TransitionOutcome;
+import com.yhs.livestreaming.member.app.api.MemberQueryApi;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+
+/**
+ * 송출 생명주기(BC-D051): Streaming용 전이 명령과 다른 모듈용 조회를 구현한다. 방송 메타데이터 관리({@link BroadcastService})와
+ * 책임을 나눈다. 전이 규칙은 Entity 메서드(BC-D019)를 그대로 쓴다.
+ *
+ * <p>전이 명령은 호출자 트랜잭션 밖에서만 받고({@code NEVER}), {@link TransactionOperations}로 자기 트랜잭션을 commit까지 마친다.
+ * commit flush의 낙관적 잠금 충돌({@link ObjectOptimisticLockingFailureException})만 트랜잭션이 끝난 바깥(롤백 뒤)에서
+ * {@link BroadcastTransitionResult#CONFLICT}로 바꾸고, 다른 예외는 전파한다. 자동 재시도는 없다(BC-D052·BC-D053).
+ */
+@Service
+public class BroadcastLifecycleService implements BroadcastTransitionApi, BroadcastQueryApi {
+
+    private final BroadcastRepository broadcasts;
+    private final MemberQueryApi members;
+    private final Clock clock;
+    private final ApplicationEventPublisher events;
+    private final TransactionOperations transactions;
+
+    BroadcastLifecycleService(BroadcastRepository broadcasts, MemberQueryApi members, Clock clock,
+                              ApplicationEventPublisher events, TransactionOperations transactions) {
+        this.broadcasts = broadcasts;
+        this.members = members;
+        this.clock = clock;
+        this.events = events;
+        this.transactions = transactions;
+    }
+
+    /** 삭제 제외 조회 → 소유자 → 회원 ACTIVE → Entity {@code start}(BC-D054 (1)). 트랜잭션 밖에서 호출해야 한다. */
+    @Override
+    @Transactional(propagation = Propagation.NEVER)
+    public BroadcastTransitionResult confirmPublish(long broadcastId, long memberId, UUID streamSessionId) {
+        return inOwnTransaction(() -> {
+            Optional<Broadcast> found = broadcasts.findActiveById(broadcastId);
+            if (found.isEmpty()) {
+                return BroadcastTransitionResult.NOT_FOUND;
+            }
+            Broadcast broadcast = found.get();
+            if (broadcast.getOwnerId() != memberId) {
+                return BroadcastTransitionResult.NOT_OWNER;
+            }
+            if (!members.isActive(memberId)) {
+                return BroadcastTransitionResult.MEMBER_INACTIVE;
+            }
+            TransitionOutcome outcome = broadcast.start(streamSessionId, Instant.now(clock));
+            if (outcome == TransitionOutcome.CHANGED) {
+                events.publishEvent(new BroadcastStartedEvent(UUID.randomUUID(), broadcastId, broadcast.getOwnerId(),
+                        streamSessionId, broadcast.getStartedAt()));
+            }
+            return toResult(outcome);
+        });
+    }
+
+    /** 삭제 제외 조회 → Entity {@code interrupt}. 요청자·회원 상태는 보지 않는다(BC-D054 (2)). 트랜잭션 밖에서 호출해야 한다. */
+    @Override
+    @Transactional(propagation = Propagation.NEVER)
+    public BroadcastTransitionResult interrupt(long broadcastId, UUID streamSessionId) {
+        return inOwnTransaction(() -> {
+            Optional<Broadcast> found = broadcasts.findActiveById(broadcastId);
+            if (found.isEmpty()) {
+                return BroadcastTransitionResult.NOT_FOUND;
+            }
+            Broadcast broadcast = found.get();
+            TransitionOutcome outcome = broadcast.interrupt(streamSessionId, Instant.now(clock));
+            if (outcome == TransitionOutcome.CHANGED) {
+                events.publishEvent(new BroadcastInterruptedEvent(UUID.randomUUID(), broadcastId,
+                        broadcast.getOwnerId(), streamSessionId, broadcast.getInterruptedAt()));
+            }
+            return toResult(outcome);
+        });
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<BroadcastStatusView> findStatus(long broadcastId) {
+        return broadcasts.findActiveById(broadcastId).map(broadcast -> new BroadcastStatusView(broadcastId,
+                broadcast.getOwnerId(), BroadcastState.valueOf(broadcast.getStatus().name()),
+                broadcast.getStatus() == BroadcastStatus.INTERRUPTED ? broadcast.getReconnectDeadlineAt() : null));
+    }
+
+    /** 존재 → 소유자 → 회원 ACTIVE → 상태 순서(BC-D055). 결과는 전이를 보장하지 않는다. */
+    @Override
+    @Transactional(readOnly = true)
+    public PublishAllowance checkPublishAllowance(long broadcastId, long memberId) {
+        Optional<Broadcast> found = broadcasts.findActiveById(broadcastId);
+        if (found.isEmpty()) {
+            return PublishAllowance.NOT_FOUND;
+        }
+        Broadcast broadcast = found.get();
+        if (broadcast.getOwnerId() != memberId) {
+            return PublishAllowance.NOT_OWNER;
+        }
+        if (!members.isActive(memberId)) {
+            return PublishAllowance.MEMBER_INACTIVE;
+        }
+        return switch (broadcast.getStatus()) {
+            case READY -> PublishAllowance.ALLOWED;
+            case LIVE -> PublishAllowance.ALREADY_LIVE;
+            case ENDED -> PublishAllowance.ENDED;
+            case INTERRUPTED -> Instant.now(clock).isBefore(broadcast.getReconnectDeadlineAt())
+                    ? PublishAllowance.ALLOWED : PublishAllowance.RECONNECT_DEADLINE_PASSED;
+        };
+    }
+
+    private BroadcastTransitionResult inOwnTransaction(Supplier<BroadcastTransitionResult> work) {
+        try {
+            return transactions.execute(status -> work.get());
+        } catch (ObjectOptimisticLockingFailureException conflict) {
+            return BroadcastTransitionResult.CONFLICT;
+        }
+    }
+
+    private static BroadcastTransitionResult toResult(TransitionOutcome outcome) {
+        return switch (outcome) {
+            case CHANGED -> BroadcastTransitionResult.CHANGED;
+            case ALREADY_APPLIED -> BroadcastTransitionResult.ALREADY_APPLIED;
+            case STALE_IGNORED -> BroadcastTransitionResult.STALE_IGNORED;
+            case REJECTED -> BroadcastTransitionResult.REJECTED;
+        };
+    }
+}
