@@ -1,0 +1,83 @@
+import { Link, Navigate, useLocation, useParams } from 'react-router';
+import { BroadcastDetailBody } from '../../features/broadcast/BroadcastDetailBody';
+import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
+import { readBroadcastId } from '../../features/broadcast/detailId';
+import { listPathFromState } from '../../features/broadcast/listQuery';
+import { useBroadcastDetail } from '../../features/broadcast/useBroadcastDetail';
+import formStyles from '../../shared/ui/AuthForm.module.css';
+import { apiClient } from '../apiClient';
+import styles from './BroadcastListPage.module.css';
+
+/**
+ * 공개 방송 상세(FE-D101~FE-D104). 인증 초기화를 기다리지 않는 공개 경로다. 요청할 수 없는 id는 조회하지 않고 찾을 수 없음을 보이며,
+ * 앞자리 0은 replace로 표준 표기에 맞춘다. 방송이 바뀌면 key로 새로 마운트해 이전 방송의 타이머·요청·늦은 응답을 남기지 않는다.
+ */
+export function BroadcastDetailPage() {
+  const { id: raw } = useParams();
+  const location = useLocation();
+  const result = readBroadcastId(raw);
+
+  if (result.kind === 'normalize') return <Navigate replace to={`/broadcasts/${result.id}`} state={location.state as unknown} />;
+
+  return (
+    <main className={styles.page}>
+      <p>
+        <Link to={listPathFromState(location.state)}>{BROADCAST_DETAIL_TEXT.backToList}</Link>
+      </p>
+      {result.kind === 'valid' ? <DetailSection key={result.id} id={result.id} /> : <p role="alert">{BROADCAST_DETAIL_TEXT.notFound}</p>}
+    </main>
+  );
+}
+
+/** 조회 중에는 요청을 겹치지 않는다. disabled 대신 aria-disabled로 눌렀던 버튼의 포커스를 지킨다(FE-D098 (1)과 같은 방식). */
+function RequestButton({ busy, onClick, children }: { busy: boolean; onClick: () => void; children: string }) {
+  return (
+    <button type="button" className={formStyles.secondary} aria-disabled={busy} onClick={() => !busy && onClick()}>
+      {children}
+    </button>
+  );
+}
+
+function DetailSection({ id }: { id: number }) {
+  const { view, busy, changedStatus, refresh } = useBroadcastDetail(apiClient, id);
+  const statusText =
+    view.kind === 'loading'
+      ? BROADCAST_DETAIL_TEXT.loading
+      : changedStatus !== null
+        ? BROADCAST_DETAIL_TEXT.statusChanged(BROADCAST_DETAIL_TEXT.status[changedStatus])
+        : '';
+  return (
+    <>
+      {/* live region은 미리 DOM에 두고 문구만 바꾼다. 첫 조회 중 안내와, polling으로 상태가 바뀌었을 때만 안내한다(같은 상태·남은 시간 숫자는 넣지 않음) */}
+      <p role="status">{statusText}</p>
+      {view.kind === 'notFound' && <p role="alert">{BROADCAST_DETAIL_TEXT.notFound}</p>}
+      {view.kind === 'error' && (
+        <div role="alert">
+          <p>{BROADCAST_DETAIL_TEXT.loadError}</p>
+          <RequestButton busy={busy} onClick={refresh}>
+            {BROADCAST_DETAIL_TEXT.retry}
+          </RequestButton>
+        </div>
+      )}
+      {view.kind === 'loaded' && (
+        <article>
+          <div className={styles.header}>
+            <h1>{view.broadcast.title}</h1>
+            <RequestButton busy={busy} onClick={refresh}>
+              {BROADCAST_DETAIL_TEXT.refresh}
+            </RequestButton>
+          </div>
+          {view.stale && (
+            <div role="alert">
+              <p>{BROADCAST_DETAIL_TEXT.staleWarning}</p>
+              <RequestButton busy={busy} onClick={refresh}>
+                {BROADCAST_DETAIL_TEXT.retry}
+              </RequestButton>
+            </div>
+          )}
+          <BroadcastDetailBody broadcast={view.broadcast} autoRefresh={!view.stale} />
+        </article>
+      )}
+    </>
+  );
+}

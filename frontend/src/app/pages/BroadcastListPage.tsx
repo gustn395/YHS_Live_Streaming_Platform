@@ -4,7 +4,7 @@ import { BroadcastList } from '../../features/broadcast/BroadcastList';
 import { BroadcastSearchForm } from '../../features/broadcast/BroadcastSearchForm';
 import { fetchPublicBroadcasts, isInvalidListInput, type PublicBroadcastPage } from '../../features/broadcast/broadcastApi';
 import { BROADCAST_TEXT } from '../../features/broadcast/broadcastText';
-import { readListQuery, toSearchParams, type ListQuery } from '../../features/broadcast/listQuery';
+import { readListQuery, toListReturnState, toSearchParams, type ListQuery } from '../../features/broadcast/listQuery';
 import formStyles from '../../shared/ui/AuthForm.module.css';
 import { apiClient } from '../apiClient';
 import styles from './BroadcastListPage.module.css';
@@ -139,7 +139,7 @@ function ListResult({ shown, busy, targetPage, onPage }: { shown: Shown; busy: b
   const atLast = targetPage >= data.totalPages;
   return (
     <>
-      <BroadcastList items={data.items} busy={busy} />
+      <BroadcastList items={data.items} busy={busy} returnState={toListReturnState(query)} />
       <nav className={styles.pagination} aria-label={BROADCAST_TEXT.pagination}>
         <button type="button" className={formStyles.secondary} aria-disabled={atFirst} onClick={() => !atFirst && onPage(targetPage - 1)}>
           {BROADCAST_TEXT.prev}

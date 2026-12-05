@@ -58,3 +58,47 @@ FE broadcast 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 | 공백 | `git diff --check` | 0 |
 | Vitest·lint·typecheck·build | 실행하지 않음 | 문서 전용 변경(사용자 지시) |
 | Skill 게이트 | `check_skills.py --since 2026-12-05T01:52:00+09:00 --gates S5,S6,S7,S8,E1,C1 --findings S8 --security no` | 종료 코드 1: S6·S7 누락. 문서 전용·행 원문 동일·정합성 검증 통과를 근거로 사용자 승인으로 건너뜀. S8·S5·E1·C1 호출 |
+
+### 2026-12-05 BC-FE-02(Issue #83) 공개 방송 상세 — 브랜치 `feature/83-broadcast-detail-fe`, 기준 커밋 6f00dc6 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 준비 | `npm ci` | 성공(lockfile 기준, 새 의존성 없음) |
+| S3 red | `npx vitest run src/features/broadcast/broadcastDetailApi.test.ts src/features/broadcast/detailId.test.ts src/app/pages/BroadcastDetailPage.test.tsx`(export만 둔 골격) | 67건 중 57건 실패(화면·경로 없음, 골격 `not implemented`). 통과 10건은 "계약 위반이면 던진다" 부정 테스트가 골격의 throw와 우연히 맞은 것 → 아래 변이 M7로 실제 검출 확인 |
+| GREEN | `npx vitest run src/features/broadcast src/app/pages/BroadcastDetailPage.test.tsx src/app/pages/BroadcastListPage.test.tsx src/app/router.test.tsx` | 8파일 136건 통과. 도중 실패 2건: ① 목록 FE-T080의 "상세 링크 없음" 단언 → FE-D101 (3)에 맞게 "제목이 상세 링크"로 변경 ② 늦은 응답 테스트가 응답을 20초 붙잡아 공통 Client 기본 timeout(10초)으로 갱신 실패가 됨(의도한 동작) → 8초로 줄이고 요청 종료 화면 신호(`untilIdle`) 뒤에 시계를 움직이게 수정 |
+| 안정성 | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` 3회 | 3회 모두 36건 통과 |
+| 변이 확인 | 스크래치패드 일회성 스크립트(한 줄 바꿔 실행 후 원상 복구·복구 비교) | 검출: 실패 뒤 탭 복귀 자동 조회(FE-T091), 같은 마감 확인 1회 표시 제거(FE-T090), INTERRUPTED interruptedAt 필수 제거(FE-T088), ID 안전 정수 상한 제거(FE-T087), ENDED polling 중지 제거(FE-T089), load 중첩 방지 제거(FE-T089 탭 숨김·복귀 중 요청 — 첫 실행 미검출이라 테스트 추가 뒤 검출), 마감 전에 시작한 요청을 마감 확인으로 기록(FE-T090 진행 중 요청). 정리: 마감 콜백의 숨김·실패·요청 중 검사는 타이머가 그 조건에서만 존재해 실행되지 않는 중복이라 제거(리팩터링, 테스트 유지). 미검출 유지: 성공 응답의 abort 확인(화면 key 재마운트·`disposed` 가드와 겹쳐 화면으로 관찰 불가한 이중 방어) |
+| lint·typecheck | `npx eslint`(바꾼 파일)·`npm run typecheck` | 0·0 |
+| S6 반영 red | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 39건 중 2건 실패(기대): 갱신 실패 뒤 0초 안내가 확인 중 문구(지적 1), 다시 시도 버튼 aria-disabled 없음(지적 2). 같이 더한 Tab 이동·수동 새로고침 뒤 5초·진행 중 이탈 테스트는 기존 동작이 맞아 통과(검증 범위 보강) |
+| S6 반영 GREEN | 위 GREEN 범위 명령 + `npx eslint`(바꾼 파일)·`npx tsc -b --noEmit` | 8파일 139건 통과, eslint 0(배지·시각 공용 상수를 컴포넌트 파일에 두자 react-refresh 규칙 2건 → `broadcastDisplay.ts`로 옮김), tsc 0. 상세 테스트 3회 모두 39건 통과(공용 상수 이동 전 실행, 이동 뒤에는 범위 1회) |
+| 전체 Vitest(Commit 직전) | `npx vitest run` | 77파일 1317건 통과 |
+| build(Commit 직전) | `npm run build`(check-dist) | 성공, 가안 표지 없음 |
+| M-05 사전 확인 | yhs-e2e 컨테이너·볼륨 목록, 포트 리스닝 | 리소스 0, 15432·16379·11025·18025·18080·5173 리스닝 0 |
+| M-05 기동 | 공통 test-spec 3장 2~4번(가짜 OIDC 공급자는 Google 로그인을 하지 않아 띄우지 않음, Google 주소만 로컬로 지정. 비밀 값은 실행 때 만든 난수, 스크래치패드 임시 파일은 끝난 뒤 삭제) + 메모리 메일 호스트 이름 조건. Backend는 이 Worktree(기준 main 6f00dc6, Backend 변경 없음) `:app:bootRun`, Frontend dev 서버 | compose healthy, `oidc_env_check` passed. Backend 첫 기동은 `MEMBER_OTP_MAIL_FROM` 누락으로 실패(backend/README 4장 필수 값, 3장 절차 2번 목록에는 없었음 — 실행 환경 누락이며 제품 결함 아님. 이 Issue에서 목록에 추가) → 값을 더해 재기동 성공 |
+| M-05 확인 | 스크래치패드 Playwright 일회성 스크립트(화면 로그인·OTP는 Mailpit, 방송 생성은 POST `/api/v1/broadcasts`, 확인은 별도 비로그인 컨텍스트) | 19항목 통과: 가입 201·로그인·READY 생성 201. 비로그인 상세 API 200, 응답 키 11개가 FE 파서 기대와 정확히 일치, READY는 createdAt(UTC `Z`, 마이크로초 6자리)만 있고 나머지 시각 null. 화면: 제목·`방송 예정` 배지·닉네임·설명(HTML 태그가 글자로 보임)·등록 `<time dateTime>`=응답 원문, 재연결·영상 영역 없음, 상세 요청에 Authorization 없음, 직접 진입의 `목록으로`=`/broadcasts`, 5초 뒤 polling 1건 추가. 없는 id(999999999) API 404 `BROADCAST_NOT_FOUND`·화면 찾을 수 없음, `/broadcasts/00{id}` → 표준 경로, `/broadcasts/9007199254740993` 요청 0건·찾을 수 없음 |
+| M-05 한계 | — | LIVE·INTERRUPTED·ENDED는 Streaming 없이 만들 수 없어 MSW(FE-T088~FE-T092)가 근거. 목록 제목 링크는 READY가 공개 목록에 나오지 않아 실제 환경에서 확인하지 않음(Vitest FE-T087). 브라우저 화면은 headless Chromium 자동화로만 봄 |
+| M-05 정리 | 직접 띄운 Backend(java)·dev 서버(node) 프로세스 트리 종료 + `docker compose -p yhs-e2e … down -v` | 컨테이너 0·볼륨 0·사용 포트 리스닝 0 |
+
+### 2026-12-05 BC-FE-02(Issue #83) CodeRabbit 1차 대응 — 브랜치 `feature/83-broadcast-detail-fe`, 기준 커밋 e165581 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| red | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 48건 중 4건 실패(기대): 상태 변경 안내 없음(R3) 2건, 진행 중 탭 복귀 뒤 보류 조회 없음(R5), effect 시점 만료 시 0초 안내 없음(R4). R1(이미 지난 새 마감)·R5 보조(ENDED·실패·404·다시 숨김·마감 통합) 테스트는 기존 동작이 맞아 통과 |
+| GREEN | `npx vitest run src/features/broadcast src/app/pages/BroadcastDetailPage.test.tsx src/app/pages/BroadcastListPage.test.tsx src/app/router.test.tsx` | 8파일 148건 통과. 상세 테스트 3회 모두 48건 통과 |
+| R1 변이 1회 | 스크래치패드 일회성 스크립트(`schedule`의 이미 지난 마감 즉시 조회 분기 제거 후 복구·복구 비교) | 미검출(48건 통과): 등가 변이다. 같은 `schedule`이 확인하지 않은 마감에 `waitUntil`을 걸고, `waitUntil`은 이미 지난 마감이면 바로 `onDone`을 불러 같은 즉시 1회 조회가 된다. 동작 자체는 R1 테스트가 고정하며, 두 경로를 다 지우는 변이는 실행하지 않음(승인 범위 1회) |
+| lint·typecheck | `npx eslint`(바꾼 파일)·`npx tsc -b --noEmit` | 0·0 |
+| R2 320px 일회성(M-05와 별개) | Vite dev 서버만 기동, API는 Playwright `page.route` 가짜 응답(Backend·Docker 없음), 폭 320px headless Chromium, 스크래치패드 스크립트 | 10항목 통과: 공백 없는 영문 120자·한글 120자 제목은 문서 가로 넘침 없음(scrollWidth 320/320)·제목 잘림 없음(h1 288/288)·여러 줄, 짧은 제목은 한 줄 유지(높이 48 = 줄 높이), 목록 화면 가로 넘침 없음. 대조: `.header h1` 규칙을 잠시 빼면 영문 120자가 scrollWidth 2718로 넘침(한글은 기존 줄바꿈 규칙으로 넘치지 않음) → 규칙 복구 확인. 끝난 뒤 dev 서버 종료, 5173 리스닝 0 |
+| S6 지적 반영 red | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 50건 중 1건 실패(기대): 첫 조회 중 탭 복귀 뒤 보류 조회 없음. 같이 바꾼 테스트(404·ID 변경 분리, 같은 상태 MutationObserver 0건, 헬퍼 `statusNotices`)는 기존 동작이 맞아 통과 |
+| S6 지적 반영 GREEN | 위 범위 Vitest 4개 경로·`npx eslint`·`npx tsc -b --noEmit` | 8파일 150건 통과, 상세 테스트 3회 모두 50건 통과, 0·0 |
+| 전체 Vitest·M-05·CodeRabbit CLI | 실행하지 않음 | 사용자 지시(이번 대응분 범위 밖) |
+
+### 2026-12-05 BC-FE-02(Issue #83) CodeRabbit 2차 대응 — 브랜치 `feature/83-broadcast-detail-fe`, 기준 커밋 a6f52be + 작업 트리(커밋 전, 테스트·문서만)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 첫 실행 | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 50건 중 1건 실패(의도하지 않음, 파일 전체 3회 모두 같음, 단독 실행은 통과): R3 테스트 `/me` 호출 수 기대 1·실제 2. 원인(S4): `/app` 레이아웃 프로필 조회(`useMemberProfile`, session 범위)가 인증 확인(initialization)과 같은 `GET /api/v1/members/me`를 부름 → 테스트 가정 오류, 운영 코드 결함 아님. 레이아웃 프로필 표시까지 기다린 뒤 상세로 가기 전 `/me` 수를 기준으로 401 전후 불변을 보도록 수정(S6 지적으로 고정값 2 대신 상대 비교) |
+| GREEN | `npx vitest run src/features/broadcast src/app/pages/BroadcastDetailPage.test.tsx src/app/pages/BroadcastListPage.test.tsx src/app/router.test.tsx` | 8파일 150건 통과. 상세 테스트 3회 모두 50건 통과, R3 단독 통과 |
+| 변이 각 1회 | 스크래치패드 일회성 스크립트(변이 → 상세 테스트 → 원본 복구·SHA-256 비교) | R1 정리 때 `abort()` 제거: 검출(취소 테스트 2건 실패). R2 정리 때 `clearTimers()` 제거: 검출(타이머 해제 테스트 1건 실패). R3 상세 조회 범위 `none`→`session`: 검출(R3 테스트 포함 41건 실패). 세 번 모두 복구 해시 일치 |
+| lint·typecheck | `npx eslint`(바꾼 테스트)·`npx tsc -b --noEmit` | 0·0 |
+| S6 지적 반영 | 위 범위 Vitest·상세 3회·eslint·tsc | 8파일 150건 통과, 상세 3회 모두 50건, R2·R3 단독 통과, eslint 0·tsc 0. R2 마감 타이머를 10:16:00(약 10분)·`delay > 60초`로 식별하고 polling은 `DETAIL_POLL_MS` import, R3 상대 비교. 변이는 S6 반영 전 테스트로 1회씩만 실행(승인 범위), 반영 뒤 변이 재실행은 하지 않음 |
+| 전체 Vitest·M-05·Playwright·CodeRabbit CLI | 실행하지 않음 | 사용자 지시 |

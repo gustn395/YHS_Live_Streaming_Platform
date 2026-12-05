@@ -35,6 +35,11 @@
   overflow-wrap: anywhere;
 }
 
+/* 방송 상세 설명(FE-D101 (4)) */
+.description {
+  overflow-wrap: anywhere;
+}
+
 .meta {
   font-size: 0.875rem;
   color: var(--color-text-muted);
@@ -43,7 +48,9 @@
 
 /* 상태는 색만이 아니라 글자로도 구분한다(FE-D095 (1), FE-D028). 글자색은 배경 대비 4.5:1 이상 */
 .badgeLive,
-.badgeInterrupted {
+.badgeInterrupted,
+.badgeReady,
+.badgeEnded {
   align-self: flex-start;
   padding: 0 var(--space-2);
   border-radius: var(--radius);
@@ -58,5 +65,13 @@
 
 .badgeInterrupted {
   background: var(--color-warning-bg);
+  color: var(--color-text);
+}
+
+/* 방송 상세의 READY·ENDED 배지(FE-D101 (4)). 진행 중이 아니라 테두리만 두고 글자로 구분한다 */
+.badgeReady,
+.badgeEnded {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
   color: var(--color-text);
 }
