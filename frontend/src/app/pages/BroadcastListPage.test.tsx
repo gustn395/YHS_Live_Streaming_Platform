@@ -128,7 +128,7 @@ describe('목록 조회·표시 (FE-T080)', () => {
     expect(within(rows[0]!).getByText(BROADCAST_TEXT.status.LIVE)).toBeInTheDocument();
     expect(within(rows[1]!).getByText(BROADCAST_TEXT.status.INTERRUPTED)).toBeInTheDocument();
     expect(rows[0]!.querySelector('time')?.getAttribute('dateTime')).toBe('2026-12-04T10:00:00Z');
-    expect(within(rows[0]!).queryByRole('link')).not.toBeInTheDocument(); // 상세 링크는 BC-FE-02
+    expect(within(rows[0]!).getByRole('link', { name: '방송 1' })).toHaveAttribute('href', '/broadcasts/1'); // 제목은 상세 링크(FE-D101 (3))
     expect(calls).toEqual([{ keyword: null, page: '0' }]);
   });
 

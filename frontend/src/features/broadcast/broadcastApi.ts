@@ -100,3 +100,72 @@ export function fetchPublicBroadcasts(client: ApiClient, query: ListQuery, signa
 export function isInvalidListInput(error: unknown): boolean {
   return isApiError(error) && error.failure.kind === 'http' && error.failure.status === 400 && error.failure.problem?.code === COMMON_INVALID_INPUT;
 }
+
+/** 방송 상태 4가지(BC-D026 상세 응답). */
+const DETAIL_STATUSES = ['READY', 'LIVE', 'INTERRUPTED', 'ENDED'] as const;
+export type BroadcastStatus = (typeof DETAIL_STATUSES)[number];
+
+/** 방송 상세(BroadcastResponse, BC-D026). 시각은 ISO-8601 문자열 그대로 둔다. */
+export interface BroadcastDetail {
+  id: number;
+  ownerId: number;
+  ownerNickname: string;
+  title: string;
+  description: string | null;
+  status: BroadcastStatus;
+  startedAt: string | null;
+  interruptedAt: string | null;
+  reconnectDeadlineAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+}
+
+const BROADCAST_NOT_FOUND = 'BROADCAST_NOT_FOUND';
+const isDetailStatus = (v: unknown): v is BroadcastStatus => typeof v === 'string' && (DETAIL_STATUSES as readonly string[]).includes(v);
+
+/**
+ * BroadcastResponse 계약 검사(FE-D101 (5)). 어긋나면 던져서 공통 Client가 invalid-response로 바꾼다.
+ * 상태별 필수 시각은 Backend 불변식(BC-D022)을 따르되 화면이 쓰는 것만 본다: LIVE·INTERRUPTED·ENDED는 시작, INTERRUPTED는 중단·마감, ENDED는 종료.
+ */
+export function parseBroadcastDetail(data: unknown, status: number, expectedId: number): BroadcastDetail {
+  if (status !== 200) throw new Error('방송 상세 응답 상태 오류');
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('방송 상세 응답 형식 오류');
+  const { id, ownerId, ownerNickname, title, description, status: state, startedAt, interruptedAt, reconnectDeadlineAt, endedAt, createdAt } =
+    data as Record<string, unknown>;
+  if (id !== expectedId || !isPositiveId(ownerId)) throw new Error('방송 ID 형식 오류');
+  if (typeof ownerNickname !== 'string' || typeof title !== 'string') throw new Error('방송 문자열 형식 오류');
+  if (description !== null && typeof description !== 'string') throw new Error('설명 형식 오류');
+  if (!isDetailStatus(state)) throw new Error('방송 상세 status 형식 오류');
+  const detail: BroadcastDetail = {
+    id,
+    ownerId,
+    ownerNickname,
+    title,
+    description,
+    status: state,
+    startedAt: optionalInstant(startedAt, 'startedAt'),
+    interruptedAt: optionalInstant(interruptedAt, 'interruptedAt'),
+    reconnectDeadlineAt: optionalInstant(reconnectDeadlineAt, 'reconnectDeadlineAt'),
+    endedAt: optionalInstant(endedAt, 'endedAt'),
+    createdAt: instant(createdAt, 'createdAt'),
+  };
+  const missing =
+    (state !== 'READY' && detail.startedAt === null) ||
+    (state === 'INTERRUPTED' && (detail.interruptedAt === null || detail.reconnectDeadlineAt === null)) ||
+    (state === 'ENDED' && detail.endedAt === null);
+  if (missing) throw new Error('상태별 필수 시각 없음');
+  return detail;
+}
+
+/** 방송 상세 조회(BC-D026). 공개 API라 `none` 범위다(FE-D104 (3)). */
+export function fetchBroadcastDetail(client: ApiClient, id: number, signal?: AbortSignal): Promise<BroadcastDetail> {
+  return client.request(
+    { method: 'get', path: `/v1/broadcasts/${id}`, authScope: 'none', ...(signal === undefined ? {} : { signal }) },
+    (data, status) => parseBroadcastDetail(data, status, id),
+  );
+}
+
+/** 없는 방송·삭제된 방송의 404인지(BC-D026, FE-D104 (1)). */
+export function isBroadcastNotFound(error: unknown): boolean {
+  return isApiError(error) && error.failure.kind === 'http' && error.failure.status === 404 && error.failure.problem?.code === BROADCAST_NOT_FOUND;
+}

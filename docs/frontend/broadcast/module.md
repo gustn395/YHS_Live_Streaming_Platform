@@ -7,6 +7,7 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
 | 구성 요소 | 설계 요지 | 근거 |
 | --- | --- | --- |
 | 공개 방송 목록 (BC-FE-01) | 공개 `/broadcasts`(인증 초기화를 기다리지 않음, 첫 화면·로그인 뒤 홈·앱 Header 링크). URL 쿼리(`keyword`, 1부터 `page`)가 조회 조건의 원본, 제출할 때 검색, 이동은 push·정규화는 replace. 상태 배지 글자·제목·닉네임·시작 시각, 수동 새로고침. 검색어는 Java strip 기준 검사, `none` 범위, 자동 재시도 없음, 늦은 응답 무시. 조회 중에는 마지막 성공 목록을 busy로 유지, 끝 버튼은 `aria-disabled`, 오류 때 포커스 이동 | [FE-D093](decisions.md#1-확정-결정)~[FE-D096](decisions.md#1-확정-결정), [FE-D098](decisions.md#1-확정-결정) |
+| 공개 방송 상세 (BC-FE-02) | 공개 `/broadcasts/:id`(인증 초기화 대기 없음, 유효한 숫자 id만 요청), 목록 제목 링크·목록 복귀 링크. 상태 배지 글자 4종과 상태별 시각, 영상·미디어 영역 없음. READY·LIVE·INTERRUPTED 5초 polling(완료 뒤 예약·중첩 없음·탭 숨김 중단·ENDED 중지·실패 뒤 자동 재요청 없음)과 수동 새로고침. 재연결 남은 시간은 `reconnectDeadlineAt`−`Date.now()`(1초 갱신, 마감 절대 시각 병기), 0초 뒤 INTERRUPTED 유지·마감당 1회 조회. 404·갱신 실패 처리, 이탈·ID 변경 때 정리 | [FE-D100](../decisions.md#1-확정-결정)~[FE-D104](decisions.md#1-확정-결정) |
 
 ## 2. As-Is
 
@@ -18,14 +19,15 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
     FE 직렬화 제약이다. 최종 판정은 Backend다.
   - `listQuery.ts`: `readListQuery`(URL 쿼리 → `{keyword, page}`, 값은 첫 번째 것, page는 1부터. `^[0-9]+$`가 아니거나 1 미만이거나 `MAX_PAGE`(107374183, Backend의
     `(page−1)×20 ≤ Integer.MAX_VALUE`)를 넘으면 1(앞자리 0은 같은 숫자), 규칙을 어긴 keyword는 해제, 앞뒤 공백은 strip. page·keyword가 표준 표기(기본값 생략·하나만·
-    앞자리 0 없음)와 다르면 그 둘만 고친 `normalized`(다른 쿼리 유지), FE-D098 (2))·`toSearchParams`(1페이지·검색어 없음은 생략).
+    앞자리 0 없음)와 다르면 그 둘만 고친 `normalized`(다른 쿼리 유지), FE-D098 (2))·`toSearchParams`(1페이지·검색어 없음은 생략)·
+    `toListReturnState`·`listPathFromState`(상세로 넘기는 history state `{ listSearch }`를 만들고 읽는 한 곳. `listSearch`가 `?`로 시작할 때만 그 조건의 목록, 아니면 `/broadcasts`, FE-D101 (3)).
   - `broadcastApi.ts`: `fetchPublicBroadcasts`(GET `/v1/broadcasts`, `none` 범위, `page`는 URL page−1, `keyword`는 있을 때만, `size`는 보내지 않음)·`isInvalidListInput`
     (400 `COMMON_INVALID_INPUT`)·`parsePublicBroadcastPage`(200만, status는 LIVE·INTERRUPTED만, id·ownerId 양의 안전한 정수, 시각은 공용 `parseIsoInstant`(FE-D043, UTC `Z`만,
     원문 문자열 유지, nullable 3개는 null 허용),
     `page`가 요청과 같음, size 1~100, 항목 수 ≤ size, totalPages = ceil(totalElements / size). 어긋나면 던져 `invalid-response`).
   - `BroadcastSearchForm.tsx`(제출할 때만 검사, 위반이면 요청하지 않고 `aria-invalid`·`aria-describedby`·`role="alert"` 오류와 입력 칸 포커스, 서버 400도 같은 문구·포커스,
-    입력을 고치면 오류를 지움. 같은 검색어로 다시 제출하면 편집 표시를 지워 다시 받은 서버 400을 보이고, 다른 검색어면 이전 400을 다시 띄우지 않음), `BroadcastList.tsx`(조회 중 `aria-busy`, 응답 순서대로 상태 배지 글자·제목·닉네임·`<time dateTime>` 시작 시각(`Intl` ko-KR 날짜·시:분), 상세 링크 없음), `broadcastText.ts`,
-    `BroadcastList.module.css`.
+    입력을 고치면 오류를 지움. 같은 검색어로 다시 제출하면 편집 표시를 지워 다시 받은 서버 400을 보이고, 다른 검색어면 이전 400을 다시 띄우지 않음), `BroadcastList.tsx`(조회 중 `aria-busy`, 응답 순서대로 상태 배지 글자·제목·닉네임·`<time dateTime>` 시작 시각, 제목은 상세 링크 `/broadcasts/{id}`이고 `toListReturnState` 결과를 history state로 넘김(BC-FE-02, FE-D101 (3))), `broadcastText.ts`,
+    `broadcastDisplay.ts`(목록·상세 공용 시각 형식 `BROADCAST_TIME_FORMAT`(`Intl` ko-KR 날짜·시:분)과 상태 배지 스타일 `STATUS_BADGE`), `BroadcastList.module.css`.
   - `src/app/pages/BroadcastListPage.tsx`(+`BroadcastListPage.module.css`): `useSearchParams`가 조회 조건의 원본이다. `normalized`가 있으면 `<Navigate replace>`만 하고 조회하지 않는다. 검색·페이지 이동은
     `setSearchParams`(push), 같은 조건으로 다시 제출하면 새로고침과 같이 다시 조회한다. 결과는 요청 키(조건 + 다시 조회 횟수)와 함께 두고 키가 다른 결과는 보이지 않으며,
     조건이 바뀌거나 화면을 떠나면 이전 요청을 abort하고 abort된 요청의 결과는 반영하지 않는다. 400 `COMMON_INVALID_INPUT`은 입력 오류, 그 밖의 실패는 오류 안내와
@@ -35,6 +37,23 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
     page 기준(응답 전 연속 이동 가능), 끝 버튼은 `aria-disabled`(클릭 무시). 실패면 목록을 지우고 오류를 보이며, 결과 영역 안의 포커스가 사라졌으면(활성 요소가 문서 본문)
     `다시 시도` 또는 결과 영역(`tabIndex=-1`)으로 옮긴다(FE-D098 (1)).
   - 진입 링크: `PublicHome`·`ProtectedHome`·`AppLayout` Header의 `방송 보기`(`LAYOUT_TEXT.broadcastsLink`).
+- 공개 방송 상세(BC-FE-02, FE-D100~FE-D104), `src/features/broadcast/`:
+  - `detailId.ts`: `readBroadcastId`(`^[0-9]+$`이고 1 이상 `Number.MAX_SAFE_INTEGER` 이하만 `valid`, 앞자리 0은 같은 숫자로 `normalize`, 그 밖은 `invalid`. Backend `Long`보다 좁은 상한, FE-D101 (2)).
+  - `broadcastApi.ts`: `fetchBroadcastDetail`(GET `/v1/broadcasts/{id}`, `none` 범위)·`parseBroadcastDetail`(200만, id는 요청 id와 같음, ownerId 양의 안전한 정수, description은 문자열 또는 null,
+    status 4종만, 시각은 공용 `parseIsoInstant`. 상태별 필수 시각은 Backend 불변식 BC-D022 중 화면이 쓰는 것: LIVE·INTERRUPTED·ENDED 시작, INTERRUPTED 중단·마감, ENDED 종료. 어긋나면 `invalid-response`)·
+    `isBroadcastNotFound`(404 `BROADCAST_NOT_FOUND`).
+  - `useBroadcastDetail.ts`: 조회·갱신 hook(FE-D102~FE-D104). 요청은 한 번에 하나(진행 중이면 새 조회 안 함). 성공하면 READY·LIVE·INTERRUPTED는 응답 완료 5초 뒤(`DETAIL_POLL_MS`) 다음 조회를 `setTimeout`으로
+    예약, ENDED·404는 멈춤. `visibilitychange`로 숨김 때 예약 해제, 복귀 때 즉시 조회(실패 상태·ENDED·404면 안 함). 마감 확인: INTERRUPTED 마감이 지난 뒤 **시작한** 요청만 그 마감의 확인으로
+    기록(`checkedDeadline`, 같은 마감 1회). 마감 순간(`shared/time/deadline.ts`의 `waitUntil`) 요청이 없고 탭이 보이고 실패가 아니면 즉시 조회, 요청이 진행 중이면 응답 뒤 여전히 같은 마감의
+    INTERRUPTED일 때만 즉시 1회 조회(LIVE·ENDED·404·새 마감·실패면 안 함). 탭 숨김 중 마감은 조회하지 않고 복귀 조회가 확인을 겸함. 실패하면 첫 조회는 `error`, 갱신은 마지막 정보 + `stale`이고
+    시간·탭 복귀·마감으로 자동 조회하지 않음(수동 새로고침 성공 뒤 재개). 화면을 떠나면 abort·타이머 해제, abort된 요청 결과는 반영 안 함. 공통 Client 기본 timeout(10초)을 넘긴 요청은 갱신 실패다.
+  - `ReconnectCountdown.tsx`: 마감 `<time dateTime>`(ko-KR 날짜·시:분:초)과 `남은 시간 m분 s초`(`remainingUntil` = 마감 − `Date.now()`, 초 올림). polling과 별개 타이머로 남은 초가 바뀌는 순간에 맞춰
+    다시 그림. 남은 시간은 live region 밖, 0초 뒤 안내만 상주 `role="status"`에 넣음(자동 갱신 중이면 확인 중, 갱신 실패로 멈췄으면 새로고침 안내, `autoRefresh`). 마감이 바뀌면 `key`로 새로 마운트.
+  - `BroadcastDetailBody.tsx`: 배지 글자 4종(READY `방송 예정`·LIVE `방송 중`·INTERRUPTED `재연결 대기`·ENDED `방송 종료`, `STATUS_BADGE`, READY·ENDED는 테두리 배지)·닉네임·설명(null이면 생략)·상태별 시각
+    (READY 등록, LIVE 시작, INTERRUPTED 시작·중단·마감, ENDED 시작·종료). 영상·미디어 영역 없음.
+  - `src/app/pages/BroadcastDetailPage.tsx`: 공개 경로 `broadcasts/:id`(`router.tsx`, `RequireAuth` 밖). `normalize`면 `<Navigate replace>`(state 유지), `invalid`면 요청 없이 찾을 수 없음.
+    방송별로 `key={id}` 마운트(`DetailSection`). 상주 `role="status"`는 첫 조회 중에만 로딩 문구. 새로고침·`다시 시도`는 요청 중 `aria-disabled`(클릭 무시, `RequestButton`). 404는 찾을 수 없음(갱신 중이면 상세 제거), 첫 조회 실패와 갱신 실패
+    경고는 `role="alert"`와 `다시 시도`. `목록으로`는 `listPathFromState`.
 
 ## 3. 공개 API
 
@@ -42,7 +61,7 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
 
 ## 4. 다른 모듈 의존
 
-- broadcast Backend 공개 목록 API 계약의 원본은 [broadcast module.md](../../broadcast/module.md)이다([BC-D031](../../broadcast/decisions.md#1-확정-결정)~[BC-D033](../../broadcast/decisions.md#1-확정-결정)). 이 화면의 사용 방식은 2장 `broadcastApi.ts` 항목.
+- broadcast Backend 공개 목록·상세 API 계약의 원본은 [broadcast module.md](../../broadcast/module.md)이다([BC-D026](../../broadcast/decisions.md#1-확정-결정), [BC-D031](../../broadcast/decisions.md#1-확정-결정)~[BC-D033](../../broadcast/decisions.md#1-확정-결정)). 이 화면의 사용 방식은 2장 `broadcastApi.ts` 항목.
 
 ## 5. 데이터 모델
 
