@@ -43,6 +43,18 @@
   이면서 `/WEB-INF/views/**`인 요청만 허용한다(내장 Tomcat은 forward에도 인가를 다시 적용. 클라이언트 직접 요청은 기존 규칙). 그래서 View의 인가는
   원래 요청 경로의 규칙이 정한다: 공개 경로의 Controller가 JSP View를 돌려주면 그 JSP도 인증 없이 렌더링된다. `SpaCsrfTokenRequestHandler`는
   폼 `_csrf`의 XOR 해제 결과가 올바른 UTF-8이 아니면(Spring이 `IllegalArgumentException`) 토큰 없음으로 보고 403이 되게 한다(`SpaCsrfTokenRequestHandlerTest`).
+- 관리 화면 컨테이너 오류(BC-W13 Issue #78 작업 트리, [G-D022](../policy.md#3-공통-결정-이력)): `security.manage.ManageErrorDispatchMatcher`는
+  ERROR 디스패치이면서 `jakarta.servlet.error.request_uri`에서 context path를 세그먼트 경계로 뗀 값이 `ManagePaths.matchesPath`인 요청 중
+  ① 최초 진입(실제 대상 `/error`, `matchesEntry`) 또는 ② 처리 중 내부 렌더링(유효한 처리 표지 + 실제 대상이 `ManageExceptionResolver.ERROR_VIEW`
+  하나, G-D022 (5))에 일치한다. 내장 Tomcat에서 ERROR 디스패치 안의 forward는 디스패치 종류가 ERROR로 보이므로 ②가 있어야 오류 JSP를 그린다.
+  `ManageErrorPageFilter`는 최초 진입에만 처리 표지(비공개 고정 객체, 같은 객체인지로 비교해 이름만 같은 속성은 무효)를 붙이고 `try/finally`로
+  처리 뒤 지운 다음, 원래 상태 코드(4xx·5xx가 아니면 500)로 `ManageExceptionResolver.render`를 써서 오류 JSP forward한다. 다음 처리로 넘기지 않고,
+  ②는 그대로 넘긴다. commit된 응답은 로그만, 처리 중 재진입은 다시 그리지 않고, forward 실패는 다시 던지지 않는다. `GlobalSecurityConfig`는 같은
+  매처 인스턴스로 permitAll하고 필터를 `AuthorizationFilter` 뒤에 한 번만 등록한다(Bean 아님). 오류 View 경로와 내부 렌더링 조건은 `security.manage`
+  안에 있고 `GlobalSecurityConfig`는 View를 모른다(`ERROR_VIEW`는 패키지 내부, JSP forward 규칙은 FORWARD + `/WEB-INF/views/**`만). `render`는
+  `RuntimeException`도 잡는다. 테스트: global `ManageErrorDispatchMatcherTest`(내부 렌더링 허용·표지 없음·위조 표지·다른 대상·관리 밖 URI·비 ERROR
+  불허)·`ManageErrorPageFilterTest`(표지 유효 범위·내부 렌더링 통과·재진입), app `ManageErrorDispatchIntegrationTest`(RANDOM_PORT, ERROR 디스패치
+  기록 필터로 실제 디스패치 확인).
 - 테스트: global 단위 테스트(외부 인프라 없음)와 app 통합 테스트. 건수는 [test-spec.md](test-spec.md) 2장이 원본이다. BE-02부터 app 통합 테스트는 Testcontainers PostgreSQL을 쓰므로 Docker가 필요하다(`testsupport.AppIntegrationTest`). 통합 테스트 전용 엔드포인트는 스캔 범위 밖 패키지 `testsupport`에 있다.
 
 ## 3. 공개 API

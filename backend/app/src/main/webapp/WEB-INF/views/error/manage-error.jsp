@@ -1,9 +1,10 @@
 <%@ page contentType="text/html;charset=UTF-8" pageEncoding="UTF-8" session="false" trimDirectiveWhitespaces="true" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
-<%-- 관리 화면 공통 오류 화면(BC-D036). 상태 코드는 처리기가 정한 값을 그대로 둔다. 예외 메시지 등 내부 정보는 넣지 않는다. --%>
+<%-- 관리 화면 공통 오류 화면(BC-D036, 409는 BC-D044 고정 문구). 상태 코드는 처리기가 정한 값을 그대로 둔다. 예외 메시지 등 내부 정보는 넣지 않는다. --%>
 <c:choose>
   <c:when test="${errorStatus == 403}"><c:set var="pageTitle" value="접근할 수 없습니다"/></c:when>
   <c:when test="${errorStatus == 404}"><c:set var="pageTitle" value="페이지를 찾을 수 없습니다"/></c:when>
+  <c:when test="${errorStatus == 409}"><c:set var="pageTitle" value="방송 상태가 바뀌어 요청을 처리하지 못했습니다. 다시 확인해 주세요."/></c:when>
   <c:when test="${errorStatus == 503}"><c:set var="pageTitle" value="잠시 후 다시 시도해 주세요"/></c:when>
   <c:otherwise><c:set var="pageTitle" value="요청을 처리하지 못했습니다"/></c:otherwise>
 </c:choose>
