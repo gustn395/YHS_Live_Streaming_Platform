@@ -92,6 +92,9 @@ class BroadcastLifecycleServiceTest {
         // INTERRUPTED 재연결은 BC-W09 전까지 거부(새 세션이라도).
         assertThat(service(T0.plusSeconds(2)).confirmPublish(ID, OWNER, UUID.randomUUID()))
                 .isEqualTo(BroadcastTransitionResult.REJECTED);
+        // 중단된 같은 세션의 송출 확인도 멱등 성공이 아니라 전이 거부(BC-D054 (1), BC-T062 최신 상태 판정).
+        assertThat(service(T0.plusSeconds(2)).confirmPublish(ID, OWNER, session))
+                .isEqualTo(BroadcastTransitionResult.REJECTED);
         assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.INTERRUPTED);
 
         broadcast.end(T0.plusSeconds(3));
