@@ -71,6 +71,13 @@
 | 2026-12-05 01:13~01:15 | `./gradlew :modules:broadcast:test :app:test --tests "com.yhs.livestreaming.manage.*" --tests "com.yhs.livestreaming.broadcast.*" --tests "com.yhs.livestreaming.architecture.*" --console=plain` (S6 반영 뒤 S5, clean 없음) | 성공(exit 0). broadcast 141, app 126 통과, 실패·오류·건너뜀 0 | global 변경 없음(01:00 S5 59건 유지) |
 | 2026-12-05 01:42~01:48 | `./gradlew :app:build --console=plain` (Commit 직전 App build, clean 없음) | 성공(exit 0, 6m 12s). app 테스트 352건 통과, 실패·오류·건너뜀 0 | 실행 task 4, up-to-date 32 |
 | 2026-12-05 02:07 | origin/main 11c5fe9(#76) 일반 merge 뒤 `./gradlew :app:build --console=plain` | 성공(exit 0). 실행 task 1, up-to-date 35 | main 병합은 backend 변경 없음(frontend·문서만). 테스트 재실행 없음(입력 불변) |
+| 2026-12-05 15:35 | (#79 BC-W08) `./gradlew :modules:broadcast:test --tests 'com.yhs.livestreaming.broadcast.app.BroadcastLifecycleServiceTest'` (RED, 계약 타입 + 메서드가 `UnsupportedOperationException`인 서비스 스텁) | 17건 중 16 실패(의도, 스텁 예외·전파 대상 불일치) | 통과 1은 공개 상태 enum 값 일치(계약 타입만으로 성립) |
+| 2026-12-05 15:36~15:38 | `./gradlew :app:test --tests 'com.yhs.livestreaming.broadcast.BroadcastLifecycle*'` (RED) | 16건 중 15 실패 | 의도: 스텁 예외 13, NEVER 미적용 1. 의도 아님 1: commit flush 예외 확인 테스트의 근본 원인 기대값 오류(실제 `ObjectOptimisticLockingFailureException` ← `StaleObjectStateException` ← 근본 `StaleStateException`) → 기대값을 실제 체인으로 고침. 통과 1은 포트 구현체 Bean 없음(계약 타입만으로 성립) |
+| 2026-12-05 15:39 | 같은 모듈 단위 테스트 (GREEN) | 성공(exit 0). 17건 통과 | BC-T060·T063·T064 |
+| 2026-12-05 15:40 | 같은 app 통합 테스트 (GREEN) | 성공(exit 0). 16건 통과(Lifecycle 7, Concurrency 9) | BC-T014~T016·T022(W08 몫)·T026·T060~T062·T064·T065. BEFORE_COMMIT 경쟁: 경쟁 트랜잭션이 version 0을 읽고 먼저 커밋 → 우리 commit flush 충돌 → CONFLICT·롤백·이벤트 0 |
+| 2026-12-05 15:40~15:42 | `./gradlew :modules:broadcast:test :app:test --tests 'com.yhs.livestreaming.broadcast.*' --tests 'com.yhs.livestreaming.architecture.ModuleBoundaryTest' --tests 'com.yhs.livestreaming.LiveStreamingApplicationTests'` (S5, clean 없음) | 성공(exit 0). broadcast 158, app 95 통과, 실패·오류·건너뜀 0 | ModuleBoundaryTest 11(새 app.api 타입 포함, BC-T033), LiveStreamingApplicationTests 3. app 전체·`:app:build`는 Commit 직전 |
+| 2026-12-05 15:52~15:53 | 같은 S5 명령 (S6 반영 뒤 재검증: `PublishAllowance.isAllowed()` 제거, `ModuleBoundaryTest` 클래스 포함 확인에 `BroadcastTransitionApi`·`BroadcastQueryApi` 추가, 문서 문구) | 성공(exit 0). broadcast 158, app 95 통과, 실패·오류·건너뜀 0 | ModuleBoundaryTest 11 |
+| 2026-12-05 16:32~16:38 | `./gradlew :app:build --console=plain` (Commit 직전 App build, clean 없음, 기준 origin/main 9c8c177) | 성공(exit 0, 6m 31s). app 테스트 368건 통과, 실패·오류·건너뜀 0 | 실행 task 5, up-to-date 31. 이후 origin/main이 c40e304(#80)로 진행 → merge 뒤 다시 실행 필요 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 

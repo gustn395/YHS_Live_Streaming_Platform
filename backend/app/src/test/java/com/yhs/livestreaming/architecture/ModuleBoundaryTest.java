@@ -82,6 +82,10 @@ class ModuleBoundaryTest {
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(MemberQueryApi.class)).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(Broadcast.class)).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(BroadcastDeletedEvent.class)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(
+                com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi.class)).isTrue(); // BC-W08 공개 계약도 규칙 대상
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(
+                com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi.class)).isTrue();
         org.assertj.core.api.Assertions.assertThat(
                 PRODUCTION.contain(com.yhs.livestreaming.global.auth.AuthenticatedMember.class)).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ForbiddenMemberConsumer.class)).isFalse();
