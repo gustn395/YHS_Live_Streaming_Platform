@@ -107,6 +107,11 @@
 | 2026-12-05 20:58 | `Broadcast` 중단·종료에 마지막 LIVE 전이 시각 검사 뒤 `./gradlew :modules:broadcast:test` (GREEN) | 성공(exit 0). broadcast 191 통과, 실패·오류·건너뜀 0 | 어댑터 테스트의 트랜잭션 밖 중단·종료도 통과(지연 로딩 문제 없음) |
 | 2026-12-05 21:01~21:02 | (PR #82 CodeRabbit 1차 반영) `./gradlew :modules:broadcast:test :app:test --tests 'com.yhs.livestreaming.broadcast.*' --tests 'com.yhs.livestreaming.architecture.ModuleBoundaryTest' --tests 'com.yhs.livestreaming.LiveStreamingApplicationTests' --rerun --console=plain` (S5, clean 없음) | 성공(exit 0, 1m 7s). broadcast 191, app 113 통과, 실패·오류·건너뜀 0 | 문서 변경(policy·streaming·PROGRESS)은 테스트 대상 아님 |
 | 2026-12-05 21:02~21:09 | `./gradlew :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 7m 26s). app 415 통과, 실패·오류·건너뜀 0 | |
+| 2026-12-05 21:26 | (PR #82 CodeRabbit 2차 재현) `./gradlew :app:test --tests '*BroadcastLifecycleConcurrencyIntegrationTest'` | 실패(재현). 18건 중 2건: `endLosingToReconnectCommittedAfterItsClockReadIsConflict`(`IllegalArgumentException: now must not be before last LIVE transition`), `sameNewSessionReconnectReadingHistoryAfterWinnerCommitIsConflict`(expected CONFLICT, was REJECTED) | 테스트 Clock(`@TestBean`)으로 시각 읽기 직후 정지, 기존 `race`(조회 직후 정지) 사용 |
+| 2026-12-05 21:33~21:35 | 포트 시그니처 뼈대(기존 조회 위임)로 `:modules:broadcast:test --tests '*BroadcastRepositoryAdapterTest' --tests '*BroadcastLifecycleServiceTest'`·`:app:test --tests '*BroadcastLifecycleConcurrencyIntegrationTest'` (S3 RED) | 실패(의도). 어댑터 단일 SQL 1건(SELECT 2문장), 경쟁 재현 2건과 `race` 대상 변경 6건(서비스가 새 조회를 아직 안 씀) | 첫 실행은 서비스 테스트 대역 미구현 컴파일 오류 → 대역에 위임 메서드 추가. READY 조회 테스트는 뼈대에서도 통과(회귀 방지용) |
+| 2026-12-05 21:37 | fetch join 조회·세 명령 적용 뒤 `./gradlew :modules:broadcast:test :app:test --tests '*BroadcastLifecycleConcurrencyIntegrationTest'` (GREEN) | 성공(exit 0). broadcast 193, Concurrency 18 통과 | |
+| 2026-12-05 21:38~21:40 | `./gradlew :modules:broadcast:test :app:test --tests 'com.yhs.livestreaming.broadcast.*' --tests 'com.yhs.livestreaming.architecture.ModuleBoundaryTest' --tests 'com.yhs.livestreaming.LiveStreamingApplicationTests' --rerun --console=plain` (S5, clean 없음) | 성공(exit 0, 1m 31s). broadcast 193, app 115 통과, 실패·오류·건너뜀 0 | |
+| 2026-12-05 21:41~21:47 | `./gradlew :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 6m 27s). app 417 통과, 실패·오류·건너뜀 0 | PR #82 CodeRabbit 2차 반영 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 

@@ -37,6 +37,11 @@ public class BroadcastRepositoryAdapter implements BroadcastRepository {
     }
 
     @Override
+    public Optional<Broadcast> findActiveWithSessionsById(Long id) {
+        return jpa.findActiveWithSessionsById(id);
+    }
+
+    @Override
     public Page<Broadcast> findActiveByOwner(Long ownerId, int page, int size) {
         return jpa.findByOwnerIdAndDeletedAtIsNull(ownerId, PageRequest.of(page, size, MY_BROADCASTS_ORDER));
     }

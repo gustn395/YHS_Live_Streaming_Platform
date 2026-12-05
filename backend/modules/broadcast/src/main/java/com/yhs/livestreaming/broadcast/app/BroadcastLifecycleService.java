@@ -61,7 +61,7 @@ public class BroadcastLifecycleService implements BroadcastTransitionApi, Broadc
     @Transactional(propagation = Propagation.NEVER)
     public BroadcastTransitionResult confirmPublish(long broadcastId, long memberId, UUID streamSessionId) {
         return inOwnTransaction(() -> {
-            Optional<Broadcast> found = broadcasts.findActiveById(broadcastId);
+            Optional<Broadcast> found = broadcasts.findActiveWithSessionsById(broadcastId);
             if (found.isEmpty()) {
                 return BroadcastTransitionResult.NOT_FOUND;
             }
@@ -90,7 +90,7 @@ public class BroadcastLifecycleService implements BroadcastTransitionApi, Broadc
     @Transactional(propagation = Propagation.NEVER)
     public BroadcastTransitionResult interrupt(long broadcastId, UUID streamSessionId) {
         return inOwnTransaction(() -> {
-            Optional<Broadcast> found = broadcasts.findActiveById(broadcastId);
+            Optional<Broadcast> found = broadcasts.findActiveWithSessionsById(broadcastId);
             if (found.isEmpty()) {
                 return BroadcastTransitionResult.NOT_FOUND;
             }
@@ -112,7 +112,7 @@ public class BroadcastLifecycleService implements BroadcastTransitionApi, Broadc
     @Transactional(propagation = Propagation.NEVER)
     public BroadcastTransitionResult end(long broadcastId, long memberId) {
         return inOwnTransaction(() -> {
-            Optional<Broadcast> found = broadcasts.findActiveById(broadcastId);
+            Optional<Broadcast> found = broadcasts.findActiveWithSessionsById(broadcastId);
             if (found.isEmpty()) {
                 return BroadcastTransitionResult.NOT_FOUND;
             }

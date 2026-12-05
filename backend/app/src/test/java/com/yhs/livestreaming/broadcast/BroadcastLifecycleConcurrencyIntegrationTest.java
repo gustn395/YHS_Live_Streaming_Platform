@@ -15,6 +15,10 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastStartedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionResult;
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,6 +44,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.event.TransactionPhase;
@@ -73,6 +78,16 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
     // 조회를 대체하지 않는다. 실제 SELECT 직후 진 요청 스레드만 대기시켜 두 요청이 같은 version을 읽게 한다.
     @MockitoSpyBean
     private BroadcastRepository broadcasts;
+
+    /** 시스템 시각을 그대로 주되, 지정한 스레드의 첫 시각 읽기 직후 멈출 수 있는 Clock(PR #82 CodeRabbit 2차 재현용). */
+    @TestBean(name = "clock")
+    private Clock clock;
+
+    private static final PausingClock PAUSING_CLOCK = new PausingClock();
+
+    static Clock clock() {
+        return PAUSING_CLOCK;
+    }
 
     private ExecutorService executor;
     private long owner;
@@ -342,6 +357,40 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         assertThat(probe.ended).hasSize(1);
     }
 
+    // ---- PR #82 CodeRabbit 2차: Entity 조회 뒤 이력 지연 로딩 전에 경쟁 재연결이 커밋되는 interleaving ----
+
+    @Test
+    void endLosingToReconnectCommittedAfterItsClockReadIsConflict() throws Exception {
+        UUID first = interruptedAfterStart();
+        UUID second = UUID.randomUUID();
+
+        BroadcastTransitionResult result = raceAfterClockRead(() -> transitions.end(id, owner),
+                () -> assertThat(transitions.confirmPublish(id, owner, second))
+                        .isEqualTo(BroadcastTransitionResult.CHANGED));
+
+        assertThat(result).isEqualTo(BroadcastTransitionResult.CONFLICT);
+        assertThat(row().get("status")).isEqualTo("LIVE");
+        assertThat(row().get("active_stream_session_id")).isEqualTo(second);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertThat(probe.resumed).hasSize(1);
+        assertThat(probe.ended).isEmpty();
+    }
+
+    @Test
+    void sameNewSessionReconnectReadingHistoryAfterWinnerCommitIsConflict() throws Exception {
+        UUID first = interruptedAfterStart();
+        UUID second = UUID.randomUUID();
+
+        BroadcastTransitionResult result = race(() -> transitions.confirmPublish(id, owner, second),
+                () -> assertThat(transitions.confirmPublish(id, owner, second))
+                        .isEqualTo(BroadcastTransitionResult.CHANGED));
+
+        assertThat(result).isEqualTo(BroadcastTransitionResult.CONFLICT);
+        assertThat(row().get("version")).isEqualTo(3L);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertThat(probe.resumed).hasSize(1);
+    }
+
     // ---- BC-T066: 이력 저장이 실제 DB 제약에 걸리면 상태 변경도 롤백 ----
 
     @Test
@@ -408,7 +457,7 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
                 }
             }
             return found;
-        }).when(broadcasts).findActiveById(eq(id));
+        }).when(broadcasts).findActiveWithSessionsById(eq(id));
         try {
             Future<BroadcastTransitionResult> stale = executor.submit(() -> {
                 staleThread.set(Thread.currentThread());
@@ -423,6 +472,73 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         } finally {
             winnerCommitted.countDown();
             staleThread.set(null);
+        }
+    }
+
+    /**
+     * 진 요청(staleCall)을 다른 스레드에서 시작해 Entity 조회 뒤 첫 시각 읽기 직후 멈추고, 그동안 승리 요청을 커밋한 뒤 진 요청을
+     * 이어 간다. 승리 요청의 시각은 진 요청의 시각보다 늦다. 진 요청의 결과를 돌려준다(예외는 그대로 전파).
+     */
+    private BroadcastTransitionResult raceAfterClockRead(Callable<BroadcastTransitionResult> staleCall, Runnable winner)
+            throws Exception {
+        CountDownLatch clockRead = new CountDownLatch(1);
+        CountDownLatch winnerCommitted = new CountDownLatch(1);
+        try {
+            Future<BroadcastTransitionResult> stale = executor.submit(() -> {
+                PAUSING_CLOCK.pauseAfterNextRead(Thread.currentThread(), clockRead, winnerCommitted);
+                return staleCall.call();
+            });
+            assertThat(clockRead.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+            winner.run();
+            winnerCommitted.countDown();
+            return stale.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        } finally {
+            winnerCommitted.countDown();
+            PAUSING_CLOCK.clear();
+        }
+    }
+
+    static final class PausingClock extends Clock {
+
+        private final AtomicReference<Thread> target = new AtomicReference<>();
+        private volatile CountDownLatch read;
+        private volatile CountDownLatch resume;
+
+        void pauseAfterNextRead(Thread thread, CountDownLatch read, CountDownLatch resume) {
+            this.read = read;
+            this.resume = resume;
+            target.set(thread);
+        }
+
+        void clear() {
+            target.set(null);
+        }
+
+        @Override
+        public Instant instant() {
+            Instant now = Instant.now();
+            if (target.compareAndSet(Thread.currentThread(), null)) {
+                read.countDown();
+                try {
+                    if (!resume.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+                        throw new AssertionError("winning request did not finish");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(ex);
+                }
+            }
+            return now;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
         }
     }
 

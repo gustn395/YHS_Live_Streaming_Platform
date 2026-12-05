@@ -363,6 +363,44 @@ class BroadcastRepositoryAdapterTest {
         assertThat(repository.findById(id).orElseThrow().getVersion()).isZero();
     }
 
+    // ---- PR #82 CodeRabbit 2차: 생명주기 명령의 방송·이력 단일 조회 ----
+
+    @Test
+    void findActiveWithSessionsByIdLoadsReadyWithoutHistoryAndExcludesDeleted() {
+        Long ready = repository.save(newBroadcast("a".repeat(32))).getId();
+        Long deleted = repository.save(newBroadcast("b".repeat(32))).getId();
+        markDeleted(deleted);
+
+        inTransaction(() -> {
+            Broadcast found = repository.findActiveWithSessionsById(ready).orElseThrow(); // 이력 0건도 조회(LEFT JOIN)
+            assertThat(found.getStatus()).isEqualTo(BroadcastStatus.READY);
+            assertThat(found.hasUsedStreamSession(SESSION_A)).isFalse();
+        });
+        assertThat(repository.findActiveWithSessionsById(deleted)).isEmpty();
+        assertThat(repository.findActiveWithSessionsById(Long.MAX_VALUE)).isEmpty();
+    }
+
+    @Test
+    void findActiveWithSessionsByIdReadsBroadcastAndHistoryInOneStatementWithoutReloading() {
+        Long id = repository.save(newBroadcast("c".repeat(32))).getId();
+        inTransaction(() -> repository.findById(id).orElseThrow().start(SESSION_A, T0));
+        inTransaction(() -> repository.findById(id).orElseThrow().interrupt(SESSION_A, T0.plusSeconds(10)));
+        inTransaction(() -> repository.findById(id).orElseThrow().resume(SESSION_B, T0.plusSeconds(20)));
+
+        inTransaction(() -> {
+            CapturedSql.clear();
+            Broadcast found = repository.findActiveWithSessionsById(id).orElseThrow();
+            assertThat(found.hasUsedStreamSession(SESSION_A)).isTrue();
+            assertThat(found.hasUsedStreamSession(SESSION_B)).isTrue();
+            assertThat(found.end(T0.plusSeconds(30))).isEqualTo(TransitionOutcome.CHANGED);
+
+            List<String> reads = CapturedSql.statements().stream().map(String::toLowerCase)
+                    .filter(sql -> sql.startsWith("select")).toList();
+            assertThat(reads).singleElement().satisfies(sql -> assertThat(sql)
+                    .contains("from broadcasts").contains("left join broadcast_stream_sessions"));
+        });
+    }
+
     private void inTransaction(Runnable work) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> work.run());
     }

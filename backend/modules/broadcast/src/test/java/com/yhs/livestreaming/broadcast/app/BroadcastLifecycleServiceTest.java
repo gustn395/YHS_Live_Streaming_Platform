@@ -452,6 +452,11 @@ class BroadcastLifecycleServiceTest {
         }
 
         @Override
+        public Optional<Broadcast> findActiveWithSessionsById(Long id) {
+            return findActiveById(id); // 메모리 대역은 이력을 함께 들고 있다
+        }
+
+        @Override
         public Broadcast save(Broadcast broadcast) {
             throw new UnsupportedOperationException();
         }
