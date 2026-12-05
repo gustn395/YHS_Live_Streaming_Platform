@@ -3,7 +3,9 @@ package com.yhs.livestreaming.broadcast.app;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.yhs.livestreaming.broadcast.app.api.BroadcastEndedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastInterruptedEvent;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastResumedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStartedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
@@ -36,7 +38,7 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionOperations;
 
 /**
- * BC-T060·T063·T064: 생명주기 서비스의 판정 순서·결과 대응·시스템 예외 전파·송출 허용 마감 경계·상태 조회. 실제 트랜잭션·DB
+ * BC-T060·T063·T064(BC-W08), BC-T018~T021(BC-W09 재연결·종료): 생명주기 서비스의 판정 순서·결과 대응·시스템 예외 전파·송출 허용 마감 경계·상태 조회. 실제 트랜잭션·DB
  * 경쟁은 app 통합 테스트(BroadcastLifecycleIntegrationTest·BroadcastLifecycleConcurrencyIntegrationTest)가 맡는다.
  */
 class BroadcastLifecycleServiceTest {
@@ -89,9 +91,6 @@ class BroadcastLifecycleServiceTest {
                 .isEqualTo(BroadcastTransitionResult.REJECTED);
 
         broadcast.interrupt(session, T0.plusSeconds(1));
-        // INTERRUPTED 재연결은 BC-W09 전까지 거부(새 세션이라도).
-        assertThat(service(T0.plusSeconds(2)).confirmPublish(ID, OWNER, UUID.randomUUID()))
-                .isEqualTo(BroadcastTransitionResult.REJECTED);
         // 중단된 같은 세션의 송출 확인도 멱등 성공이 아니라 전이 거부(BC-D054 (1), BC-T062 최신 상태 판정).
         assertThat(service(T0.plusSeconds(2)).confirmPublish(ID, OWNER, session))
                 .isEqualTo(BroadcastTransitionResult.REJECTED);
@@ -189,6 +188,125 @@ class BroadcastLifecycleServiceTest {
         repository.stored = null;
 
         assertThat(service(T0).interrupt(ID, UUID.randomUUID())).isEqualTo(BroadcastTransitionResult.NOT_FOUND);
+    }
+
+    // ---- 재연결 (BC-D054 (1)·BC-D059·BC-D061) ----
+
+    @Test
+    void confirmPublishReconnectsInterruptedBroadcastWithUnusedSessionAndPublishesResumed() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        service(T0).confirmPublish(ID, OWNER, first);
+        service(T0.plusSeconds(10)).interrupt(ID, first);
+        published.clear();
+        Instant now = T0.plusSeconds(20).plusNanos(1_500); // 판정·이벤트 모두 마이크로초로 자른 같은 값
+
+        BroadcastTransitionResult result = service(now).confirmPublish(ID, OWNER, second);
+
+        assertThat(result).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.LIVE);
+        assertThat(broadcast.getActiveStreamSessionId()).isEqualTo(second);
+        assertThat(broadcast.getReconnectDeadlineAt()).isNull();
+        assertThat(broadcast.getInterruptedAt()).isEqualTo(T0.plusSeconds(10));
+        assertThat(broadcast.hasUsedStreamSession(second)).isTrue();
+        assertThat(published).singleElement().isInstanceOfSatisfying(BroadcastResumedEvent.class, event -> {
+            assertThat(event.eventId()).isNotNull();
+            assertThat(event.broadcastId()).isEqualTo(ID);
+            assertThat(event.ownerId()).isEqualTo(OWNER);
+            assertThat(event.streamSessionId()).isEqualTo(second);
+            assertThat(event.occurredAt()).isEqualTo(T0.plusSeconds(20).plusNanos(1_000));
+        });
+    }
+
+    @Test
+    void confirmPublishRejectsReconnectWithPreviouslyUsedSession() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        service(T0).confirmPublish(ID, OWNER, first);
+        service(T0.plusSeconds(10)).interrupt(ID, first);
+        service(T0.plusSeconds(20)).confirmPublish(ID, OWNER, second);
+        service(T0.plusSeconds(30)).interrupt(ID, second);
+        published.clear();
+
+        // A→B 재연결 뒤 B 중단 상태에서 A 재사용(BC-T018), 중단된 현재 세션 B(3차 리뷰 단언과 같은 규칙)
+        assertThat(service(T0.plusSeconds(40)).confirmPublish(ID, OWNER, first))
+                .isEqualTo(BroadcastTransitionResult.REJECTED);
+        assertThat(service(T0.plusSeconds(40)).confirmPublish(ID, OWNER, second))
+                .isEqualTo(BroadcastTransitionResult.REJECTED);
+
+        assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.INTERRUPTED);
+        assertThat(broadcast.getActiveStreamSessionId()).isEqualTo(second);
+        assertThat(published).isEmpty();
+    }
+
+    @Test
+    void reconnectIsAllowedJustBeforeDeadlineOnly() { // BC-T019
+        UUID first = UUID.randomUUID();
+        service(T0).confirmPublish(ID, OWNER, first);
+        service(T0.plusSeconds(10)).interrupt(ID, first);
+        Instant deadline = broadcast.getReconnectDeadlineAt();
+
+        assertThat(service(deadline).confirmPublish(ID, OWNER, UUID.randomUUID()))
+                .isEqualTo(BroadcastTransitionResult.REJECTED);
+        assertThat(service(deadline.minusNanos(1_000)).confirmPublish(ID, OWNER, UUID.randomUUID()))
+                .isEqualTo(BroadcastTransitionResult.CHANGED);
+    }
+
+    // ---- 명시적 종료 (BC-D060·BC-D061) ----
+
+    @Test
+    void endFinishesLiveBroadcastAndPublishesEndedWithLastSessionWithoutMemberLookup() {
+        UUID session = UUID.randomUUID();
+        broadcast.start(session, T0);
+        members.active.remove(OWNER); // 비활성 회원도 자기 방송은 끝낼 수 있다
+
+        BroadcastTransitionResult result = service(T0.plusSeconds(30)).end(ID, OWNER);
+
+        assertThat(result).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.ENDED);
+        assertThat(broadcast.getEndedAt()).isEqualTo(T0.plusSeconds(30));
+        assertThat(published).singleElement().isInstanceOfSatisfying(BroadcastEndedEvent.class, event -> {
+            assertThat(event.eventId()).isNotNull();
+            assertThat(event.broadcastId()).isEqualTo(ID);
+            assertThat(event.ownerId()).isEqualTo(OWNER);
+            assertThat(event.streamSessionId()).isEqualTo(session);
+            assertThat(event.occurredAt()).isEqualTo(T0.plusSeconds(30));
+        });
+        assertThat(members.calls.get()).isZero();
+    }
+
+    @Test
+    void endFinishesInterruptedBroadcast() {
+        UUID session = UUID.randomUUID();
+        broadcast.start(session, T0);
+        broadcast.interrupt(session, T0.plusSeconds(10));
+
+        assertThat(service(T0.plusSeconds(20)).end(ID, OWNER)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.ENDED);
+        assertThat(published).singleElement().isInstanceOf(BroadcastEndedEvent.class);
+    }
+
+    @Test
+    void endMapsExistenceOwnerAndStateWithoutEvents() {
+        repository.stored = null;
+        assertThat(service(T0).end(ID, OWNER)).isEqualTo(BroadcastTransitionResult.NOT_FOUND);
+        repository.stored = broadcast;
+
+        assertThat(service(T0).end(ID, OWNER)).isEqualTo(BroadcastTransitionResult.REJECTED); // READY
+
+        UUID session = UUID.randomUUID();
+        broadcast.start(session, T0);
+        assertThat(service(T0.plusSeconds(1)).end(ID, OTHER)).isEqualTo(BroadcastTransitionResult.NOT_OWNER);
+        assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.LIVE);
+
+        broadcast.end(T0.plusSeconds(2));
+        assertThat(service(T0.plusSeconds(3)).end(ID, OWNER)).isEqualTo(BroadcastTransitionResult.ALREADY_APPLIED);
+        assertThat(broadcast.getEndedAt()).isEqualTo(T0.plusSeconds(2));
+
+        broadcast.softDelete(T0.plusSeconds(4));
+        assertThat(service(T0.plusSeconds(5)).end(ID, OWNER)).isEqualTo(BroadcastTransitionResult.NOT_FOUND);
+        assertThat(published).isEmpty();
+        assertThat(members.calls.get()).isZero();
     }
 
     // ---- 트랜잭션 경계 (BC-D052·D053) ----

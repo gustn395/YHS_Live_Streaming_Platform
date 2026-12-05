@@ -8,7 +8,9 @@ import static org.mockito.Mockito.doAnswer;
 import com.yhs.livestreaming.broadcast.app.BroadcastRepository;
 import com.yhs.livestreaming.broadcast.app.BroadcastService;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastDeletedEvent;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastEndedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastInterruptedEvent;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastResumedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStartedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionResult;
@@ -35,6 +37,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -46,7 +49,8 @@ import testsupport.AppIntegrationTest;
 
 /**
  * BC-T062: 실제 PostgreSQL에서 공개 전이 명령의 낙관적 잠금 경쟁. 진 요청은 롤백 뒤 CONFLICT(자동 재시도 없음)이고, 승리한 전이만
- * 커밋되며 그 이벤트만 AFTER_COMMIT으로 소비된다(BC-D052·D053). 운영 코드에 테스트용 이음새를 두지 않는다.
+ * 커밋되며 그 이벤트만 AFTER_COMMIT으로 소비된다(BC-D052·D053). BC-T067·T027(BC-W09 기본): 재연결·종료·중단 경쟁과 사용한 세션
+ * 이력(BC-D059). 운영 코드에 테스트용 이음새를 두지 않는다.
  */
 @SpringBootTest
 @AppIntegrationTest
@@ -91,6 +95,7 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         probe.clear();
         executor.shutdownNow();
         assertThat(executor.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+        jdbc.update("DELETE FROM broadcast_stream_sessions");
         jdbc.update("DELETE FROM broadcasts");
         jdbc.update("DELETE FROM members");
     }
@@ -245,6 +250,145 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         assertThat(probe.interrupted).hasSize(1);
     }
 
+    // ---- BC-W09: BEFORE_COMMIT 경쟁(같은 version을 읽은 뒤 경쟁 전이가 먼저 커밋 → 우리 commit flush의 version 검사 충돌) ----
+
+    @Test
+    void sameNewSessionReconnectingConcurrentlyCommitsOnceAndLoserLeavesNoHistory() {
+        UUID first = interruptedAfterStart();
+        UUID second = UUID.randomUUID();
+        AtomicReference<BroadcastTransitionResult> competitor = competeBeforeCommit(
+                () -> transitions.confirmPublish(id, owner, second));
+
+        assertThat(transitions.confirmPublish(id, owner, second)).isEqualTo(BroadcastTransitionResult.CONFLICT);
+
+        assertThat(competitor.get()).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(row().get("version")).isEqualTo(3L);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertThat(probe.resumed).hasSize(1);
+        assertThat(transitions.confirmPublish(id, owner, second)).isEqualTo(BroadcastTransitionResult.ALREADY_APPLIED);
+    }
+
+    @Test
+    void differentNewSessionsReconnectingConcurrentlyKeepOnlyTheWinner() {
+        UUID first = interruptedAfterStart();
+        UUID winner = UUID.randomUUID();
+        UUID loser = UUID.randomUUID();
+        competeBeforeCommit(() -> transitions.confirmPublish(id, owner, winner));
+
+        assertThat(transitions.confirmPublish(id, owner, loser)).isEqualTo(BroadcastTransitionResult.CONFLICT);
+
+        assertThat(row().get("active_stream_session_id")).isEqualTo(winner);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, winner);
+        assertThat(probe.resumed).singleElement().extracting(BroadcastResumedEvent::streamSessionId).isEqualTo(winner);
+        // 재시도는 최신 상태(다른 세션의 LIVE)로 판정: 전이 거부, 이력 추가 없음
+        assertThat(transitions.confirmPublish(id, owner, loser)).isEqualTo(BroadcastTransitionResult.REJECTED);
+        assertThat(usedSessions()).hasSize(2);
+    }
+
+    @Test
+    void reconnectLosingToEndLeavesEndedWithoutHistoryOrResumed() {
+        UUID first = interruptedAfterStart();
+        AtomicReference<BroadcastTransitionResult> competitor = competeBeforeCommit(() -> transitions.end(id, owner));
+
+        assertThat(transitions.confirmPublish(id, owner, UUID.randomUUID())).isEqualTo(BroadcastTransitionResult.CONFLICT);
+
+        assertThat(competitor.get()).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(row().get("status")).isEqualTo("ENDED");
+        assertThat(usedSessions()).containsExactly(first);
+        assertThat(probe.resumed).isEmpty();
+        assertThat(probe.ended).singleElement().extracting(BroadcastEndedEvent::streamSessionId).isEqualTo(first);
+    }
+
+    @Test
+    void endLosingToReconnectRollsBackAndRetryEndsTheResumedBroadcast() {
+        interruptedAfterStart();
+        UUID second = UUID.randomUUID();
+        competeBeforeCommit(() -> transitions.confirmPublish(id, owner, second));
+
+        assertThat(transitions.end(id, owner)).isEqualTo(BroadcastTransitionResult.CONFLICT);
+
+        assertThat(row().get("status")).isEqualTo("LIVE");
+        assertThat(probe.ended).isEmpty();
+        assertThat(transitions.end(id, owner)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(probe.ended).singleElement().extracting(BroadcastEndedEvent::streamSessionId).isEqualTo(second);
+    }
+
+    @Test
+    void interruptLosingToEndIsIgnoredOnRetry() { // BC-T027 기본
+        UUID session = UUID.randomUUID();
+        assertThat(transitions.confirmPublish(id, owner, session)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        competeBeforeCommit(() -> transitions.end(id, owner));
+
+        assertThat(transitions.interrupt(id, session)).isEqualTo(BroadcastTransitionResult.CONFLICT);
+
+        assertThat(row().get("status")).isEqualTo("ENDED");
+        assertThat(transitions.interrupt(id, session)).isEqualTo(BroadcastTransitionResult.STALE_IGNORED);
+        assertThat(probe.interrupted).isEmpty();
+        assertThat(probe.ended).hasSize(1);
+    }
+
+    @Test
+    void endLosingToInterruptRollsBackAndRetryEndsInterrupted() { // BC-T027 기본
+        UUID session = UUID.randomUUID();
+        assertThat(transitions.confirmPublish(id, owner, session)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        competeBeforeCommit(() -> transitions.interrupt(id, session));
+
+        assertThat(transitions.end(id, owner)).isEqualTo(BroadcastTransitionResult.CONFLICT);
+
+        assertThat(row().get("status")).isEqualTo("INTERRUPTED");
+        assertThat(probe.ended).isEmpty();
+        assertThat(transitions.end(id, owner)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(probe.interrupted).hasSize(1);
+        assertThat(probe.ended).hasSize(1);
+    }
+
+    // ---- BC-T066: 이력 저장이 실제 DB 제약에 걸리면 상태 변경도 롤백 ----
+
+    @Test
+    void historyInsertViolatingUniqueRollsBackTheReconnectAndPropagates() {
+        UUID first = interruptedAfterStart();
+        UUID second = UUID.randomUUID();
+        Map<String, Object> before = row();
+        // 우리 판정 뒤 commit 전에 같은 (방송, 세션) 이력을 다른 트랜잭션이 커밋(version은 그대로)
+        probe.beforeCommit.set(() -> commitCompetitorAndAwait(() -> jdbc.update(
+                "INSERT INTO broadcast_stream_sessions (broadcast_id, stream_session_id, used_at) VALUES (?, ?, now())",
+                id, second)));
+
+        assertThatThrownBy(() -> transitions.confirmPublish(id, owner, second))
+                .isInstanceOf(DataIntegrityViolationException.class); // CONFLICT 등 업무 결과로 바꾸지 않는다
+
+        assertThat(row()).isEqualTo(before); // 상태·현재 세션·version 그대로
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second); // 경쟁 트랜잭션의 행만
+        assertThat(probe.resumed).isEmpty();
+    }
+
+    private UUID interruptedAfterStart() {
+        UUID first = UUID.randomUUID();
+        assertThat(transitions.confirmPublish(id, owner, first)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(transitions.interrupt(id, first)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        probe.clear();
+        return first;
+    }
+
+    /** 우리 전이의 commit 직전에 경쟁 전이를 다른 스레드에서 커밋시키고, 그 결과를 돌려준다. */
+    private AtomicReference<BroadcastTransitionResult> competeBeforeCommit(
+            Callable<BroadcastTransitionResult> competitor) {
+        AtomicReference<BroadcastTransitionResult> result = new AtomicReference<>();
+        probe.beforeCommit.set(() -> commitCompetitorAndAwait(() -> {
+            try {
+                result.set(competitor.call());
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        }));
+        return result;
+    }
+
+    private List<UUID> usedSessions() {
+        return jdbc.queryForList("SELECT stream_session_id FROM broadcast_stream_sessions WHERE broadcast_id = ?",
+                UUID.class, id);
+    }
+
     /**
      * 진 요청(staleCall)을 다른 스레드에서 시작해 실제 SELECT 직후 멈추고, 그동안 승리 요청을 커밋한 뒤 진 요청을 이어 간다.
      * 두 요청은 같은 version을 읽는다. 진 요청의 결과를 돌려준다.
@@ -316,6 +460,8 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         final List<BroadcastStartedEvent> started = new CopyOnWriteArrayList<>();
         final List<BroadcastInterruptedEvent> interrupted = new CopyOnWriteArrayList<>();
         final List<BroadcastDeletedEvent> deleted = new CopyOnWriteArrayList<>();
+        final List<BroadcastResumedEvent> resumed = new CopyOnWriteArrayList<>();
+        final List<BroadcastEndedEvent> ended = new CopyOnWriteArrayList<>();
         final AtomicReference<Runnable> beforeCommit = new AtomicReference<>();
         final AtomicInteger beforeCommitRuns = new AtomicInteger();
         final AtomicReference<Long> versionSeenByCompetitor = new AtomicReference<>();
@@ -324,6 +470,8 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
             started.clear();
             interrupted.clear();
             deleted.clear();
+            resumed.clear();
+            ended.clear();
             beforeCommit.set(null);
             beforeCommitRuns.set(0);
             versionSeenByCompetitor.set(null);
@@ -338,6 +486,26 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
         public void beforeInterruptedCommit(BroadcastInterruptedEvent event) {
             runCompetitorOnce();
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+        public void beforeResumedCommit(BroadcastResumedEvent event) {
+            runCompetitorOnce();
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+        public void beforeEndedCommit(BroadcastEndedEvent event) {
+            runCompetitorOnce();
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+        public void onResumed(BroadcastResumedEvent event) {
+            resumed.add(event);
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+        public void onEnded(BroadcastEndedEvent event) {
+            ended.add(event);
         }
 
         private void runCompetitorOnce() {

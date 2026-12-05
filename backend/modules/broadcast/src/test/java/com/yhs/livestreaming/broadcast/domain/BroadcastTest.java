@@ -368,4 +368,36 @@ class BroadcastTest {
             assertThat(b.end(T0)).isEqualTo(TransitionOutcome.CHANGED);
         }
     }
+
+    // ---- 사용한 세션 기록 (BC-D059) ----
+
+    @Test
+    void startRecordsTheSessionAsUsed() {
+        Broadcast b = live();
+
+        assertThat(b.hasUsedStreamSession(SESSION_A)).isTrue();
+        assertThat(b.hasUsedStreamSession(SESSION_B)).isFalse();
+    }
+
+    @Test
+    void resumeRecordsTheNewSessionAndKeepsEarlierOnes() {
+        Broadcast b = interrupted();
+
+        assertThat(b.resume(SESSION_B, T0.plusSeconds(20))).isEqualTo(TransitionOutcome.CHANGED);
+
+        assertThat(b.hasUsedStreamSession(SESSION_A)).isTrue();
+        assertThat(b.hasUsedStreamSession(SESSION_B)).isTrue();
+    }
+
+    @Test
+    void transitionsWithoutChangeDoNotRecordSessions() {
+        UUID other = UUID.fromString("00000000-0000-4000-8000-00000000000c");
+        Broadcast b = live();
+        assertThat(b.start(other, T0.plusSeconds(1))).isEqualTo(TransitionOutcome.REJECTED);
+        b.interrupt(SESSION_A, T0.plusSeconds(10));
+        Instant deadline = b.getReconnectDeadlineAt();
+        assertThat(b.resume(other, deadline)).isEqualTo(TransitionOutcome.REJECTED);
+
+        assertThat(b.hasUsedStreamSession(other)).isFalse();
+    }
 }

@@ -23,8 +23,10 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Page;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -57,8 +59,12 @@ class BroadcastRepositoryAdapterTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     @AfterEach
     void cleanUp() {
+        jdbc.update("DELETE FROM broadcast_stream_sessions");
         jdbc.update("DELETE FROM broadcasts");
     }
 
@@ -95,11 +101,14 @@ class BroadcastRepositoryAdapterTest {
         assertThat(reloaded.getActiveStreamSessionId()).isEqualTo(SESSION_A);
 
         Instant deadline = reloaded.getReconnectDeadlineAt();
-        assertThat(reloaded.resume(SESSION_B, deadline)).isEqualTo(TransitionOutcome.REJECTED);
-        assertThat(reloaded.resume(SESSION_B, deadline.minus(1, ChronoUnit.MICROS))).isEqualTo(TransitionOutcome.CHANGED);
-        Broadcast resumed = repository.save(reloaded);
+        // 사용한 세션 이력은 지연 로딩이라 전이는 서비스처럼 트랜잭션 안에서 한다(BC-D059).
+        inTransaction(() -> {
+            Broadcast managed = repository.findById(saved.getId()).orElseThrow();
+            assertThat(managed.resume(SESSION_B, deadline)).isEqualTo(TransitionOutcome.REJECTED);
+            assertThat(managed.resume(SESSION_B, deadline.minus(1, ChronoUnit.MICROS))).isEqualTo(TransitionOutcome.CHANGED);
+        });
 
-        Broadcast afterResume = repository.findById(resumed.getId()).orElseThrow();
+        Broadcast afterResume = repository.findById(saved.getId()).orElseThrow();
         assertThat(afterResume.getStatus()).isEqualTo(BroadcastStatus.LIVE);
         assertThat(afterResume.getActiveStreamSessionId()).isEqualTo(SESSION_B);
         assertThat(afterResume.getReconnectDeadlineAt()).isNull();
@@ -109,13 +118,13 @@ class BroadcastRepositoryAdapterTest {
     @Test
     void staleCopyFailsWithOptimisticLock() {
         Long id = repository.save(newBroadcast("c".repeat(32))).getId();
-        Broadcast first = repository.findById(id).orElseThrow();
         Broadcast stale = repository.findById(id).orElseThrow();
 
-        first.start(SESSION_A, T0);
-        assertThat(repository.save(first).getVersion()).isEqualTo(1L);
+        inTransaction(() -> repository.findById(id).orElseThrow().start(SESSION_A, T0));
+        assertThat(repository.findById(id).orElseThrow().getVersion()).isEqualTo(1L);
 
-        stale.start(SESSION_B, T0.plusSeconds(1));
+        // 낡은 사본(version 0)의 저장. 지연 로딩 이력을 건드리지 않는 변경으로 낙관적 잠금만 본다.
+        stale.updateDetails("낡은 사본", null);
         assertThatThrownBy(() -> repository.save(stale))
                 .isInstanceOf(ObjectOptimisticLockingFailureException.class)
                 .hasRootCauseInstanceOf(StaleObjectStateException.class);
@@ -317,5 +326,44 @@ class BroadcastRepositoryAdapterTest {
         assertThat(sql).isNotEmpty();
         String content = sql.get(0).toLowerCase();
         assertThat(content).contains(" ilike ?").contains("escape '\\'").doesNotContain("검색어바인딩");
+    }
+
+    // ---- 사용한 세션 이력 (BC-D059, BC-T066) ----
+
+    @Test
+    void resumeUpdatesVersionOnceThenInsertsOnlyTheNewSessionRow() {
+        Long id = repository.save(newBroadcast("e".repeat(32))).getId();
+        inTransaction(() -> repository.findById(id).orElseThrow().start(SESSION_A, T0));
+        inTransaction(() -> repository.findById(id).orElseThrow().interrupt(SESSION_A, T0.plusSeconds(10)));
+        assertThat(repository.findById(id).orElseThrow().getVersion()).isEqualTo(2L);
+        CapturedSql.clear();
+
+        inTransaction(() -> assertThat(repository.findById(id).orElseThrow().resume(SESSION_B, T0.plusSeconds(20)))
+                .isEqualTo(TransitionOutcome.CHANGED));
+
+        List<String> writes = CapturedSql.statements().stream().map(String::toLowerCase)
+                .filter(sql -> sql.startsWith("update") || sql.startsWith("insert") || sql.startsWith("delete")).toList();
+        assertThat(writes).hasSize(2);
+        assertThat(writes.get(0)).startsWith("update broadcasts").contains("version=?");
+        assertThat(writes.get(1)).startsWith("insert into broadcast_stream_sessions");
+        assertThat(repository.findById(id).orElseThrow().getVersion()).isEqualTo(3L); // 전이당 1회
+        assertThat(jdbc.queryForList("SELECT stream_session_id FROM broadcast_stream_sessions WHERE broadcast_id = ? "
+                + "ORDER BY used_at", UUID.class, id)).containsExactly(SESSION_A, SESSION_B);
+    }
+
+    @Test
+    void startWritesHistoryRowWithTransitionTime() {
+        Broadcast b = newBroadcast("f".repeat(32));
+        b.start(SESSION_A, T0);
+        Long id = repository.save(b).getId();
+
+        assertThat(jdbc.queryForObject("SELECT used_at FROM broadcast_stream_sessions WHERE broadcast_id = ? AND "
+                + "stream_session_id = ?", java.sql.Timestamp.class, id, SESSION_A).toInstant())
+                .isEqualTo(T0.truncatedTo(ChronoUnit.MICROS));
+        assertThat(repository.findById(id).orElseThrow().getVersion()).isZero();
+    }
+
+    private void inTransaction(Runnable work) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> work.run());
     }
 }
