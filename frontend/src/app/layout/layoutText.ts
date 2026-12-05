@@ -2,6 +2,7 @@
 export const LAYOUT_TEXT = {
   serviceName: 'YHS Live Streaming',
   myInfo: '내 정보',
+  manageBroadcasts: '방송 관리',
   welcome: '환영합니다.',
   myInfoLink: '내 정보 보기',
   broadcastsLink: '방송 보기',

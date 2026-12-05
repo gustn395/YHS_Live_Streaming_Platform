@@ -50,6 +50,7 @@
 | FE-T072 | Google 엔드포인트 사전 검사·실제 Google 차단·OIDC 호출 검사(CI·로컬) | (1) Backend 기동 전 `.github/ci/oidc_env_check.py`가 아래 기대값과 **문자열 완전 일치**를 비교한다(접두사·대소문자·공백·끝 `/` 보정 없음). 기준은 `OIDC_STUB_PORT`(1024~65535 숫자, 스텁과 같은 범위)와 `MEMBER_OAUTH_PUBLIC_BASE_URL`(끝 `/` 없음)이고 STUB=`http://127.0.0.1:{OIDC_STUB_PORT}`다: `MEMBER_OAUTH_GOOGLE_AUTHORIZATIONURI`=STUB`/authorize`, `MEMBER_OAUTH_GOOGLE_TOKENURI`=STUB`/token`, `MEMBER_OAUTH_GOOGLE_JWKSETURI`=STUB`/jwks`, `MEMBER_OAUTH_GOOGLE_ISSUERURI`=STUB, `E2E_OIDC_STUB_URL`=STUB, `OIDC_STUB_REDIRECT_URI`=`MEMBER_OAUTH_PUBLIC_BASE_URL`+`/api/v1/auth/oauth2/code/google`. OS 환경변수보다 우선하는 출처도 본다: `SPRING_APPLICATION_JSON`은 있으면 JSON 객체여야 하고 이름에 oauth가 들어간 키가 없어야 하며, `JAVA_TOOL_OPTIONS`·`JDK_JAVA_OPTIONS`·`JAVA_OPTS`·`_JAVA_OPTIONS`에 `member.oauth`가 없어야 한다. 다르면 변수 이름만 출력하고 실패한다. (2) CI는 Backend 기동 전에 `accounts.google.com`·`www.googleapis.com`·`oauth2.googleapis.com`·`openidconnect.googleapis.com`을 `/etc/hosts`에서 127.0.0.1·::1로 묶고 `getent ahosts`로 loopback만 풀리는지 확인한다. (3) globalSetup은 스텁 `/healthz`와, Backend Google 시작의 302 Location이 STUB`/authorize?`로 시작하는지 확인하고 아니면 테스트를 시작하지 않는다. Google E2E는 브라우저의 Google 호스트 요청을 중단하고 기록 0건을 단언한다. (4) 실행 뒤 `.github/ci/oidc_stub_check.py`가 OIDC 프로토콜 호출 기준 Authorization 정상 처리 ≥ 3(허용 2 + 거절 1), 사용자 거절 ≥ 1, Token 정상 교환 ≥ 2(이메일 미확인 포함), JWKS 정상 응답 ≥ 1(Backend 캐시가 만료·새 kid로 다시 받을 수 있어 상한 없음), unexpected = 0을 확인하고 횟수만 출력한다(기준은 E2E-12·13 기준, PR·FULL 같음) | FE-D071 (5), FE-D072 | `.github/ci/tests/test_oidc_env_check.py`·`test_oidc_stub_check.py`, `.github/workflows/e2e-ci.yml`, `e2e/globalSetup.ts`, `e2e/google.spec.ts` |
 | FE-T078 | 관리 화면 문서 이동 | 로그인·OTP 성공 뒤 `from`이 `/manage`·`/manage/…`(쿼리 포함)이면 `window.location.replace(<from>)` 1회이고 router 이동 없음. `/management`·`/manage-other`·`/managex/…`는 관리 경로가 아니라 기존 router 이동, `//manage`·인코딩 점 세그먼트 등 안전하지 않은 값은 FE-D012대로 `/`. `safeRedirect` 기존 검사 회귀 없음 | FE-D089, FE-D012, FE-D036 | `features/auth/managePath.test.ts`, `app/pages/OtpPage.manage.test.tsx` |
 | FE-T079 | 관리 화면으로 계속 버튼 | `/login?from=<관리 경로>`에서 인증 초기화 중에는 버튼 없음, 인증됨이면 "관리 화면으로 계속" 버튼(자동 이동 없음)이고 누르면 `location.replace(from)`, 미인증이면 기존 로그인 폼만, `from`이 관리 경로가 아니면 버튼 없음 | FE-D089 | `app/pages/LoginPage.manage.test.tsx` |
+| FE-T086 | 방송 관리 링크 | 로그인 앱 레이아웃 Header에 "방송 관리" 링크가 있고 `href="/manage/broadcasts"`인 일반 `<a>`(router 이동 아님, 문서 이동). 기존 Header 링크 유지 | FE-D099 | `app/layout/AppLayout.test.tsx` |
 | M-01 | XSRF 실제 브라우저 수동 확인 | 개발 서버에서 `XSRF-TOKEN` 쿠키를 둔 채 Client GET 요청을 보내 Network 탭에 `X-XSRF-TOKEN` 헤더가 없음을 확인한다(상태 변경 요청의 부착은 M-02). 자동 결과와 구분해 기록하고, 하지 않았으면 PASS로 적지 않는다. 운영 빌드에서는 확인할 수 없다는 한계를 함께 적는다 | FE-D014 | 수동 |
 | E2E-04 | 새로고침 인증 복원 | 로그인 뒤 `/app`에서 새로고침 → `/app` 유지, `/me` 200, Refresh 0건. `/me`는 인증 복원 1회 + 회원 프로필 조회 1회(FE-D056)로 2회 | FE-D045, FE-D054 | `e2e/session.spec.ts` (E2E, CI는 PR·main push·수동) |
 | E2E-05 | Access 쿠키 삭제 뒤 Refresh 복원 | 회원 프로필 조회가 끝난 뒤(Header 닉네임 표시) `__Host-yhs_at`만 지우고 새로고침 → `/me` 401 → Refresh 200 → `/me` 200 → `/app` 유지. 뒤이어 회원 프로필 조회 `/me` 1회(FE-D056, 합계 `/me` 3회). 실제 15분 만료가 아니라 같은 401 응답으로 FE 복구 경로를 확인하는 것이다 | FE-D045, FE-D046, FE-D054 | `e2e/session.spec.ts` (E2E, CI는 PR·main push·수동) |
@@ -60,14 +61,14 @@
 
 ## 2. 집계
 
-- 요구사항 85건(FE-T001~FE-T085, FE-T018·FE-T041·FE-T072의 GitHub 실행 검증은 PR 이후) + E2E 16건(E2E-01~15, E2E-ENV) + 수동 4건(M-01~M-04).
-  Vitest 74파일 1245건(전체 1241건 실행 뒤 CodeRabbit 대응으로 페이지 테스트 4건 추가, 전체 재실행 아님. shared/api 156, shared/time 8, features/auth 325, features/login 44, features/otp 65, features/signup 133, features/profile 50,
-  features/password 90, features/withdrawal 60, features/broadcast 25, app 188, src/test 25, scripts 14, e2e/support 62). E2E는 Playwright 15건이고 CI 실행 범위는 [FE-D044](decisions.md#1-확정-결정) (2)와
+- 요구사항 86건(FE-T001~FE-T086(FE-T086은 BC-BE-06 #75 브랜치에서 구현·통과, Merge 전), FE-T018·FE-T041·FE-T072의 GitHub 실행 검증은 PR 이후) + E2E 16건(E2E-01~15, E2E-ENV) + 수동 4건(M-01~M-04).
+  Vitest 74파일 1246건(전체 1241건 실행 뒤 CodeRabbit 대응으로 페이지 테스트 4건, #75 FE-T086 1건 추가, 전체 재실행 아님. shared/api 156, shared/time 8, features/auth 325, features/login 44, features/otp 65, features/signup 133, features/profile 50,
+  features/password 90, features/withdrawal 60, features/broadcast 25, app 189, src/test 25, scripts 14, e2e/support 62). E2E는 Playwright 15건이고 CI 실행 범위는 [FE-D044](decisions.md#1-확정-결정) (2)와
   [FE-D059](member/decisions.md#1-확정-결정)·[FE-D070](member/decisions.md#1-확정-결정)·[FE-D071](member/decisions.md#1-확정-결정)·[FE-D078](member/decisions.md#1-확정-결정)·[FE-D085](member/decisions.md#1-확정-결정)이다(PR 9건, FULL 15건).
   CI 스크립트 unittest(`.github/ci/tests/`)는 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 4장 L1·L2다.
   FE-T001은 명령 실행으로 검증한다. 실행 결과는 [regression-log.md](regression-log.md).
 
-- 파일별([FE-D090](decisions.md#1-확정-결정)): 공통 요구사항 42건·E2E 6건(E2E-04~E2E-08, E2E-ENV)·수동 1건(M-01), [member](member/test-spec.md#2-집계) 요구사항 37건·E2E 10건·수동 2건, [broadcast](broadcast/test-spec.md#2-집계) 요구사항 6건·E2E 0건·수동 1건. 합은 위 FE 전체 집계와 같다.
+- 파일별([FE-D090](decisions.md#1-확정-결정)): 공통 요구사항 43건·E2E 6건(E2E-04~E2E-08, E2E-ENV)·수동 1건(M-01), [member](member/test-spec.md#2-집계) 요구사항 37건·E2E 10건·수동 2건, [broadcast](broadcast/test-spec.md#2-집계) 요구사항 6건·E2E 0건·수동 1건. 합은 위 FE 전체 집계와 같다.
   Vitest 수는 FE 전체로만 센다(모듈 화면의 테스트 파일이 공통 `app/`에도 있다).
 
 ## 3. E2E 실행 절차 (FE-D039, FE-D040)

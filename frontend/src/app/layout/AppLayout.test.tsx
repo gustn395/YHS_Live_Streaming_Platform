@@ -194,3 +194,29 @@ describe('저장 중 세대 변경(FE-T059)', () => {
     expect(screen.queryByText('입력중')).toBeNull();
   });
 });
+
+describe('방송 관리 링크(FE-T086)', () => {
+  it('Header의 방송 관리는 /manage/broadcasts로 가는 일반 링크라 router 이동 없이 문서를 이동한다(FE-D099)', async () => {
+    meSequence(() => HttpResponse.json(local()));
+    const { router, user } = renderApp('/app');
+    const header = await screen.findByRole('banner');
+    const link = within(header).getByRole('link', { name: LAYOUT_TEXT.manageBroadcasts });
+    expect(link).toHaveAttribute('href', '/manage/broadcasts');
+    expect(within(header).getByRole('link', { name: LAYOUT_TEXT.myInfo })).toHaveAttribute('href', '/app/me');
+
+    // router Link는 클릭 기본 동작을 막는다. 일반 링크는 막지 않는다. jsdom 문서 이동은 마지막에 여기서 막는다.
+    let preventedByApp: boolean | null = null;
+    const record = (event: MouseEvent) => {
+      preventedByApp = event.defaultPrevented;
+      event.preventDefault();
+    };
+    document.addEventListener('click', record);
+    try {
+      await user.click(link);
+    } finally {
+      document.removeEventListener('click', record);
+    }
+    expect(preventedByApp).toBe(false);
+    expect(router.state.location.pathname).toBe('/app');
+  });
+});

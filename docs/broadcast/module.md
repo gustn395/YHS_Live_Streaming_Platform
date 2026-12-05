@@ -33,6 +33,7 @@
 - 수정·삭제: [BC-D028~BC-D030](decisions.md#1-확정-결정)에 따라 app 서비스에서 삭제 제외 조회·소유권·상태를 판정한다. 수정 DTO의 제목 필수·설명 삭제 의미를 Spec에 명시하고 성공 본문은 없다. 경쟁은 기존 `@Version`으로 판정한다.
 - 이벤트: Started·Interrupted·Resumed·Ended·Deleted. 발행·소비 방식은 [G-D019](../policy.md#3-공통-결정-이력), 필드는 [BC-T014](test-spec.md#1-요구사항과-합격-기준)를 따른다. BC-W03에서 Deleted부터 구현하며 실제 소비자는 해당 모듈 작업에서 연결한다. [BC-U06](decisions.md#2-미결)은 미결로 유지한다.
 - 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정). 관리 화면 경로 보안 처리는 [G-D021](../policy.md#3-공통-결정-이력), 화면 흐름·오류 화면·실행 검증은 [BC-D035~BC-D037](decisions.md#1-확정-결정).
+- 관리 화면 방송 등록·내 방송 목록(BC-W06): `GET /manage/broadcasts`(내 방송 목록)·`GET /manage/broadcasts/new`(등록 폼)·`POST /manage/broadcasts`(등록). 생성·조회는 REST와 같은 app 서비스와 입력 규칙을 쓰고 ownerId는 인증 주체에서 정한다. 폼 검증 실패·PRG·중복 클릭 방지·목록 페이징·표시는 [BC-D038~BC-D041](decisions.md#1-확정-결정), React 진입 링크는 [FE-D099](../frontend/decisions.md#1-확정-결정).
 - 상세 응답에는 Broadcast 소유 데이터만 담는다([BC-D013](decisions.md#1-확정-결정)).
 - 공개 목록: 노출·정렬 [BC-D031](decisions.md#1-확정-결정), 검색어 [BC-D032](decisions.md#1-확정-결정), 페이지·항목·닉네임 일괄 조회 [BC-D033](decisions.md#1-확정-결정), JPA 조회와 성능 확인 [BC-D034](decisions.md#1-확정-결정).
 
@@ -66,6 +67,15 @@
   [G-D021](../policy.md#3-공통-결정-이력)·[BC-D036](decisions.md#1-확정-결정)). 테스트: app `ManageSecurityIntegrationTest`(MockMvc, 운영 체인)·
   `ManageRenderingIntegrationTest`(RANDOM_PORT Tomcat·Jasper, 실제 HttpSession 생성 수 0)·`ManageSessionStoreUnavailableIntegrationTest`(RANDOM_PORT, 503 HTML),
   테스트 전용 POST·예외 Controller는 스캔 밖 `testsupport.ManageTestEndpoints`(운영 WAR 제외). BC-T043~T046.
+- 관리 화면 방송 등록·내 방송 목록(BC-W06, Issue #75 작업 트리): in `ManageBroadcastViewController`(GET `/manage/broadcasts` → `manage/broadcasts/list`,
+  GET `/manage/broadcasts/new` → `manage/broadcasts/new`, POST `/manage/broadcasts`). 소유자는 `@CurrentMember`, 폼은 REST와 같은
+  `BroadcastCreateRequest`를 `@Valid @ModelAttribute("form")`으로 바인딩(ownerId 필드 없음)하고 `BroadcastService.create`·`findMine`을 그대로 쓴다.
+  검증 실패는 같은 View를 400으로(다시 그리는 값은 BC-D024 정규화(strip, 공백만인 설명은 null) 뒤 값), 성공은 `RedirectView` 303 `?result=created`(global `ManageResult.CREATED`, [BC-D038](decisions.md#1-확정-결정)·[BC-D039](decisions.md#1-확정-결정)).
+  page 정규화는 Controller의 `normalizePage`(크기 20), 목록 줄은 public 중첩 record `ManageBroadcastItem`(상태 문구·`Asia/Seoul` 시각, JSP EL이
+  반사로 읽으므로 public, [BC-D041](decisions.md#1-확정-결정)). JSP `manage/broadcasts/new.jsp`(폼 안 `csrf-field.jspf`, 제목 `required`, 인라인 중복 제출 방지
+  스크립트 `data-submit-once`, [BC-D040](decisions.md#1-확정-결정))·`list.jsp`, `manage/home.jsp`에 내 방송 링크. 출력은 모두 `c:out`.
+  테스트: app `ManageBroadcastSecurityIntegrationTest`(MockMvc, 운영 체인, REST와 같은 경계 판정)·`ManageBroadcastRenderingIntegrationTest`(RANDOM_PORT,
+  폼 숨김 필드 실제 제출·이스케이프·세션 0). BC-T047·T048, BC-T044·T046 이월분. 한계(미해결): JSP 렌더링 단계 예외는 500 HTML 오류 화면이 아니라 401 빈 본문이 된다([BC-U11](decisions.md#2-미결), BC-W13).
 - 테스트: 기존 BC-T001~T005·T040·T036~T039 외에 BC-W03 범위의 BC-T008~T014·T041, BC-W04 범위의 BC-T006·T007·T042 및 BC-T031·T032를 검증한다([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이·삭제 시각은 호출자 Clock이다.
 
 ## 3. 공개 API

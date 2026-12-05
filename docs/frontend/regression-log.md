@@ -979,3 +979,15 @@ BC-BE-05 PR CodeRabbit 지적(이 문서 BC-BE-05 절의 "E2E 실행하지 않�
 | FULL 실행 | `e2e-run` 단계 `Run Playwright (FULL)`·`Verify E2E result (count·scope)`·`Verify HIBP stub calls`·`Verify OIDC stub calls` | 모두 success. 실행 건수 숫자는 로그(열람에 인증 필요)를 보지 않아 직접 확인하지 않았고, 건수·범위 판정은 `Verify E2E result` 단계 성공으로만 확인 |
 | 같은 커밋의 다른 CI | Backend CI·Frontend CI(같은 head) | success |
 | 로컬 Full E2E | 실행하지 않음 | CI 결과로 갈음(사용자 지시: CI 성공 시 중복 실행 안 함) |
+### 2026-12-05 BC-BE-06(Issue #75) 방송 관리 링크 — 브랜치 `feature/75-broadcast-jsp-create-list`, 기준 커밋 0a10421 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run src/app/layout/AppLayout.test.tsx` | 9건 중 1 실패(의도): FE-T086 "방송 관리" 링크 없음 |
+| GREEN | 같은 명령 | 9건 통과 |
+| 변이 확인 | 링크를 router `Link`로 바꿔 `-t "FE-T086"` 실행 뒤 원복 | 실패(`expected true to be false`, 클릭 기본 동작이 막힘) → 원복 확인 |
+| S5 | `npx vitest run src/app` / `npm run lint` / `npm run typecheck` | 13파일 157건 통과 / exit 0 / exit 0 |
+| build (2026-12-05 01:48~01:49) | `npm run build` (Commit 직전) | 성공(exit 0), `check-dist: 가안 표지 없음` |
+| 전체 Vitest | 미실행 | 범위 밖(④: src/app 범위) |
+| E2E | 실행하지 않음 | 관리 화면 브라우저 흐름은 BC-FE-03(BC-T035) |
+| main 병합 뒤 (2026-12-05 02:06~02:07) | origin/main 11c5fe9(#76, BC-FE-01) 일반 merge 후 `npx vitest run src/app src/features/broadcast` / lint / typecheck / `npm run build` | 17파일 214건 통과(AppLayout 9건, "방송 보기"·"방송 관리" 링크 공존) / 0 / 0 / 성공·가안 표지 없음. 전체 Vitest·E2E 미실행 |

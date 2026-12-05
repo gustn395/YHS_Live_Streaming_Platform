@@ -9,7 +9,9 @@ import java.util.Optional;
  */
 public enum ManageResult {
 
-    SAVED("saved", "저장했습니다.");
+    SAVED("saved", "저장했습니다."),
+    /** 방송 등록 성공(BC-D039). */
+    CREATED("created", "방송을 등록했습니다.");
 
     private final String code;
     private final String message;
