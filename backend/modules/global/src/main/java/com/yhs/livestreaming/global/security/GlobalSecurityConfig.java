@@ -13,6 +13,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
@@ -24,6 +25,8 @@ import com.yhs.livestreaming.global.auth.LoginSessionVerifier;
 import com.yhs.livestreaming.global.security.csrf.SpaCsrfTokenRequestHandler;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenAuthenticationFilter;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenVerifier;
+import com.yhs.livestreaming.global.security.manage.ManageErrorDispatchMatcher;
+import com.yhs.livestreaming.global.security.manage.ManageErrorPageFilter;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
@@ -40,6 +43,10 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  *     <li>JSP View: 서버가 {@code /WEB-INF/views/**}로 forward한 요청(FORWARD 디스패치)만 허용한다. 내장 Tomcat은 forward에도
  *     인가 필터를 다시 적용하므로, 없으면 원래 요청에서 이미 인가된 화면이나 오류 화면이 401이 된다. 클라이언트가 직접 보낸
  *     요청(REQUEST 디스패치)은 이 규칙에 걸리지 않는다(BC-D036·BC-D037).</li>
+ *     <li>관리 화면 컨테이너 오류: 원래 요청이 관리 경로인 ERROR 디스패치({@code /error})만 허용하고, 같은 매처로 인가 필터 뒤의
+ *     {@link ManageErrorPageFilter}가 관리 HTML 오류 화면으로 응답한다. stateless 체인은 ERROR 디스패치에서 인증을 복원하지 않아,
+ *     없으면 View 렌더링 예외가 401 빈 본문이 된다. 그 처리 중 오류 화면 JSP로 가는 내부 렌더링(내장 Tomcat에서 ERROR로 보임)의
+ *     허용 조건도 이 매처가 갖는다. 직접 요청한 {@code /error}와 관리 밖 ERROR 디스패치는 바뀌지 않는다(G-D022).</li>
  * </ul>
  * Access 쿠키 인증 필터({@link AccessTokenAuthenticationFilter})는 익명 인증 필터 앞에 둔다(MB-D012).
  */
@@ -75,6 +82,8 @@ public class GlobalSecurityConfig {
         RequestMatcher publicRequests = new OrRequestMatcher(publicMatchers);
         RequestMatcher jspViewForwards = new AndRequestMatcher(
                 new DispatcherTypeRequestMatcher(DispatcherType.FORWARD), paths.matcher(JSP_VIEWS));
+        // G-D022: 인가 허용과 오류 화면 처리가 같은 매처를 쓴다(오류 View 내부 렌더링 조건도 매처 안, (5))
+        ManageErrorDispatchMatcher manageErrorDispatches = new ManageErrorDispatchMatcher();
 
         http
                 // G-D014: SPA 이중 제출. 공개 경로(로그인·가입·OTP)의 상태 변경 요청도 보호한다(무시 경로 없음).
@@ -94,11 +103,14 @@ public class GlobalSecurityConfig {
                 .addFilterBefore(new AccessTokenAuthenticationFilter(
                                 accessTokenVerifier, loginSessionVerifier, handlerExceptionResolver, publicRequests),
                         AnonymousAuthenticationFilter.class)
+                // G-D022: Bean으로 만들지 않고 여기서 한 번만 등록한다(서블릿 필터 중복 방지). 인가를 통과한 뒤에만 실행된다.
+                .addFilterAfter(new ManageErrorPageFilter(manageErrorDispatches), AuthorizationFilter.class)
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(new ProblemDetailAuthenticationEntryPoint(handlerExceptionResolver))
                         .accessDeniedHandler(new ProblemDetailAccessDeniedHandler(handlerExceptionResolver)))
                 .authorizeHttpRequests(authorize -> {
                     authorize.requestMatchers(jspViewForwards).permitAll();
+                    authorize.requestMatchers(manageErrorDispatches).permitAll();
                     authorize.requestMatchers(publicRequests).permitAll();
                     authorize.requestMatchers(ADMIN_PATHS).hasRole(ADMIN_ROLE);
                     authorize.anyRequest().authenticated();

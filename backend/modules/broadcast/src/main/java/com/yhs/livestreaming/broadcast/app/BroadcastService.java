@@ -43,6 +43,12 @@ public class BroadcastService {
         this.events = events;
     }
 
+    /** 수정 화면에 보일 자기 방송. 수정·삭제와 같은 삭제 제외 조회 → 소유권 판정이다(BC-D029, BC-D042 (1)). */
+    @Transactional(readOnly = true)
+    public Broadcast getOwned(long id, long ownerId) {
+        return ownedBroadcast(id, ownerId);
+    }
+
     /** 삭제 제외 조회 → 소유권 판정 뒤 제목·설명을 변경한다(BC-D028·D029). */
     @Transactional
     public void update(long id, long ownerId, String title, String description) {

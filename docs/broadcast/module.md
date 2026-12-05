@@ -34,6 +34,8 @@
 - 이벤트: Started·Interrupted·Resumed·Ended·Deleted. 발행·소비 방식은 [G-D019](../policy.md#3-공통-결정-이력), 필드는 [BC-T014](test-spec.md#1-요구사항과-합격-기준)를 따른다. BC-W03에서 Deleted부터 구현하며 실제 소비자는 해당 모듈 작업에서 연결한다. [BC-U06](decisions.md#2-미결)은 미결로 유지한다.
 - 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정). 관리 화면 경로 보안 처리는 [G-D021](../policy.md#3-공통-결정-이력), 화면 흐름·오류 화면·실행 검증은 [BC-D035~BC-D037](decisions.md#1-확정-결정).
 - 관리 화면 방송 등록·내 방송 목록(BC-W06): `GET /manage/broadcasts`(내 방송 목록)·`GET /manage/broadcasts/new`(등록 폼)·`POST /manage/broadcasts`(등록). 생성·조회는 REST와 같은 app 서비스와 입력 규칙을 쓰고 ownerId는 인증 주체에서 정한다. 폼 검증 실패·PRG·중복 클릭 방지·목록 페이징·표시는 [BC-D038~BC-D041](decisions.md#1-확정-결정), React 진입 링크는 [FE-D099](../frontend/decisions.md#1-확정-결정).
+- 관리 화면 방송 수정·삭제(BC-W07): `GET·POST /manage/broadcasts/{id}/edit`(수정 폼·수정)·`POST /manage/broadcasts/{id}/delete`(논리 삭제). REST와 같은 app 서비스·판정 순서(삭제 제외 조회 → 소유권 → 상태)를 쓰고, GET 수정 화면도 소유권을 판정한다. 잘못된 `{id}`는 Controller에서 404로 처리한다. 폼·PRG·삭제 확인·409 오류 화면은 [BC-D042~BC-D044](decisions.md#1-확정-결정).
+- 관리 화면 컨테이너 오류(BC-W13): View 렌더링 예외·`sendError`의 ERROR 디스패치는 원래 URI가 관리 경로일 때만 global 보안 체인이 허용하고 관리 HTML 오류 화면으로 응답한다([G-D022](../policy.md#3-공통-결정-이력)). 구현 위치(global `security.manage`·`GlobalSecurityConfig`)는 global 모듈 문서 As-Is에 적는다.
 - 상세 응답에는 Broadcast 소유 데이터만 담는다([BC-D013](decisions.md#1-확정-결정)).
 - 공개 목록: 노출·정렬 [BC-D031](decisions.md#1-확정-결정), 검색어 [BC-D032](decisions.md#1-확정-결정), 페이지·항목·닉네임 일괄 조회 [BC-D033](decisions.md#1-확정-결정), JPA 조회와 성능 확인 [BC-D034](decisions.md#1-확정-결정).
 
@@ -75,7 +77,19 @@
   반사로 읽으므로 public, [BC-D041](decisions.md#1-확정-결정)). JSP `manage/broadcasts/new.jsp`(폼 안 `csrf-field.jspf`, 제목 `required`, 인라인 중복 제출 방지
   스크립트 `data-submit-once`, [BC-D040](decisions.md#1-확정-결정))·`list.jsp`, `manage/home.jsp`에 내 방송 링크. 출력은 모두 `c:out`.
   테스트: app `ManageBroadcastSecurityIntegrationTest`(MockMvc, 운영 체인, REST와 같은 경계 판정)·`ManageBroadcastRenderingIntegrationTest`(RANDOM_PORT,
-  폼 숨김 필드 실제 제출·이스케이프·세션 0). BC-T047·T048, BC-T044·T046 이월분. 한계(미해결): JSP 렌더링 단계 예외는 500 HTML 오류 화면이 아니라 401 빈 본문이 된다([BC-U11](decisions.md#2-미결), BC-W13).
+  폼 숨김 필드 실제 제출·이스케이프·세션 0). BC-T047·T048, BC-T044·T046 이월분. JSP 렌더링 단계 예외는 BC-W13(#78)부터 500 HTML 오류 화면이다([BC-U11](decisions.md#2-미결) 해소, [G-D022](../policy.md#3-공통-결정-이력), 구현은 global).
+- 관리 화면 방송 수정·삭제(BC-W07, Issue #78 작업 트리): 같은 `ManageBroadcastViewController`에 GET·POST `/manage/broadcasts/{id}/edit`(View
+  `manage/broadcasts/edit`)·POST `/{id}/delete`. 경로 ID는 문자열로 받아 `parseId`(`Long.parseLong`, 1 미만·형식 오류는 `BROADCAST_NOT_FOUND` 404)로
+  바꾼다. 부호(`+5`)·앞자리 0(`007`)은 같은 ID로 읽는다(S6-Q2=a, 존재·소유권 판정은 그대로). GET은 `BroadcastService.getOwned`(기존 `ownedBroadcast`: 삭제 제외 조회 → 소유권, 읽기 전용 트랜잭션), POST는 REST DTO
+  `BroadcastUpdateRequest`를 `@Valid @ModelAttribute("form")`으로 바인딩하고 검증 실패 때도 `getOwned`로 존재·소유권을 먼저 판정한 뒤 400 재렌더링,
+  성공은 `update`·`delete` 뒤 `RedirectView` 303 `?result=updated|deleted`(global `ManageResult.UPDATED`·`DELETED`). 서비스 트랜잭션의
+  `OptimisticLockingFailureException`은 Controller가 `BROADCAST_CHANGE_CONFLICT`(409)로 바꿔 던지고, 삭제 불가 상태는 서비스의 `BROADCAST_DELETE_NOT_ALLOWED`(409)를
+  그대로 던져 관리 화면 오류 처리기가 HTML 오류 화면(409 고정 문구)으로 응답한다([BC-D042~BC-D044](decisions.md#1-확정-결정)). 수정 화면 값은 public 중첩 record
+  `ManageBroadcastEdit`(상태·문구·삭제 가능 여부, 삭제 가능 여부는 도메인 `Broadcast.isDeletableStatus()`로 `softDelete`와 같은 규칙), 목록 줄
+  `ManageBroadcastItem`에 `id`를 더해 "수정" 링크를 둔다. JSP `edit.jsp`(두 폼 모두 `csrf-field.jspf`, 삭제 폼 `data-confirm-delete`, 인라인 스크립트가 확인 취소 때
+  제출·비활성화를 하지 않고 `data-submit-once`·`pageshow` 복구는 BC-D040과 같음). 테스트: app `ManageBroadcastEditSecurityIntegrationTest`(MockMvc)·
+  `ManageBroadcastEditRenderingIntegrationTest`(RANDOM_PORT), `BroadcastMutationTransactionIntegrationTest`(JSP 경쟁 409·커밋 뒤 이벤트 1회), broadcast
+  `ManageBroadcastViewControllerTest`(ID 경계). BC-T050·T051.
 - 테스트: 기존 BC-T001~T005·T040·T036~T039 외에 BC-W03 범위의 BC-T008~T014·T041, BC-W04 범위의 BC-T006·T007·T042 및 BC-T031·T032를 검증한다([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이·삭제 시각은 호출자 Clock이다.
 
 ## 3. 공개 API
