@@ -17,14 +17,14 @@ main에 있어야 하는 작업이다. API 계약(Spec)이 정해지면 Mock으�
 | BC-W03 | BC-BE-03 | P0 | 방송 수정·논리 삭제·소유권 | BC-W02 | PATCH·DELETE·Spec([BC-D028~BC-D030](decisions.md#1-확정-결정)), app 소유권 검증, [G-D019](../policy.md#3-공통-결정-이력) 기반 BroadcastDeletedEvent, BC-T008~014의 담당 범위·BC-T041 검증. BC-W02 완료 표시·BC-W12 이월 기록 포함, BC-W12 구현 제외 | #68 | 완료(PR #70) |
 | BC-W04 | BC-BE-04 | P0 | 공개 목록·검색·페이징 | BC-W02 | LIVE·INTERRUPTED만 노출·LIVE 우선 정렬·INTERRUPTED 표시·삭제 방송 제외([BC-D031](decisions.md#1-확정-결정)), 제목 검색([BC-D032](decisions.md#1-확정-결정)), 페이징(크기 100 이하)·닉네임 일괄 조회([BC-D033](decisions.md#1-확정-결정)), 성능 확인(JPA, MyBatis 없음, [BC-D034](decisions.md#1-확정-결정)), 비로그인 목록 허용 테스트 | #69 | 완료(PR #72) |
 | BC-W05 | BC-BE-05 | P1 | JSP 실행·인증 공통 기반 | Member 완료 | [BC-D004](decisions.md#1-확정-결정) 범위 전체와 [BC-U02](decisions.md#2-미결) 결정, 재사용할 레이아웃·오류 페이지로 실제 렌더링 검증, REST 미인증 401 JSON 유지·Member·React 인증 회귀 | #71 | 완료(PR #74) |
-| BC-W06 | BC-BE-06 | P1 | JSP 방송 등록·내 방송 목록(Controller·View) | BC-W02, BC-W05 | `/manage/broadcasts`(GET·POST)·`/new`, 인증·인가·CSRF·PRG, 제출 중 중복 클릭 방지([BC-D012](decisions.md#1-확정-결정)), 현재 상태 표시, 실제 렌더링 테스트, React에서 JSP로 들어가는 링크. 세부 [BC-D038~BC-D041](decisions.md#1-확정-결정)·[FE-D099](../frontend/decisions.md#1-확정-결정), BC-T029·T047·T048, BC-W05 이월(폼 안 CSRF 필드·사용자 입력 이스케이프 검증) | #75 | 진행 중 |
-| BC-W07 | BC-BE-07 | P1 | JSP 방송 수정·삭제(Controller·View) | BC-W03, BC-W06, BC-W13 | `/manage/broadcasts/{id}/edit`(GET·POST)·`/delete`, 타인 거부, 상태별 삭제 제한 안내, CSRF·PRG, 실제 렌더링 테스트 | — | 대기 |
+| BC-W06 | BC-BE-06 | P1 | JSP 방송 등록·내 방송 목록(Controller·View) | BC-W02, BC-W05 | `/manage/broadcasts`(GET·POST)·`/new`, 인증·인가·CSRF·PRG, 제출 중 중복 클릭 방지([BC-D012](decisions.md#1-확정-결정)), 현재 상태 표시, 실제 렌더링 테스트, React에서 JSP로 들어가는 링크. 세부 [BC-D038~BC-D041](decisions.md#1-확정-결정)·[FE-D099](../frontend/decisions.md#1-확정-결정), BC-T029·T047·T048, BC-W05 이월(폼 안 CSRF 필드·사용자 입력 이스케이프 검증) | #75 | 완료(PR #77) |
+| BC-W07 | BC-BE-07 | P1 | JSP 방송 수정·삭제(Controller·View) | BC-W03, BC-W06, BC-W13 | `/manage/broadcasts/{id}/edit`(GET·POST)·`/delete`, 타인 거부, 상태별 삭제 제한 안내, CSRF·PRG, 실제 렌더링 테스트. 세부 [BC-D042~BC-D044](decisions.md#1-확정-결정), BC-T030·T050·T051. BC-W13 검증 뒤 구현 | #78 | 완료(PR #80) |
 | BC-W08 | BC-BE-08 | P1 | Streaming 연계 계약·최초 시작·비정상 중단 | BC-W01, BC-W03 | 공개 패키지 `broadcast.app.api`(전이 명령, 상태·소유·송출 허용 조회, [BC-D011](decisions.md#1-확정-결정)·[BC-D015](decisions.md#1-확정-결정)), 대사 포트(3가지 결과, 구현체 없어도 기동, [BC-D007](decisions.md#1-확정-결정)), 요청자 소유권 판정([BC-D008](decisions.md#1-확정-결정)), 회원 ACTIVE 확인, LIVE 중 송출 불허(순서 역전 예방), 송출 세션 ID로 오래된 Hook 무시, READY→LIVE·LIVE→INTERRUPTED(마감 저장), Started·Interrupted 이벤트, 낙관적 잠금(`@Version`, 조건부 UPDATE 없음 [BC-D052](decisions.md#1-확정-결정))으로 중복 전이·이벤트 없음과 동시성 테스트, ArchUnit 규칙([G-D015](../policy.md#3-공통-결정-이력)), 테스트 대역. 세부 [BC-D050~BC-D058](decisions.md#1-확정-결정), BC-T060~T065 | #79 | 진행 중 |
 | BC-W09 | BC-BE-09 | P1 | 180초 재연결·명시적 종료 | BC-W08 | INTERRUPTED→LIVE(재인증 3요건·`now < deadline`·쓴 적 없는 새 세션, 이전 세션 재사용 거부·판정 방식 [BC-U09](decisions.md#2-미결), [BC-D009](decisions.md#1-확정-결정)·[BC-D010](decisions.md#1-확정-결정)), LIVE·INTERRUPTED→ENDED(소유자, ENDED 먼저 커밋), 중복 종료는 이벤트 없이 성공, ENDED 이후 Hook 무시, 종료와 중단 Hook 경합, 종료 로직 하나로 공유, Resumed·Ended 이벤트, 경계값·동시성 테스트 | — | 대기 |
 | BC-W10 | BC-BE-10 | P1 | 자동 종료 Scheduler·재시작 상태 대사 | BC-W09 | 5초 주기·저장된 마감 기준 조건부 UPDATE, BC-W09 종료 로직 재사용, 모듈 설정으로 끄기([G-D016](../policy.md#3-공통-결정-이력)), 재시작 뒤 미완료 중단 방송 처리, LIVE 대사(조회 불가는 상태 유지, 구현체 없으면 건너뜀, [BC-U08](decisions.md#2-미결)), 만료와 재연결 기본 경쟁 테스트, 조건부 UPDATE의 version·updated_at 갱신과 영속성 컨텍스트 정합성 검토 기록([BC-D021](decisions.md#1-확정-결정)) | — | 대기 |
 | BC-W11 | BC-BE-11 | P2 | 복합 경쟁·모듈 통합 검증 | BC-W01~W10, BC-W12, BC-W13 | 만료·재연결·종료·Hook 복합 경쟁, 중복 이벤트 없음, Swagger 상태 Enum·응답·오류와 Spec 일치, 모듈 경계, 원문 완료 기준 1·3·4 확인, module.md As-Is·test-spec 집계 마무리 | — | 대기 |
 | BC-W12 | BC-BE-12 | P1 | 회원 탈퇴·방송 생성 경합 대응 | BC-W03 | [BC-U10](decisions.md#2-미결)·BC-U05 연계 설계 후 구현·검증. BC-W03 이후, 공개 운영 전 처리. 구체 해법은 미확정이며 BC-W03에서는 기록만 함 | — | 대기 |
-| BC-W13 | BC-BE-13 | P1 | 관리 화면 렌더링 예외 오류 응답([BC-U11](decisions.md#2-미결) 결함 수정) | BC-W05 | JSP 렌더링 단계 예외가 [BC-D036](decisions.md#1-확정-결정)의 500 HTML 오류 화면·실제 상태 코드로 응답(현재 401 빈 본문). 검증: 실제 JSP 렌더링 예외(`RANDOM_PORT`), ERROR 디스패치 인가, 직접 `/error` 접근, 오류 처리 재귀 방지, 기존 REST 오류 계약(ProblemDetail) 유지, 응답 commit 뒤 오류의 한계 구분, S10(global 보안 체인 변경) | — | 대기 |
+| BC-W13 | BC-BE-13 | P1 | 관리 화면 렌더링 예외 오류 응답([BC-U11](decisions.md#2-미결) 결함 수정) | BC-W05 | JSP 렌더링 단계 예외가 [BC-D036](decisions.md#1-확정-결정)의 500 HTML 오류 화면·실제 상태 코드로 응답(현재 401 빈 본문). 검증: 실제 JSP 렌더링 예외(`RANDOM_PORT`), ERROR 디스패치 인가, 직접 `/error` 접근, 오류 처리 재귀 방지, 기존 REST 오류 계약(ProblemDetail) 유지, 응답 commit 뒤 오류의 한계 구분, S10(global 보안 체인 변경). 해법 [G-D022](../policy.md#3-공통-결정-이력), BC-T049. BC-W07과 같은 Issue에서 먼저 구현·검증 | #78 | 완료(PR #80) |
 
 ### Frontend (React)
 
@@ -32,7 +32,7 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 | 별칭 | 우선 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
-| BC-FE-01 | P0 | Broadcast API 연동·React 방송 목록 | BC-W04 | 공통 API Client·인증 기반 재사용, FE-U06 결정([BC-U07](decisions.md#2-미결)), 목록·검색·페이징·상태 표시, 비로그인 조회 | #73 | 진행 중([FE-W13](../frontend/broadcast/PROGRESS.md#1-작업-상태)) |
+| BC-FE-01 | P0 | Broadcast API 연동·React 방송 목록 | BC-W04 | 공통 API Client·인증 기반 재사용, FE-U06 결정([BC-U07](decisions.md#2-미결)), 목록·검색·페이징·상태 표시, 비로그인 조회 | #73 | 완료(PR #76, [FE-W13](../frontend/broadcast/PROGRESS.md#1-작업-상태)) |
 | BC-FE-02 | P0 | React 방송 상세·상태별 UI·재연결 안내 | BC-FE-01, BC-W02 | 상태 갱신 방식 결정(BC-U07), 남은 시간은 서버의 `reconnectDeadlineAt` 기준, 0초가 돼도 ENDED로 확정하지 않음, 4가지 상태 MSW 테스트 | — | 대기 |
 | BC-FE-03 | P2 | Broadcast 독립 E2E | BC-FE-01, BC-FE-02, BC-W07 | React↔JSP 흐름(로그인 뒤 `/manage` 복귀 포함), 인증·권한·오류, 불변식을 지키는 SQL Fixture로 4가지 상태([BC-D014](decisions.md#1-확정-결정)) | — | 대기 |
 
@@ -49,8 +49,6 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 | 녹화 이벤트 소비, 다시보기 영역 | recording | [recording PROGRESS](../recording/PROGRESS.md) |
 
 ## 2. 차단 요소
-
-- BC-W07(JSP 수정·삭제)은 BC-W13(관리 화면 렌더링 예외가 401 빈 본문이 되는 [BC-U11](decisions.md#2-미결) 결함) 뒤에 Merge한다. BC-W06(#75)은 이 결함을 고치지 않았다.
 
 - BC-W08~W10의 실제 미디어 연동과 원문 완료 기준 2는 Streaming 모듈 구현이 필요하다([BC-D014](decisions.md#1-확정-결정)). Broadcast 독립 구현·검증은 막지 않는다.
 - ~~BC-FE-01은 frontend Worktree 작업 순서(FE-09 진행 중) 뒤에 시작한다.~~ — 해소: FE-W13(#73)으로 착수.

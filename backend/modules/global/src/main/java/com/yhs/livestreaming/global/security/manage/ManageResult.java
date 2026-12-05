@@ -11,7 +11,11 @@ public enum ManageResult {
 
     SAVED("saved", "저장했습니다."),
     /** 방송 등록 성공(BC-D039). */
-    CREATED("created", "방송을 등록했습니다.");
+    CREATED("created", "방송을 등록했습니다."),
+    /** 방송 수정 성공(BC-D042). */
+    UPDATED("updated", "방송을 수정했습니다."),
+    /** 방송 삭제 성공(BC-D043). */
+    DELETED("deleted", "방송을 삭제했습니다.");
 
     private final String code;
     private final String message;

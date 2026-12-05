@@ -37,6 +37,7 @@ import org.springframework.web.servlet.ModelAndView;
  */
 public class ManageExceptionResolver implements HandlerExceptionResolver {
 
+    /** 관리 화면 공통 오류 JSP. ERROR 디스패치 안의 내부 렌더링 허용은 {@link ManageErrorDispatchMatcher}가 판정한다(G-D022 (5)). */
     static final String ERROR_VIEW = "/WEB-INF/views/error/manage-error.jsp";
     static final String ERROR_STATUS_ATTRIBUTE = "errorStatus";
     private static final String LOGIN_PATH = "/login";
@@ -106,13 +107,18 @@ public class ManageExceptionResolver implements HandlerExceptionResolver {
         return query == null ? path : path + "?" + query;
     }
 
-    private static void render(HttpServletRequest request, HttpServletResponse response, int status) {
+    /**
+     * 상태 코드를 먼저 정한 뒤 공통 오류 화면으로 forward한다. Controller 단계 오류(이 처리기)와 컨테이너 ERROR 디스패치
+     * ({@link ManageErrorPageFilter})가 함께 쓴다. forward가 실패해도 예외를 다시 던지지 않는다: 상태 코드는 이미 오류 값이라 200이
+     * 되지 않고, 예외를 컨테이너로 넘기면 오류 처리가 다시 시작되거나 컨테이너 기본 오류 화면에 내부 정보가 나올 수 있다(G-D022 (2)).
+     */
+    static void render(HttpServletRequest request, HttpServletResponse response, int status) {
         response.resetBuffer();
         response.setStatus(status);
         request.setAttribute(ERROR_STATUS_ATTRIBUTE, status);
         try {
             request.getRequestDispatcher(ERROR_VIEW).forward(request, response);
-        } catch (ServletException | IOException e) {
+        } catch (ServletException | IOException | RuntimeException e) {
             log.error("관리 화면 오류 화면을 렌더링하지 못했다: {} {}", request.getMethod(), request.getRequestURI(), e);
         }
     }

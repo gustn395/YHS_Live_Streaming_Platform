@@ -114,11 +114,16 @@ public class Broadcast extends BaseTimeEntity {
         if (deletedAt != null) {
             return TransitionOutcome.ALREADY_APPLIED;
         }
-        if (status != BroadcastStatus.READY && status != BroadcastStatus.ENDED) {
+        if (!isDeletableStatus()) {
             return TransitionOutcome.REJECTED;
         }
         deletedAt = micros(now);
         return TransitionOutcome.CHANGED;
+    }
+
+    /** 논리 삭제할 수 있는 상태(READY·ENDED)인지. 화면 안내도 같은 규칙을 쓴다(BC-D029, BC-D043 (2)). */
+    public boolean isDeletableStatus() {
+        return status == BroadcastStatus.READY || status == BroadcastStatus.ENDED;
     }
 
     /** 최초 시작(실제 송출 확인): READY → LIVE. */

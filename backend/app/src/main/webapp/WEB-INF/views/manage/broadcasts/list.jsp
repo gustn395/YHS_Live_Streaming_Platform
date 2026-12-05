@@ -1,6 +1,7 @@
 <%@ page contentType="text/html;charset=UTF-8" pageEncoding="UTF-8" session="false" trimDirectiveWhitespaces="true" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
-<%-- 내 방송 목록(BC-D041). 크기 20, 화면 page는 1부터. 상태는 글자로 구분하고 시각은 Asia/Seoul이다. 출력은 모두 c:out이다. --%>
+<%-- 내 방송 목록(BC-D041). 크기 20, 화면 page는 1부터. 상태는 글자로 구분하고 시각은 Asia/Seoul이다. 행마다 수정 링크(BC-D042 (5)).
+     출력은 모두 c:out이다. --%>
 <c:set var="pageTitle" value="내 방송"/>
 <%@ include file="../layout-top.jspf" %>
 <h1>내 방송</h1>
@@ -17,13 +18,14 @@
   </c:when>
   <c:otherwise>
     <table>
-      <thead><tr><th scope="col">제목</th><th scope="col">상태</th><th scope="col">등록 시각</th></tr></thead>
+      <thead><tr><th scope="col">제목</th><th scope="col">상태</th><th scope="col">등록 시각</th><th scope="col">관리</th></tr></thead>
       <tbody>
       <c:forEach var="item" items="${items}">
         <tr>
           <td><c:out value="${item.title}"/></td>
           <td data-status="<c:out value='${item.status}'/>"><c:out value="${item.statusLabel}"/></td>
           <td><time datetime="<c:out value='${item.createdAt}'/>"><c:out value="${item.createdAtText}"/></time></td>
+          <td><a href="/manage/broadcasts/<c:out value='${item.id}'/>/edit">수정</a></td>
         </tr>
       </c:forEach>
       </tbody>

@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static testsupport.TestAuthentications.member;
 
@@ -47,12 +48,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 import testsupport.AppIntegrationTest;
 import testsupport.RealCsrf;
 
-/** BC-T014·T041: 실제 트랜잭션 종료와 동일 version 경쟁을 검증한다. 자동 롤백 테스트가 아니다. */
+/**
+ * BC-T014·T041: 실제 트랜잭션 종료와 동일 version 경쟁을 검증한다. 자동 롤백 테스트가 아니다. 관리 화면(JSP) 수정·삭제의
+ * 같은 경로(BC-T050·T051, BC-D044)도 여기서 확인한다.
+ */
 @SpringBootTest
 @AutoConfigureMockMvc
 @AppIntegrationTest
 @Import(BroadcastMutationTransactionIntegrationTest.EventTestConfiguration.class)
 class BroadcastMutationTransactionIntegrationTest {
+
+    private static final String ERROR_VIEW = "/WEB-INF/views/error/manage-error.jsp";
 
     @Autowired
     private MockMvc mockMvc;
@@ -192,6 +198,43 @@ class BroadcastMutationTransactionIntegrationTest {
     @ParameterizedTest
     @CsvSource({"PATCH,PATCH", "PATCH,DELETE", "DELETE,PATCH", "DELETE,DELETE"})
     void staleRequestConflictsAndOnlyCommittedDeletionIsConsumed(String loser, String winner) throws Exception {
+        MvcResult failed = raceStaleAgainst(loser, winner);
+
+        assertThat(failed.getResponse().getStatus()).isEqualTo(409);
+        assertThat(failed.getResponse().getContentAsString()).contains("BROADCAST_CHANGE_CONFLICT");
+        assertCommittedWinnerOnly(loser, winner);
+    }
+
+    /**
+     * BC-T050·BC-T051(BC-D044): 관리 화면 수정·삭제도 같은 app 서비스 트랜잭션의 실제 낙관적 잠금 실패를 409 HTML 오류 화면으로
+     * 응답하고 롤백한다(500 아님). 이긴 요청은 REST다.
+     */
+    @ParameterizedTest
+    @CsvSource({"JSP_EDIT,PATCH", "JSP_EDIT,DELETE", "JSP_DELETE,PATCH", "JSP_DELETE,DELETE"})
+    void staleManageScreenRequestRendersConflictErrorPage(String loser, String winner) throws Exception {
+        MvcResult failed = raceStaleAgainst(loser, winner);
+
+        assertThat(failed.getResponse().getStatus()).isEqualTo(409);
+        assertThat(failed.getResponse().getForwardedUrl()).isEqualTo(ERROR_VIEW);
+        assertThat(failed.getRequest().getAttribute("errorStatus")).isEqualTo(409);
+        assertCommittedWinnerOnly(loser, winner);
+    }
+
+    @Test
+    void manageScreenDeletionIsConsumedOnceOnlyAfterRealCommit() {
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            perform("JSP_DELETE", 303);
+            assertThat(probe.events).isEmpty();
+        });
+
+        assertThat(probe.events).hasSize(1);
+        assertThat(probe.events.get(0).broadcastId()).isEqualTo(id);
+        perform("JSP_DELETE", 404);
+        assertThat(probe.events).hasSize(1);
+    }
+
+    /** 진 요청이 실제 SELECT 직후 기다리는 동안 이긴 요청이 같은 version으로 커밋한다. 진 요청의 결과를 돌려준다. */
+    private MvcResult raceStaleAgainst(String loser, String winner) throws Exception {
         CountDownLatch staleRead = new CountDownLatch(1);
         CountDownLatch winnerCommitted = new CountDownLatch(1);
         AtomicReference<Thread> staleThread = new AtomicReference<>();
@@ -221,24 +264,26 @@ class BroadcastMutationTransactionIntegrationTest {
             winnerCommitted.countDown();
 
             MvcResult failed = stale.get(15, TimeUnit.SECONDS);
-            assertThat(failed.getResponse().getStatus()).isEqualTo(409);
-            assertThat(failed.getResponse().getContentAsString()).contains("BROADCAST_CHANGE_CONFLICT");
             assertThat(staleReads.get()).isEqualTo(1);
-            Map<String, Object> current = row();
-            assertThat(current.get("version")).isEqualTo(1L);
-            assertThat(current.get("title")).isEqualTo(winner.equals("PATCH") ? "커밋 수정" : "원본");
-            if (winner.equals("DELETE")) {
-                assertThat(current.get("deleted_at")).isNotNull();
-                assertThat(probe.events).hasSize(1);
-                perform(loser, 404); // 삭제 후 새 조회는 충돌이 아닌 404다.
-            } else {
-                assertThat(current.get("deleted_at")).isNull();
-                assertThat(probe.events).isEmpty();
-            }
+            return failed;
         } finally {
             winnerCommitted.countDown();
             executor.shutdownNow();
             assertThat(executor.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    private void assertCommittedWinnerOnly(String loser, String winner) {
+        Map<String, Object> current = row();
+        assertThat(current.get("version")).isEqualTo(1L);
+        assertThat(current.get("title")).isEqualTo(winner.equals("PATCH") ? "커밋 수정" : "원본");
+        if (winner.equals("DELETE")) {
+            assertThat(current.get("deleted_at")).isNotNull();
+            assertThat(probe.events).hasSize(1);
+            perform(loser, 404); // 삭제 후 새 조회는 충돌이 아닌 404다.
+        } else {
+            assertThat(current.get("deleted_at")).isNull();
+            assertThat(probe.events).isEmpty();
         }
     }
 
@@ -261,8 +306,14 @@ class BroadcastMutationTransactionIntegrationTest {
 
     private MockHttpServletRequestBuilder request(String method, long target, String title) {
         String path = "/api/v1/broadcasts/" + target;
-        return method.equals("DELETE") ? delete(path)
-                : patch(path).contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"" + title + "\"}");
+        String manage = "/manage/broadcasts/" + target;
+        return switch (method) {
+            case "DELETE" -> delete(path);
+            case "JSP_EDIT" -> post(manage + "/edit").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .param("title", title);
+            case "JSP_DELETE" -> post(manage + "/delete");
+            default -> patch(path).contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"" + title + "\"}");
+        };
     }
 
     private Map<String, Object> row() {
