@@ -35,6 +35,8 @@ export const BROADCAST_DETAIL_TEXT = {
   expired: '재연결 마감 시간이 지났습니다. 방송 상태를 확인하고 있습니다.',
   /** 갱신 실패로 자동 조회가 멈춘 상태의 0초 안내(FE-D103 (3)). 확인 중이라고 말하지 않는다. */
   expiredStale: '재연결 마감 시간이 지났습니다. 새로고침으로 최신 상태를 확인해 주세요.',
+  /** polling 응답으로 상태가 바뀌었을 때 상주 status 영역 안내(FE-D028, WCAG 4.1.3). 첫 조회·같은 상태는 안내하지 않는다. */
+  statusChanged: (label: string) => `방송 상태가 바뀌었습니다: ${label}`,
   deadline: '재연결 마감',
   remaining: (seconds: number) => `남은 시간 ${Math.floor(seconds / 60)}분 ${seconds % 60}초`,
   createdAt: '등록',

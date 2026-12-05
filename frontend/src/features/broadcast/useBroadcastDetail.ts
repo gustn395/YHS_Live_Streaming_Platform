@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { remainingUntil, waitUntil } from '../../shared/time/deadline';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
-import { fetchBroadcastDetail, isBroadcastNotFound, type BroadcastDetail } from './broadcastApi';
+import { fetchBroadcastDetail, isBroadcastNotFound, type BroadcastDetail, type BroadcastStatus } from './broadcastApi';
 
 /** 상세 polling 간격(FE-D102 (1)). 앞 요청이 끝난 뒤부터 센다. */
 export const DETAIL_POLL_MS = 5_000;
@@ -20,11 +20,18 @@ export type DetailView =
  * - 탭이 숨으면 예약을 지우고, 다시 보이면 즉시 조회한다. 실패한 뒤에는 시간·탭 복귀·마감으로 자동 조회하지 않고 수동 새로고침만 받는다(FE-D007).
  * - 마감 확인: INTERRUPTED의 마감이 지난 뒤 시작한 요청이 그 마감의 확인이다. 마감 순간 요청이 없고 탭이 보이면 바로 조회하고,
  *   요청이 진행 중이면 그 응답을 기다린 뒤 여전히 같은 마감의 INTERRUPTED이면 그때 1회 조회한다. 탭 복귀 조회가 마감 뒤라면 그 요청이 확인을 겸한다.
+ * - 요청 중 탭 복귀(첫 조회 포함): 탭이 다시 보이기 전에 시작한 응답으로 복귀 조회를 대신하지 않는다. 그 응답 뒤 1회 조회하며, 마감 확인과 겹치면 한 요청으로 합친다.
+ *   실패·404·ENDED·다시 숨김·화면 이탈이면 하지 않는다.
+ * - changedStatus: 이전 응답과 상태가 달라진 성공 응답의 새 상태(첫 조회·같은 상태는 그대로 둠, 404면 지움). 화면이 상주 status 영역에 안내한다.
  * - 화면을 떠나면 요청을 abort하고 타이머를 지우며, 그 뒤 도착한 응답은 반영하지 않는다.
  */
-export function useBroadcastDetail(client: ApiClient, id: number): { view: DetailView; busy: boolean; refresh: () => void } {
+export function useBroadcastDetail(
+  client: ApiClient,
+  id: number,
+): { view: DetailView; busy: boolean; changedStatus: BroadcastStatus | null; refresh: () => void } {
   const [view, setView] = useState<DetailView>({ kind: 'loading' });
   const [busy, setBusy] = useState(true);
+  const [changedStatus, setChangedStatus] = useState<BroadcastStatus | null>(null);
   const refreshRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -37,8 +44,12 @@ export function useBroadcastDetail(client: ApiClient, id: number): { view: Detai
     let stopped = false;
     /** 확인 요청을 이미 보낸 마감(같은 마감에 1회만). */
     let checkedDeadline: string | null = null;
+    /** 요청 중에 탭이 다시 보였다: 그 응답 뒤 1회 조회한다. */
+    let refetchAfterLoad = false;
 
     const hidden = () => document.visibilityState === 'hidden';
+    /** 자동 조회(polling·마감 확인·탭 복귀)를 계속하는 상태인가. 실패·404·ENDED면 아니다(FE-D007, FE-D102). */
+    const autoRefreshing = () => !stopped && !failed && current?.status !== 'ENDED';
     const uncheckedDeadline = () =>
       current?.status === 'INTERRUPTED' && current.reconnectDeadlineAt !== checkedDeadline ? current.reconnectDeadlineAt : null;
     const deadlinePassed = (deadline: string) => remainingUntil(parseIsoInstant(deadline, 'reconnectDeadlineAt')) <= 0;
@@ -65,6 +76,7 @@ export function useBroadcastDetail(client: ApiClient, id: number): { view: Detai
         (broadcast) => {
           if (mine.signal.aborted) return;
           finish();
+          if (current !== null && current.status !== broadcast.status) setChangedStatus(broadcast.status);
           current = broadcast;
           failed = false;
           setView({ kind: 'loaded', broadcast, stale: false });
@@ -73,9 +85,11 @@ export function useBroadcastDetail(client: ApiClient, id: number): { view: Detai
         (error: unknown) => {
           if (mine.signal.aborted) return;
           finish();
+          refetchAfterLoad = false;
           if (isBroadcastNotFound(error)) {
             current = null;
             stopped = true;
+            setChangedStatus(null);
             setView({ kind: 'notFound' });
             return;
           }
@@ -86,9 +100,12 @@ export function useBroadcastDetail(client: ApiClient, id: number): { view: Detai
     };
 
     const schedule = () => {
-      if (stopped || failed || current?.status === 'ENDED' || hidden()) return;
+      const refetch = refetchAfterLoad;
+      refetchAfterLoad = false;
+      if (!autoRefreshing() || hidden()) return;
       const deadline = uncheckedDeadline();
-      if (deadline !== null && deadlinePassed(deadline)) {
+      // 마감 확인과 요청 중 탭 복귀를 한 요청으로 합친다(마감 뒤 시작하므로 확인도 겸한다)
+      if (refetch || (deadline !== null && deadlinePassed(deadline))) {
         load();
         return;
       }
@@ -103,8 +120,14 @@ export function useBroadcastDetail(client: ApiClient, id: number): { view: Detai
     };
 
     const onVisibility = () => {
-      if (hidden()) clearTimers();
-      else if (!stopped && !failed && current !== null && current.status !== 'ENDED') load();
+      if (hidden()) {
+        clearTimers();
+        refetchAfterLoad = false;
+      } else if (controller !== null) {
+        if (autoRefreshing()) refetchAfterLoad = true;
+      } else if (current !== null && autoRefreshing()) {
+        load();
+      }
     };
 
     refreshRef.current = () => {
@@ -123,5 +146,5 @@ export function useBroadcastDetail(client: ApiClient, id: number): { view: Detai
     };
   }, [client, id]);
 
-  return { view, busy, refresh: () => refreshRef.current() };
+  return { view, busy, changedStatus, refresh: () => refreshRef.current() };
 }

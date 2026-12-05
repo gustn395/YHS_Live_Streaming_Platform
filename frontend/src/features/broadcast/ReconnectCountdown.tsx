@@ -31,8 +31,9 @@ export function ReconnectCountdown({ deadline, autoRefresh }: { deadline: string
       setRemaining(next);
       timer = next > 0 ? setTimeout(tick, delay(next)) : null;
     };
+    // 렌더링 때 계산한 첫 값과 지금 사이에 마감이 지났을 수 있다: 그러면 바로 tick해 0초 안내로 맞춘다
     const first = remainingUntil(deadlineMs);
-    if (first > 0) timer = setTimeout(tick, delay(first));
+    timer = setTimeout(tick, first > 0 ? delay(first) : 0);
     return () => {
       if (timer !== null) clearTimeout(timer);
     };

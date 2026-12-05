@@ -78,3 +78,16 @@ FE broadcast 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 | M-05 확인 | 스크래치패드 Playwright 일회성 스크립트(화면 로그인·OTP는 Mailpit, 방송 생성은 POST `/api/v1/broadcasts`, 확인은 별도 비로그인 컨텍스트) | 19항목 통과: 가입 201·로그인·READY 생성 201. 비로그인 상세 API 200, 응답 키 11개가 FE 파서 기대와 정확히 일치, READY는 createdAt(UTC `Z`, 마이크로초 6자리)만 있고 나머지 시각 null. 화면: 제목·`방송 예정` 배지·닉네임·설명(HTML 태그가 글자로 보임)·등록 `<time dateTime>`=응답 원문, 재연결·영상 영역 없음, 상세 요청에 Authorization 없음, 직접 진입의 `목록으로`=`/broadcasts`, 5초 뒤 polling 1건 추가. 없는 id(999999999) API 404 `BROADCAST_NOT_FOUND`·화면 찾을 수 없음, `/broadcasts/00{id}` → 표준 경로, `/broadcasts/9007199254740993` 요청 0건·찾을 수 없음 |
 | M-05 한계 | — | LIVE·INTERRUPTED·ENDED는 Streaming 없이 만들 수 없어 MSW(FE-T088~FE-T092)가 근거. 목록 제목 링크는 READY가 공개 목록에 나오지 않아 실제 환경에서 확인하지 않음(Vitest FE-T087). 브라우저 화면은 headless Chromium 자동화로만 봄 |
 | M-05 정리 | 직접 띄운 Backend(java)·dev 서버(node) 프로세스 트리 종료 + `docker compose -p yhs-e2e … down -v` | 컨테이너 0·볼륨 0·사용 포트 리스닝 0 |
+
+### 2026-12-05 BC-FE-02(Issue #83) CodeRabbit 1차 대응 — 브랜치 `feature/83-broadcast-detail-fe`, 기준 커밋 e165581 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| red | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 48건 중 4건 실패(기대): 상태 변경 안내 없음(R3) 2건, 진행 중 탭 복귀 뒤 보류 조회 없음(R5), effect 시점 만료 시 0초 안내 없음(R4). R1(이미 지난 새 마감)·R5 보조(ENDED·실패·404·다시 숨김·마감 통합) 테스트는 기존 동작이 맞아 통과 |
+| GREEN | `npx vitest run src/features/broadcast src/app/pages/BroadcastDetailPage.test.tsx src/app/pages/BroadcastListPage.test.tsx src/app/router.test.tsx` | 8파일 148건 통과. 상세 테스트 3회 모두 48건 통과 |
+| R1 변이 1회 | 스크래치패드 일회성 스크립트(`schedule`의 이미 지난 마감 즉시 조회 분기 제거 후 복구·복구 비교) | 미검출(48건 통과): 등가 변이다. 같은 `schedule`이 확인하지 않은 마감에 `waitUntil`을 걸고, `waitUntil`은 이미 지난 마감이면 바로 `onDone`을 불러 같은 즉시 1회 조회가 된다. 동작 자체는 R1 테스트가 고정하며, 두 경로를 다 지우는 변이는 실행하지 않음(승인 범위 1회) |
+| lint·typecheck | `npx eslint`(바꾼 파일)·`npx tsc -b --noEmit` | 0·0 |
+| R2 320px 일회성(M-05와 별개) | Vite dev 서버만 기동, API는 Playwright `page.route` 가짜 응답(Backend·Docker 없음), 폭 320px headless Chromium, 스크래치패드 스크립트 | 10항목 통과: 공백 없는 영문 120자·한글 120자 제목은 문서 가로 넘침 없음(scrollWidth 320/320)·제목 잘림 없음(h1 288/288)·여러 줄, 짧은 제목은 한 줄 유지(높이 48 = 줄 높이), 목록 화면 가로 넘침 없음. 대조: `.header h1` 규칙을 잠시 빼면 영문 120자가 scrollWidth 2718로 넘침(한글은 기존 줄바꿈 규칙으로 넘치지 않음) → 규칙 복구 확인. 끝난 뒤 dev 서버 종료, 5173 리스닝 0 |
+| S6 지적 반영 red | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 50건 중 1건 실패(기대): 첫 조회 중 탭 복귀 뒤 보류 조회 없음. 같이 바꾼 테스트(404·ID 변경 분리, 같은 상태 MutationObserver 0건, 헬퍼 `statusNotices`)는 기존 동작이 맞아 통과 |
+| S6 지적 반영 GREEN | 위 범위 Vitest 4개 경로·`npx eslint`·`npx tsc -b --noEmit` | 8파일 150건 통과, 상세 테스트 3회 모두 50건 통과, 0·0 |
+| 전체 Vitest·M-05·CodeRabbit CLI | 실행하지 않음 | 사용자 지시(이번 대응분 범위 밖) |

@@ -7,6 +7,7 @@ import type { AuthAdapter } from '../../features/auth/authAdapter';
 import { createMemberAuthAdapter } from '../../features/auth/memberAuthAdapter';
 import { unavailableAuthAdapter } from '../../features/auth/unavailableAuthAdapter';
 import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
+import { ReconnectCountdown } from '../../features/broadcast/ReconnectCountdown';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createFakeLocks } from '../../test/fakeLocks';
 import { server } from '../../test/msw/server';
@@ -94,6 +95,9 @@ async function untilIdle() {
   });
 }
 
+/** 상주 status 영역 가운데 상태 변경 안내(R3)를 담은 것. */
+const statusNotices = () => screen.queryAllByRole('status').filter((el) => el.textContent?.startsWith(T.statusChanged('')));
+
 function setVisibility(state: DocumentVisibilityState) {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
   act(() => {
@@ -175,6 +179,57 @@ describe('4가지 상태 표시 (FE-T088)', () => {
     expect(document.body.querySelector('video, audio, iframe')).toBeNull();
   });
 
+  it('polling 응답으로 상태가 바뀔 때만 상주 status로 안내하고, 첫 조회와 같은 상태 응답은 안내하지 않는다', async () => {
+    const sequence = [interrupted('10:08:00'), interrupted('10:08:00'), live, live];
+    onDetail((n) => HttpResponse.json(body(1, sequence[Math.min(n, 4) - 1])));
+    renderApp('/broadcasts/1');
+    await screen.findByText(T.status.INTERRUPTED);
+    const announced = () => screen.queryAllByRole('status').filter((el) => el.textContent === T.statusChanged(T.status.LIVE));
+    expect(statusNotices()).toHaveLength(0);
+    await advance(5_000);
+    await untilIdle();
+    expect(statusNotices()).toHaveLength(0);
+    await advance(5_000);
+    await untilIdle();
+    expect(announced()).toHaveLength(1);
+    const region = announced()[0];
+    const mutations: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => mutations.push(...records));
+    observer.observe(region!, { childList: true, characterData: true, subtree: true });
+    await advance(5_000);
+    await untilIdle();
+    observer.disconnect();
+    expect(calls).toHaveLength(4);
+    expect(announced()).toEqual([region]);
+    expect(mutations).toHaveLength(0); // 같은 상태면 문구 DOM을 건드리지 않아 다시 낭독하지 않는다
+  });
+
+  it('상태 변경 안내는 404가 오면 지운다', async () => {
+    onDetail((n) => (n === 1 ? HttpResponse.json(body(1, interrupted('10:08:00'))) : n === 2 ? HttpResponse.json(body(1, live)) : notFound()));
+    renderApp('/broadcasts/1');
+    await screen.findByText(T.status.INTERRUPTED);
+    await advance(5_000);
+    await untilIdle();
+    expect(statusNotices()).toHaveLength(1);
+    await advance(5_000); // 3번째 응답 404
+    expect(await screen.findByText(T.notFound)).toBeInTheDocument();
+    expect(statusNotices()).toHaveLength(0);
+  });
+
+  it('상태 변경 안내가 남은 채로 방송 ID가 바뀌면 새 방송 화면에는 안내가 없다', async () => {
+    onDetail((n, id) =>
+      id === '2' ? HttpResponse.json(body(2, live)) : HttpResponse.json(body(1, n === 1 ? interrupted('10:08:00') : live)),
+    );
+    const { router } = renderApp('/broadcasts/1');
+    await screen.findByText(T.status.INTERRUPTED);
+    await advance(5_000);
+    await untilIdle();
+    expect(statusNotices()).toHaveLength(1);
+    await act(() => router.navigate('/broadcasts/2'));
+    await screen.findByRole('heading', { name: '방송 2' });
+    expect(statusNotices()).toHaveLength(0);
+  });
+
   it('설명이 null이면 설명을 보이지 않는다', async () => {
     onDetail(() => HttpResponse.json(body(3, { description: null })));
     renderApp('/broadcasts/3');
@@ -254,7 +309,7 @@ describe('polling (FE-T089)', () => {
     expect(maxActive).toBe(1);
   });
 
-  it('조회 중에 탭을 숨겼다 다시 보여도 요청을 겹치지 않고, 그 응답 뒤 5초 간격으로 이어간다', async () => {
+  it('조회 중에 탭을 숨겼다 다시 보이면 겹치지 않고 기다렸다가, 그 응답 뒤 즉시 1회 조회하고 5초 간격으로 이어간다', async () => {
     const slow = deferred();
     onDetail((n) => (n === 2 ? slow.promise : HttpResponse.json(body(1, live))));
     renderApp('/broadcasts/1');
@@ -267,9 +322,63 @@ describe('polling (FE-T089)', () => {
     expect(calls).toHaveLength(2);
     slow.resolve(HttpResponse.json(body(1, live)));
     await untilIdle();
+    expect(calls).toHaveLength(3); // 탭이 다시 보이기 전에 시작한 응답으로 복귀 조회를 대신하지 않는다
+    await advance(4_700);
+    expect(calls).toHaveLength(3);
+    await advance(600);
+    expect(calls).toHaveLength(4);
+    expect(maxActive).toBe(1);
+  });
+
+  it('첫 조회 중에 탭을 숨겼다 다시 보여도 그 응답으로 대신하지 않고, 응답 뒤 즉시 1회 조회한다', async () => {
+    const first = deferred();
+    onDetail((n) => (n === 1 ? first.promise : HttpResponse.json(body(1, live))));
+    renderApp('/broadcasts/1');
+    await waitFor(() => expect(calls).toHaveLength(1));
+    setVisibility('hidden');
+    setVisibility('visible');
+    first.resolve(HttpResponse.json(body(1, live)));
+    await screen.findByRole('heading', { name: '방송 1' });
+    await untilIdle();
+    expect(calls).toHaveLength(2);
     await advance(4_700);
     expect(calls).toHaveLength(2);
-    await advance(600);
+    expect(maxActive).toBe(1);
+  });
+
+  it.each([
+    ['ENDED', () => HttpResponse.json(body(1, ended))],
+    ['실패', serverError],
+    ['404', notFound],
+  ])('조회 중 탭 복귀 뒤 그 응답이 %s이면 보류한 조회를 하지 않는다', async (_, response) => {
+    const slow = deferred();
+    onDetail((n) => (n === 2 ? slow.promise : HttpResponse.json(body(1, live))));
+    renderApp('/broadcasts/1');
+    await screen.findByRole('heading', { name: '방송 1' });
+    await advance(5_000);
+    setVisibility('hidden');
+    setVisibility('visible');
+    slow.resolve(response());
+    await untilIdle();
+    await advance(10_000);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('조회 중 탭 복귀 뒤 응답 전에 다시 숨으면 보류한 조회를 하지 않고, 다시 보일 때 1건만 조회한다', async () => {
+    const slow = deferred();
+    onDetail((n) => (n === 2 ? slow.promise : HttpResponse.json(body(1, live))));
+    renderApp('/broadcasts/1');
+    await screen.findByRole('heading', { name: '방송 1' });
+    await advance(5_000);
+    setVisibility('hidden');
+    setVisibility('visible');
+    setVisibility('hidden');
+    slow.resolve(HttpResponse.json(body(1, live)));
+    await untilIdle();
+    await advance(30_000);
+    expect(calls).toHaveLength(2);
+    setVisibility('visible');
+    await untilIdle();
     expect(calls).toHaveLength(3);
     expect(maxActive).toBe(1);
   });
@@ -381,6 +490,50 @@ describe('재연결 남은 시간·0초 이후 (FE-T090)', () => {
     expect(texts).toContain(T.expiredStale);
     expect(texts).not.toContain(T.expired);
     expect(calls).toHaveLength(2);
+  });
+
+  it('0초를 넘긴 진행 중 요청 동안 탭이 복귀해도, 응답 뒤 마감 확인과 복귀 조회를 합쳐 1건만 조회한다', async () => {
+    vi.setSystemTime(new Date(at('10:07:54')));
+    const slow = deferred();
+    onDetail((n) => (n === 2 ? slow.promise : HttpResponse.json(body(1, interrupted('10:08:00')))));
+    renderApp('/broadcasts/1');
+    await screen.findByText(T.status.INTERRUPTED);
+    await advance(5_000); // 10:07:59 두 번째 요청 시작
+    setVisibility('hidden');
+    setVisibility('visible');
+    await advance(2_000); // 10:08:01 마감 경과
+    slow.resolve(HttpResponse.json(body(1, interrupted('10:08:00'))));
+    await untilIdle();
+    expect(calls).toHaveLength(3);
+    await advance(4_700);
+    expect(calls).toHaveLength(3);
+    expect(maxActive).toBe(1);
+  });
+
+  it('응답의 새 마감이 이미 지났으면 즉시 1회 확인하고, 같은 마감으로는 다시 즉시 조회하지 않는다', async () => {
+    onDetail((n) => HttpResponse.json(body(1, interrupted(n === 1 ? '10:08:00' : '10:06:03'))));
+    renderApp('/broadcasts/1');
+    await screen.findByText(T.remaining(120));
+    await advance(5_000); // 10:06:05 두 번째 응답의 마감 10:06:03은 이미 지남
+    await untilIdle();
+    expect(calls).toHaveLength(3);
+    expect(screen.getAllByRole('status').some((el) => el.textContent === T.expired)).toBe(true);
+    await advance(4_700);
+    expect(calls).toHaveLength(3);
+    await advance(600);
+    expect(calls).toHaveLength(4);
+    expect(maxActive).toBe(1);
+  });
+
+  it('마감 직전에 그렸어도 effect 시점에 이미 지났으면 0초 안내로 바뀐다', async () => {
+    const deadline = at('10:06:00');
+    vi.setSystemTime(new Date(Date.parse(deadline) + 500));
+    vi.spyOn(Date, 'now').mockReturnValueOnce(Date.parse(deadline) - 1); // 렌더링 때 계산한 첫 남은 시간만 마감 전
+    render(<ReconnectCountdown deadline={deadline} autoRefresh />);
+    expect(screen.getByText(T.remaining(1))).toBeInTheDocument();
+    await advance(0);
+    expect(screen.getByRole('status')).toHaveTextContent(T.expired);
+    expect(screen.queryByText(T.remaining(1))).toBeNull();
   });
 
   it('응답의 마감이 바뀌면 남은 시간을 다시 계산한다', async () => {

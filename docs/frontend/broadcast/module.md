@@ -43,16 +43,19 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
     status 4종만, 시각은 공용 `parseIsoInstant`. 상태별 필수 시각은 Backend 불변식 BC-D022 중 화면이 쓰는 것: LIVE·INTERRUPTED·ENDED 시작, INTERRUPTED 중단·마감, ENDED 종료. 어긋나면 `invalid-response`)·
     `isBroadcastNotFound`(404 `BROADCAST_NOT_FOUND`).
   - `useBroadcastDetail.ts`: 조회·갱신 hook(FE-D102~FE-D104). 요청은 한 번에 하나(진행 중이면 새 조회 안 함). 성공하면 READY·LIVE·INTERRUPTED는 응답 완료 5초 뒤(`DETAIL_POLL_MS`) 다음 조회를 `setTimeout`으로
-    예약, ENDED·404는 멈춤. `visibilitychange`로 숨김 때 예약 해제, 복귀 때 즉시 조회(실패 상태·ENDED·404면 안 함). 마감 확인: INTERRUPTED 마감이 지난 뒤 **시작한** 요청만 그 마감의 확인으로
+    예약, ENDED·404는 멈춤. `visibilitychange`로 숨김 때 예약 해제, 복귀 때 즉시 조회(실패 상태·ENDED·404면 안 함). 복귀 때 요청(첫 조회 포함)이 진행 중이면 그 응답으로 대신하지 않고 `refetchAfterLoad`로 응답 뒤 1회
+    조회(마감 확인과 겹치면 한 요청, 실패·404·ENDED·다시 숨김·이탈이면 안 함). 마감 확인: INTERRUPTED 마감이 지난 뒤 **시작한** 요청만 그 마감의 확인으로
     기록(`checkedDeadline`, 같은 마감 1회). 마감 순간(`shared/time/deadline.ts`의 `waitUntil`) 요청이 없고 탭이 보이고 실패가 아니면 즉시 조회, 요청이 진행 중이면 응답 뒤 여전히 같은 마감의
-    INTERRUPTED일 때만 즉시 1회 조회(LIVE·ENDED·404·새 마감·실패면 안 함). 탭 숨김 중 마감은 조회하지 않고 복귀 조회가 확인을 겸함. 실패하면 첫 조회는 `error`, 갱신은 마지막 정보 + `stale`이고
+    INTERRUPTED일 때만 즉시 1회 조회(LIVE·ENDED·404·새 마감·실패면 안 함). 탭 숨김 중 마감은 조회하지 않고 복귀 조회가 확인을 겸함. 응답의 새 마감이 이미 지났으면 그 응답 뒤 즉시 1회 확인. `changedStatus`: 이전 응답과 상태가 달라진 성공 응답의 새 상태
+    (첫 조회·같은 상태는 유지, 404면 null, id가 바뀌면 key 재마운트로 초기화). 실패하면 첫 조회는 `error`, 갱신은 마지막 정보 + `stale`이고
     시간·탭 복귀·마감으로 자동 조회하지 않음(수동 새로고침 성공 뒤 재개). 화면을 떠나면 abort·타이머 해제, abort된 요청 결과는 반영 안 함. 공통 Client 기본 timeout(10초)을 넘긴 요청은 갱신 실패다.
   - `ReconnectCountdown.tsx`: 마감 `<time dateTime>`(ko-KR 날짜·시:분:초)과 `남은 시간 m분 s초`(`remainingUntil` = 마감 − `Date.now()`, 초 올림). polling과 별개 타이머로 남은 초가 바뀌는 순간에 맞춰
-    다시 그림. 남은 시간은 live region 밖, 0초 뒤 안내만 상주 `role="status"`에 넣음(자동 갱신 중이면 확인 중, 갱신 실패로 멈췄으면 새로고침 안내, `autoRefresh`). 마감이 바뀌면 `key`로 새로 마운트.
+    다시 그림(effect 시점에 이미 지났으면 0ms tick으로 바로 0초 안내). 남은 시간은 live region 밖, 0초 뒤 안내만 상주 `role="status"`에 넣음(자동 갱신 중이면 확인 중, 갱신 실패로 멈췄으면 새로고침 안내, `autoRefresh`). 마감이 바뀌면 `key`로 새로 마운트.
   - `BroadcastDetailBody.tsx`: 배지 글자 4종(READY `방송 예정`·LIVE `방송 중`·INTERRUPTED `재연결 대기`·ENDED `방송 종료`, `STATUS_BADGE`, READY·ENDED는 테두리 배지)·닉네임·설명(null이면 생략)·상태별 시각
     (READY 등록, LIVE 시작, INTERRUPTED 시작·중단·마감, ENDED 시작·종료). 영상·미디어 영역 없음.
   - `src/app/pages/BroadcastDetailPage.tsx`: 공개 경로 `broadcasts/:id`(`router.tsx`, `RequireAuth` 밖). `normalize`면 `<Navigate replace>`(state 유지), `invalid`면 요청 없이 찾을 수 없음.
-    방송별로 `key={id}` 마운트(`DetailSection`). 상주 `role="status"`는 첫 조회 중에만 로딩 문구. 새로고침·`다시 시도`는 요청 중 `aria-disabled`(클릭 무시, `RequestButton`). 404는 찾을 수 없음(갱신 중이면 상세 제거), 첫 조회 실패와 갱신 실패
+    방송별로 `key={id}` 마운트(`DetailSection`). 상주 `role="status"`는 첫 조회 중 로딩 문구, 그 뒤에는 `changedStatus`가 있을 때만 `방송 상태가 바뀌었습니다: {배지 글자}`(같은 상태·남은 시간 숫자는 넣지 않음, FE-D028).
+    제목 `h1`은 `.header h1`(`min-width: 0`·`overflow-wrap: anywhere`)로 320px에서 줄바꿈(`BroadcastListPage.module.css`, 목록 제목과 공유). 새로고침·`다시 시도`는 요청 중 `aria-disabled`(클릭 무시, `RequestButton`). 404는 찾을 수 없음(갱신 중이면 상세 제거), 첫 조회 실패와 갱신 실패
     경고는 `role="alert"`와 `다시 시도`. `목록으로`는 `listPathFromState`.
 
 ## 3. 공개 API

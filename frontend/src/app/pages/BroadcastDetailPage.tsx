@@ -39,11 +39,17 @@ function RequestButton({ busy, onClick, children }: { busy: boolean; onClick: ()
 }
 
 function DetailSection({ id }: { id: number }) {
-  const { view, busy, refresh } = useBroadcastDetail(apiClient, id);
+  const { view, busy, changedStatus, refresh } = useBroadcastDetail(apiClient, id);
+  const statusText =
+    view.kind === 'loading'
+      ? BROADCAST_DETAIL_TEXT.loading
+      : changedStatus !== null
+        ? BROADCAST_DETAIL_TEXT.statusChanged(BROADCAST_DETAIL_TEXT.status[changedStatus])
+        : '';
   return (
     <>
-      {/* live region은 미리 DOM에 두고 문구만 바꾼다. 첫 조회 중에만 안내하고 polling 갱신은 알리지 않는다 */}
-      <p role="status">{view.kind === 'loading' ? BROADCAST_DETAIL_TEXT.loading : ''}</p>
+      {/* live region은 미리 DOM에 두고 문구만 바꾼다. 첫 조회 중 안내와, polling으로 상태가 바뀌었을 때만 안내한다(같은 상태·남은 시간 숫자는 넣지 않음) */}
+      <p role="status">{statusText}</p>
       {view.kind === 'notFound' && <p role="alert">{BROADCAST_DETAIL_TEXT.notFound}</p>}
       {view.kind === 'error' && (
         <div role="alert">
