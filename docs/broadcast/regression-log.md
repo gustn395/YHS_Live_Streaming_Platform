@@ -103,6 +103,10 @@
 | 2026-12-05 20:04~20:07 | `./gradlew :modules:broadcast:test :app:test --tests 'com.yhs.livestreaming.broadcast.*' --tests 'com.yhs.livestreaming.architecture.ModuleBoundaryTest' --tests 'com.yhs.livestreaming.LiveStreamingApplicationTests' --rerun --console=plain` (S5, clean 없음) | 성공(exit 0, 2m 39s). broadcast 187, app 113 통과, 실패·오류·건너뜀 0 | ModuleBoundaryTest 11(새 이벤트 2개 포함), LiveStreamingApplicationTests 3. `:app:build`는 Commit 직전 |
 | 2026-12-05 20:10 | S6 반영(`BroadcastTransitionApi` Javadoc "전파되는 예외" 단락만) 뒤 같은 S5 명령(`--rerun` 없음) | 성공(exit 0). `:modules:broadcast:compileJava` 실행, 테스트 task는 UP-TO-DATE(Javadoc만 바뀌어 클래스 입력 동일 → 20:04 결과 broadcast 187·app 113 그대로) | 코드 동작 변경 없음 |
 | 2026-12-05 20:27~20:34 | `./gradlew :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 7m 16s). app 415 통과, 실패·오류·건너뜀 0 | 모듈 test는 증분(broadcast는 20:04 결과 재사용) |
+| 2026-12-05 20:57 | (PR #82 CodeRabbit R2) `./gradlew :modules:broadcast:test --tests '*domain.BroadcastTest'` (S3 RED) | 실패(의도). 38건 중 2건: `interruptBeforeLastReconnectIsInvalidAndKeepsState`·`endBeforeLastReconnectIsInvalidAndKeepsState`(예외 없이 통과) | 재연결 시각 같음 허용·변화 없는 결과(STALE_IGNORED·ALREADY_APPLIED) 유지 2건은 통과 |
+| 2026-12-05 20:58 | `Broadcast` 중단·종료에 마지막 LIVE 전이 시각 검사 뒤 `./gradlew :modules:broadcast:test` (GREEN) | 성공(exit 0). broadcast 191 통과, 실패·오류·건너뜀 0 | 어댑터 테스트의 트랜잭션 밖 중단·종료도 통과(지연 로딩 문제 없음) |
+| 2026-12-05 21:01~21:02 | (PR #82 CodeRabbit 1차 반영) `./gradlew :modules:broadcast:test :app:test --tests 'com.yhs.livestreaming.broadcast.*' --tests 'com.yhs.livestreaming.architecture.ModuleBoundaryTest' --tests 'com.yhs.livestreaming.LiveStreamingApplicationTests' --rerun --console=plain` (S5, clean 없음) | 성공(exit 0, 1m 7s). broadcast 191, app 113 통과, 실패·오류·건너뜀 0 | 문서 변경(policy·streaming·PROGRESS)은 테스트 대상 아님 |
+| 2026-12-05 21:02~21:09 | `./gradlew :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 7m 26s). app 415 통과, 실패·오류·건너뜀 0 | |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 

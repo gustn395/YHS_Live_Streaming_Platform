@@ -361,6 +361,50 @@ class BroadcastTest {
         }
 
         @Test
+        void interruptBeforeLastReconnectIsInvalidAndKeepsState() {
+            Broadcast b = interrupted();
+            Instant firstInterruptedAt = b.getInterruptedAt();
+            b.resume(SESSION_B, T0.plusSeconds(60));
+
+            assertThatThrownBy(() -> b.interrupt(SESSION_B, T0.plusSeconds(30)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(b.getStatus()).isEqualTo(BroadcastStatus.LIVE);
+            assertThat(b.getInterruptedAt()).isEqualTo(firstInterruptedAt);
+            assertThat(b.getReconnectDeadlineAt()).isNull();
+        }
+
+        @Test
+        void endBeforeLastReconnectIsInvalidAndKeepsState() {
+            Broadcast b = interrupted();
+            b.resume(SESSION_B, T0.plusSeconds(60));
+
+            assertThatThrownBy(() -> b.end(T0.plusSeconds(30))).isInstanceOf(IllegalArgumentException.class);
+            assertThat(b.getStatus()).isEqualTo(BroadcastStatus.LIVE);
+            assertThat(b.getEndedAt()).isNull();
+        }
+
+        @Test
+        void reconnectInstantIsAllowedForLaterInterruptAndEnd() {
+            Broadcast b = interrupted();
+            Instant resumedAt = T0.plusSeconds(60);
+            b.resume(SESSION_B, resumedAt);
+
+            assertThat(b.interrupt(SESSION_B, resumedAt)).isEqualTo(TransitionOutcome.CHANGED);
+            assertThat(b.end(resumedAt)).isEqualTo(TransitionOutcome.CHANGED);
+        }
+
+        @Test
+        void earlierTimeWithoutStateChangeKeepsExistingOutcomes() {
+            Broadcast b = interrupted();
+            b.resume(SESSION_B, T0.plusSeconds(60));
+
+            assertThat(b.interrupt(SESSION_A, T0.plusSeconds(30))).isEqualTo(TransitionOutcome.STALE_IGNORED);
+            b.end(T0.plusSeconds(90));
+            assertThat(b.end(T0.plusSeconds(30))).isEqualTo(TransitionOutcome.ALREADY_APPLIED);
+            assertThat(b.interrupt(SESSION_B, T0.plusSeconds(30))).isEqualTo(TransitionOutcome.STALE_IGNORED);
+        }
+
+        @Test
         void sameInstantIsAllowed() {
             Broadcast b = live();
 

@@ -50,5 +50,6 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 ## 2. 차단 요소
 
+- 배포 전 확인(BC-BE-09, [BC-D059](decisions.md#1-확정-결정) (6), PR #82 CodeRabbit R5): 사용한 세션 backfill은 마이그레이션 때 한 번만 돈다. 단일 인스턴스 배포([G-D016](../policy.md#3-공통-결정-이력))라도 배포 중 구버전 쓰기가 없다고 단정하지 않는다. 순서: (1) 마이그레이션 전에 구버전의 쓰기(방송 시작)를 멈춘다. (2) 마이그레이션 뒤, 그리고 구버전으로 롤백했다가 다시 올린 뒤에는 트래픽을 열기 전에 현재 세션이 이력에 없는 방송을 찾는다(`SELECT b.id FROM broadcasts b WHERE b.active_stream_session_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM broadcast_stream_sessions s WHERE s.broadcast_id = b.id AND s.stream_session_id = b.active_stream_session_id)`). (3) 있으면 같은 backfill로 현재 세션을 채우고(`INSERT … SELECT id, active_stream_session_id, started_at … ON CONFLICT DO NOTHING`) (2)를 다시 조회해 0건을 확인한다. (4) 그 뒤에 트래픽(재연결)을 연다. 한계: 이 SQL은 현재 세션만 복구한다. 누락 상태에서 재연결로 세션이 바뀐 방송의 과거 세션은 복구할 수 없다.
 - BC-W08~W10의 실제 미디어 연동과 원문 완료 기준 2는 Streaming 모듈 구현이 필요하다([BC-D014](decisions.md#1-확정-결정)). Broadcast 독립 구현·검증은 막지 않는다.
 - ~~BC-FE-01은 frontend Worktree 작업 순서(FE-09 진행 중) 뒤에 시작한다.~~ — 해소: FE-W13(#73)으로 착수.

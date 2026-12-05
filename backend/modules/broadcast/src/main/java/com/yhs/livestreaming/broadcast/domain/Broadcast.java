@@ -175,6 +175,7 @@ public class Broadcast extends BaseTimeEntity {
         }
         requireNotBefore(at, startedAt, "startedAt");
         requireNotBefore(at, interruptedAt, "interruptedAt");
+        requireNotBefore(at, lastLiveTransitionAt(), "last LIVE transition");
         status = BroadcastStatus.INTERRUPTED;
         interruptedAt = at;
         reconnectDeadlineAt = interruptedAt.plus(RECONNECT_GRACE);
@@ -215,6 +216,7 @@ public class Broadcast extends BaseTimeEntity {
         }
         requireNotBefore(at, startedAt, "startedAt");
         requireNotBefore(at, interruptedAt, "interruptedAt");
+        requireNotBefore(at, lastLiveTransitionAt(), "last LIVE transition");
         status = BroadcastStatus.ENDED;
         endedAt = at;
         return TransitionOutcome.CHANGED;
@@ -223,6 +225,14 @@ public class Broadcast extends BaseTimeEntity {
     /** 이 방송에서 LIVE 전이로 현재 세션이 된 적 있는 세션인지(BC-D059). 트랜잭션 안에서 불러야 한다(지연 로딩). */
     public boolean hasUsedStreamSession(UUID sessionId) {
         return usedStreamSessions.containsKey(sessionId);
+    }
+
+    /**
+     * 마지막 LIVE 전이(최초 시작·재연결) 시각. 재연결 시각은 열이 없고 사용한 세션 이력에만 있다(BC-D020·BC-D059). 중단·종료가
+     * 이 시각보다 이르면 입력 오류다. 재연결은 중단 시각 이후만 허용하고 중단이 이 시각 이후만 허용되므로 따로 검사하지 않는다.
+     */
+    private Instant lastLiveTransitionAt() {
+        return usedStreamSessions.values().stream().max(Instant::compareTo).orElse(null);
     }
 
     private boolean isLiveOn(UUID sessionId) {

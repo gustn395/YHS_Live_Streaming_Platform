@@ -77,7 +77,7 @@
 - 재연결·명시적 종료(BC-W09, Issue #82 작업 트리): 사용한 세션 이력은 Entity `Broadcast.usedStreamSessions`(`@ElementCollection` `Map<UUID, Instant>`,
   테이블 `broadcast_stream_sessions`, 지연 로딩, 밖으로 내보내지 않고 조회는 `hasUsedStreamSession`). `start`·`resume`이 CHANGED일 때만 그 세션을 더한다
   ([BC-D059](decisions.md#1-확정-결정)). Hibernate commit flush가 방송 UPDATE(version 검사) 뒤에 새 원소만 INSERT하므로 명시적 flush·저장소 포트 추가가 없고,
-  전이당 version은 1회 오른다(SQL 순서·삭제 재삽입 없음은 `BroadcastRepositoryAdapterTest`로 확인). `BroadcastLifecycleService.confirmPublish`는 판정 시각을
+  전이당 version은 1회 오른다(SQL 순서·삭제 재삽입 없음은 `BroadcastRepositoryAdapterTest`로 확인). 중단·종료의 실제 상태 변경 경로는 마지막 LIVE 전이 시각(이력 값의 최댓값)보다 이른 시각을 기존 시각 선후 규칙대로 입력 오류로 거부한다(PR #82 CodeRabbit R2, 재연결은 중단 시각 검사로 충분). `BroadcastLifecycleService.confirmPublish`는 판정 시각을
   한 번 정해(마이크로초 절삭) INTERRUPTED면 사용한 세션 거부 → Entity `resume` → BroadcastResumedEvent(occurredAt = 같은 시각), 그 밖은 기존 `start`.
   `end`는 삭제 제외 조회 → 소유자 → Entity `end`(회원 조회 없음, [BC-D060](decisions.md#1-확정-결정)) → BroadcastEndedEvent(마지막 세션·종료 시각, [BC-D061](decisions.md#1-확정-결정)),
   종료 전이·이벤트는 private `endBroadcast` 한 곳. 이력 INSERT의 제약 위반은 결과 값으로 바꾸지 않고 전파되며 상태 변경과 함께 롤백된다.
