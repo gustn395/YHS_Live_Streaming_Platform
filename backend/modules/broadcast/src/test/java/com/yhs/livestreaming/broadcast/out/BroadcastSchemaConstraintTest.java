@@ -23,7 +23,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * BC-T037: 도메인을 거치지 않는 SQL(Fixture 등)도 상태 불변식을 어기지 못한다(BC-D022, BC-D014). 각 테스트는 트랜잭션이 롤백된다.
+ * BC-T037: 도메인을 거치지 않는 SQL(Fixture 등)도 상태 불변식을 어기지 못한다(BC-D022, BC-D014). BC-T066: 사용한 세션 이력의
+ * UNIQUE·FK(BC-D059). 각 테스트는 트랜잭션이 롤백된다.
  */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -139,5 +140,34 @@ class BroadcastSchemaConstraintTest {
                 "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'broadcasts'::regclass", String.class));
 
         assertThat(ddl).doesNotContain("180").doesNotContainIgnoringCase("interval");
+    }
+
+    // ---- 사용한 세션 이력 (BC-D059, BC-T066) ----
+
+    private long liveBroadcastId() {
+        String path = String.format("%032d", SEQ.incrementAndGet());
+        insertWithPath(path, "LIVE", S, T0, null, null, null, null);
+        return jdbc.queryForObject("SELECT id FROM broadcasts WHERE stream_path_id = ?", Long.class, path);
+    }
+
+    private void insertUsedSession(long broadcastId, UUID session) {
+        jdbc.update("INSERT INTO broadcast_stream_sessions (broadcast_id, stream_session_id, used_at) VALUES (?, ?, ?)",
+                broadcastId, session, ts(T0));
+    }
+
+    @Test
+    void usedSessionIsUniquePerBroadcast() {
+        long id = liveBroadcastId();
+        long other = liveBroadcastId();
+        insertUsedSession(id, S);
+
+        assertThatCode(() -> insertUsedSession(other, S)).doesNotThrowAnyException(); // 다른 방송은 별개
+        assertThatThrownBy(() -> insertUsedSession(id, S)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void usedSessionRequiresExistingBroadcast() {
+        assertThatThrownBy(() -> insertUsedSession(Long.MAX_VALUE, S))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 }

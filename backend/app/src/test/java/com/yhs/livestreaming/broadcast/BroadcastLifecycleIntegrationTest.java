@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.yhs.livestreaming.broadcast.app.api.ActiveStreamLookup;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastEndedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastInterruptedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastResumedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStartedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
@@ -36,7 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import testsupport.AppIntegrationTest;
 
 /**
- * BC-T014·T015·T016·T022(BC-W08 담당분)·T026·T060·T061·T064·T065: 실제 Spring Bean·실제 트랜잭션(PostgreSQL)으로 공개 계약을
+ * BC-T014·T015·T016·T022(BC-W08 담당분)·T026·T060·T061·T064·T065, BC-W09의 BC-T014(Resumed·Ended)·T018·T020·T021·T022·T026·T066: 실제 Spring Bean·실제 트랜잭션(PostgreSQL)으로 공개 계약을
  * 검증한다. 테스트 자동 롤백을 쓰지 않는다.
  */
 @SpringBootTest
@@ -73,6 +75,7 @@ class BroadcastLifecycleIntegrationTest {
 
     @AfterEach
     void cleanUp() {
+        jdbc.update("DELETE FROM broadcast_stream_sessions");
         jdbc.update("DELETE FROM broadcasts");
         jdbc.update("DELETE FROM members");
         probe.clear();
@@ -162,6 +165,8 @@ class BroadcastLifecycleIntegrationTest {
                     .isInstanceOf(IllegalTransactionStateException.class);
             assertThatThrownBy(() -> transitions.interrupt(id, session))
                     .isInstanceOf(IllegalTransactionStateException.class);
+            assertThatThrownBy(() -> transitions.end(id, owner))
+                    .isInstanceOf(IllegalTransactionStateException.class);
         });
 
         assertThat(row()).isEqualTo(before);
@@ -208,6 +213,133 @@ class BroadcastLifecycleIntegrationTest {
         assertThat(context.getBeanProvider(ActiveStreamLookup.class).getIfAvailable()).isNull();
     }
 
+    // ---- BC-W09 재연결 (BC-D054 (1)·BC-D059·BC-D061) ----
+
+    @Test
+    void reconnectWithUnusedSessionIsCommittedRecordedAndConsumedOnce() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        transitions.confirmPublish(id, owner, first);
+        transitions.interrupt(id, first);
+        Map<String, Object> interrupted = row();
+
+        assertThat(transitions.confirmPublish(id, owner, second)).isEqualTo(BroadcastTransitionResult.CHANGED);
+
+        Map<String, Object> row = row();
+        assertThat(row.get("status")).isEqualTo("LIVE");
+        assertThat(row.get("active_stream_session_id")).isEqualTo(second);
+        assertThat(row.get("reconnect_deadline_at")).isNull();
+        assertThat(row.get("interrupted_at")).isEqualTo(interrupted.get("interrupted_at"));
+        assertThat(row.get("version")).isEqualTo(3L); // 시작·중단·재연결 각 1회
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertThat(probe.resumed).singleElement().satisfies(event -> {
+            assertThat(event.broadcastId()).isEqualTo(id);
+            assertThat(event.ownerId()).isEqualTo(owner);
+            assertThat(event.streamSessionId()).isEqualTo(second);
+            assertThat(event.occurredAt()).isAfterOrEqualTo(((Timestamp) row.get("interrupted_at")).toInstant())
+                    .isBefore(((Timestamp) interrupted.get("reconnect_deadline_at")).toInstant());
+        });
+
+        // BC-T026: 같은 요청 반복은 변화 없음, 이력 추가 없음
+        assertThat(transitions.confirmPublish(id, owner, second)).isEqualTo(BroadcastTransitionResult.ALREADY_APPLIED);
+        assertThat(row()).isEqualTo(row);
+        assertThat(usedSessions()).hasSize(2);
+        assertThat(probe.resumed).hasSize(1);
+    }
+
+    @Test
+    void reconnectWithCurrentOrPreviouslyUsedSessionIsRejectedWithoutHistory() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        transitions.confirmPublish(id, owner, first);
+        transitions.interrupt(id, first);
+        transitions.confirmPublish(id, owner, second);
+        transitions.interrupt(id, second);
+        Map<String, Object> before = row();
+        probe.clear();
+
+        assertResultKeepsRow(() -> transitions.confirmPublish(id, owner, first), BroadcastTransitionResult.REJECTED,
+                before); // A→B→A 재사용(BC-T018)
+        assertResultKeepsRow(() -> transitions.confirmPublish(id, owner, second), BroadcastTransitionResult.REJECTED,
+                before); // 중단된 현재 세션
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertThat(probe.resumed).isEmpty();
+    }
+
+    @Test
+    void orderReversalIsRecoveredByReconfirmAfterInterrupt() { // BC-T022 BC-W09 몫
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        transitions.confirmPublish(id, owner, a);
+
+        assertThat(transitions.confirmPublish(id, owner, b)).isEqualTo(BroadcastTransitionResult.REJECTED);
+        assertThat(transitions.interrupt(id, a)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(transitions.confirmPublish(id, owner, b)).isEqualTo(BroadcastTransitionResult.CHANGED);
+
+        assertThat(row().get("active_stream_session_id")).isEqualTo(b);
+        assertThat(transitions.interrupt(id, a)).isEqualTo(BroadcastTransitionResult.STALE_IGNORED); // 늦은 A Hook
+        assertThat(probe.resumed).singleElement().extracting(BroadcastResumedEvent::streamSessionId).isEqualTo(b);
+    }
+
+    // ---- BC-W09 명시적 종료 (BC-D060·BC-D061) ----
+
+    @Test
+    void endIsCommittedFirstAndLaterSignalsChangeNothing() {
+        UUID session = UUID.randomUUID();
+        transitions.confirmPublish(id, owner, session);
+        Map<String, Object> live = row();
+        assertResultKeepsRow(() -> transitions.end(id, other), BroadcastTransitionResult.NOT_OWNER, live);
+
+        assertThat(transitions.end(id, owner)).isEqualTo(BroadcastTransitionResult.CHANGED);
+
+        Map<String, Object> ended = row();
+        assertThat(ended.get("status")).isEqualTo("ENDED");
+        assertThat(ended.get("version")).isEqualTo(2L);
+        assertThat(probe.ended).singleElement().satisfies(event -> {
+            assertThat(event.broadcastId()).isEqualTo(id);
+            assertThat(event.ownerId()).isEqualTo(owner);
+            assertThat(event.streamSessionId()).isEqualTo(session);
+            assertThat(event.occurredAt()).isEqualTo(((Timestamp) ended.get("ended_at")).toInstant());
+        });
+
+        // BC-T021: 중복 종료·종료 뒤 Hook·재시작은 변화 없음
+        assertResultKeepsRow(() -> transitions.end(id, owner), BroadcastTransitionResult.ALREADY_APPLIED, ended);
+        assertResultKeepsRow(() -> transitions.interrupt(id, session), BroadcastTransitionResult.STALE_IGNORED, ended);
+        assertResultKeepsRow(() -> transitions.confirmPublish(id, owner, UUID.randomUUID()),
+                BroadcastTransitionResult.REJECTED, ended);
+        assertThat(probe.ended).hasSize(1);
+        assertThat(usedSessions()).containsExactly(session);
+    }
+
+    @Test
+    void endFromInterruptedDoesNotCheckMemberStatus() {
+        UUID session = UUID.randomUUID();
+        transitions.confirmPublish(id, owner, session);
+        transitions.interrupt(id, session);
+        jdbc.update("UPDATE members SET account_status = 'DISABLED' WHERE id = ?", owner);
+
+        assertThat(transitions.end(id, owner)).isEqualTo(BroadcastTransitionResult.CHANGED);
+
+        assertThat(row().get("status")).isEqualTo("ENDED");
+        assertThat(probe.ended).hasSize(1);
+    }
+
+    @Test
+    void endOnReadyOrDeletedChangesNothing() {
+        Map<String, Object> ready = row();
+        assertResultKeepsRow(() -> transitions.end(id, owner), BroadcastTransitionResult.REJECTED, ready);
+
+        jdbc.update("UPDATE broadcasts SET deleted_at = now() WHERE id = ?", id);
+        Map<String, Object> deleted = row();
+        assertResultKeepsRow(() -> transitions.end(id, owner), BroadcastTransitionResult.NOT_FOUND, deleted);
+        assertThat(probe.ended).isEmpty();
+    }
+
+    private List<UUID> usedSessions() {
+        return jdbc.queryForList("SELECT stream_session_id FROM broadcast_stream_sessions WHERE broadcast_id = ?",
+                UUID.class, id);
+    }
+
     private void assertResultKeepsRow(Supplier<BroadcastTransitionResult> call, BroadcastTransitionResult expected,
                                       Map<String, Object> before) {
         assertThat(call.get()).isEqualTo(expected);
@@ -240,10 +372,24 @@ class BroadcastLifecycleIntegrationTest {
     static class LifecycleProbe {
         final List<BroadcastStartedEvent> started = new CopyOnWriteArrayList<>();
         final List<BroadcastInterruptedEvent> interrupted = new CopyOnWriteArrayList<>();
+        final List<BroadcastResumedEvent> resumed = new CopyOnWriteArrayList<>();
+        final List<BroadcastEndedEvent> ended = new CopyOnWriteArrayList<>();
 
         void clear() {
             started.clear();
             interrupted.clear();
+            resumed.clear();
+            ended.clear();
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+        public void onResumed(BroadcastResumedEvent event) {
+            resumed.add(event);
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+        public void onEnded(BroadcastEndedEvent event) {
+            ended.add(event);
         }
 
         @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)

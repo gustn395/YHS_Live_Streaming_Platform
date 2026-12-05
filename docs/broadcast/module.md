@@ -25,15 +25,16 @@
   LIVE 전이가 커밋될 때만 바뀐다. 최초 시작이면 그 세션으로 정하고, 재연결이면 새 세션으로 바꾼다. INTERRUPTED·ENDED로 바뀔 때는 마지막
   세션을 그대로 둔다. 요청별 판정은 다음과 같다.
   - 시작(실제 송출 확인): READY이면 어느 세션이든 LIVE로 전이한다. INTERRUPTED이면 이 방송에서 한 번도 쓰지 않은 새 세션일 때만
-    재연결로 LIVE가 된다. 현재 세션과 이전에 쓴 세션은 거부하고 상태·이벤트를 바꾸지 않는다. 새 세션 판정 방식은 [BC-U09](decisions.md#2-미결)에서
-    정한다. LIVE·ENDED이면 상태를 바꾸지 않는다.
+    재연결로 LIVE가 된다. 현재 세션과 이전에 쓴 세션은 거부하고 상태·이벤트를 바꾸지 않는다. 새 세션은 사용한 세션 기록으로
+    판정한다([BC-D059](decisions.md#1-확정-결정)). LIVE·ENDED이면 상태를 바꾸지 않는다.
   - 비정상 중단 Hook: LIVE이고 요청 세션이 현재 세션일 때만 INTERRUPTED가 된다. 그 밖의 경우(재연결 뒤 늦게 도착한 이전 세션의 Hook 등)는
     상태와 이벤트를 바꾸지 않는다.
   - 순서 역전 예방: 송출 허용 조회([BC-D011](decisions.md#1-확정-결정))는 LIVE 방송에 새 송출을 허용하지 않는다. 그래서 현재 세션 A가 LIVE인 동안
     새 세션 B는 송출할 수 없고, A의 중단이 반영돼 INTERRUPTED가 된 뒤 B가 다시 시도해 재연결된다. 예방을 거치지 않은 불일치(방송은 INTERRUPTED인데
     다른 세션의 활성 송출이 있음)는 Streaming이 그 세션의 송출 확인을 다시 요청해 위 재연결 규칙으로 복구하고, 마감이 지나 ENDED면 그 송출을
     차단한다([ST-U02](../streaming/decisions.md#2-미결)·[ST-U04](../streaming/decisions.md#2-미결)).
-  - 명시적 종료: 세션이 아니라 소유자와 상태로 판정한다.
+  - 명시적 종료: 세션이 아니라 소유자와 상태로 판정하고 회원 ACTIVE는 보지 않는다([BC-D060](decisions.md#1-확정-결정)).
+    Resumed·Ended 이벤트 필드는 [BC-D061](decisions.md#1-확정-결정).
 - 수정·삭제: [BC-D028~BC-D030](decisions.md#1-확정-결정)에 따라 app 서비스에서 삭제 제외 조회·소유권·상태를 판정한다. 수정 DTO의 제목 필수·설명 삭제 의미를 Spec에 명시하고 성공 본문은 없다. 경쟁은 기존 `@Version`으로 판정한다.
 - 이벤트: Started·Interrupted·Resumed·Ended·Deleted. 발행·소비 방식은 [G-D019](../policy.md#3-공통-결정-이력), 필드는 [BC-T014](test-spec.md#1-요구사항과-합격-기준)를 따른다. BC-W03에서 Deleted부터 구현하며 실제 소비자는 해당 모듈 작업에서 연결한다. [BC-U06](decisions.md#2-미결)은 미결로 유지한다.
 - 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정). 관리 화면 경로 보안 처리는 [G-D021](../policy.md#3-공통-결정-이력), 화면 흐름·오류 화면·실행 검증은 [BC-D035~BC-D037](decisions.md#1-확정-결정).
@@ -60,7 +61,8 @@
 - out: `BroadcastJpaRepository`(삭제 제외 조회 파생 쿼리, 공개 목록 JPQL `@Query` 2개(검색 없음·있음)와 명시적 countQuery. 검색은 Hibernate HQL 확장 `ilike ... escape '\'`),
   `BroadcastRepositoryAdapter`(내 방송 정렬 createdAt·id 내림차순, 공개 목록 검색어 `\`·`%`·`_` 이스케이프 뒤 `%…%` 바인딩) [BC-D031](decisions.md#1-확정-결정)·[BC-D034](decisions.md#1-확정-결정).
 - 스키마: `db/migration/V20261201_1__broadcast_create_broadcasts.sql` — 15열, CHECK 5개([BC-D022](decisions.md#1-확정-결정)), UNIQUE `stream_path_id`,
-  부분 인덱스 3개([BC-D023](decisions.md#1-확정-결정)). FK 없음.
+  부분 인덱스 3개([BC-D023](decisions.md#1-확정-결정)). FK 없음. `V20261205_1__broadcast_stream_sessions.sql`(BC-W09) — `broadcast_stream_sessions`
+  (broadcast_id FK → broadcasts, stream_session_id UUID, used_at TIMESTAMPTZ, 기본 키 (broadcast_id, stream_session_id)), 시작된 방송의 현재 세션 backfill([BC-D059](decisions.md#1-확정-결정)).
 - in: `ApiV1BroadcastController`·`ApiV1BroadcastSpec`(3장), DTO `BroadcastCreateRequest`·`BroadcastUpdateRequest`(strip·정규식 검증, ownerId 없음 [BC-D024](decisions.md#1-확정-결정)),
   `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`·`PublicBroadcastResponse`·`PublicBroadcastPageResponse`,
   `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
@@ -72,6 +74,15 @@
   commit 실패로 롤백이 끝난 뒤 그 바깥에서 `ObjectOptimisticLockingFailureException`만 `CONFLICT`로 바꾼다(실제 commit flush 예외 체인: `StaleObjectStateException` → `StaleStateException`).
   변경은 JPA Dirty Checking, 전이 규칙은 Entity `start`·`interrupt` 재사용, 회원 확인은 `MemberQueryApi.isActive`(송출 확인·허용 조회만), 시각은 global Clock.
   조회는 `@Transactional(readOnly = true)`. 테스트: 모듈 `BroadcastLifecycleServiceTest`, app `BroadcastLifecycleIntegrationTest`·`BroadcastLifecycleConcurrencyIntegrationTest`(BC-T060~T065).
+- 재연결·명시적 종료(BC-W09, Issue #82 작업 트리): 사용한 세션 이력은 Entity `Broadcast.usedStreamSessions`(`@ElementCollection` `Map<UUID, Instant>`,
+  테이블 `broadcast_stream_sessions`, 지연 로딩, 밖으로 내보내지 않고 조회는 `hasUsedStreamSession`). `start`·`resume`이 CHANGED일 때만 그 세션을 더한다
+  ([BC-D059](decisions.md#1-확정-결정)). Hibernate commit flush가 방송 UPDATE(version 검사) 뒤에 새 원소만 INSERT하므로 명시적 flush·저장소 포트 추가가 없고,
+  전이당 version은 1회 오른다(SQL 순서·삭제 재삽입 없음은 `BroadcastRepositoryAdapterTest`로 확인). 중단·종료의 실제 상태 변경 경로는 마지막 LIVE 전이 시각(이력 값의 최댓값)보다 이른 시각을 기존 시각 선후 규칙대로 입력 오류로 거부한다(PR #82 CodeRabbit R2, 재연결은 중단 시각 검사로 충분). 송출 확인·중단·종료 명령은 방송과 이력을 포트 `findActiveWithSessionsById`(JPQL `left join fetch`, 이력 없는 READY도 조회)로 한 SQL·같은 스냅샷에서 읽는다. 지연 로딩이면 READ COMMITTED에서 두 SELECT 사이에 커밋된 경쟁 전이가 이력에만 보여, 진 요청이 version 충돌 대신 입력 오류·전이 거부를 받는다(PR #82 CodeRabbit 2차 R1). 조회 계약(`findStatus`·`checkPublishAllowance`)은 기존 조회를 쓴다. `BroadcastLifecycleService.confirmPublish`는 판정 시각을
+  한 번 정해(마이크로초 절삭) INTERRUPTED면 사용한 세션 거부 → Entity `resume` → BroadcastResumedEvent(occurredAt = 같은 시각), 그 밖은 기존 `start`.
+  `end`는 삭제 제외 조회 → 소유자 → Entity `end`(회원 조회 없음, [BC-D060](decisions.md#1-확정-결정)) → BroadcastEndedEvent(마지막 세션·종료 시각, [BC-D061](decisions.md#1-확정-결정)),
+  종료 전이·이벤트는 private `endBroadcast` 한 곳. 이력 INSERT의 제약 위반은 결과 값으로 바꾸지 않고 전파되며 상태 변경과 함께 롤백된다.
+  테스트: 모듈 `BroadcastTest`·`BroadcastLifecycleServiceTest`·`BroadcastRepositoryAdapterTest`·`BroadcastSchemaConstraintTest`·`BroadcastSessionBackfillMigrationTest`,
+  app `BroadcastLifecycleIntegrationTest`·`BroadcastLifecycleConcurrencyIntegrationTest`(BC-T014·T018~T022·T026·T027·T066·T067).
 - 관리 화면(JSP) 기반(BC-W05, Issue #71 작업 트리): in `ManageHomeViewController`(GET `/manage` → View `manage/home`, `?result=`은 global
   `ManageResult` 허용 목록일 때만 모델에 넣음, [BC-D035](decisions.md#1-확정-결정)). JSP는 app `src/main/webapp/WEB-INF/views/`
   (`manage/layout-top.jspf`·`layout-bottom.jspf`·`home.jsp`, `error/manage-error.jsp`, 모두 `session="false"`, 출력은 `c:out`,
@@ -104,16 +115,16 @@
 
 ## 3. 공개 API
 
-REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions.md#1-확정-결정)·[BC-D031](decisions.md#1-확정-결정)~[BC-D033](decisions.md#1-확정-결정)). 다른 모듈용 공개 이벤트는 `BroadcastDeletedEvent`·`BroadcastStartedEvent`·`BroadcastInterruptedEvent`다.
+REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions.md#1-확정-결정)·[BC-D031](decisions.md#1-확정-결정)~[BC-D033](decisions.md#1-확정-결정)). 다른 모듈용 공개 이벤트는 `BroadcastDeletedEvent`·`BroadcastStartedEvent`·`BroadcastInterruptedEvent`·`BroadcastResumedEvent`·`BroadcastEndedEvent`다.
 
-### 다른 모듈용 공개 계약 (BC-W08 / Issue #79, `broadcast.app.api`)
+### 다른 모듈용 공개 계약 (BC-W08 / Issue #79, BC-W09 / Issue #82, `broadcast.app.api`)
 
 | 계약 | 메서드·타입 | 결과·조건 원본 |
 | --- | --- | --- |
-| `BroadcastTransitionApi` | `confirmPublish(broadcastId, memberId, streamSessionId)`, `interrupt(broadcastId, streamSessionId)` → `BroadcastTransitionResult`(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·CONFLICT). 호출자 트랜잭션 밖에서만 호출 | BC-D050·D052~D054 |
+| `BroadcastTransitionApi` | `confirmPublish(broadcastId, memberId, streamSessionId)`(INTERRUPTED면 재연결), `interrupt(broadcastId, streamSessionId)`, `end(broadcastId, memberId)` → `BroadcastTransitionResult`(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·CONFLICT). 호출자 트랜잭션 밖에서만 호출 | BC-D050·D052~D054, BC-D059·D060 |
 | `BroadcastQueryApi` | `findStatus(broadcastId)` → `Optional<BroadcastStatusView>`(broadcastId·ownerId·status·reconnectDeadlineAt), `checkPublishAllowance(broadcastId, memberId)` → `PublishAllowance`(ALLOWED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·ALREADY_LIVE·ENDED·RECONNECT_DEADLINE_PASSED) | BC-D055·D056 |
 | `ActiveStreamLookup`(포트, streaming 구현) | `findActiveStream(broadcastId)` → `ActiveStreamStatus`(ACTIVE·INACTIVE·UNAVAILABLE) | BC-D057 |
-| 이벤트 | `BroadcastStartedEvent`·`BroadcastInterruptedEvent`(eventId·broadcastId·ownerId·streamSessionId·occurredAt) | BC-D058 |
+| 이벤트 | `BroadcastStartedEvent`·`BroadcastInterruptedEvent`·`BroadcastResumedEvent`·`BroadcastEndedEvent`(eventId·broadcastId·ownerId·streamSessionId·occurredAt) | BC-D058·D061 |
 
 | Method | 경로 | 인증 | 응답 |
 | --- | --- | --- | --- |
@@ -149,3 +160,5 @@ To-Be는 [source-plan.md](source-plan.md) 3장 `broadcasts` 표(15열)와 권장
 식별자이고([BC-D006](decisions.md#1-확정-결정)) 이름·형식은 `stream_path_id`다([BC-D018](decisions.md#1-확정-결정)). 상태별 DB 제약은 [BC-D022](decisions.md#1-확정-결정), 인덱스는 부분
 인덱스 3개다([BC-D023](decisions.md#1-확정-결정)). `owner_id`·`active_stream_session_id`는
 다른 모듈 데이터를 가리키는 논리 참조이며 FK·JPA 연관을 두지 않는다. 테이블은 BC-W01에서 만들었다(2장).
+
+사용한 세션 기록(BC-W09): 방송 ID·세션 ID, (방송 ID, 세션 ID) UNIQUE, `broadcasts` FK(같은 모듈). 기록 시점·원자성·backfill은 [BC-D059](decisions.md#1-확정-결정).
