@@ -8,6 +8,7 @@ import { createMemberAuthAdapter } from '../../features/auth/memberAuthAdapter';
 import { unavailableAuthAdapter } from '../../features/auth/unavailableAuthAdapter';
 import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
 import { ReconnectCountdown } from '../../features/broadcast/ReconnectCountdown';
+import { DETAIL_POLL_MS } from '../../features/broadcast/useBroadcastDetail';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createFakeLocks } from '../../test/fakeLocks';
 import { server } from '../../test/msw/server';
@@ -47,14 +48,17 @@ const notFound = () => HttpResponse.json({ status: 404, code: 'BROADCAST_NOT_FOU
 const serverError = () => HttpResponse.json({ status: 500, code: 'COMMON_INTERNAL_ERROR' }, { status: 500, headers: PROBLEM });
 
 let calls: string[] = [];
+/** 상세 요청마다 공통 Client가 넘긴 signal(요청 순서대로). 화면 정리 때 요청이 실제로 취소됐는지 본다. */
+let signals: AbortSignal[] = [];
 let active = 0;
 let maxActive = 0;
 
 /** 상세 요청을 기록하고 resolver의 응답을 돌려준다. n은 1부터 센 요청 순서다. 응답이 끝날 때까지 동시 요청 수에 넣는다. */
 function onDetail(resolver: (n: number, id: string) => Response | Promise<Response>) {
   server.use(
-    http.get(DETAIL, async ({ params }) => {
+    http.get(DETAIL, async ({ params, request }) => {
       calls.push(String(params.id));
+      signals.push(request.signal);
       active += 1;
       maxActive = Math.max(maxActive, active);
       try {
@@ -107,6 +111,7 @@ function setVisibility(state: DocumentVisibilityState) {
 
 beforeEach(() => {
   calls = [];
+  signals = [];
   active = 0;
   maxActive = 0;
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -599,7 +604,7 @@ describe('오류 (FE-T091)', () => {
     expect(calls).toHaveLength(4);
   });
 
-  it('로그인 상태에서 상세 401을 받아도 Refresh·/me 요청 없이 인증 상태가 그대로다(none 범위)', async () => {
+  it('인증 초기화가 끝난 로그인 상태에서 상세 401을 받아도 Refresh·/me 요청 없이 인증 상태가 그대로다(none 범위)', async () => {
     let meCalls = 0;
     let refreshCalls = 0;
     server.use(
@@ -615,24 +620,40 @@ describe('오류 (FE-T091)', () => {
     onDetail(() => HttpResponse.json({ status: 401, code: 'AUTH_UNAUTHENTICATED' }, { status: 401, headers: PROBLEM }));
     const fake = createFakeBroadcastChannelClass();
     const adapter = createMemberAuthAdapter({ client: apiClient, locks: createFakeLocks() as unknown as LockManager, Channel: fake.Channel });
-    const { router } = renderApp('/broadcasts/1', adapter);
-    await waitFor(() => expect(meCalls).toBe(1));
+    const { router } = renderApp('/app', adapter);
+    // 인증 초기화가 끝나 로그인 상태가 된 뒤에 상세로 간다(초기화와 상세 조회가 겹치지 않게).
+    // /me는 인증 확인(initialization)과 /app 레이아웃 프로필 조회(session)가 같은 경로를 부르므로, 상세로 가기 전 값과 비교한다
+    expect(await screen.findByRole('button', { name: '로그아웃' })).toBeInTheDocument();
+    expect(await screen.findByText('닉')).toBeInTheDocument(); // 레이아웃 프로필 조회까지 끝남
+    await settle();
+    const meBefore = meCalls;
+    expect(meBefore).toBeGreaterThanOrEqual(1);
+    expect(refreshCalls).toBe(0);
+    await act(() => router.navigate('/broadcasts/1'));
     expect(await screen.findByText(T.loadError)).toBeInTheDocument();
+    expect(calls).toEqual(['1']);
+    await settle();
+    expect(meCalls).toBe(meBefore); // 상세 401은 /me·Refresh를 부르지 않는다
     expect(refreshCalls).toBe(0);
     await act(() => router.navigate('/app'));
+    // 로그인 상태 그대로(풀렸다면 보호 경로가 다른 곳으로 보낸다). 돌아오면 레이아웃이 다시 마운트돼 프로필 /me를 다시 부를 수 있어 /me 수는 보지 않는다
     expect(await screen.findByRole('button', { name: '로그아웃' })).toBeInTheDocument();
-    expect(meCalls).toBe(1);
+    await settle();
+    expect(refreshCalls).toBe(0);
   });
 });
 
 describe('정리·늦은 응답 (FE-T092)', () => {
-  it('방송 ID가 바뀌면 이전 방송의 늦은 응답은 화면을 바꾸지 않는다', async () => {
+  it('방송 ID가 바뀌면 이전 방송의 요청을 취소하고, 늦은 응답은 화면을 바꾸지 않는다', async () => {
     const first = deferred();
     onDetail((_, id) => (id === '1' ? first.promise : HttpResponse.json(body(2, live))));
     const { router } = renderApp('/broadcasts/1');
     await waitFor(() => expect(calls).toEqual(['1']));
+    expect(signals[0]!.aborted).toBe(false);
     await act(() => router.navigate('/broadcasts/2'));
+    expect(signals[0]!.aborted).toBe(true); // 늦은 응답을 돌려주기 전에 이미 취소됐다
     expect(await screen.findByRole('heading', { name: '방송 2' })).toBeInTheDocument();
+    expect(signals[1]!.aborted).toBe(false);
     first.resolve(HttpResponse.json(body(1, live)));
     await settle();
     expect(screen.queryByRole('heading', { name: '방송 1' })).toBeNull();
@@ -641,26 +662,53 @@ describe('정리·늦은 응답 (FE-T092)', () => {
     expect(calls).toEqual(['1', '2', '2']);
   });
 
-  it('요청이 진행 중일 때 화면을 떠나면 늦은 응답이 와도 더 조회하지 않는다', async () => {
+  it('요청이 진행 중일 때 화면을 떠나면 그 요청을 취소하고, 늦은 응답이 와도 더 조회하지 않는다', async () => {
     server.use(http.get(LIST, () => HttpResponse.json({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })));
     const slow = deferred();
     onDetail(() => slow.promise);
     const { router } = renderApp('/broadcasts/1');
     await waitFor(() => expect(calls).toHaveLength(1));
+    expect(signals[0]!.aborted).toBe(false);
     await act(() => router.navigate('/broadcasts'));
+    expect(signals[0]!.aborted).toBe(true); // 늦은 응답을 돌려주기 전에 이미 취소됐다
     slow.resolve(HttpResponse.json(body(1, live)));
     await advance(30_000);
     expect(calls).toHaveLength(1);
     expect(screen.queryByRole('heading', { name: '방송 1' })).toBeNull();
   });
 
-  it('화면을 떠나면 타이머를 정리해 더 조회하지 않는다', async () => {
+  it('화면을 떠나면 polling 타이머와 마감 타이머를 각각 해제하고 더 조회하지 않는다', async () => {
     server.use(http.get(LIST, () => HttpResponse.json({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })));
-    onDetail(() => HttpResponse.json(body(1, interrupted('10:06:03'))));
-    const { router } = renderApp('/broadcasts/1');
-    await screen.findByRole('heading', { name: '방송 1' });
-    await act(() => router.navigate('/broadcasts'));
-    await advance(30_000); // polling·0초 조회 모두 없음
-    expect(calls).toHaveLength(1);
+    onDetail(() => HttpResponse.json(body(1, interrupted('10:16:00'))));
+    // 가짜 타이머 위에서 예약·해제를 기록한다. 늦게 실행된 타이머는 disposed 가드가 막으므로 요청 수만으로는 해제를 증명하지 못한다
+    const scheduled: { id: unknown; delay: number }[] = [];
+    const realSet = globalThis.setTimeout;
+    const setSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+      const id = realSet(handler, delay, ...args);
+      scheduled.push({ id, delay: delay ?? 0 });
+      return id;
+    }) as typeof setTimeout);
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      const { router } = renderApp('/broadcasts/1');
+      await screen.findByRole('heading', { name: '방송 1' });
+      await untilIdle();
+      // polling은 응답 완료 DETAIL_POLL_MS 뒤, 마감 대기는 마감 10:16:00까지(약 10분). 카운트다운(1초 이하)·공통 Client timeout(10초)과 겹치지 않는다
+      const poll = scheduled.filter((t) => t.delay === DETAIL_POLL_MS).at(-1);
+      const deadline = scheduled.filter((t) => t.delay > 60_000).at(-1);
+      expect(poll).toBeDefined();
+      expect(deadline).toBeDefined();
+      const cleared = () => clearSpy.mock.calls.map(([id]) => id);
+      expect(cleared()).not.toContain(poll!.id);
+      expect(cleared()).not.toContain(deadline!.id);
+      await act(() => router.navigate('/broadcasts'));
+      expect(cleared()).toContain(poll!.id);
+      expect(cleared()).toContain(deadline!.id);
+      await advance(30_000); // polling·0초 조회 모두 없음
+      expect(calls).toHaveLength(1);
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
   });
 });

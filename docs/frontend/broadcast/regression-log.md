@@ -91,3 +91,14 @@ FE broadcast 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 | S6 지적 반영 red | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 50건 중 1건 실패(기대): 첫 조회 중 탭 복귀 뒤 보류 조회 없음. 같이 바꾼 테스트(404·ID 변경 분리, 같은 상태 MutationObserver 0건, 헬퍼 `statusNotices`)는 기존 동작이 맞아 통과 |
 | S6 지적 반영 GREEN | 위 범위 Vitest 4개 경로·`npx eslint`·`npx tsc -b --noEmit` | 8파일 150건 통과, 상세 테스트 3회 모두 50건 통과, 0·0 |
 | 전체 Vitest·M-05·CodeRabbit CLI | 실행하지 않음 | 사용자 지시(이번 대응분 범위 밖) |
+
+### 2026-12-05 BC-FE-02(Issue #83) CodeRabbit 2차 대응 — 브랜치 `feature/83-broadcast-detail-fe`, 기준 커밋 a6f52be + 작업 트리(커밋 전, 테스트·문서만)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 첫 실행 | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 50건 중 1건 실패(의도하지 않음, 파일 전체 3회 모두 같음, 단독 실행은 통과): R3 테스트 `/me` 호출 수 기대 1·실제 2. 원인(S4): `/app` 레이아웃 프로필 조회(`useMemberProfile`, session 범위)가 인증 확인(initialization)과 같은 `GET /api/v1/members/me`를 부름 → 테스트 가정 오류, 운영 코드 결함 아님. 레이아웃 프로필 표시까지 기다린 뒤 상세로 가기 전 `/me` 수를 기준으로 401 전후 불변을 보도록 수정(S6 지적으로 고정값 2 대신 상대 비교) |
+| GREEN | `npx vitest run src/features/broadcast src/app/pages/BroadcastDetailPage.test.tsx src/app/pages/BroadcastListPage.test.tsx src/app/router.test.tsx` | 8파일 150건 통과. 상세 테스트 3회 모두 50건 통과, R3 단독 통과 |
+| 변이 각 1회 | 스크래치패드 일회성 스크립트(변이 → 상세 테스트 → 원본 복구·SHA-256 비교) | R1 정리 때 `abort()` 제거: 검출(취소 테스트 2건 실패). R2 정리 때 `clearTimers()` 제거: 검출(타이머 해제 테스트 1건 실패). R3 상세 조회 범위 `none`→`session`: 검출(R3 테스트 포함 41건 실패). 세 번 모두 복구 해시 일치 |
+| lint·typecheck | `npx eslint`(바꾼 테스트)·`npx tsc -b --noEmit` | 0·0 |
+| S6 지적 반영 | 위 범위 Vitest·상세 3회·eslint·tsc | 8파일 150건 통과, 상세 3회 모두 50건, R2·R3 단독 통과, eslint 0·tsc 0. R2 마감 타이머를 10:16:00(약 10분)·`delay > 60초`로 식별하고 polling은 `DETAIL_POLL_MS` import, R3 상대 비교. 변이는 S6 반영 전 테스트로 1회씩만 실행(승인 범위), 반영 뒤 변이 재실행은 하지 않음 |
+| 전체 Vitest·M-05·Playwright·CodeRabbit CLI | 실행하지 않음 | 사용자 지시 |
