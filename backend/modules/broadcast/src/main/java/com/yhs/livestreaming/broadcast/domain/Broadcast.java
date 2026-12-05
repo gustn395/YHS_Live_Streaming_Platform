@@ -1,18 +1,24 @@
 package com.yhs.livestreaming.broadcast.domain;
 
 import com.yhs.livestreaming.global.persistence.BaseTimeEntity;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -20,7 +26,8 @@ import java.util.UUID;
  * 원본이고 Hibernate는 검증만 한다(ddl-auto=validate).
  *
  * <p>상태 전이 규칙은 이 클래스에 둔다(BC-D019). 허용되지 않은 요청은 예외 대신 {@link TransitionOutcome}으로 사유를 돌려주고
- * 상태를 바꾸지 않는다. 과거 세션 재사용(BC-U09)·회원 ACTIVE·소유권은 app 계층이 판정한다. 시각은 호출자가 global Clock에서
+ * 상태를 바꾸지 않는다. 과거 세션 재사용 판정(BC-D059)·회원 ACTIVE·소유권은 app 계층이 한다. 이 클래스는 LIVE 전이가 바뀐
+ * 경우에만 그 세션을 사용한 세션 이력에 더해, 상태 변경과 이력이 같은 트랜잭션에 묶이게 한다. 시각은 호출자가 global Clock에서
  * 얻어 넘기고(null이면 상태와 관계없이 예외), DB(TIMESTAMPTZ) 정밀도에 맞춰 마이크로초로 잘라 저장·계산·판정한다. 저장된 값이 모두 마이크로초 단위라
  * {@code floor(now) < deadline}은 {@code now < deadline}과 같다(BC-D010).
  */
@@ -71,6 +78,16 @@ public class Broadcast extends BaseTimeEntity {
 
     @Column(name = "deleted_at")
     private Instant deletedAt;
+
+    /**
+     * 사용한 송출 세션 이력(세션 ID → 사용 시각, BC-D059). 지연 로딩이며 밖으로 내보내지 않는다(조회는 {@link #hasUsedStreamSession}).
+     * Hibernate는 commit flush에서 이 방송의 UPDATE(version 검사) 뒤에 새 원소만 INSERT한다.
+     */
+    @ElementCollection
+    @CollectionTable(name = "broadcast_stream_sessions", joinColumns = @JoinColumn(name = "broadcast_id"))
+    @MapKeyColumn(name = "stream_session_id")
+    @Column(name = "used_at", nullable = false)
+    private Map<UUID, Instant> usedStreamSessions = new HashMap<>();
 
     /** 낙관적 잠금(BC-D021). */
     @Version
@@ -134,6 +151,7 @@ public class Broadcast extends BaseTimeEntity {
             status = BroadcastStatus.LIVE;
             activeStreamSessionId = sessionId;
             startedAt = at;
+            usedStreamSessions.put(sessionId, at);
             return TransitionOutcome.CHANGED;
         }
         if (isLiveOn(sessionId)) {
@@ -157,6 +175,7 @@ public class Broadcast extends BaseTimeEntity {
         }
         requireNotBefore(at, startedAt, "startedAt");
         requireNotBefore(at, interruptedAt, "interruptedAt");
+        requireNotBefore(at, lastLiveTransitionAt(), "last LIVE transition");
         status = BroadcastStatus.INTERRUPTED;
         interruptedAt = at;
         reconnectDeadlineAt = interruptedAt.plus(RECONNECT_GRACE);
@@ -165,7 +184,7 @@ public class Broadcast extends BaseTimeEntity {
 
     /**
      * 재연결: INTERRUPTED → LIVE. 마감 전({@code now < reconnectDeadlineAt})이고 현재 세션과 다른 세션일 때만 허용한다.
-     * 중단 시각은 남기고 마감은 비운다(BC-D020).
+     * 과거에 쓴 세션인지는 app 계층이 먼저 판정한다(BC-D059). 중단 시각은 남기고 마감은 비운다(BC-D020).
      */
     public TransitionOutcome resume(UUID sessionId, Instant now) {
         requireSession(sessionId);
@@ -182,6 +201,7 @@ public class Broadcast extends BaseTimeEntity {
         status = BroadcastStatus.LIVE;
         activeStreamSessionId = sessionId;
         reconnectDeadlineAt = null;
+        usedStreamSessions.put(sessionId, at);
         return TransitionOutcome.CHANGED;
     }
 
@@ -196,9 +216,23 @@ public class Broadcast extends BaseTimeEntity {
         }
         requireNotBefore(at, startedAt, "startedAt");
         requireNotBefore(at, interruptedAt, "interruptedAt");
+        requireNotBefore(at, lastLiveTransitionAt(), "last LIVE transition");
         status = BroadcastStatus.ENDED;
         endedAt = at;
         return TransitionOutcome.CHANGED;
+    }
+
+    /** 이 방송에서 LIVE 전이로 현재 세션이 된 적 있는 세션인지(BC-D059). 트랜잭션 안에서 불러야 한다(지연 로딩). */
+    public boolean hasUsedStreamSession(UUID sessionId) {
+        return usedStreamSessions.containsKey(sessionId);
+    }
+
+    /**
+     * 마지막 LIVE 전이(최초 시작·재연결) 시각. 재연결 시각은 열이 없고 사용한 세션 이력에만 있다(BC-D020·BC-D059). 중단·종료가
+     * 이 시각보다 이르면 입력 오류다. 재연결은 중단 시각 이후만 허용하고 중단이 이 시각 이후만 허용되므로 따로 검사하지 않는다.
+     */
+    private Instant lastLiveTransitionAt() {
+        return usedStreamSessions.values().stream().max(Instant::compareTo).orElse(null);
     }
 
     private boolean isLiveOn(UUID sessionId) {

@@ -27,6 +27,13 @@ public class CapturedSql implements StatementInspector {
         }
     }
 
+    /** 모은 SQL 전체, 실행 순서대로. 이력 컬렉션의 UPDATE → INSERT 순서와 삭제·재삽입 여부 확인(BC-D059)에 쓴다. */
+    static List<String> statements() {
+        synchronized (STATEMENTS) {
+            return List.copyOf(STATEMENTS);
+        }
+    }
+
     /** {@code from broadcasts}를 읽는 SQL만, 실행 순서대로. */
     static List<String> broadcastQueries() {
         synchronized (STATEMENTS) {
