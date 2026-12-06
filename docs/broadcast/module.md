@@ -51,7 +51,7 @@
 
 ## 2. As-Is
 
-2026-12-04 BC-W03(Issue #68)·BC-W04(Issue #69) 기준에 BC-W05(Issue #71) 작업을 더한 상태. BC-W10(Issue #86) 항목은 2026-12-05 작업 트리 기준. 실제 실행 결과는 [regression-log.md](regression-log.md)를 따른다.
+2026-12-06 main 기준(BC-W01~W10·W12~W14 Merge, 각 항목의 PR 번호). BC-W11(Issue #95)은 운영 코드를 바꾸지 않는 검증 작업이라 아래 항목을 바꾸지 않고, 진입 계층 경계 규칙만 더했다(맨 끝 항목). 실제 실행 결과는 [regression-log.md](regression-log.md)를 따른다.
 
 - 빌드: [modules/broadcast/build.gradle.kts](../../backend/modules/broadcast/build.gradle.kts) — global·member 프로젝트 의존(member는 `MemberQueryApi`만 사용), springdoc(Spec 애너테이션),
   테스트는 Testcontainers PostgreSQL·Flyway.
@@ -63,7 +63,7 @@
   `BroadcastDetail`, `BroadcastErrorCode`(`BROADCAST_NOT_FOUND`·`BROADCAST_DELETE_NOT_ALLOWED`·`BROADCAST_CHANGE_CONFLICT`), 저장소 포트 `BroadcastRepository`(save·findById·findActiveById·findActiveByOwner·findPublic),
   `StreamPathIdGenerator`(`@Component`). page·size·곱 범위 검사는 서비스의 private `PageArgs`가 내 방송·공개 목록에 같이 쓴다([BC-D025](decisions.md#1-확정-결정)·[BC-D033](decisions.md#1-확정-결정)).
   수정·삭제는 `@Transactional`과 JPA Dirty Checking을 사용하며 소유권 거부는 공통 `ACCESS_DENIED`다. 정규화된 동일 값 수정은 강제 갱신하지 않는다(BC-D028).
-- 생성의 회원 상태 판정(BC-W12, Issue #90 작업 트리, Merge 전): `BroadcastService.create`가 저장 전에 `member.app.api.MemberStatusLockApi.lockStatusForShare`(회원 행 `FOR SHARE`, 생성 트랜잭션에 합류)로 상태를 읽는다. 없으면 `IllegalStateException` → 500. 소유자 없음 ERROR 로그(BC-D027)는 경로에 따라 구분된다: 저장된 방송을 읽는 상세·내 방송·공개 목록은 기존대로 실제 `broadcastId`, 생성은 저장 전 판정이라 `broadcastId=none`(메시지 형식은 `ownerNotFound` 한 곳). ACTIVE가 아니면 `BusinessException(ACCESS_DENIED)` → 403(관리 화면은 `ManageExceptionResolver`의 403 HTML), 잠금 호출에서 나온 `CannotAcquireLockException` 중 가장 깊은 원인(`NestedExceptionUtils.getMostSpecificCause`)이 SQLState 55P03인 `SQLException`일 때만 `BROADCAST_CHANGE_CONFLICT` 409(문구는 생성용 `CREATE_CONFLICT_DETAIL`)로 바꾼다. 40P01·40001·SQLState 확인 불가와 그 밖의 DB 오류는 원래 예외를 그대로 던진다(실제 체인 `CannotAcquireLockException` → Hibernate `LockTimeoutException` → `PSQLException`, MB-T134에서 확인. [BC-D068](decisions.md#1-확정-결정)·[BC-D069](decisions.md#1-확정-결정)). Spec 생성 API에 403(`AUTH_ACCESS_DENIED`)·409 설명을 더했다. 테스트: 모듈 `BroadcastServiceCreateTest`, app `BroadcastApiIntegrationTest`·`ManageBroadcastRenderingIntegrationTest`(BC-T070), `BroadcastMemberStatusRaceIntegrationTest`(BC-T071·T072·T074, MB-T135, 대기하는 쪽이 테스트 대기보다 오래 기다리도록 테스트 전용 `lock-timeout` 30s), `BroadcastCreateLockTimeoutIntegrationTest`(BC-T073, 500ms), 관리 화면 409 HTML은 `ManageBroadcastRenderingIntegrationTest`(BC-T073), `BroadcastOpenApiIntegrationTest`.
+- 생성의 회원 상태 판정(BC-W12, Issue #90, PR #92): `BroadcastService.create`가 저장 전에 `member.app.api.MemberStatusLockApi.lockStatusForShare`(회원 행 `FOR SHARE`, 생성 트랜잭션에 합류)로 상태를 읽는다. 없으면 `IllegalStateException` → 500. 소유자 없음 ERROR 로그(BC-D027)는 경로에 따라 구분된다: 저장된 방송을 읽는 상세·내 방송·공개 목록은 기존대로 실제 `broadcastId`, 생성은 저장 전 판정이라 `broadcastId=none`(메시지 형식은 `ownerNotFound` 한 곳). ACTIVE가 아니면 `BusinessException(ACCESS_DENIED)` → 403(관리 화면은 `ManageExceptionResolver`의 403 HTML), 잠금 호출에서 나온 `CannotAcquireLockException` 중 가장 깊은 원인(`NestedExceptionUtils.getMostSpecificCause`)이 SQLState 55P03인 `SQLException`일 때만 `BROADCAST_CHANGE_CONFLICT` 409(문구는 생성용 `CREATE_CONFLICT_DETAIL`)로 바꾼다. 40P01·40001·SQLState 확인 불가와 그 밖의 DB 오류는 원래 예외를 그대로 던진다(실제 체인 `CannotAcquireLockException` → Hibernate `LockTimeoutException` → `PSQLException`, MB-T134에서 확인. [BC-D068](decisions.md#1-확정-결정)·[BC-D069](decisions.md#1-확정-결정)). Spec 생성 API에 403(`AUTH_ACCESS_DENIED`)·409 설명을 더했다. 테스트: 모듈 `BroadcastServiceCreateTest`, app `BroadcastApiIntegrationTest`·`ManageBroadcastRenderingIntegrationTest`(BC-T070), `BroadcastMemberStatusRaceIntegrationTest`(BC-T071·T072·T074, MB-T135, 대기하는 쪽이 테스트 대기보다 오래 기다리도록 테스트 전용 `lock-timeout` 30s), `BroadcastCreateLockTimeoutIntegrationTest`(BC-T073, 500ms), 관리 화면 409 HTML은 `ManageBroadcastRenderingIntegrationTest`(BC-T073), `BroadcastOpenApiIntegrationTest`.
 - out: `BroadcastJpaRepository`(삭제 제외 조회 파생 쿼리, 공개 목록 JPQL `@Query` 2개(검색 없음·있음)와 명시적 countQuery. 검색은 Hibernate HQL 확장 `ilike ... escape '\'`),
   `BroadcastRepositoryAdapter`(내 방송 정렬 createdAt·id 내림차순, 공개 목록 검색어 `\`·`%`·`_` 이스케이프 뒤 `%…%` 바인딩) [BC-D031](decisions.md#1-확정-결정)·[BC-D034](decisions.md#1-확정-결정).
 - 스키마: `db/migration/V20261201_1__broadcast_create_broadcasts.sql` — 15열, CHECK 5개([BC-D022](decisions.md#1-확정-결정)), UNIQUE `stream_path_id`,
@@ -74,13 +74,13 @@
   `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
   `BroadcastOpenApiConfig`(생성·수정·삭제의 쿠키·CSRF 요구를 하나로 합침). Controller의 지역 예외 처리기가 `OptimisticLockingFailureException`을 409로 변환한다.
 - 공개 이벤트: `app.api.BroadcastDeletedEvent`(불변 record). 서비스의 삭제 트랜잭션 안에서 발행한다. 실제 업무 소비자는 아직 없고 테스트 소비자는 `AFTER_COMMIT`을 사용한다(G-D019·BC-U06).
-- Streaming 연계 공개 계약(BC-W08, Issue #79 작업 트리): 계약 타입은 3장 "다른 모듈용 공개 계약" 표. 대사 포트는 구현체 없음, 호출은 BC-W10 기동 대사(아래 항목).
+- Streaming 연계 공개 계약(BC-W08, Issue #79, PR #81): 계약 타입은 3장 "다른 모듈용 공개 계약" 표. 대사 포트는 구현체 없음, 호출은 BC-W10 기동 대사(아래 항목).
   구현은 app `BroadcastLifecycleService`([BC-D050](decisions.md#1-확정-결정)~[BC-D058](decisions.md#1-확정-결정)):
   전이 명령은 `@Transactional(propagation = NEVER)` 안에서 `TransactionOperations`(Spring Boot 기본 `TransactionTemplate` Bean)로 트랜잭션을 열고,
   commit 실패로 롤백이 끝난 뒤 그 바깥에서 `ObjectOptimisticLockingFailureException`만 `CONFLICT`로 바꾼다(실제 commit flush 예외 체인: `StaleObjectStateException` → `StaleStateException`).
   변경은 JPA Dirty Checking, 전이 규칙은 Entity `start`·`interrupt` 재사용, 회원 확인은 `MemberQueryApi.isActive`(송출 확인·허용 조회만), 시각은 global Clock.
   조회는 `@Transactional(readOnly = true)`. 테스트: 모듈 `BroadcastLifecycleServiceTest`, app `BroadcastLifecycleIntegrationTest`·`BroadcastLifecycleConcurrencyIntegrationTest`(BC-T060~T065).
-- 재연결·명시적 종료(BC-W09, Issue #82 작업 트리): 사용한 세션 이력은 Entity `Broadcast.usedStreamSessions`(`@ElementCollection` `Map<UUID, Instant>`,
+- 재연결·명시적 종료(BC-W09, Issue #82, PR #84): 사용한 세션 이력은 Entity `Broadcast.usedStreamSessions`(`@ElementCollection` `Map<UUID, Instant>`,
   테이블 `broadcast_stream_sessions`, 지연 로딩, 밖으로 내보내지 않고 조회는 `hasUsedStreamSession`). `start`·`resume`이 CHANGED일 때만 그 세션을 더한다
   ([BC-D059](decisions.md#1-확정-결정)). Hibernate commit flush가 방송 UPDATE(version 검사) 뒤에 새 원소만 INSERT하므로 명시적 flush·저장소 포트 추가가 없고,
   전이당 version은 1회 오른다(SQL 순서·삭제 재삽입 없음은 `BroadcastRepositoryAdapterTest`로 확인). 중단·종료의 실제 상태 변경 경로는 마지막 LIVE 전이 시각(이력 값의 최댓값)보다 이른 시각을 기존 시각 선후 규칙대로 입력 오류로 거부한다(PR #82 CodeRabbit R2, 재연결은 중단 시각 검사로 충분). 송출 확인·중단·종료 명령은 방송과 이력을 포트 `findActiveWithSessionsById`(JPQL `left join fetch`, 이력 없는 READY도 조회)로 한 SQL·같은 스냅샷에서 읽는다. 지연 로딩이면 READ COMMITTED에서 두 SELECT 사이에 커밋된 경쟁 전이가 이력에만 보여, 진 요청이 version 충돌 대신 입력 오류·전이 거부를 받는다(PR #82 CodeRabbit 2차 R1). 조회 계약(`findStatus`·`checkPublishAllowance`)은 기존 조회를 쓴다. `BroadcastLifecycleService.confirmPublish`는 판정 시각을
@@ -89,7 +89,7 @@
   종료 전이·이벤트는 private `endBroadcast` 한 곳. 이력 INSERT의 제약 위반은 결과 값으로 바꾸지 않고 전파되며 상태 변경과 함께 롤백된다.
   테스트: 모듈 `BroadcastTest`·`BroadcastLifecycleServiceTest`·`BroadcastRepositoryAdapterTest`·`BroadcastSchemaConstraintTest`·`BroadcastSessionBackfillMigrationTest`,
   app `BroadcastLifecycleIntegrationTest`·`BroadcastLifecycleConcurrencyIntegrationTest`(BC-T014·T018~T022·T026·T027·T066·T067).
-- 자동 종료·기동 LIVE 대사(BC-W10, Issue #86 작업 트리): 계획의 단일 유지보수 서비스 대신 작업마다 서비스를 나눴다. 두 작업의 실행·실패 기록이 독립이고,
+- 자동 종료·기동 LIVE 대사(BC-W10, Issue #86, PR #89): 계획의 단일 유지보수 서비스 대신 작업마다 서비스를 나눴다. 두 작업의 실행·실패 기록이 독립이고,
   대사는 "아직 초기화 전"과 "모두 처리함"을 실행 단위로 구분해야 해서다([BC-D064](decisions.md#1-확정-결정)).
   - app `BroadcastAutoEndService.runOnce`: 실패 기록이 있는 방송 중 지금도 같은 마감의 INTERRUPTED만 남기고(`findInterruptedAmong`, 종료·삭제·새 중단 주기의 기록은 포기한 것도 지움),
     주기 시작 때 고정한 기준 시각으로 `findExpiredInterrupted(now, 마지막으로 읽은 행, 100)`을 페이지마다 부르고(keyset), 주기 시작 때 고정한 제외 목록의 (방송 ID, 마감)은 건너뛰며(상한에 세지 않음), 나머지마다 `BroadcastLifecycleService.expireIfDue(id, 마감)`(package-private)을 처리 100건까지 부른다([BC-D067](decisions.md#1-확정-결정)). `expireIfDue`는 자기 트랜잭션(`NEVER`로 호출자 트랜잭션 금지)에서
@@ -111,7 +111,7 @@
   - 테스트: 모듈 `MaintenanceFailureTrackerTest`·`BroadcastAutoEndServiceTest`·`BroadcastReconciliationServiceTest`·`BroadcastLifecycleServiceTest`·`BroadcastRepositoryAdapterTest`·`BroadcastIndexPlanTest`·
     `BroadcastAutoEndSchedulerTest`·`BroadcastReconciliationRunnerTest`, app `BroadcastAutoEndIntegrationTest`(호출자 트랜잭션 안 `NEVER` 거부 포함)·`BroadcastReconciliationIntegrationTest`(자동 실행 끈 프로필에서 수동 단계)·`BroadcastMaintenanceIsolationIntegrationTest`(자동 실행 켬: 포트 대기 중 자동 종료 완료, 공용 스케줄러·전용 실행기 기동)·`BroadcastLifecycleConcurrencyIntegrationTest`(만료와 재연결 경쟁, 테스트 Clock 고정 시각)·
     `BroadcastLifecycleIntegrationTest`(포트 시그니처). BC-T023~T025·T065·T068·T069.
-- 관리 화면(JSP) 기반(BC-W05, Issue #71 작업 트리): in `ManageHomeViewController`(GET `/manage` → View `manage/home`, `?result=`은 global
+- 관리 화면(JSP) 기반(BC-W05, Issue #71, PR #74): in `ManageHomeViewController`(GET `/manage` → View `manage/home`, `?result=`은 global
   `ManageResult` 허용 목록일 때만 모델에 넣음, [BC-D035](decisions.md#1-확정-결정)). JSP는 app `src/main/webapp/WEB-INF/views/`
   (`manage/layout-top.jspf`·`layout-bottom.jspf`·`home.jsp`, `error/manage-error.jsp`, 모두 `session="false"`, 출력은 `c:out`,
   [BC-D037](decisions.md#1-확정-결정)). 정적 include 조각 `.jspf` 3개(`layout-top`·`layout-bottom`·`csrf-field`)는 각자
@@ -119,7 +119,7 @@
   [G-D021](../policy.md#3-공통-결정-이력)·[BC-D036](decisions.md#1-확정-결정)). 테스트: app `ManageSecurityIntegrationTest`(MockMvc, 운영 체인)·
   `ManageRenderingIntegrationTest`(RANDOM_PORT Tomcat·Jasper, 실제 HttpSession 생성 수 0)·`ManageSessionStoreUnavailableIntegrationTest`(RANDOM_PORT, 503 HTML),
   테스트 전용 POST·예외 Controller는 스캔 밖 `testsupport.ManageTestEndpoints`(운영 WAR 제외). BC-T043~T046.
-- 관리 화면 방송 등록·내 방송 목록(BC-W06, Issue #75 작업 트리): in `ManageBroadcastViewController`(GET `/manage/broadcasts` → `manage/broadcasts/list`,
+- 관리 화면 방송 등록·내 방송 목록(BC-W06, Issue #75, PR #77): in `ManageBroadcastViewController`(GET `/manage/broadcasts` → `manage/broadcasts/list`,
   GET `/manage/broadcasts/new` → `manage/broadcasts/new`, POST `/manage/broadcasts`). 소유자는 `@CurrentMember`, 폼은 REST와 같은
   `BroadcastCreateRequest`를 `@Valid @ModelAttribute("form")`으로 바인딩(ownerId 필드 없음)하고 `BroadcastService.create`·`findMine`을 그대로 쓴다.
   검증 실패는 같은 View를 400으로(다시 그리는 값은 BC-D024 정규화(strip, 공백만인 설명은 null) 뒤 값), 성공은 `RedirectView` 303 `?result=created`(global `ManageResult.CREATED`, [BC-D038](decisions.md#1-확정-결정)·[BC-D039](decisions.md#1-확정-결정)).
@@ -128,7 +128,7 @@
   스크립트 `data-submit-once`, [BC-D040](decisions.md#1-확정-결정))·`list.jsp`, `manage/home.jsp`에 내 방송 링크. 출력은 모두 `c:out`.
   테스트: app `ManageBroadcastSecurityIntegrationTest`(MockMvc, 운영 체인, REST와 같은 경계 판정)·`ManageBroadcastRenderingIntegrationTest`(RANDOM_PORT,
   폼 숨김 필드 실제 제출·이스케이프·세션 0). BC-T047·T048, BC-T044·T046 이월분. JSP 렌더링 단계 예외는 BC-W13(#78)부터 500 HTML 오류 화면이다([BC-U11](decisions.md#2-미결) 해소, [G-D022](../policy.md#3-공통-결정-이력), 구현은 global).
-- 관리 화면 방송 수정·삭제(BC-W07, Issue #78 작업 트리): 같은 `ManageBroadcastViewController`에 GET·POST `/manage/broadcasts/{id}/edit`(View
+- 관리 화면 방송 수정·삭제(BC-W07, Issue #78, PR #80): 같은 `ManageBroadcastViewController`에 GET·POST `/manage/broadcasts/{id}/edit`(View
   `manage/broadcasts/edit`)·POST `/{id}/delete`. 경로 ID는 문자열로 받아 `parseId`(`Long.parseLong`, 1 미만·형식 오류는 `BROADCAST_NOT_FOUND` 404)로
   바꾼다. 부호(`+5`)·앞자리 0(`007`)은 같은 ID로 읽는다(S6-Q2=a, 존재·소유권 판정은 그대로). GET은 `BroadcastService.getOwned`(기존 `ownedBroadcast`: 삭제 제외 조회 → 소유권, 읽기 전용 트랜잭션), POST는 REST DTO
   `BroadcastUpdateRequest`를 `@Valid @ModelAttribute("form")`으로 바인딩하고 검증 실패 때도 `getOwned`로 존재·소유권을 먼저 판정한 뒤 400 재렌더링,
@@ -141,6 +141,7 @@
   `ManageBroadcastEditRenderingIntegrationTest`(RANDOM_PORT), `BroadcastMutationTransactionIntegrationTest`(JSP 경쟁 409·커밋 뒤 이벤트 1회), broadcast
   `ManageBroadcastViewControllerTest`(ID 경계). BC-T050·T051.
 - 테스트: 기존 BC-T001~T005·T040·T036~T039 외에 BC-W03 범위의 BC-T008~T014·T041, BC-W04 범위의 BC-T006·T007·T042 및 BC-T031·T032를 검증한다([test-spec.md](test-spec.md)). `created_at`·`updated_at`은 JPA Auditing(시스템 시각)이고 전이·삭제 시각은 호출자 Clock이다.
+- 진입 계층 경계(BC-W11, Issue #95, [BC-D072](decisions.md#1-확정-결정) (5)): JSP·REST Controller(`broadcast.in`)는 `BroadcastService` 등 app 계층으로 처리하고 `broadcast.out`·`BroadcastRepository`에 의존하지 않으며 `Broadcast` 상태 변경 메서드(`create`·`updateDetails`·`softDelete`·`start`·`interrupt`·`resume`·`end`)를 직접 부르지 않는다. getter·순수 판정·DTO·Enum 참조는 허용한다. 강제: app `ModuleBoundaryTest`(ArchUnit, fixture 음성 검증). BC-T033.
 
 ## 3. 공개 API
 
@@ -157,7 +158,7 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 
 | Method | 경로 | 인증 | 응답 |
 | --- | --- | --- | --- |
-| POST | `/api/v1/broadcasts` | Access 쿠키 + CSRF | 201 + Location + 상세. 400·401·403·500 |
+| POST | `/api/v1/broadcasts` | Access 쿠키 + CSRF | 201 + Location + 상세(`application/json`). 400·401·403·409([BC-D069](decisions.md#1-확정-결정))·500 |
 | GET | `/api/v1/broadcasts/{id}` (숫자) | 공개 | 200 상세. 404 `BROADCAST_NOT_FOUND`·500 |
 | GET | `/api/v1/broadcasts/me` | Access 쿠키 | 200 페이지(page·size). 400·401 |
 | GET | `/api/v1/broadcasts` | 공개 | 200 공개 목록 페이지(keyword·page·size, LIVE·INTERRUPTED만). 400·500 |
@@ -173,13 +174,13 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 
 ## 4. 다른 모듈 의존
 
-To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broadcast → global(인증 주체·공개 경로·오류 응답·Clock)과 broadcast → member(`MemberQueryApi.findById`). BC-W08(Issue #79 작업 트리)에서 `MemberQueryApi.isActive` 사용과 streaming용 공개 계약(3장)을 더했다. 계약의 실제 호출자(streaming)와 다른 모듈의 이벤트 소비는 구현 전이다.
+To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broadcast → global(인증 주체·공개 경로·오류 응답·Clock)과 broadcast → member(`MemberQueryApi.findById`). BC-W08(Issue #79, PR #81)에서 `MemberQueryApi.isActive` 사용과 streaming용 공개 계약(3장)을 더했다. 계약의 실제 호출자(streaming)와 다른 모듈의 이벤트 소비는 구현 전이다.
 
 | 방향 | 내용 |
 | --- | --- |
 | broadcast → global | 인증 주체(`@CurrentMember`), 공개 경로 등록(`PublicEndpointContributor`), 오류 응답, Clock, 스케줄링 |
 | broadcast → member | `member.app.api`의 `MemberQueryApi`(닉네임 일괄 조회 최대 100개, 활성 회원 여부, MB-D029) |
-| broadcast → member (BC-W12, Issue #90 작업 트리) | `member.app.api`의 `MemberStatusLockApi`(생성 트랜잭션 안에서만 호출, [MB-D049](../member/decisions.md#1-확정-결정)·[BC-D068](decisions.md#1-확정-결정)) |
+| broadcast → member (BC-W12, Issue #90, PR #92) | `member.app.api`의 `MemberStatusLockApi`(생성 트랜잭션 안에서만 호출, [MB-D049](../member/decisions.md#1-확정-결정)·[BC-D068](decisions.md#1-확정-결정)) |
 | streaming → broadcast | `broadcast.app.api`(상태 전환 명령, 상태·소유·송출 허용 조회). 전이 명령은 트랜잭션 밖에서 호출([BC-D051](decisions.md#1-확정-결정)~[BC-D056](decisions.md#1-확정-결정)) |
 | 포트(broadcast 정의, streaming 구현) | 세션 단위 활성 송출 조회(활성·비활성·조회 불가). 구현체가 없으면 LIVE 대사를 건너뛴다. 계약 정의는 BC-W08, 호출·세션 단위 변경은 BC-W10([BC-D057](decisions.md#1-확정-결정)·[BC-D063](decisions.md#1-확정-결정)) |
 | chat·comment·donation·recording → broadcast | 이벤트 수신, 공개 상태 조회([BC-D015](decisions.md#1-확정-결정)) |

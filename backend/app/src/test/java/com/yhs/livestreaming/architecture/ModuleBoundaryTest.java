@@ -1,12 +1,15 @@
 package com.yhs.livestreaming.architecture;
 
 import static com.tngtech.archunit.base.DescribedPredicate.not;
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
@@ -14,10 +17,15 @@ import com.yhs.livestreaming.architecture.fixture.AllowedMemberConsumer;
 import com.yhs.livestreaming.architecture.fixture.AllowedBroadcastConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenBroadcastConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenMemberConsumer;
+import com.yhs.livestreaming.broadcast.app.BroadcastRepository;
+import com.yhs.livestreaming.broadcast.app.BroadcastService;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastDeletedEvent;
 import com.yhs.livestreaming.broadcast.app.api.archfixture.LeakyBroadcastContract;
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
 import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
+import com.yhs.livestreaming.broadcast.in.archfixture.ReadingEntry;
+import com.yhs.livestreaming.broadcast.in.archfixture.RepositoryAccessingEntry;
+import com.yhs.livestreaming.broadcast.in.archfixture.StateChangingEntry;
 import com.yhs.livestreaming.global.archfixture.ForbiddenGlobalDependency;
 import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
@@ -25,6 +33,7 @@ import com.yhs.livestreaming.member.app.api.MemberSummary;
 import com.yhs.livestreaming.member.app.api.archfixture.LeakyPublicContract;
 import com.yhs.livestreaming.member.domain.AccountStatus;
 import com.yhs.livestreaming.member.domain.Member;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -58,6 +67,29 @@ class ModuleBoundaryTest {
             .should().dependOnClassesThat(resideInAPackage(BASE + "..")
                     .and(not(resideInAPackage(BASE + ".broadcast.app.api.."))))
             .as("broadcast.app.api는 broadcast 내부·다른 모듈 타입을 드러내지 않는다(G-D015)");
+
+    /**
+     * Broadcast Entity의 상태를 바꾸는 메서드(생성 포함). getter·순수 판정(isDeletableStatus 등)은 넣지 않는다.
+     * Broadcast에 상태 변경 메서드를 더하면 이 집합도 함께 고친다(이름으로 고정한 목록이라 저절로 늘지 않는다).
+     */
+    private static final Set<String> BROADCAST_STATE_CHANGING_METHODS =
+            Set.of("create", "updateDetails", "softDelete", "start", "interrupt", "resume", "end");
+
+    private static final DescribedPredicate<JavaMethodCall> CHANGES_BROADCAST_STATE = DescribedPredicate.describe(
+            "Broadcast 상태 변경 메서드 " + BROADCAST_STATE_CHANGING_METHODS,
+            call -> call.getTargetOwner().isAssignableTo(Broadcast.class)
+                    && BROADCAST_STATE_CHANGING_METHODS.contains(call.getName()));
+
+    /**
+     * BC-D072 (5)·원문 완료 기준 4: JSP·REST 진입 계층(`broadcast.in`)은 같은 app 계층으로 처리한다. 저장소에 직접 접근하거나
+     * Entity 상태를 직접 바꾸지 않는다. 요청·응답 DTO, Enum, Entity getter·순수 판정 참조는 막지 않는다.
+     */
+    static final ArchRule BROADCAST_ENTRY_USES_APP_LAYER = noClasses()
+            .that().resideInAPackage(BASE + ".broadcast.in..")
+            .should().dependOnClassesThat(resideInAPackage(BASE + ".broadcast.out..")
+                    .or(assignableTo(BroadcastRepository.class)))
+            .orShould().callMethodWhere(CHANGES_BROADCAST_STATE)
+            .as("broadcast.in은 저장소에 직접 접근하거나 Broadcast 상태를 직접 바꾸지 않는다(BC-D072)");
 
     /** global은 도메인 모듈을 참조하지 않는다(G-D001). */
     static final ArchRule GLOBAL_DOES_NOT_DEPEND_ON_DOMAINS = noClasses()
@@ -93,6 +125,32 @@ class ModuleBoundaryTest {
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(LeakyPublicContract.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ForbiddenBroadcastConsumer.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(LeakyBroadcastContract.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(StateChangingEntry.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(RepositoryAccessingEntry.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ReadingEntry.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain( // BC-D072 규칙 대상(패키지 전용 클래스라 이름으로 확인)
+                BASE + ".broadcast.in.ManageBroadcastViewController")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(BASE + ".broadcast.in.ApiV1BroadcastController")).isTrue();
+    }
+
+    @Test
+    void broadcastEntryUsesTheAppLayer() { // BC-T033(BC-W11)
+        BROADCAST_ENTRY_USES_APP_LAYER.check(PRODUCTION);
+    }
+
+    @Test
+    void ruleCatchesBroadcastEntryChangingStateOrUsingTheRepository() {
+        JavaClasses stateChanging = new ClassFileImporter().importClasses(StateChangingEntry.class, Broadcast.class);
+        JavaClasses repositoryAccessing = new ClassFileImporter()
+                .importClasses(RepositoryAccessingEntry.class, BroadcastRepository.class);
+        JavaClasses reading = new ClassFileImporter().importClasses(ReadingEntry.class, BroadcastService.class,
+                Broadcast.class, BroadcastStatus.class);
+
+        assertThatThrownBy(() -> BROADCAST_ENTRY_USES_APP_LAYER.check(stateChanging)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(StateChangingEntry.class.getName()).hasMessageContaining("end(");
+        assertThatThrownBy(() -> BROADCAST_ENTRY_USES_APP_LAYER.check(repositoryAccessing))
+                .isInstanceOf(AssertionError.class).hasMessageContaining(RepositoryAccessingEntry.class.getName());
+        assertThatCode(() -> BROADCAST_ENTRY_USES_APP_LAYER.check(reading)).doesNotThrowAnyException();
     }
 
     @Test

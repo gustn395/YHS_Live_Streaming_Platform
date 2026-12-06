@@ -22,8 +22,10 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -31,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.hibernate.StaleObjectStateException;
 import org.hibernate.StaleStateException;
@@ -56,7 +59,8 @@ import testsupport.AppIntegrationTest;
 /**
  * BC-T062: 실제 PostgreSQL에서 공개 전이 명령의 낙관적 잠금 경쟁. 진 요청은 롤백 뒤 CONFLICT(자동 재시도 없음)이고, 승리한 전이만
  * 커밋되며 그 이벤트만 AFTER_COMMIT으로 소비된다(BC-D052·D053). BC-T067·T027(BC-W09 기본): 재연결·종료·중단 경쟁과 사용한 세션
- * 이력(BC-D059). BC-T024(BC-W10 기본): 만료와 재연결의 경쟁(BC-D062). 운영 코드에 테스트용 이음새를 두지 않는다.
+ * 이력(BC-D059). BC-T024(BC-W10 기본): 만료와 재연결의 경쟁(BC-D062). BC-T076(BC-W11): 세 명령의 복합 경쟁(BC-D072).
+ * 운영 코드에 테스트용 이음새를 두지 않는다.
  */
 @SpringBootTest
 @AppIntegrationTest
@@ -96,13 +100,14 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
     }
 
     private ExecutorService executor;
+    private final Map<Thread, ReadGate> gates = new ConcurrentHashMap<>(); // BC-T076 관문(스레드별)
     private long owner;
     private long id;
 
     @BeforeEach
     void setUp() {
         probe.clear();
-        executor = Executors.newFixedThreadPool(2);
+        executor = Executors.newFixedThreadPool(3); // BC-T076: 세 명령이 동시에 멈춰 있을 수 있다
         owner = jdbc.queryForObject("INSERT INTO members (username, password_hash, email, email_verified, nickname, role, "
                 + "account_type, account_status, created_at, updated_at) VALUES ('owner01', 'x', 'owner@example.com', "
                 + "true, '방송자', 'USER', 'LOCAL', 'ACTIVE', now(), now()) RETURNING id", Long.class);
@@ -113,6 +118,8 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
 
     @AfterEach
     void cleanUp() throws InterruptedException {
+        gates.values().forEach(gate -> gate.release().countDown()); // 실패로 멈춘 스레드가 남지 않게 한다
+        gates.clear();
         probe.clear();
         PAUSING_CLOCK.unfix();
         executor.shutdownNow();
@@ -472,6 +479,267 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         assertThat(probe.ended).isEmpty();
     }
 
+    // ---- BC-T076(BC-W11): 세 명령의 복합 경쟁 (BC-D072) ----
+    // 세 명령은 같은 version을 읽고 커밋 전에 멈춘다(도달·version·읽기 횟수로 확인). 결과는 기존 전이 정책을 따른다: 이긴 전이 뒤
+    // 다시 보낸 명령이 정상적인 다음 전이를 만들 수 있다(연속 전이 허용). 결정적 재현은 고른 순서만 증명한다(BC-D072 (4)).
+
+    @Test
+    void reconnectBeatsExpiryAndEndThenARetriedEndIsTheNextTransition() throws Exception { // BC-T076 ①
+        UUID first = interruptedAfterStart();
+        UUID second = UUID.randomUUID();
+        Instant deadline = storedDeadline();
+        long versionBefore = currentVersion();
+        ReadGate reconnectGate = ReadGate.nonPausing();
+        ReadGate expiryGate = ReadGate.pausing();
+        ReadGate endGate = ReadGate.pausing();
+        CountDownLatch reconnectClockRead = new CountDownLatch(1);
+        CountDownLatch reconnectRelease = new CountDownLatch(1);
+        gateReads();
+        PAUSING_CLOCK.fix(deadline.minusSeconds(1));
+        try {
+            // 재연결은 마감 1초 전 시각을 읽고 멈춘다. 시각을 마감으로 옮기면 만료와 종료가 같은 version을 읽고 멈춘다.
+            Future<BroadcastTransitionResult> reconnect = submitThrough(reconnectGate, () -> {
+                PAUSING_CLOCK.pauseAfterNextRead(Thread.currentThread(), reconnectClockRead, reconnectRelease);
+                return transitions.confirmPublish(id, owner, second);
+            });
+            await(reconnectClockRead);
+            PAUSING_CLOCK.fix(deadline);
+            Future<BroadcastTransitionResult> expiry = submitThrough(expiryGate, () -> {
+                autoEnd.runOnce();
+                return null;
+            });
+            await(expiryGate.reached());
+            Future<BroadcastTransitionResult> end = submitThrough(endGate, () -> transitions.end(id, owner));
+            await(endGate.reached());
+            assertAllReadTheSameVersion(versionBefore, reconnectGate, expiryGate, endGate);
+
+            reconnectRelease.countDown();
+            assertThat(reconnect.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(BroadcastTransitionResult.CHANGED);
+            endGate.release().countDown();
+            assertThat(end.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(BroadcastTransitionResult.CONFLICT);
+            expiryGate.release().countDown();
+            expiry.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        } finally {
+            reconnectRelease.countDown();
+            PAUSING_CLOCK.clear();
+        }
+        assertReadOnce(reconnectGate, expiryGate, endGate); // 진 명령도 자동 재시도(다시 읽기)가 없다
+
+        // 경합 결과: 재연결만 커밋. 만료는 건너뛴 것이 아니라 종료를 시도했다가(커밋 전 Ended 발행) 충돌로 롤백됐다.
+        assertThat(attemptsOf(expiryGate)).singleElement().isInstanceOfSatisfying(BroadcastEndedEvent.class,
+                event -> assertThat(event.occurredAt()).isEqualTo(deadline));
+        assertThat(attemptsOf(endGate)).singleElement().isInstanceOf(BroadcastEndedEvent.class);
+        Map<String, Object> afterRace = row();
+        assertThat(afterRace.get("status")).isEqualTo("LIVE");
+        assertThat(afterRace.get("active_stream_session_id")).isEqualTo(second);
+        assertThat(afterRace.get("ended_at")).isNull();
+        assertThat(afterRace.get("version")).isEqualTo(versionBefore + 1);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertEventCounts(0, 0, 1, 0);
+        assertThat(probe.resumed).singleElement().extracting(BroadcastResumedEvent::streamSessionId).isEqualTo(second);
+
+        // 다시 보낸 종료: 최신 상태(LIVE, 세션 2)의 정상적인 다음 전이
+        assertThat(transitions.end(id, owner)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        Map<String, Object> afterEnd = row();
+        assertThat(afterEnd.get("status")).isEqualTo("ENDED");
+        assertThat(afterEnd.get("active_stream_session_id")).isEqualTo(second);
+        assertThat(((java.sql.Timestamp) afterEnd.get("ended_at")).toInstant()).isEqualTo(deadline);
+        assertThat(afterEnd.get("version")).isEqualTo(versionBefore + 2);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertEventCounts(0, 0, 1, 1);
+        assertThat(probe.ended).singleElement().extracting(BroadcastEndedEvent::streamSessionId).isEqualTo(second);
+
+        // 다시 돌린 자동 종료: ENDED라 대상이 없다(충돌 결과는 실패 기록에 남지 않는다, BroadcastAutoEndService.expire).
+        // 상태·세션·이벤트 그대로
+        autoEnd.runOnce();
+        assertThat(row()).isEqualTo(afterEnd);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertEventCounts(0, 0, 1, 1);
+    }
+
+    @Test
+    void reconnectBeatsLateOldSessionHookAndEndThenRetriesFollowTheNewState() throws Exception { // BC-T076 ②
+        UUID first = interruptedAfterStart();
+        UUID second = UUID.randomUUID();
+        long versionBefore = currentVersion();
+        ReadGate hookGate = ReadGate.pausing();
+        ReadGate endGate = ReadGate.pausing();
+        ReadGate reconnectGate = ReadGate.nonPausing();
+        gateReads();
+        Future<BroadcastTransitionResult> hook = submitThrough(hookGate, () -> transitions.interrupt(id, first));
+        await(hookGate.reached());
+        Future<BroadcastTransitionResult> end = submitThrough(endGate, () -> transitions.end(id, owner));
+        await(endGate.reached());
+
+        // 이전 세션의 늦은 중단 Hook·종료가 멈춘 사이 새 세션 재연결이 같은 version을 읽고 먼저 커밋한다.
+        assertThat(callThrough(reconnectGate, () -> transitions.confirmPublish(id, owner, second)))
+                .isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertAllReadTheSameVersion(versionBefore, hookGate, endGate, reconnectGate);
+        hookGate.release().countDown();
+        // 읽은 스냅샷(INTERRUPTED, 세션 1)에서는 이미 반영된 중단이라 쓰기가 없다: 충돌 없이 변화 없음
+        assertThat(hook.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(BroadcastTransitionResult.ALREADY_APPLIED);
+        endGate.release().countDown();
+        assertThat(end.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(BroadcastTransitionResult.CONFLICT);
+        assertReadOnce(hookGate, endGate, reconnectGate);
+
+        assertThat(attemptsOf(hookGate)).isEmpty();
+        assertThat(attemptsOf(endGate)).singleElement().isInstanceOf(BroadcastEndedEvent.class);
+        Map<String, Object> afterRace = row();
+        assertThat(afterRace.get("status")).isEqualTo("LIVE");
+        assertThat(afterRace.get("active_stream_session_id")).isEqualTo(second);
+        assertThat(afterRace.get("version")).isEqualTo(versionBefore + 1);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertEventCounts(0, 0, 1, 0);
+
+        // 다시 보낸 종료: LIVE(세션 2)의 정상적인 다음 전이
+        assertThat(transitions.end(id, owner)).isEqualTo(BroadcastTransitionResult.CHANGED);
+        Map<String, Object> afterEnd = row();
+        assertThat(afterEnd.get("status")).isEqualTo("ENDED");
+        assertThat(afterEnd.get("active_stream_session_id")).isEqualTo(second);
+        assertThat(afterEnd.get("version")).isEqualTo(versionBefore + 2);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertEventCounts(0, 0, 1, 1);
+        assertThat(probe.ended).singleElement().extracting(BroadcastEndedEvent::streamSessionId).isEqualTo(second);
+
+        // 다시 보낸 이전 세션 Hook: 종료된 방송이라 오래된 Hook으로 무시. 상태·세션·이벤트 그대로
+        assertThat(transitions.interrupt(id, first)).isEqualTo(BroadcastTransitionResult.STALE_IGNORED);
+        assertThat(row()).isEqualTo(afterEnd);
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertEventCounts(0, 0, 1, 1);
+    }
+
+    @Test
+    void expiryBeatsEndAndHookThenRetriedEndIsIdempotentWithoutEvent() throws Exception { // BC-T076 ③
+        UUID first = interruptedAfterStart();
+        Instant deadline = storedDeadline();
+        long versionBefore = currentVersion();
+        ReadGate endGate = ReadGate.pausing();
+        ReadGate hookGate = ReadGate.pausing();
+        ReadGate expiryGate = ReadGate.nonPausing();
+        gateReads();
+        PAUSING_CLOCK.fix(deadline); // 마감 정각: 만료 대상이고 재연결은 불가
+        Future<BroadcastTransitionResult> end = submitThrough(endGate, () -> transitions.end(id, owner));
+        await(endGate.reached());
+        Future<BroadcastTransitionResult> hook = submitThrough(hookGate, () -> transitions.interrupt(id, first));
+        await(hookGate.reached());
+
+        // 종료·중단 Hook이 멈춘 사이 자동 종료가 같은 version을 읽고 먼저 커밋한다(종료 시각 = 저장된 마감).
+        callThrough(expiryGate, () -> {
+            autoEnd.runOnce();
+            return null;
+        });
+        assertAllReadTheSameVersion(versionBefore, endGate, hookGate, expiryGate);
+        endGate.release().countDown();
+        assertThat(end.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(BroadcastTransitionResult.CONFLICT);
+        hookGate.release().countDown();
+        assertThat(hook.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(BroadcastTransitionResult.ALREADY_APPLIED);
+        assertReadOnce(endGate, hookGate, expiryGate);
+
+        assertThat(attemptsOf(expiryGate)).singleElement().isInstanceOf(BroadcastEndedEvent.class);
+        assertThat(attemptsOf(endGate)).singleElement().isInstanceOf(BroadcastEndedEvent.class);
+        assertThat(attemptsOf(hookGate)).isEmpty();
+        Map<String, Object> afterRace = row();
+        assertThat(afterRace.get("status")).isEqualTo("ENDED");
+        assertThat(afterRace.get("active_stream_session_id")).isEqualTo(first);
+        assertThat(((java.sql.Timestamp) afterRace.get("ended_at")).toInstant()).isEqualTo(deadline);
+        assertThat(afterRace.get("version")).isEqualTo(versionBefore + 1);
+        assertThat(usedSessions()).containsExactly(first);
+        assertEventCounts(0, 0, 0, 1);
+        assertThat(probe.ended).singleElement().satisfies(event -> {
+            assertThat(event.occurredAt()).isEqualTo(deadline);
+            assertThat(event.streamSessionId()).isEqualTo(first);
+        });
+
+        // 다시 보낸 종료: 이미 종료라 멱등 성공, 쓰기·이벤트 없음
+        assertThat(transitions.end(id, owner)).isEqualTo(BroadcastTransitionResult.ALREADY_APPLIED);
+        assertThat(row()).isEqualTo(afterRace);
+        assertThat(usedSessions()).containsExactly(first);
+        assertEventCounts(0, 0, 0, 1);
+
+        // 다시 보낸 중단 Hook: 종료된 방송이라 오래된 Hook으로 무시
+        assertThat(transitions.interrupt(id, first)).isEqualTo(BroadcastTransitionResult.STALE_IGNORED);
+        assertThat(row()).isEqualTo(afterRace);
+        assertThat(usedSessions()).containsExactly(first);
+        assertEventCounts(0, 0, 0, 1);
+    }
+
+    /**
+     * BC-T076: 스레드별 첫 스냅샷 조회 관문. 조회 횟수와 읽은 version을 남기고, pausing이면 첫 조회 직후 release까지 멈춘다
+     * (nonPausing은 멈추지 않고 기록만 한다).
+     */
+    private record ReadGate(CountDownLatch reached, CountDownLatch release, AtomicInteger reads, AtomicLong versionSeen,
+                            AtomicReference<Thread> thread) {
+
+        static ReadGate pausing() {
+            return new ReadGate(new CountDownLatch(1), new CountDownLatch(1), new AtomicInteger(), new AtomicLong(-1),
+                    new AtomicReference<>());
+        }
+
+        static ReadGate nonPausing() {
+            ReadGate gate = pausing();
+            gate.release().countDown();
+            return gate;
+        }
+    }
+
+    private void gateReads() {
+        doAnswer(invocation -> {
+            @SuppressWarnings("unchecked")
+            Optional<Broadcast> found = (Optional<Broadcast>) invocation.callRealMethod();
+            ReadGate gate = gates.get(Thread.currentThread());
+            if (gate != null && gate.reads().getAndIncrement() == 0) {
+                found.ifPresent(broadcast -> gate.versionSeen().set(broadcast.getVersion()));
+                gate.reached().countDown();
+                if (!gate.release().await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+                    throw new AssertionError("gate was not released");
+                }
+            }
+            return found;
+        }).when(broadcasts).findActiveWithSessionsById(eq(id));
+    }
+
+    private <T> Future<T> submitThrough(ReadGate gate, Callable<T> call) {
+        return executor.submit(() -> callThrough(gate, call));
+    }
+
+    private <T> T callThrough(ReadGate gate, Callable<T> call) throws Exception {
+        gate.thread().set(Thread.currentThread());
+        gates.put(Thread.currentThread(), gate);
+        try {
+            return call.call();
+        } finally {
+            gates.remove(Thread.currentThread());
+        }
+    }
+
+    private static void await(CountDownLatch latch) throws InterruptedException {
+        assertThat(latch.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("명령이 경합 구간에 도달").isTrue();
+    }
+
+    private static void assertAllReadTheSameVersion(long version, ReadGate... all) {
+        for (ReadGate gate : all) {
+            assertThat(gate.versionSeen().get()).as("경합 구간에서 읽은 version").isEqualTo(version);
+        }
+    }
+
+    private static void assertReadOnce(ReadGate... all) {
+        for (ReadGate gate : all) {
+            assertThat(gate.reads().get()).as("스냅샷 조회 횟수").isEqualTo(1);
+        }
+    }
+
+    /** 그 명령의 트랜잭션이 커밋 직전에 발행한 이벤트(전이 시도). 롤백돼도 남는다. */
+    private List<Object> attemptsOf(ReadGate gate) {
+        return probe.attempts.stream().filter(attempt -> attempt.thread() == gate.thread().get())
+                .map(RaceProbe.Attempt::event).toList();
+    }
+
+    /** 커밋 뒤 소비된 이벤트 종류별 횟수: Started, Interrupted, Resumed, Ended. Deleted는 늘 0. */
+    private void assertEventCounts(int started, int interrupted, int resumed, int ended) {
+        assertThat(List.of(probe.started.size(), probe.interrupted.size(), probe.resumed.size(), probe.ended.size(),
+                probe.deleted.size())).isEqualTo(List.of(started, interrupted, resumed, ended, 0));
+    }
+
     private Instant storedDeadline() {
         return jdbc.queryForObject("SELECT reconnect_deadline_at FROM broadcasts WHERE id = ?", java.sql.Timestamp.class,
                 id).toInstant();
@@ -678,6 +946,10 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         final AtomicReference<Runnable> beforeCommit = new AtomicReference<>();
         final AtomicInteger beforeCommitRuns = new AtomicInteger();
         final AtomicReference<Long> versionSeenByCompetitor = new AtomicReference<>();
+        final List<Attempt> attempts = new CopyOnWriteArrayList<>(); // BC-T076: 커밋 직전 발행(전이 시도)과 스레드
+
+        record Attempt(Thread thread, Object event) {
+        }
 
         void clear() {
             started.clear();
@@ -688,26 +960,31 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
             beforeCommit.set(null);
             beforeCommitRuns.set(0);
             versionSeenByCompetitor.set(null);
+            attempts.clear();
         }
 
         /** 테스트 전용: 첫 전이의 commit 직전에 한 번만 경쟁 트랜잭션을 커밋시킨다. 업무 처리를 하는 소비자가 아니다. */
         @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
         public void beforeStartedCommit(BroadcastStartedEvent event) {
+            attempts.add(new Attempt(Thread.currentThread(), event));
             runCompetitorOnce();
         }
 
         @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
         public void beforeInterruptedCommit(BroadcastInterruptedEvent event) {
+            attempts.add(new Attempt(Thread.currentThread(), event));
             runCompetitorOnce();
         }
 
         @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
         public void beforeResumedCommit(BroadcastResumedEvent event) {
+            attempts.add(new Attempt(Thread.currentThread(), event));
             runCompetitorOnce();
         }
 
         @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
         public void beforeEndedCommit(BroadcastEndedEvent event) {
+            attempts.add(new Attempt(Thread.currentThread(), event));
             runCompetitorOnce();
         }
 
