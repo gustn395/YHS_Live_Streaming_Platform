@@ -164,6 +164,26 @@ class BroadcastServiceCreateTest {
         public Page<Broadcast> findPublic(String keyword, int page, int size) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public List<ExpiryTarget> findExpiredInterrupted(Instant now, ExpiryTarget after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ExpiryTarget> findInterruptedAmong(Collection<Long> ids) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ReconcileTarget> findLiveTargets() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ReconcileTarget> findLiveAmong(Collection<Long> ids) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private static final class FakeMembers implements MemberQueryApi {

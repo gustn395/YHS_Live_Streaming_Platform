@@ -208,4 +208,5 @@
 | 2026-12-06 16:1x | `./gradlew :modules:member:test :modules:broadcast:test` (증분) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | app 관련 통합은 broadcast regression-log |
 | 2026-12-06 18:2x | (S6 Q2 조건) `MemberStatusLockPersistenceTest`에 실제 55P03 원인 체인·가장 깊은 원인 검증 추가 뒤 같은 클래스 | 성공 6건. 체인 `CannotAcquireLockException` → `org.hibernate.exception.LockTimeoutException` → `org.postgresql.util.PSQLException`(55P03), `NestedExceptionUtils.getMostSpecificCause`가 SQLException | 40P01·40001 실제 재현은 하지 않음(바이트코드로 같은 Spring 예외 확인, broadcast 단위 테스트로 전파 검증) |
 | 2026-12-06 18:51~18:57 | (S5) `./gradlew :modules:member:test …`(broadcast regression-log 같은 시각 행) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | |
+| 2026-12-06 19:38~19:44 | (broadcast #90 ⑤, main #89 병합 뒤) `./gradlew :modules:member:test …`(broadcast regression-log 같은 시각 행) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | 19:33 첫 실행에서도 member 540 통과(broadcast 테스트 컴파일 실패로 전체 exit 1) |
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음).

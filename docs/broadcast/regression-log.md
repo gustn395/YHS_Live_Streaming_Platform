@@ -148,6 +148,9 @@
 | 2026-12-06 18:3x | 원복 뒤 `./gradlew :modules:broadcast:test` (green) | 성공(exit 0). broadcast 204 통과(`BroadcastServiceCreateTest` 11) | `CannotAcquireLockException` 중 가장 깊은 원인 SQLState 55P03만 409 |
 | 2026-12-06 18:51~18:57 | (S5) 결과 폴더를 지운 뒤 `./gradlew :modules:member:test :modules:broadcast:test :app:test --rerun --tests …`(16:1x app 범위와 같음) | 성공(exit 0). member 540·broadcast 204·app 22개 클래스 240건 통과, 실패·오류·건너뜀 0 | S6 반영 뒤 재검증. `:app:build` 미실행(Commit 직전) |
 | 2026-12-06 19:16~19:23 | `./gradlew :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 7m 23s). app 40개 클래스 429건 통과, 실패·오류·건너뜀 0 | 모듈 test는 증분(18:51 S5 결과 재사용). origin/main 05f19e7(#89) 미반영 상태 |
+| 2026-12-06 19:33~19:35 | (#90 ⑤, main 05f19e7(#89) 병합 726fe00 뒤) 결과 폴더를 지운 뒤 `./gradlew :modules:member:test :modules:broadcast:test :app:test --tests …`(16:1x app 범위와 같음) | 실패(exit 1, 테스트 컴파일). `BroadcastServiceCreateTest.FakeRepository`가 #89에서 `BroadcastRepository`에 더한 `findExpiredInterrupted`·`findInterruptedAmong`·`findLiveTargets`·`findLiveAmong` 미구현. member 540 통과, broadcast·app 미실행 | 텍스트 충돌 없는 병합 불일치. 운영 코드 영향 없음 |
+| 2026-12-06 19:38~19:44 | 대역에 4개 메서드(`UnsupportedOperationException`) 추가 뒤 같은 명령 | 성공(exit 0). member 540·broadcast 204+#89 47 = 251·app 25개 클래스 250건 통과, 실패·오류·건너뜀 0 | |
+| 2026-12-06 19:44~19:52 | `./gradlew :app:build --console=plain` (병합 뒤 Commit 직전, clean 없음) | 성공(exit 0, 8m 1s). app 43개 클래스 439건 통과, 실패·오류·건너뜀 0 | 모듈 test는 19:38 결과 재사용 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 
