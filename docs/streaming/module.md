@@ -25,7 +25,7 @@ broadcast가 구현한 판정을 streaming에서 다시 만들지 않는다([ST-
 
 | 원문 요구 | 확정 처리 | 근거 |
 | --- | --- | --- |
-| 송출 준비·재연결의 소유권·READY·마감 검증(S-05·S-08) | 송출 허용 조회 `checkPublishAllowance` 결과로 판정. 180초를 streaming에서 정의하지 않고 받은 `reconnectDeadlineAt`만 쓴다 | BC-D010, BC-D011, BC-D055 |
+| 송출 준비·재연결의 소유권·READY·마감 검증(S-05·S-08) | 송출 허용 조회 `checkPublishAllowance`가 ALLOWED여도 READY와 마감 전 INTERRUPTED를 구분하지 않으므로, 상태·소유 조회 `findStatus`의 `status`로 경로별 상태를 함께 확인한다: 송출 준비(`/start`)는 READY만, 재연결(`/reconnect`)은 마감 전 INTERRUPTED만 진행하고, 그 밖의 상태(예: READY 방송의 재연결)는 세션·자격증명을 만들지 않고 거부한다. 180초를 streaming에서 정의하지 않고 받은 `reconnectDeadlineAt`만 쓴다. 조회 결과는 전이를 보장하지 않으며 송출 확인 명령이 다시 판정한다 | BC-D010, BC-D011, BC-D054, BC-D055, BC-D056 |
 | 새 Publish마다 권한 확인(5.1) | 새 Publish 시도마다 송출 허용 조회를 다시 한다. 확인 방식은 [ST-U01](decisions.md#2-미결)(원문 5.1은 MediaMTX 외부 HTTP 인증) | BC-D011 |
 | LIVE 확정(S-05)·재연결 복구(S-08) | 실제 송출 확인 뒤 송출 확인 명령 `confirmPublish`. INTERRUPTED면 재연결로 판정되고 이전에 쓴 세션은 거부된다 | BC-D054, BC-D059 |
 | 비정상 중단(S-07) | 비정상 중단 명령 `interrupt`. 현재 세션의 LIVE만 바뀌고 오래된 신호는 무시된다 | BC-D054 |
@@ -38,7 +38,7 @@ broadcast가 구현한 판정을 streaming에서 다시 만들지 않는다([ST-
 
 확정 순서만 적는다. 신호를 받는 수단·재시도·대사 세부는 미결이다.
 
-- 송출 준비(ST-W09): 인증 → 송출 허용 조회 → 송출 세션 생성 → 단기 자격증명 발급 → 응답. 이 단계에서 방송 상태는 바뀌지 않는다(원문 S-05).
+- 송출 준비(ST-W09): 인증 → 송출 허용 조회·READY 확인 → 송출 세션 생성 → 단기 자격증명 발급 → 응답. 이 단계에서 방송 상태는 바뀌지 않는다(원문 S-05).
 - 최초 시작(ST-W09·ST-W10): 브라우저 WHIP → Publish 인증(송출 허용 재확인, 방식은 [ST-U01](decisions.md#2-미결)) → 실제 송출 시작 감지([ST-U05](decisions.md#2-미결)) → 세션 식별 → 송출 확인 명령 → LIVE.
 - 비정상 중단(ST-W10): 실제 송출 끊김 감지 → 현재 세션 확인 → 비정상 중단 명령 → INTERRUPTED(마감은 broadcast가 저장).
 - 재연결(ST-W12): 재연결 요청 → 송출 허용 조회(INTERRUPTED·마감 전) → 새 송출 세션·새 자격증명 → 새 WHIP → 실제 송출 확인 → 송출 확인 명령(재연결 판정) → LIVE.
