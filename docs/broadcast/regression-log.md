@@ -134,6 +134,11 @@
 | 2026-12-06 16:02~16:05 | S5 명령(`--rerun`, CodeRabbit R1~R5 반영 뒤 S5 Skill 호출) | 성공(exit 0, 3m 19s). broadcast 240, app 125 통과, 실패·오류·건너뜀 0 | 대사 기동 검증 1건을 격리 테스트로 옮겨 app 1건 감소 |
 | 2026-12-06 16:12~16:15 | 같은 S5 명령(`--rerun`, S6 지적 반영 뒤 S5 Skill 재호출) | 성공(exit 0, 3m 22s). broadcast 240, app 125 통과, 실패·오류·건너뜀 0 | S6 반영: 매핑 정리·상수 주석·테스트 import, BC-D067 문서 |
 | 2026-12-06 16:21~16:28 | `.\gradlew.bat :app:build --console=plain` (Commit 직전, clean 없음) | 성공. app 427 통과, 실패·오류·건너뜀 0(테스트 결과 XML). 출력 필터(`Select-Object -First`)로 종료 코드가 -1로 표시돼, 16:29:55 같은 명령을 로그 파일로 다시 실행: 모든 작업 `UP-TO-DATE`, `BUILD SUCCESSFUL in 3s`, exit 0 | 대사 기동 검증 1건 이동으로 app 1건 감소 |
+| 2026-12-06 19:22 | (#91 BC-W14) `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.manage.ManageRenderingIntegrationTest" --console=plain` (RED, `.jspf` 수정 전) | 실패(의도, exit 1). 11건 중 2 실패: `manageHomeLayoutKoreanIsUtf8Encoded`·`managePathErrorPageLayoutKoreanIsUtf8Encoded`, 나머지 9 통과 | BC-T075. 원인 단언 실패 `to contain ">YHS Live 관리<"`: 실제 응답 바이트(UTF-8 디코딩)에서 조각 Header·title 접미사가 `YHS Live ê´ë¦¬` 등 이중 인코딩, 본문 JSP의 title 값(`관리 화면`·`페이지를 찾을 수 없습니다`)은 정상. Docker·컨텍스트 오류 없음 |
+| 2026-12-06 19:23 | 같은 명령(GREEN, `.jspf` 3개 `pageEncoding="UTF-8"` 선언 뒤) | 성공(exit 0). 11건 통과, 실패·오류·건너뜀 0 | BC-T075, BC-D070 |
+| 2026-12-06 19:25~19:26 | `.\gradlew.bat :app:test --tests "com.yhs.livestreaming.manage.*" --console=plain` (S5 회귀, clean 없음) | 성공(exit 0, 1m 8s). manage 8개 클래스 81건 통과(EditRendering 7·EditSecurity 15·BroadcastRendering 9·BroadcastSecurity 13·ErrorDispatch 7·Rendering 11·Security 16·SessionStoreUnavailable 3), 실패·오류·건너뜀 0(테스트 결과 XML) | BC-T075와 기존 JSP 렌더링·오류 응답(BC-D036·BC-T049)·보안·CSRF 회귀 |
+| 2026-12-06 19:41~19:50 | `.\gradlew.bat :app:build --console=plain` (#91 Commit 직전, clean 없음) | 성공(exit 0, 8m 44s). app 429건 통과, 실패·오류·건너뜀 0(테스트 결과 XML 42개, 모두 이번 실행 구간). `:app:bootWar`·`:app:war` 실행(UP-TO-DATE 아님), `compileJava`·`compileTestJava`는 UP-TO-DATE | 이번 build 산출물 확인: `build/libs/yhs-live-streaming-backend-0.0.1-SNAPSHOT.war`(실행 WAR, 19:41:49)·`-plain.war`(19:41:53) 생성, 두 WAR 안 `WEB-INF/views/manage/` `.jspf` 3개 모두 `pageEncoding="UTF-8"` 포함(unzip 확인) |
+| — | 외부 Tomcat 11 plain WAR 실제 배포·렌더링 검증 (#91 BC-T075) | 미실행 | 1라운드 Q5=a. 근거: JSP 명세상 page encoding은 지시자가 있는 파일 단위로 적용되어 실행 환경(내장·외부 Tomcat)과 무관하다. 위 행은 패키징 검증이며 외부 Tomcat 실행 결과가 아니다 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 
