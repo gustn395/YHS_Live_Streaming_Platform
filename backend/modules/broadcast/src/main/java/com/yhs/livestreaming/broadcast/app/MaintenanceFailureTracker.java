@@ -45,7 +45,7 @@ final class MaintenanceFailureTracker<T> {
         return failure != null && failure.target.equals(target) && failure.excludes(clock.instant());
     }
 
-    /** 지금 제외할 대상(방송 ID → 처리 대상). 조회 SQL의 제외 조건에 쓴다. */
+    /** 지금 제외할 대상(방송 ID → 처리 대상). 자동 종료가 주기 시작 때 한 번 읽어, 조회한 대상 가운데 건너뛸 것을 정한다. */
     Map<Long, T> excludedTargets() {
         Instant now = clock.instant();
         Map<Long, T> excluded = new HashMap<>();

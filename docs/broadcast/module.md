@@ -24,7 +24,7 @@
 - 자동 종료·재시작 대사(BC-W10): 마감이 지난 INTERRUPTED는 방송별 트랜잭션에서 다시 읽어 기존 종료 로직으로 끝내고 종료 시각은 저장된 마감이다
   (조건부 UPDATE 미도입, [BC-D062](decisions.md#1-확정-결정)). 기동 뒤 1회 LIVE 대사는 세션 단위 포트 조회 뒤 같은 세션의 LIVE만 INTERRUPTED로
   바꾼다([BC-D063](decisions.md#1-확정-결정)). 자동 종료는 공용 스케줄러, 대사는 모듈 전용 단일 스레드에서 돈다([BC-D064](decisions.md#1-확정-결정)).
-  실패 격리·백오프·포기는 [BC-D065](decisions.md#1-확정-결정), 한 주기 상한·제외 조회는 [BC-D066](decisions.md#1-확정-결정). 둘 다 내부 app 경로이고 공개 명령을 더하지 않는다.
+  실패 격리·백오프·포기는 [BC-D065](decisions.md#1-확정-결정), 한 주기 상한·정렬은 [BC-D066](decisions.md#1-확정-결정), 제외 대상 건너뛰기는 [BC-D067](decisions.md#1-확정-결정). 둘 다 내부 app 경로이고 공개 명령을 더하지 않는다.
 - 송출 세션 판정([BC-D008](decisions.md#1-확정-결정)·[BC-D009](decisions.md#1-확정-결정)의 적용): 현재 세션(`active_stream_session_id`)은
   LIVE 전이가 커밋될 때만 바뀐다. 최초 시작이면 그 세션으로 정하고, 재연결이면 새 세션으로 바꾼다. INTERRUPTED·ENDED로 바뀔 때는 마지막
   세션을 그대로 둔다. 요청별 판정은 다음과 같다.
@@ -90,7 +90,7 @@
 - 자동 종료·기동 LIVE 대사(BC-W10, Issue #86 작업 트리): 계획의 단일 유지보수 서비스 대신 작업마다 서비스를 나눴다. 두 작업의 실행·실패 기록이 독립이고,
   대사는 "아직 초기화 전"과 "모두 처리함"을 실행 단위로 구분해야 해서다([BC-D064](decisions.md#1-확정-결정)).
   - app `BroadcastAutoEndService.runOnce`: 실패 기록이 있는 방송 중 지금도 같은 마감의 INTERRUPTED만 남기고(`findInterruptedAmong`, 종료·삭제·새 중단 주기의 기록은 포기한 것도 지움),
-    `findExpiredInterrupted(now, 제외 대상, 상한)` 결과마다 `BroadcastLifecycleService.expireIfDue(id, 마감)`(package-private)을 부른다. `expireIfDue`는 자기 트랜잭션(`NEVER`로 호출자 트랜잭션 금지)에서
+    주기 시작 때 고정한 기준 시각으로 `findExpiredInterrupted(now, 마지막으로 읽은 행, 100)`을 페이지마다 부르고(keyset), 주기 시작 때 고정한 제외 목록의 (방송 ID, 마감)은 건너뛰며(상한에 세지 않음), 나머지마다 `BroadcastLifecycleService.expireIfDue(id, 마감)`(package-private)을 처리 100건까지 부른다([BC-D067](decisions.md#1-확정-결정)). `expireIfDue`는 자기 트랜잭션(`NEVER`로 호출자 트랜잭션 금지)에서
     `findActiveWithSessionsById`로 다시 읽어 같은 마감의 INTERRUPTED이고 `now >= 마감`일 때만 private `endBroadcast(마감)`을 쓴다(종료 시각·Ended occurredAt = 저장된 마감,
     `updatedAt`은 JPA Auditing, [BC-D062](decisions.md#1-확정-결정)). CONFLICT는 실패로 세지 않고, 예외는 실패로 기록한다([BC-D065](decisions.md#1-확정-결정)).
   - app `BroadcastReconciliationService.start`: 포트 구현체가 없으면 WARN 뒤 빈 결과. 있으면 실행 객체(`ReconciliationRun`, 구현은 private 내부 클래스)를 돌려주고,
@@ -99,15 +99,15 @@
     INACTIVE는 새 메서드 없이 공개 `interrupt(id, 세션)`(같은 세션의 LIVE만 중단, 중단 시각 = 확인 시각)을 쓴다([BC-D063](decisions.md#1-확정-결정)). 끝난 실행은 스냅샷을 다시 만들지 않는다.
   - app `MaintenanceFailureTracker`(package-private, 작업·실행마다 인스턴스, `ConcurrentHashMap`): 대상(마감 또는 세션)별 연속 실패·백오프·포기([BC-D065](decisions.md#1-확정-결정)의 수치는 상수 `INITIAL_BACKOFF`·`MAX_BACKOFF`·`GIVE_UP_AFTER`, 상한은 각 서비스 `BATCH_SIZE`). 대상 타입은 제네릭(자동 종료는 마감, 대사는 세션).
     값 레코드 `ExpiryTarget`·`ReconcileTarget`.
-  - out: `BroadcastRepositoryAdapter.findExpiredInterrupted`는 `EntityManager`로 JPQL을 동적으로 만든다(상태 리터럴 `INTERRUPTED`, 논리 삭제 제외, 제외 쌍마다 `not (id = ? and 마감 = ?)`,
-    마감·id 오름차순, `setMaxResults`). 생성 SQL이 부분 인덱스 `ix_broadcasts_interrupted_deadline`을 쓰는지는 `BroadcastIndexPlanTest`가 같은 값을 바인딩한 `EXPLAIN`으로 확인한다([BC-D066](decisions.md#1-확정-결정)).
-    `BroadcastJpaRepository`에 `findInterruptedAmong`·`findLiveTargets`·`findLiveAmong`(JPQL `@Query`, 빈 ID 목록은 어댑터가 쿼리 없이 빈 결과).
+  - out: `BroadcastRepositoryAdapter.findExpiredInterrupted`는 `after`가 없으면 `findExpiredInterruptedFirst`, 있으면 `findExpiredInterruptedAfter`(`마감 > 마지막 행 마감 or (같은 마감 and id > 마지막 행 id)`)를 쓴다.
+    둘 다 정적 JPQL `@Query`(상태 리터럴 `INTERRUPTED`, 논리 삭제 제외, 마감·id 오름차순, `Limit`)라 파라미터 수가 제외 대상 수와 무관하다. 두 생성 SQL이 부분 인덱스 `ix_broadcasts_interrupted_deadline`을 쓰는지는 `BroadcastIndexPlanTest`가 같은 값을 바인딩한 `EXPLAIN`으로 확인한다([BC-D066](decisions.md#1-확정-결정)).
+    `BroadcastJpaRepository`에 `findInterruptedAmong`·`findLiveTargets`·`findLiveAmong`(JPQL `@Query`). ID 목록 조회 두 개는 어댑터가 `ID_CHUNK_SIZE`(1000)개씩 나눠 부르고 결과를 합친다(빈 목록은 쿼리 없음, CodeRabbit R4·R5).
   - in: `BroadcastAutoEndScheduler`(`SchedulingConfigurer`, 공용 스케줄러에 `FixedDelayTask` 5초·첫 실행 5초 뒤, 예외는 WARN 뒤 삼킴),
     `BroadcastReconciliationRunner`(`ApplicationReadyEvent`에서 실행 객체를 만들고 Bean이 아닌 단일 스레드 `ThreadPoolTaskScheduler`(`broadcast-reconcile-`)에 5초 fixed delay로 등록,
     끝나면 작업 취소, `@PreDestroy`에서 종료). 둘 다 `@ConditionalOnProperty`(`broadcast.auto-end.enabled`·`broadcast.reconciliation.enabled`, 기본 켜짐)이고 app 테스트 프로필은 끈다.
   - 포트 `ActiveStreamLookup.findActiveStream(long broadcastId, UUID streamSessionId)`로 바꿨다(3장).
   - 테스트: 모듈 `MaintenanceFailureTrackerTest`·`BroadcastAutoEndServiceTest`·`BroadcastReconciliationServiceTest`·`BroadcastLifecycleServiceTest`·`BroadcastRepositoryAdapterTest`·`BroadcastIndexPlanTest`·
-    `BroadcastAutoEndSchedulerTest`·`BroadcastReconciliationRunnerTest`, app `BroadcastAutoEndIntegrationTest`(호출자 트랜잭션 안 `NEVER` 거부 포함)·`BroadcastReconciliationIntegrationTest`·`BroadcastMaintenanceIsolationIntegrationTest`(포트 대기 중 자동 종료 완료)·`BroadcastLifecycleConcurrencyIntegrationTest`(만료와 재연결 경쟁)·
+    `BroadcastAutoEndSchedulerTest`·`BroadcastReconciliationRunnerTest`, app `BroadcastAutoEndIntegrationTest`(호출자 트랜잭션 안 `NEVER` 거부 포함)·`BroadcastReconciliationIntegrationTest`(자동 실행 끈 프로필에서 수동 단계)·`BroadcastMaintenanceIsolationIntegrationTest`(자동 실행 켬: 포트 대기 중 자동 종료 완료, 공용 스케줄러·전용 실행기 기동)·`BroadcastLifecycleConcurrencyIntegrationTest`(만료와 재연결 경쟁, 테스트 Clock 고정 시각)·
     `BroadcastLifecycleIntegrationTest`(포트 시그니처). BC-T023~T025·T065·T068·T069.
 - 관리 화면(JSP) 기반(BC-W05, Issue #71 작업 트리): in `ManageHomeViewController`(GET `/manage` → View `manage/home`, `?result=`은 global
   `ManageResult` 허용 목록일 때만 모델에 넣음, [BC-D035](decisions.md#1-확정-결정)). JSP는 app `src/main/webapp/WEB-INF/views/`

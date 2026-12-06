@@ -82,7 +82,10 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
     @MockitoSpyBean
     private BroadcastRepository broadcasts;
 
-    /** 시스템 시각을 그대로 주되, 지정한 스레드의 첫 시각 읽기 직후 멈출 수 있는 Clock(PR #82 CodeRabbit 2차 재현용). */
+    /**
+     * 시스템 시각을 그대로 주되, 지정한 스레드의 첫 시각 읽기 직후 멈출 수 있는 Clock(PR #82 CodeRabbit 2차 재현용). 만료 경쟁
+     * 테스트는 시각을 고정해 실제 실행·조회 지연과 무관하게 마감 전후를 정한다(BC-W10 CodeRabbit R1).
+     */
     @TestBean(name = "clock")
     private Clock clock;
 
@@ -111,6 +114,7 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
     @AfterEach
     void cleanUp() throws InterruptedException {
         probe.clear();
+        PAUSING_CLOCK.unfix();
         executor.shutdownNow();
         assertThat(executor.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
         jdbc.update("DELETE FROM broadcast_stream_sessions");
@@ -399,14 +403,13 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
     @Test
     void reconnectLosingToExpiryIsConflictAndOnlyEndedIsCommitted() throws Exception {
         UUID first = interruptedAfterStart();
-        // 마감을 곧 오도록 당긴다(중단 < 마감 불변식 유지). 재연결은 마감 전에 시각을 읽고, 만료는 마감 뒤에 커밋한다.
-        Instant deadline = jdbc.queryForObject("UPDATE broadcasts SET reconnect_deadline_at = "
-                + "date_trunc('milliseconds', clock_timestamp() + interval '1500 milliseconds') WHERE id = ? "
-                + "RETURNING reconnect_deadline_at", java.sql.Timestamp.class, id).toInstant();
+        Instant deadline = storedDeadline();
+        // 재연결은 마감 1초 전 시각을 읽고 멈춘다. 그동안 시각을 마감으로 옮겨 만료가 먼저 커밋한다.
+        PAUSING_CLOCK.fix(deadline.minusSeconds(1));
 
         BroadcastTransitionResult result = raceAfterClockRead(() -> transitions.confirmPublish(id, owner,
                 UUID.randomUUID()), () -> {
-                    awaitPast(deadline);
+                    PAUSING_CLOCK.fix(deadline);
                     autoEnd.runOnce();
                 });
 
@@ -423,9 +426,8 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
     void expiryLosingToReconnectThatReadItsClockBeforeDeadlineChangesNothing() throws Exception {
         UUID first = interruptedAfterStart();
         UUID second = UUID.randomUUID();
-        Instant deadline = jdbc.queryForObject("UPDATE broadcasts SET reconnect_deadline_at = "
-                + "date_trunc('milliseconds', clock_timestamp() + interval '1500 milliseconds') WHERE id = ? "
-                + "RETURNING reconnect_deadline_at", java.sql.Timestamp.class, id).toInstant();
+        Instant deadline = storedDeadline();
+        PAUSING_CLOCK.fix(deadline.minusSeconds(1));
         CountDownLatch expiryRead = new CountDownLatch(1);
         CountDownLatch reconnectCommitted = new CountDownLatch(1);
         AtomicReference<Thread> expiryThread = new AtomicReference<>();
@@ -441,10 +443,10 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         }).when(broadcasts).findActiveWithSessionsById(eq(id));
         AtomicReference<Future<?>> expiry = new AtomicReference<>();
         try {
-            // 재연결은 마감 전에 시각을 읽고 멈춘다. 그동안 마감이 지나 만료가 같은 version을 읽고 멈추면, 재연결이 먼저 커밋한다.
+            // 재연결은 마감 1초 전 시각을 읽고 멈춘다. 시각을 마감으로 옮겨 만료가 같은 version을 읽고 멈추면, 재연결이 먼저 커밋한다.
             BroadcastTransitionResult reconnect = raceAfterClockRead(
                     () -> transitions.confirmPublish(id, owner, second), () -> {
-                        awaitPast(deadline);
+                        PAUSING_CLOCK.fix(deadline);
                         expiry.set(executor.submit(() -> {
                             expiryThread.set(Thread.currentThread());
                             autoEnd.runOnce();
@@ -470,15 +472,9 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         assertThat(probe.ended).isEmpty();
     }
 
-    private static void awaitPast(Instant instant) {
-        try {
-            while (!Instant.now().isAfter(instant.plusMillis(50))) {
-                Thread.sleep(20);
-            }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(ex);
-        }
+    private Instant storedDeadline() {
+        return jdbc.queryForObject("SELECT reconnect_deadline_at FROM broadcasts WHERE id = ?", java.sql.Timestamp.class,
+                id).toInstant();
     }
 
     // ---- BC-T066: 이력 저장이 실제 DB 제약에 걸리면 상태 변경도 롤백 ----
@@ -593,6 +589,7 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         private final AtomicReference<Thread> target = new AtomicReference<>();
         private volatile CountDownLatch read;
         private volatile CountDownLatch resume;
+        private volatile Instant fixed;
 
         void pauseAfterNextRead(Thread thread, CountDownLatch read, CountDownLatch resume) {
             this.read = read;
@@ -604,9 +601,19 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
             target.set(null);
         }
 
+        /** 모든 스레드에 같은 시각을 준다. {@link #unfix()} 전까지 유지된다. */
+        void fix(Instant instant) {
+            fixed = instant;
+        }
+
+        void unfix() {
+            fixed = null;
+        }
+
         @Override
         public Instant instant() {
-            Instant now = Instant.now();
+            Instant fixedNow = fixed;
+            Instant now = fixedNow != null ? fixedNow : Instant.now();
             if (target.compareAndSet(Thread.currentThread(), null)) {
                 read.countDown();
                 try {

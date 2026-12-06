@@ -124,8 +124,16 @@
 | 2026-12-05 약 23:39~23:41 | 변이 확인: `expireIfDue`의 `NEVER` 제거, 대상 조회 전 초기화 표시, 기동 이벤트 스레드에서 단계 실행 뒤 `.\gradlew.bat :modules:broadcast:test --tests '*BroadcastReconciliationServiceTest' :app:test --tests '*BroadcastAutoEndIntegrationTest' --tests '*BroadcastMaintenanceIsolationIntegrationTest' --continue` → 원복(스크래치패드 백업, 해시 일치 d8fc5534·bb07e192·54f2340c) | 변이: 실패(의도) 3건. 각 210행 단언, 행 변경(바깥 트랜잭션에 합류해 커밋), 포트 호출 스레드 `Test worker` | 원복 뒤 결과는 아래 S5 |
 | 2026-12-05 23:41~23:44 | 같은 S5 명령(`--rerun`) | 성공(exit 0, 2m 34s). broadcast 235, app 126 통과, 실패·오류·건너뜀 0 | BC-D064 (1) 문구·BC-T069·module As-Is 반영 뒤 |
 | 2026-12-06 15:13~15:15 | 같은 S5 명령(`--rerun`, S6 반영 뒤 S5 Skill 재호출) | 성공(exit 0, 1m 54s). broadcast 235, app 126 통과, 실패·오류·건너뜀 0 | 코드 변경 없음(23:41 결과와 같은 코드) |
-
 | 2026-12-06 15:15~15:22 | `.\gradlew.bat :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 7m 21s). app 428 통과, 실패·오류·건너뜀 0 | 모듈 test는 증분 |
+| 2026-12-06 약 15:45 | (#86 CodeRabbit R4·R5 사전 확인) `.\gradlew.bat -q :app:dependencyInsight --dependency org.postgresql:postgresql --configuration runtimeClasspath` | 확인. `org.postgresql:postgresql:42.7.14 (by constraint)`(Spring Boot BOM). 바인드 파라미터 상한은 드라이버 버전에 따르므로 문서에 특정 수치를 단정하지 않음 | 명령 종료 코드 255는 PowerShell 출력 자르기(`Select-Object -First`) 때문 |
+| 2026-12-06 약 15:52 | (#86 CodeRabbit R4·R5) `.\gradlew.bat :modules:broadcast:compileTestJava` (RED, 운영 코드 변경 전) | 실패(의도). `FakeRepository ... does not override abstract method findExpiredInterrupted(Instant,Collection<ExpiryTarget>,int)`, `ExpiryTarget cannot be converted to Collection<ExpiryTarget>` | 새 keyset 시그니처를 쓰는 테스트 먼저 |
+| 2026-12-06 약 15:56 | `.\gradlew.bat :modules:broadcast:test --tests '*BroadcastAutoEndServiceTest' --tests '*BroadcastRepositoryAdapterTest' --tests '*BroadcastIndexPlanTest' --tests '*BroadcastReconciliationRunnerTest' --rerun` (keyset 구현, 분할 조회 전) | 실패 2(40건 중). `idLookupsAreSplitIntoChunksOfAtMostOneThousandIds` 478행 바인드 수 단언(의도한 RED), `optimisticLockConflictIsNotCountedAsFailure` 121행(테스트 오류: 트랜잭션 대역이 조회 전에 예외 → 읽은 행 단언으로 수정) | |
+| 2026-12-06 약 15:58 | 같은 명령(분할 조회 반영 뒤) | 성공(exit 0) | |
+| 2026-12-06 약 15:59 | 변이 확인: Runner `scheduled.cancel(false)` 제거 + 서비스 페이지마다 `Instant.now(clock)` | 실패(의도) 2: `exceptionInStepDoesNotStopLaterStepsAndFinishedRunStops`(121행), `oneCycleUsesTheSameQueryTimeForEveryPage`. 원복 뒤 SHA-1 일치 | CodeRabbit R3·R4 |
+| 2026-12-06 약 16:00 | 변이 확인: 제외 대상 건너뛰기 제거 | 실패(의도) 4: `fullyExcludedFirstPageIsSkippedAndNextPageIsProcessed`·`sameDeadlinePagesFollowIdOrderWithoutGapOrDuplicate` 등. 원복 뒤 SHA-1 일치 | CodeRabbit R4 |
+| 2026-12-06 16:02~16:05 | S5 명령(`--rerun`, CodeRabbit R1~R5 반영 뒤 S5 Skill 호출) | 성공(exit 0, 3m 19s). broadcast 240, app 125 통과, 실패·오류·건너뜀 0 | 대사 기동 검증 1건을 격리 테스트로 옮겨 app 1건 감소 |
+| 2026-12-06 16:12~16:15 | 같은 S5 명령(`--rerun`, S6 지적 반영 뒤 S5 Skill 재호출) | 성공(exit 0, 3m 22s). broadcast 240, app 125 통과, 실패·오류·건너뜀 0 | S6 반영: 매핑 정리·상수 주석·테스트 import, BC-D067 문서 |
+| 2026-12-06 16:21~16:28 | `.\gradlew.bat :app:build --console=plain` (Commit 직전, clean 없음) | 성공. app 427 통과, 실패·오류·건너뜀 0(테스트 결과 XML). 출력 필터(`Select-Object -First`)로 종료 코드가 -1로 표시돼, 16:29:55 같은 명령을 로그 파일로 다시 실행: 모든 작업 `UP-TO-DATE`, `BUILD SUCCESSFUL in 3s`, exit 0 | 대사 기동 검증 1건 이동으로 app 1건 감소 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 

@@ -313,7 +313,7 @@ class BroadcastReconciliationServiceTest {
         }
 
         @Override
-        public List<ExpiryTarget> findExpiredInterrupted(Instant now, Collection<ExpiryTarget> excluded, int limit) {
+        public List<ExpiryTarget> findExpiredInterrupted(Instant now, ExpiryTarget after, int limit) {
             throw new UnsupportedOperationException();
         }
 

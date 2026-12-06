@@ -90,6 +90,7 @@ class BroadcastReconciliationRunnerTest {
     @Test
     void exceptionInStepDoesNotStopLaterStepsAndFinishedRunStops() throws Exception {
         AtomicInteger steps = new AtomicInteger();
+        AtomicInteger finishedChecks = new AtomicInteger();
         CountDownLatch thirdStep = new CountDownLatch(3);
         ReconciliationRun flaky = new ReconciliationRun() {
             @Override
@@ -103,6 +104,7 @@ class BroadcastReconciliationRunnerTest {
 
             @Override
             public boolean isFinished() {
+                finishedChecks.incrementAndGet();
                 return steps.get() >= 3;
             }
         };
@@ -110,8 +112,24 @@ class BroadcastReconciliationRunnerTest {
         runner(Optional.of(flaky)).start();
 
         assertThat(thirdStep.await(5, TimeUnit.SECONDS)).isTrue();
-        Thread.sleep(200); // 끝난 뒤에는 더 부르지 않는다
+        assertThat(steps.get()).isEqualTo(3); // 첫 단계 예외 뒤에도 이어서 실행
+        // 끝난 뒤 예약 작업이 취소돼 더는 실행되지 않는다. 취소가 없으면 10ms마다 완료 확인이 계속 불린다
+        // (완료 뒤에는 step을 부르지 않으므로 step 횟수만으로는 취소를 확인할 수 없다).
+        awaitStable(finishedChecks);
+        int checksAfterCancel = finishedChecks.get();
+        Thread.sleep(200);
+        assertThat(finishedChecks.get()).isEqualTo(checksAfterCancel);
         assertThat(steps).hasValue(3);
+    }
+
+    /** 값이 100ms 동안 바뀌지 않을 때까지(최대 5초) 기다린다. */
+    private static void awaitStable(AtomicInteger counter) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        int previous = -1;
+        while (counter.get() != previous && System.nanoTime() < deadline) {
+            previous = counter.get();
+            Thread.sleep(100);
+        }
     }
 
     @Test

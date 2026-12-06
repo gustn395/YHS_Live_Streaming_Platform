@@ -11,6 +11,7 @@ import com.yhs.livestreaming.broadcast.domain.TransitionOutcome;
 import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -425,26 +426,65 @@ class BroadcastRepositoryAdapterTest {
         live("라이브", T0);
         ended("종료", T0);
 
-        List<ExpiryTarget> found = repository.findExpiredInterrupted(now, List.of(), 100);
+        List<ExpiryTarget> found = repository.findExpiredInterrupted(now, null, 100);
 
         assertThat(found).extracting(ExpiryTarget::broadcastId).containsExactly(tieFirst, tieSecond, late, exactlyNow);
         assertThat(found.get(0).reconnectDeadlineAt()).isEqualTo(now.minusSeconds(100));
-        assertThat(repository.findExpiredInterrupted(now, List.of(), 2)).extracting(ExpiryTarget::broadcastId)
+        assertThat(repository.findExpiredInterrupted(now, null, 2)).extracting(ExpiryTarget::broadcastId)
                 .containsExactly(tieFirst, tieSecond);
     }
 
     @Test
-    void exclusionIsByBroadcastAndDeadlineSoNewCycleIsNotExcluded() { // BC-T068·T069
+    void keysetPagesContinueAfterLastReadRowWithIdTieBreakWithoutGapOrDuplicate() { // BC-T069, CodeRabbit R4
         Instant now = T0.plusSeconds(3_600).truncatedTo(ChronoUnit.MICROS);
-        Long excludedId = interruptedWithDeadline(now.minusSeconds(50));
-        Long newCycleId = interruptedWithDeadline(now.minusSeconds(40));
-        Long untouched = interruptedWithDeadline(now.minusSeconds(30));
+        List<Long> expected = new ArrayList<>();
+        expected.add(interruptedWithDeadline(now.minusSeconds(300)));
+        for (int i = 0; i < 4; i++) {
+            expected.add(interruptedWithDeadline(now.minusSeconds(200))); // 같은 마감 4건이 페이지 경계를 넘는다
+        }
+        expected.add(interruptedWithDeadline(now.minusSeconds(100)));
+        interruptedWithDeadline(now.plusSeconds(1)); // 마감 전
 
-        List<ExpiryTarget> found = repository.findExpiredInterrupted(now, List.of(
-                new ExpiryTarget(excludedId, now.minusSeconds(50)),
-                new ExpiryTarget(newCycleId, now.minusSeconds(999))), 100); // 이전 주기의 마감
+        List<Long> read = new ArrayList<>();
+        List<Integer> pageSizes = new ArrayList<>();
+        ExpiryTarget cursor = null;
+        List<ExpiryTarget> page;
+        do {
+            page = repository.findExpiredInterrupted(now, cursor, 2);
+            pageSizes.add(page.size());
+            page.forEach(target -> read.add(target.broadcastId()));
+            cursor = page.isEmpty() ? cursor : page.get(page.size() - 1); // 마지막으로 읽은 행
+        } while (page.size() == 2);
 
-        assertThat(found).extracting(ExpiryTarget::broadcastId).containsExactly(newCycleId, untouched);
+        assertThat(read).isEqualTo(expected);
+        assertThat(pageSizes).containsExactly(2, 2, 2, 0);
+    }
+
+    @Test
+    void idLookupsAreSplitIntoChunksOfAtMostOneThousandIds() { // CodeRabbit R4·R5
+        Instant deadline = T0.plusSeconds(500).truncatedTo(ChronoUnit.MICROS);
+        Long interrupted = interruptedWithDeadline(deadline);
+        Long live = live("라이브", T0);
+        UUID liveSession = repository.findById(live).orElseThrow().getActiveStreamSessionId();
+        List<Long> ids = new ArrayList<>();
+        for (long fake = 1; fake <= 2_498; fake++) {
+            ids.add(Long.MAX_VALUE - fake); // 없는 방송
+        }
+        ids.add(1_200, interrupted); // 두 번째 묶음
+        ids.add(live); // 세 번째 묶음
+        assertThat(ids).hasSize(2_500);
+
+        CapturedSql.clear();
+        assertThat(repository.findInterruptedAmong(ids)).containsExactly(new ExpiryTarget(interrupted, deadline));
+        assertThat(bindCounts(CapturedSql.broadcastQueries())).containsExactly(1_000L, 1_000L, 500L);
+
+        CapturedSql.clear();
+        assertThat(repository.findLiveAmong(ids)).containsExactly(new ReconcileTarget(live, liveSession));
+        assertThat(bindCounts(CapturedSql.broadcastQueries())).containsExactly(1_000L, 1_000L, 500L);
+    }
+
+    private static List<Long> bindCounts(List<String> statements) {
+        return statements.stream().map(sql -> sql.chars().filter(c -> c == '?').count()).toList();
     }
 
     @Test

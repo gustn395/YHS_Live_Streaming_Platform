@@ -33,7 +33,11 @@ public interface BroadcastRepository {
      */
     Page<Broadcast> findPublic(String keyword, int page, int size);
 
-    List<ExpiryTarget> findExpiredInterrupted(Instant now, Collection<ExpiryTarget> excluded, int limit);
+    /**
+     * 마감이 {@code now} 이하인 논리 삭제되지 않은 INTERRUPTED 한 페이지(BC-D066 (3)·BC-D067). 마감 오름차순, 같으면 방송 ID 오름차순이다.
+     * {@code after}가 있으면 그 행(마지막으로 읽은 행) 다음부터 읽는다(keyset). 없으면 첫 페이지다.
+     */
+    List<ExpiryTarget> findExpiredInterrupted(Instant now, ExpiryTarget after, int limit);
 
     List<ExpiryTarget> findInterruptedAmong(Collection<Long> ids);
 
