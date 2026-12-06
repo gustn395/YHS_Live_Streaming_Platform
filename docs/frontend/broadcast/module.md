@@ -60,7 +60,7 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
 - Broadcast 독립 E2E(BC-FE-03, [FE-D105·FE-D106](decisions.md#1-확정-결정)·[FE-D107](../decisions.md#1-확정-결정)), `frontend/e2e/`(공통 E2E 구성은 [공통 module.md 2장](../module.md#2-as-is)):
   - `broadcast.spec.ts`: E2E-16~E2E-19(모두 `@slow`, 테스트마다 새 계정). 방송 등록은 JSP 폼 제출로 하고 방송 ID는 목록의 수정 링크에서 읽는다. 상태 문구는 React 배지와 JSP 목록을 따로 상수로 둔다.
   - `support/dbFixture.ts`: SQL Fixture `applyBroadcastState`(그 테스트가 만든 READY 방송 1건을 LIVE·INTERRUPTED·ENDED로). 대상 확인·호출 방식·트랜잭션·불변식 확인 규칙의 원본은
-    [FE-D105](decisions.md#1-확정-결정)이고, 구현은 셸 없는 `docker` CLI 인자 배열 + 상수 SQL(stdin)·psql 변수다. 단위 검증은 `support/dbFixture.test.ts`(Vitest, 가짜 실행기).
+    [FE-D105](decisions.md#1-확정-결정)(실행 대상 고정은 [FE-D108](decisions.md#1-확정-결정))이고, 구현은 셸 없는 `docker` CLI 인자 배열 + 상수 SQL(stdin)·psql 변수다. 단위 검증은 `support/dbFixture.test.ts`(Vitest, 가짜 실행기).
 
 ## 3. 공개 API
 

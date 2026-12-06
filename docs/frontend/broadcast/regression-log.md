@@ -130,3 +130,20 @@ FE broadcast 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 | 정리(S6 재검증) | 같은 방식 | 컨테이너 0·볼륨 0·사용 포트 리스닝 0, 스텁 통계·스크래치패드 실험 파일 삭제 |
 | Commit 전 빌드 | `npm --prefix frontend run build` | 종료 0(`tsc -b`·Vite build·`check-dist` 가안 표지 없음). Backend·JSP는 바꾸지 않아 `:app:build`는 실행하지 않음 |
 | GitHub E2E | — | 미실행: PR `e2e-ci`(9건)와 Merge 전 브랜치 수동 FULL(19건, [FE-D107](../decisions.md#1-확정-결정) (3))은 Push 뒤 |
+
+### 2026-12-06 BC-FE-03(Issue #87) CodeRabbit 대응 — 브랜치 `feature/87-frontend-broadcast-e2e`, 기준 커밋 9c33f0d + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| R2 RED | `npx vitest run e2e/support/dbFixture.test.ts`(테스트 먼저: `ps --no-trunc`, 확인한 ID로 `docker exec -i`, ID 형식 검사, 확인 뒤 컨테이너가 사라지면 재탐색 없이 실패) | 14건 중 4건 실패(기대: 인자 불일치·ID 검사 없음) |
+| R2 GREEN | 같은 명령 | 14/14 통과. 확인한 전체 컨테이너 ID(16진수 64자)로 `docker exec -i <ID> psql`, 라벨·개수·DB·행·트랜잭션·인젝션 방어 유지([FE-D108](decisions.md#1-확정-결정), FE-D105 (1)·(2) 보완) |
+| R1 첫 시도 | 재기동 뒤 `npm --prefix frontend run e2e -- --grep "E2E-1[78]"` + 같은 방식 변이 검사 | **실패**(의도하지 않음): E2E-17 시간 초과, 변이 검사 2건 모두 시간 초과. E2E-18 통과(R2 실제 DB 동작 확인) |
+| R1 원인(S4) | 스크래치패드 일회성 루프(가짜 페이지, Backend 없음, 5초) | 첫 POST를 route에서 붙잡은 동안 Node에서 보낸 두 번째 evaluate(locator·`page.evaluate`·미리 잡은 ElementHandle 모두)가 돌아오지 않고, 그 evaluate가 끝나야 요청을 놓아 주므로 교착. 리뷰가 제안한 "첫 POST 관측 뒤 별도 `page.evaluate` 재제출"은 이 환경에서 성립하지 않음 |
+| R1 대안 확인 | 같은 루프 3회 | 첫 제출로 이동이 시작되면(`beforeunload`) 페이지 안 별도 태스크에서 재제출하고 `exposeBinding`으로 알린 뒤에야 route가 첫 POST를 놓아 줌: 3회 모두 가드 있음 POST 1·없음 2(각 약 0.5초), 고정 지연 없음 |
+| R1 반영·재실행 | `broadcast.spec.ts` E2E-17(예외 때도 `finally`에서 신호 해제·`unroute`), `npm --prefix frontend run e2e -- --grep "E2E-1[78]"` | 2/2 통과(7.7s·9.2s). eslint 0·tsc 0 |
+| 변이 검사(BC-D040 가드) | 스크래치패드 일회성 spec: 등록 폼 응답 HTML에서만 `data-submit-once`를 바꿔 가드를 끔(운영 JSP 무변경), 고친 E2E-17과 같은 방식 | 가드 있음 POST 1회, **가드 끔 POST 2회**. 실험 파일 삭제 |
+| Full(깨끗한 환경) | 프로세스 종료·`down -v`·재기동 뒤 `npm --prefix frontend run e2e` | **19/19 통과, 5.3분**(E2E-16 7.4s·17 7.8s·18 9.1s·19 11.7s). HIBP 스텁 `ok` 20·`unexpected` 0, OIDC 통계 authorization 3·denied 1·token 2·jwks 2·`unexpected` 0 |
+| 정리 | 직접 띄운 프로세스 트리 종료(PID·명령줄 확인) + `docker compose -p yhs-e2e down -v` | 컨테이너 0·볼륨 0·사용 포트 리스닝 0, 스텁 통계·실험 파일 삭제 |
+| R1 방식 한계(사용자 수용, S6 Q2=a) | — | 재제출 시점은 "첫 POST 송신"이 아니라 "이동 시작(`beforeunload`)"이라 두 번째 제출이 첫 POST가 route에 잡히기 전에 일어날 수 있다. 가드가 있으면 POST는 항상 1회라 정상 테스트가 잘못 실패하지 않고, 가드가 없을 때 판별력만 이론상 약해진다(실측 4회 모두 2회). 추가 테스트 구조·변이 검사 반복은 하지 않음(사용자 판단) |
+| S6 반영 | 주석 정확화(continue 실패 무시 범위)·이름(`verifiedE2eDatabaseContainerId`·`CONTAINER_ID_PATTERN`)·FE-D108 분리(Q1=a) 뒤 eslint·tsc·`npx vitest run e2e/support/dbFixture.test.ts` | eslint 0·tsc 0·14/14. 주석·이름·문서만 바뀌어 E2E 재실행 안 함 |
+| 전체 Vitest·Backend 테스트·CodeRabbit CLI | 실행하지 않음 | 사용자 지시 |

@@ -102,7 +102,7 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
 5. 실행: `$env:E2E_BASE_URL='http://localhost:5173'; $env:E2E_MAILPIT_URL='http://127.0.0.1:18025'; $env:E2E_OIDC_STUB_URL='http://127.0.0.1:18098'`, 그다음 범위별로
    - Smoke: `npm --prefix frontend run e2e:smoke`(E2E-01)
    - 기본: `npm --prefix frontend run e2e -- --grep "E2E-0[12]"`(E2E-01·02. 빠른 확인용이며 CI의 PR 범위와 다르다. CI PR 범위 9건은 `npm --prefix frontend run e2e -- --grep-invert @slow`)
-   - Full: `npm --prefix frontend run e2e`(E2E-01~19. 재발송·OTP 발급 간격 대기로 약 6분, 2026-12-06 로컬 5.8·5.9분). **Commit 전 필수 범위는 Full 1회**다.
+   - Full: `npm --prefix frontend run e2e`(E2E-01~19. 재발송·OTP 발급 간격 대기로 약 6분, 2026-12-06 로컬 5.3~5.9분). **Commit 전 필수 범위는 Full 1회**다.
    globalSetup은 가짜 OIDC 공급자와, Backend가 Google 로그인을 그 공급자로 시작하는지 확인하고 아니면 테스트를 시작하지 않는다.
    workers 1·재시도 없음이고, 테스트마다 새 계정·새 Google 테스트 사용자를 만들어 회원별 OTP 제한과 Mailpit 수신함이 섞이지 않는다. 한 실행에서 쓰는 요청은 가입 17·로그인 23(Google 콜백 3, E2E-15의 탈퇴 뒤 로그인 실패 1 포함)·
    Google 시작 4(globalSetup 1 포함)·OTP 확인·재발송 22회·재설정 요청·확정 각 1회 안팎으로 IP 제한(수치 원본: member [MB-D018](../member/decisions.md#1-확정-결정)·[MB-D027](../member/decisions.md#1-확정-결정)) 안이다. 같은 환경에서 다시 돌릴 때는 3번부터 한다. 제한은 IP당 고정 창(수치 원본: 로그인 1차 인증 [MB-D018](../member/decisions.md#1-확정-결정), Google 시작

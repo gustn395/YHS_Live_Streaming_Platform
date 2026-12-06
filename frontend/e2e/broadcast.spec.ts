@@ -86,26 +86,43 @@ test('E2E-17 JSP 등록·수정·삭제가 React 상세에 반영되고 중복 �
   const token = uniqueToken();
   const title = `${token} 등록`;
 
-  await page.goto('/manage/broadcasts/new');
-  await page.getByLabel('제목').fill(title);
+  // 중복 제출(BC-D040): 첫 제출로 이동이 시작되면(beforeunload) 페이지 안의 별도 태스크에서 다시 제출하고, 페이지가 그 사실을 알린
+  // 뒤에야 첫 등록 요청을 놓아 준다(시간 지연 없음). 같은 태스크 안의 재제출은 브라우저가 앞서 예정된 이동을 대체해 가드 없이도
+  // 요청이 1회가 되고, 요청을 붙잡은 동안 Node에서 새 evaluate를 보내면 이동이 끝날 때까지 돌아오지 않아 교착된다.
   let createRequests = 0;
   page.on('request', (r) => {
     if (r.method() === 'POST' && new URL(r.url()).pathname === '/manage/broadcasts') createRequests += 1;
   });
-  // 첫 등록 요청을 잠시 붙잡아 두 번째 제출이 응답 전에, 별도 태스크에서 일어나게 한다. 같은 태스크 안의 재제출은 브라우저가 앞서
-  // 예정된 이동을 대체해 가드 없이도 요청이 1회가 되므로 인라인 스크립트(BC-D040)를 검증하지 못한다.
+  let resubmitted!: () => void;
+  const resubmittedSignal = new Promise<void>((resolve) => (resubmitted = resolve));
+  await page.exposeBinding('__e2eResubmitted', () => resubmitted());
   await page.route('**/manage/broadcasts', async (route) => {
-    if (route.request().method() === 'POST') await new Promise((resolve) => setTimeout(resolve, 500));
-    await route.continue();
+    if (route.request().method() === 'POST') await resubmittedSignal;
+    // 가드가 없으면 두 번째 제출이 첫 요청을 취소해 continue가 실패한다. 그래서 continue 실패는 무시하고, 판정은 위에서 센 요청 수로 한다
+    await route.continue().catch(() => undefined);
   });
-  await page.locator('form[data-submit-once]').evaluate((form: HTMLFormElement) => {
-    form.requestSubmit();
-    setTimeout(() => form.requestSubmit(), 100);
-  });
-  await expect(page).toHaveURL(/\/manage\/broadcasts\?result=created$/);
+  await page.goto('/manage/broadcasts/new');
+  await page.getByLabel('제목').fill(title);
+  try {
+    await page.locator('form[data-submit-once]').evaluate((form: HTMLFormElement) => {
+      window.addEventListener(
+        'beforeunload',
+        () =>
+          setTimeout(() => {
+            form.requestSubmit();
+            (window as unknown as { __e2eResubmitted: () => void }).__e2eResubmitted();
+          }),
+        { once: true },
+      );
+      form.requestSubmit();
+    });
+    await expect(page).toHaveURL(/\/manage\/broadcasts\?result=created$/);
+  } finally {
+    resubmitted();
+    await page.unroute('**/manage/broadcasts');
+  }
   await expect(page.getByRole('status')).toHaveText('방송을 등록했습니다.');
   expect(createRequests, '등록 POST 요청 수').toBe(1);
-  await page.unroute('**/manage/broadcasts');
   await expect(jspRow(page, title)).toHaveCount(1);
   await expect(jspRow(page, title).getByRole('cell').nth(1)).toHaveText(JSP_STATUS_TEXT.READY);
   const id = await editLinkId(page, title);
