@@ -3,12 +3,15 @@ package com.yhs.livestreaming.broadcast.out;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.yhs.livestreaming.broadcast.app.ExpiryTarget;
+import com.yhs.livestreaming.broadcast.app.ReconcileTarget;
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
 import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
 import com.yhs.livestreaming.broadcast.domain.TransitionOutcome;
 import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -399,6 +402,115 @@ class BroadcastRepositoryAdapterTest {
             assertThat(reads).singleElement().satisfies(sql -> assertThat(sql)
                     .contains("from broadcasts").contains("left join broadcast_stream_sessions"));
         });
+    }
+
+    // ---- 자동 종료·대사 조회 (BC-W10, BC-D062·BC-D063·BC-D066) ----
+
+    /** 마감이 지정한 시각이 되도록 시작(마감 - 240초)·중단(마감 - 180초)한 방송. */
+    private Long interruptedWithDeadline(Instant deadline) {
+        Broadcast b = Broadcast.create(7L, "중단", null, nextPath());
+        UUID session = UUID.randomUUID();
+        b.start(session, deadline.minusSeconds(240));
+        b.interrupt(session, deadline.minusSeconds(180));
+        return repository.save(b).getId();
+    }
+
+    @Test
+    void expiredInterruptedAreDueOnlyOrderedByDeadlineThenIdUpToLimit() { // BC-T023·T069
+        Instant now = T0.plusSeconds(3_600).truncatedTo(ChronoUnit.MICROS);
+        Long late = interruptedWithDeadline(now.minusSeconds(10));
+        Long tieFirst = interruptedWithDeadline(now.minusSeconds(100));
+        Long tieSecond = interruptedWithDeadline(now.minusSeconds(100));
+        Long exactlyNow = interruptedWithDeadline(now);
+        interruptedWithDeadline(now.plusNanos(1_000)); // 아직 마감 전
+        live("라이브", T0);
+        ended("종료", T0);
+
+        List<ExpiryTarget> found = repository.findExpiredInterrupted(now, null, 100);
+
+        assertThat(found).extracting(ExpiryTarget::broadcastId).containsExactly(tieFirst, tieSecond, late, exactlyNow);
+        assertThat(found.get(0).reconnectDeadlineAt()).isEqualTo(now.minusSeconds(100));
+        assertThat(repository.findExpiredInterrupted(now, null, 2)).extracting(ExpiryTarget::broadcastId)
+                .containsExactly(tieFirst, tieSecond);
+    }
+
+    @Test
+    void keysetPagesContinueAfterLastReadRowWithIdTieBreakWithoutGapOrDuplicate() { // BC-T069, CodeRabbit R4
+        Instant now = T0.plusSeconds(3_600).truncatedTo(ChronoUnit.MICROS);
+        List<Long> expected = new ArrayList<>();
+        expected.add(interruptedWithDeadline(now.minusSeconds(300)));
+        for (int i = 0; i < 4; i++) {
+            expected.add(interruptedWithDeadline(now.minusSeconds(200))); // 같은 마감 4건이 페이지 경계를 넘는다
+        }
+        expected.add(interruptedWithDeadline(now.minusSeconds(100)));
+        interruptedWithDeadline(now.plusSeconds(1)); // 마감 전
+
+        List<Long> read = new ArrayList<>();
+        List<Integer> pageSizes = new ArrayList<>();
+        ExpiryTarget cursor = null;
+        List<ExpiryTarget> page;
+        do {
+            page = repository.findExpiredInterrupted(now, cursor, 2);
+            pageSizes.add(page.size());
+            page.forEach(target -> read.add(target.broadcastId()));
+            cursor = page.isEmpty() ? cursor : page.get(page.size() - 1); // 마지막으로 읽은 행
+        } while (page.size() == 2);
+
+        assertThat(read).isEqualTo(expected);
+        assertThat(pageSizes).containsExactly(2, 2, 2, 0);
+    }
+
+    @Test
+    void idLookupsAreSplitIntoChunksOfAtMostOneThousandIds() { // CodeRabbit R4·R5
+        Instant deadline = T0.plusSeconds(500).truncatedTo(ChronoUnit.MICROS);
+        Long interrupted = interruptedWithDeadline(deadline);
+        Long live = live("라이브", T0);
+        UUID liveSession = repository.findById(live).orElseThrow().getActiveStreamSessionId();
+        List<Long> ids = new ArrayList<>();
+        for (long fake = 1; fake <= 2_498; fake++) {
+            ids.add(Long.MAX_VALUE - fake); // 없는 방송
+        }
+        ids.add(1_200, interrupted); // 두 번째 묶음
+        ids.add(live); // 세 번째 묶음
+        assertThat(ids).hasSize(2_500);
+
+        CapturedSql.clear();
+        assertThat(repository.findInterruptedAmong(ids)).containsExactly(new ExpiryTarget(interrupted, deadline));
+        assertThat(bindCounts(CapturedSql.broadcastQueries())).containsExactly(1_000L, 1_000L, 500L);
+
+        CapturedSql.clear();
+        assertThat(repository.findLiveAmong(ids)).containsExactly(new ReconcileTarget(live, liveSession));
+        assertThat(bindCounts(CapturedSql.broadcastQueries())).containsExactly(1_000L, 1_000L, 500L);
+    }
+
+    private static List<Long> bindCounts(List<String> statements) {
+        return statements.stream().map(sql -> sql.chars().filter(c -> c == '?').count()).toList();
+    }
+
+    @Test
+    void interruptedAmongReturnsCurrentDeadlinesOfInterruptedOnly() { // BC-T068: 소멸 대상 기록 제거용
+        Instant deadline = T0.plusSeconds(500).truncatedTo(ChronoUnit.MICROS);
+        Long interrupted = interruptedWithDeadline(deadline);
+        Long live = live("라이브", T0);
+
+        assertThat(repository.findInterruptedAmong(List.of(interrupted, live, Long.MAX_VALUE)))
+                .containsExactly(new ExpiryTarget(interrupted, deadline));
+        assertThat(repository.findInterruptedAmong(List.of())).isEmpty();
+    }
+
+    @Test
+    void liveTargetsCarryCurrentSession() { // BC-T025
+        Long live = repository.save(newBroadcast(nextPath())).getId();
+        inTransaction(() -> repository.findById(live).orElseThrow().start(SESSION_A, T0));
+        Long otherLive = live("라이브", T0);
+        Long interrupted = interruptedWithDeadline(T0.plusSeconds(500));
+        ready("준비");
+
+        assertThat(repository.findLiveTargets()).extracting(ReconcileTarget::broadcastId)
+                .containsExactlyInAnyOrder(live, otherLive);
+        assertThat(repository.findLiveAmong(List.of(live, interrupted)))
+                .containsExactly(new ReconcileTarget(live, SESSION_A));
+        assertThat(repository.findLiveAmong(List.of())).isEmpty();
     }
 
     private void inTransaction(Runnable work) {

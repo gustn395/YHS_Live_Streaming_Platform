@@ -9,8 +9,8 @@
 - 계층: `in`(REST `ApiV1BroadcastController`·`ApiV1BroadcastSpec`, JSP `BroadcastViewController`) → `app`(Facade·UseCase·조회 서비스,
   포트·공개 이벤트 계약) → `domain`(Broadcast·BroadcastStatus) ← `out`(JPA Repository). REST와 JSP는 같은 app 서비스와 권한 규칙을 쓴다(원문 5.3).
   다른 모듈이 소비할 이벤트는 [backend/README 5장](../../backend/README.md#5-모듈과-패키지-규칙)의 공개 API 경계에 따라 `broadcast.app.api`에 둔다.
-- 상태 머신: READY→LIVE, LIVE→INTERRUPTED, LIVE→ENDED, INTERRUPTED→LIVE, INTERRUPTED→ENDED. ENDED 재시작은 거부한다. 전이는 조건부(`@Version`
-  또는 조건부 UPDATE)로 하고, 상태가 바뀌지 않은 요청은 이벤트를 내지 않는다. 전이 규칙은 Entity 메서드에 두고, 허용되지 않은 요청은
+- 상태 머신: READY→LIVE, LIVE→INTERRUPTED, LIVE→ENDED, INTERRUPTED→LIVE, INTERRUPTED→ENDED. ENDED 재시작은 거부한다. 전이는 조건부(`@Version`.
+  조건부 UPDATE는 BC-W10 검토 결과 도입하지 않음, [BC-D062](decisions.md#1-확정-결정))로 하고, 상태가 바뀌지 않은 요청은 이벤트를 내지 않는다. 전이 규칙은 Entity 메서드에 두고, 허용되지 않은 요청은
   사유를 구분한 "변화 없음" 결과로 돌려준다([BC-D019](decisions.md#1-확정-결정)). 경쟁 방지 장치의 도입 순서는 [BC-D021](decisions.md#1-확정-결정).
 - 재연결: 마감 = `interruptedAt + 180초`(도메인 상수, global Clock), 허용 조건 `now < reconnectDeadlineAt`([BC-D010](decisions.md#1-확정-결정)).
   재인증은 세션·소유자·ACTIVE([BC-D009](decisions.md#1-확정-결정)). 재연결되면 마감을 비우고 중단 시각은 남긴다([BC-D020](decisions.md#1-확정-결정)).
@@ -21,6 +21,10 @@
   호출자 트랜잭션 밖에서 자기 트랜잭션을 commit까지 마치며 낙관적 잠금 충돌은 롤백 뒤 충돌 결과로 돌려준다([BC-D052](decisions.md#1-확정-결정)·[BC-D053](decisions.md#1-확정-결정)).
   조회는 송출 허용([BC-D055](decisions.md#1-확정-결정))과 상태·소유([BC-D056](decisions.md#1-확정-결정)), 대사 포트는 계약만([BC-D057](decisions.md#1-확정-결정)),
   Started·Interrupted 이벤트 필드는 [BC-D058](decisions.md#1-확정-결정).
+- 자동 종료·재시작 대사(BC-W10): 마감이 지난 INTERRUPTED는 방송별 트랜잭션에서 다시 읽어 기존 종료 로직으로 끝내고 종료 시각은 저장된 마감이다
+  (조건부 UPDATE 미도입, [BC-D062](decisions.md#1-확정-결정)). 기동 뒤 1회 LIVE 대사는 세션 단위 포트 조회 뒤 같은 세션의 LIVE만 INTERRUPTED로
+  바꾼다([BC-D063](decisions.md#1-확정-결정)). 자동 종료는 공용 스케줄러, 대사는 모듈 전용 단일 스레드에서 돈다([BC-D064](decisions.md#1-확정-결정)).
+  실패 격리·백오프·포기는 [BC-D065](decisions.md#1-확정-결정), 한 주기 상한·정렬은 [BC-D066](decisions.md#1-확정-결정), 제외 대상 건너뛰기는 [BC-D067](decisions.md#1-확정-결정). 둘 다 내부 app 경로이고 공개 명령을 더하지 않는다.
 - 송출 세션 판정([BC-D008](decisions.md#1-확정-결정)·[BC-D009](decisions.md#1-확정-결정)의 적용): 현재 세션(`active_stream_session_id`)은
   LIVE 전이가 커밋될 때만 바뀐다. 최초 시작이면 그 세션으로 정하고, 재연결이면 새 세션으로 바꾼다. INTERRUPTED·ENDED로 바뀔 때는 마지막
   세션을 그대로 둔다. 요청별 판정은 다음과 같다.
@@ -47,7 +51,7 @@
 
 ## 2. As-Is
 
-2026-12-04 BC-W03(Issue #68)·BC-W04(Issue #69) 기준에 BC-W05(Issue #71) 작업을 더한 상태. 실제 실행 결과는 [regression-log.md](regression-log.md)를 따른다.
+2026-12-04 BC-W03(Issue #68)·BC-W04(Issue #69) 기준에 BC-W05(Issue #71) 작업을 더한 상태. BC-W10(Issue #86) 항목은 2026-12-05 작업 트리 기준. 실제 실행 결과는 [regression-log.md](regression-log.md)를 따른다.
 
 - 빌드: [modules/broadcast/build.gradle.kts](../../backend/modules/broadcast/build.gradle.kts) — global·member 프로젝트 의존(member는 `MemberQueryApi`만 사용), springdoc(Spec 애너테이션),
   테스트는 Testcontainers PostgreSQL·Flyway.
@@ -70,7 +74,7 @@
   `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
   `BroadcastOpenApiConfig`(생성·수정·삭제의 쿠키·CSRF 요구를 하나로 합침). Controller의 지역 예외 처리기가 `OptimisticLockingFailureException`을 409로 변환한다.
 - 공개 이벤트: `app.api.BroadcastDeletedEvent`(불변 record). 서비스의 삭제 트랜잭션 안에서 발행한다. 실제 업무 소비자는 아직 없고 테스트 소비자는 `AFTER_COMMIT`을 사용한다(G-D019·BC-U06).
-- Streaming 연계 공개 계약(BC-W08, Issue #79 작업 트리): 계약 타입은 3장 "다른 모듈용 공개 계약" 표. 대사 포트는 구현체·호출 없음(BC-W10).
+- Streaming 연계 공개 계약(BC-W08, Issue #79 작업 트리): 계약 타입은 3장 "다른 모듈용 공개 계약" 표. 대사 포트는 구현체 없음, 호출은 BC-W10 기동 대사(아래 항목).
   구현은 app `BroadcastLifecycleService`([BC-D050](decisions.md#1-확정-결정)~[BC-D058](decisions.md#1-확정-결정)):
   전이 명령은 `@Transactional(propagation = NEVER)` 안에서 `TransactionOperations`(Spring Boot 기본 `TransactionTemplate` Bean)로 트랜잭션을 열고,
   commit 실패로 롤백이 끝난 뒤 그 바깥에서 `ObjectOptimisticLockingFailureException`만 `CONFLICT`로 바꾼다(실제 commit flush 예외 체인: `StaleObjectStateException` → `StaleStateException`).
@@ -85,6 +89,28 @@
   종료 전이·이벤트는 private `endBroadcast` 한 곳. 이력 INSERT의 제약 위반은 결과 값으로 바꾸지 않고 전파되며 상태 변경과 함께 롤백된다.
   테스트: 모듈 `BroadcastTest`·`BroadcastLifecycleServiceTest`·`BroadcastRepositoryAdapterTest`·`BroadcastSchemaConstraintTest`·`BroadcastSessionBackfillMigrationTest`,
   app `BroadcastLifecycleIntegrationTest`·`BroadcastLifecycleConcurrencyIntegrationTest`(BC-T014·T018~T022·T026·T027·T066·T067).
+- 자동 종료·기동 LIVE 대사(BC-W10, Issue #86 작업 트리): 계획의 단일 유지보수 서비스 대신 작업마다 서비스를 나눴다. 두 작업의 실행·실패 기록이 독립이고,
+  대사는 "아직 초기화 전"과 "모두 처리함"을 실행 단위로 구분해야 해서다([BC-D064](decisions.md#1-확정-결정)).
+  - app `BroadcastAutoEndService.runOnce`: 실패 기록이 있는 방송 중 지금도 같은 마감의 INTERRUPTED만 남기고(`findInterruptedAmong`, 종료·삭제·새 중단 주기의 기록은 포기한 것도 지움),
+    주기 시작 때 고정한 기준 시각으로 `findExpiredInterrupted(now, 마지막으로 읽은 행, 100)`을 페이지마다 부르고(keyset), 주기 시작 때 고정한 제외 목록의 (방송 ID, 마감)은 건너뛰며(상한에 세지 않음), 나머지마다 `BroadcastLifecycleService.expireIfDue(id, 마감)`(package-private)을 처리 100건까지 부른다([BC-D067](decisions.md#1-확정-결정)). `expireIfDue`는 자기 트랜잭션(`NEVER`로 호출자 트랜잭션 금지)에서
+    `findActiveWithSessionsById`로 다시 읽어 같은 마감의 INTERRUPTED이고 `now >= 마감`일 때만 private `endBroadcast(마감)`을 쓴다(종료 시각·Ended occurredAt = 저장된 마감,
+    `updatedAt`은 JPA Auditing, [BC-D062](decisions.md#1-확정-결정)). CONFLICT는 실패로 세지 않고, 예외는 실패로 기록한다([BC-D065](decisions.md#1-확정-결정)).
+  - app `BroadcastReconciliationService.start`: 포트 구현체가 없으면 WARN 뒤 빈 결과. 있으면 실행 객체(`ReconciliationRun`, 구현은 private 내부 클래스)를 돌려주고,
+    첫 `step`에서 LIVE 스냅샷(`findLiveTargets`, 방송 ID·현재 세션)을 만든다(조회가 성공해야 초기화, 실패하면 예외가 실행기 로그로 가고 다음 단계에서 다시 조회). 단계마다 `findLiveAmong`으로 같은 세션의 LIVE가 아닌 대상을 조회 없이 빼고, 백오프 중이 아닌 대상을
+    상한까지 방송 ID 순으로([BC-D066](decisions.md#1-확정-결정)) 트랜잭션 밖에서 `ActiveStreamLookup.findActiveStream(id, 세션)`으로 묻는다. ACTIVE는 완료, UNAVAILABLE·예외·null 결과는 실패,
+    INACTIVE는 새 메서드 없이 공개 `interrupt(id, 세션)`(같은 세션의 LIVE만 중단, 중단 시각 = 확인 시각)을 쓴다([BC-D063](decisions.md#1-확정-결정)). 끝난 실행은 스냅샷을 다시 만들지 않는다.
+  - app `MaintenanceFailureTracker`(package-private, 작업·실행마다 인스턴스, `ConcurrentHashMap`): 대상(마감 또는 세션)별 연속 실패·백오프·포기([BC-D065](decisions.md#1-확정-결정)의 수치는 상수 `INITIAL_BACKOFF`·`MAX_BACKOFF`·`GIVE_UP_AFTER`, 상한은 각 서비스 `BATCH_SIZE`). 대상 타입은 제네릭(자동 종료는 마감, 대사는 세션).
+    값 레코드 `ExpiryTarget`·`ReconcileTarget`.
+  - out: `BroadcastRepositoryAdapter.findExpiredInterrupted`는 `after`가 없으면 `findExpiredInterruptedFirst`, 있으면 `findExpiredInterruptedAfter`(`마감 > 마지막 행 마감 or (같은 마감 and id > 마지막 행 id)`)를 쓴다.
+    둘 다 정적 JPQL `@Query`(상태 리터럴 `INTERRUPTED`, 논리 삭제 제외, 마감·id 오름차순, `Limit`)라 파라미터 수가 제외 대상 수와 무관하다. 두 생성 SQL이 부분 인덱스 `ix_broadcasts_interrupted_deadline`을 쓰는지는 `BroadcastIndexPlanTest`가 같은 값을 바인딩한 `EXPLAIN`으로 확인한다([BC-D066](decisions.md#1-확정-결정)).
+    `BroadcastJpaRepository`에 `findInterruptedAmong`·`findLiveTargets`·`findLiveAmong`(JPQL `@Query`). ID 목록 조회 두 개는 어댑터가 `ID_CHUNK_SIZE`(1000)개씩 나눠 부르고 결과를 합친다(빈 목록은 쿼리 없음, CodeRabbit R4·R5).
+  - in: `BroadcastAutoEndScheduler`(`SchedulingConfigurer`, 공용 스케줄러에 `FixedDelayTask` 5초·첫 실행 5초 뒤, 예외는 WARN 뒤 삼킴),
+    `BroadcastReconciliationRunner`(`ApplicationReadyEvent`에서 실행 객체를 만들고 Bean이 아닌 단일 스레드 `ThreadPoolTaskScheduler`(`broadcast-reconcile-`)에 5초 fixed delay로 등록,
+    끝나면 작업 취소, `@PreDestroy`에서 종료). 둘 다 `@ConditionalOnProperty`(`broadcast.auto-end.enabled`·`broadcast.reconciliation.enabled`, 기본 켜짐)이고 app 테스트 프로필은 끈다.
+  - 포트 `ActiveStreamLookup.findActiveStream(long broadcastId, UUID streamSessionId)`로 바꿨다(3장).
+  - 테스트: 모듈 `MaintenanceFailureTrackerTest`·`BroadcastAutoEndServiceTest`·`BroadcastReconciliationServiceTest`·`BroadcastLifecycleServiceTest`·`BroadcastRepositoryAdapterTest`·`BroadcastIndexPlanTest`·
+    `BroadcastAutoEndSchedulerTest`·`BroadcastReconciliationRunnerTest`, app `BroadcastAutoEndIntegrationTest`(호출자 트랜잭션 안 `NEVER` 거부 포함)·`BroadcastReconciliationIntegrationTest`(자동 실행 끈 프로필에서 수동 단계)·`BroadcastMaintenanceIsolationIntegrationTest`(자동 실행 켬: 포트 대기 중 자동 종료 완료, 공용 스케줄러·전용 실행기 기동)·`BroadcastLifecycleConcurrencyIntegrationTest`(만료와 재연결 경쟁, 테스트 Clock 고정 시각)·
+    `BroadcastLifecycleIntegrationTest`(포트 시그니처). BC-T023~T025·T065·T068·T069.
 - 관리 화면(JSP) 기반(BC-W05, Issue #71 작업 트리): in `ManageHomeViewController`(GET `/manage` → View `manage/home`, `?result=`은 global
   `ManageResult` 허용 목록일 때만 모델에 넣음, [BC-D035](decisions.md#1-확정-결정)). JSP는 app `src/main/webapp/WEB-INF/views/`
   (`manage/layout-top.jspf`·`layout-bottom.jspf`·`home.jsp`, `error/manage-error.jsp`, 모두 `session="false"`, 출력은 `c:out`,
@@ -125,7 +151,7 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 | --- | --- | --- |
 | `BroadcastTransitionApi` | `confirmPublish(broadcastId, memberId, streamSessionId)`(INTERRUPTED면 재연결), `interrupt(broadcastId, streamSessionId)`, `end(broadcastId, memberId)` → `BroadcastTransitionResult`(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·CONFLICT). 호출자 트랜잭션 밖에서만 호출 | BC-D050·D052~D054, BC-D059·D060 |
 | `BroadcastQueryApi` | `findStatus(broadcastId)` → `Optional<BroadcastStatusView>`(broadcastId·ownerId·status·reconnectDeadlineAt), `checkPublishAllowance(broadcastId, memberId)` → `PublishAllowance`(ALLOWED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·ALREADY_LIVE·ENDED·RECONNECT_DEADLINE_PASSED) | BC-D055·D056 |
-| `ActiveStreamLookup`(포트, streaming 구현) | `findActiveStream(broadcastId)` → `ActiveStreamStatus`(ACTIVE·INACTIVE·UNAVAILABLE) | BC-D057 |
+| `ActiveStreamLookup`(포트, streaming 구현) | `findActiveStream(broadcastId, streamSessionId)` → `ActiveStreamStatus`(ACTIVE·INACTIVE·UNAVAILABLE), 그 세션의 활성 여부(BC-W10에서 세션 단위로 변경) | BC-D057, BC-D063 |
 | 이벤트 | `BroadcastStartedEvent`·`BroadcastInterruptedEvent`·`BroadcastResumedEvent`·`BroadcastEndedEvent`(eventId·broadcastId·ownerId·streamSessionId·occurredAt) | BC-D058·D061 |
 
 | Method | 경로 | 인증 | 응답 |
@@ -154,7 +180,7 @@ To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broa
 | broadcast → member | `member.app.api`의 `MemberQueryApi`(닉네임 일괄 조회 최대 100개, 활성 회원 여부, MB-D029) |
 | broadcast → member (BC-W12, Issue #90 작업 트리) | `member.app.api`의 `MemberStatusLockApi`(생성 트랜잭션 안에서만 호출, [MB-D049](../member/decisions.md#1-확정-결정)·[BC-D068](decisions.md#1-확정-결정)) |
 | streaming → broadcast | `broadcast.app.api`(상태 전환 명령, 상태·소유·송출 허용 조회). 전이 명령은 트랜잭션 밖에서 호출([BC-D051](decisions.md#1-확정-결정)~[BC-D056](decisions.md#1-확정-결정)) |
-| 포트(broadcast 정의, streaming 구현) | 활성 송출 조회(활성·비활성·조회 불가). 구현체가 없으면 LIVE 대사를 건너뛴다. 계약 정의는 BC-W08, 호출은 BC-W10([BC-D057](decisions.md#1-확정-결정)) |
+| 포트(broadcast 정의, streaming 구현) | 세션 단위 활성 송출 조회(활성·비활성·조회 불가). 구현체가 없으면 LIVE 대사를 건너뛴다. 계약 정의는 BC-W08, 호출·세션 단위 변경은 BC-W10([BC-D057](decisions.md#1-확정-결정)·[BC-D063](decisions.md#1-확정-결정)) |
 | chat·comment·donation·recording → broadcast | 이벤트 수신, 공개 상태 조회([BC-D015](decisions.md#1-확정-결정)) |
 
 ## 5. 데이터 모델

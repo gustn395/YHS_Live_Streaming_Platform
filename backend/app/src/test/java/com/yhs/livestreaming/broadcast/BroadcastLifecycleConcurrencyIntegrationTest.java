@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 
+import com.yhs.livestreaming.broadcast.app.BroadcastAutoEndService;
 import com.yhs.livestreaming.broadcast.app.BroadcastRepository;
 import com.yhs.livestreaming.broadcast.app.BroadcastService;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastDeletedEvent;
@@ -55,7 +56,7 @@ import testsupport.AppIntegrationTest;
 /**
  * BC-T062: 실제 PostgreSQL에서 공개 전이 명령의 낙관적 잠금 경쟁. 진 요청은 롤백 뒤 CONFLICT(자동 재시도 없음)이고, 승리한 전이만
  * 커밋되며 그 이벤트만 AFTER_COMMIT으로 소비된다(BC-D052·D053). BC-T067·T027(BC-W09 기본): 재연결·종료·중단 경쟁과 사용한 세션
- * 이력(BC-D059). 운영 코드에 테스트용 이음새를 두지 않는다.
+ * 이력(BC-D059). BC-T024(BC-W10 기본): 만료와 재연결의 경쟁(BC-D062). 운영 코드에 테스트용 이음새를 두지 않는다.
  */
 @SpringBootTest
 @AppIntegrationTest
@@ -74,12 +75,17 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
     private PlatformTransactionManager transactionManager;
     @Autowired
     private RaceProbe probe;
+    @Autowired
+    private BroadcastAutoEndService autoEnd;
 
     // 조회를 대체하지 않는다. 실제 SELECT 직후 진 요청 스레드만 대기시켜 두 요청이 같은 version을 읽게 한다.
     @MockitoSpyBean
     private BroadcastRepository broadcasts;
 
-    /** 시스템 시각을 그대로 주되, 지정한 스레드의 첫 시각 읽기 직후 멈출 수 있는 Clock(PR #82 CodeRabbit 2차 재현용). */
+    /**
+     * 시스템 시각을 그대로 주되, 지정한 스레드의 첫 시각 읽기 직후 멈출 수 있는 Clock(PR #82 CodeRabbit 2차 재현용). 만료 경쟁
+     * 테스트는 시각을 고정해 실제 실행·조회 지연과 무관하게 마감 전후를 정한다(BC-W10 CodeRabbit R1).
+     */
     @TestBean(name = "clock")
     private Clock clock;
 
@@ -108,6 +114,7 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
     @AfterEach
     void cleanUp() throws InterruptedException {
         probe.clear();
+        PAUSING_CLOCK.unfix();
         executor.shutdownNow();
         assertThat(executor.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
         jdbc.update("DELETE FROM broadcast_stream_sessions");
@@ -391,6 +398,85 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         assertThat(probe.resumed).hasSize(1);
     }
 
+    // ---- BC-T024: 만료(자동 종료)와 재연결의 기본 경쟁 (BC-W10, BC-D062) ----
+
+    @Test
+    void reconnectLosingToExpiryIsConflictAndOnlyEndedIsCommitted() throws Exception {
+        UUID first = interruptedAfterStart();
+        Instant deadline = storedDeadline();
+        // 재연결은 마감 1초 전 시각을 읽고 멈춘다. 그동안 시각을 마감으로 옮겨 만료가 먼저 커밋한다.
+        PAUSING_CLOCK.fix(deadline.minusSeconds(1));
+
+        BroadcastTransitionResult result = raceAfterClockRead(() -> transitions.confirmPublish(id, owner,
+                UUID.randomUUID()), () -> {
+                    PAUSING_CLOCK.fix(deadline);
+                    autoEnd.runOnce();
+                });
+
+        assertThat(result).isEqualTo(BroadcastTransitionResult.CONFLICT);
+        Map<String, Object> row = row();
+        assertThat(row.get("status")).isEqualTo("ENDED");
+        assertThat(((java.sql.Timestamp) row.get("ended_at")).toInstant()).isEqualTo(deadline);
+        assertThat(usedSessions()).containsExactly(first);
+        assertThat(probe.resumed).isEmpty();
+        assertThat(probe.ended).singleElement().extracting(BroadcastEndedEvent::occurredAt).isEqualTo(deadline);
+    }
+
+    @Test
+    void expiryLosingToReconnectThatReadItsClockBeforeDeadlineChangesNothing() throws Exception {
+        UUID first = interruptedAfterStart();
+        UUID second = UUID.randomUUID();
+        Instant deadline = storedDeadline();
+        PAUSING_CLOCK.fix(deadline.minusSeconds(1));
+        CountDownLatch expiryRead = new CountDownLatch(1);
+        CountDownLatch reconnectCommitted = new CountDownLatch(1);
+        AtomicReference<Thread> expiryThread = new AtomicReference<>();
+        doAnswer(invocation -> {
+            Object found = invocation.callRealMethod();
+            if (Thread.currentThread() == expiryThread.get()) {
+                expiryRead.countDown();
+                if (!reconnectCommitted.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+                    throw new AssertionError("reconnect did not finish");
+                }
+            }
+            return found;
+        }).when(broadcasts).findActiveWithSessionsById(eq(id));
+        AtomicReference<Future<?>> expiry = new AtomicReference<>();
+        try {
+            // 재연결은 마감 1초 전 시각을 읽고 멈춘다. 시각을 마감으로 옮겨 만료가 같은 version을 읽고 멈추면, 재연결이 먼저 커밋한다.
+            BroadcastTransitionResult reconnect = raceAfterClockRead(
+                    () -> transitions.confirmPublish(id, owner, second), () -> {
+                        PAUSING_CLOCK.fix(deadline);
+                        expiry.set(executor.submit(() -> {
+                            expiryThread.set(Thread.currentThread());
+                            autoEnd.runOnce();
+                        }));
+                        try {
+                            assertThat(expiryRead.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(ex);
+                        }
+                    });
+            assertThat(reconnect).isEqualTo(BroadcastTransitionResult.CHANGED);
+        } finally {
+            reconnectCommitted.countDown();
+        }
+        expiry.get().get(WAIT_SECONDS, TimeUnit.SECONDS); // 만료는 낙관적 잠금 충돌(CONFLICT)로 롤백
+
+        assertThat(row().get("status")).isEqualTo("LIVE");
+        assertThat(row().get("active_stream_session_id")).isEqualTo(second);
+        assertThat(row().get("ended_at")).isNull();
+        assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
+        assertThat(probe.resumed).hasSize(1);
+        assertThat(probe.ended).isEmpty();
+    }
+
+    private Instant storedDeadline() {
+        return jdbc.queryForObject("SELECT reconnect_deadline_at FROM broadcasts WHERE id = ?", java.sql.Timestamp.class,
+                id).toInstant();
+    }
+
     // ---- BC-T066: 이력 저장이 실제 DB 제약에 걸리면 상태 변경도 롤백 ----
 
     @Test
@@ -503,6 +589,7 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
         private final AtomicReference<Thread> target = new AtomicReference<>();
         private volatile CountDownLatch read;
         private volatile CountDownLatch resume;
+        private volatile Instant fixed;
 
         void pauseAfterNextRead(Thread thread, CountDownLatch read, CountDownLatch resume) {
             this.read = read;
@@ -514,9 +601,19 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
             target.set(null);
         }
 
+        /** 모든 스레드에 같은 시각을 준다. {@link #unfix()} 전까지 유지된다. */
+        void fix(Instant instant) {
+            fixed = instant;
+        }
+
+        void unfix() {
+            fixed = null;
+        }
+
         @Override
         public Instant instant() {
-            Instant now = Instant.now();
+            Instant fixedNow = fixed;
+            Instant now = fixedNow != null ? fixedNow : Instant.now();
             if (target.compareAndSet(Thread.currentThread(), null)) {
                 read.countDown();
                 try {

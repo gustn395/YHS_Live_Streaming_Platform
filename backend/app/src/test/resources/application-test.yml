@@ -43,3 +43,9 @@ auth:
     # 테스트 전용 Access Token 서명 키(SecureRandom 256bit, MB-D007·MB-D012). 비밀 값이 아니며 운영 키로 쓰면 안 된다.
     key: Cn8yJ3Yb7m0r1nC8wq6c0r0mP2aK0w1o5S8e3x6v9Qc=
     key-id: test-jwt-1
+broadcast:
+  # 테스트에서는 자동 종료·LIVE 대사를 자동으로 돌리지 않는다(BC-D064 (6)). 서비스는 테스트가 직접 호출하고, 켜서 확인하는 테스트만 켠다.
+  auto-end:
+    enabled: false
+  reconciliation:
+    enabled: false
