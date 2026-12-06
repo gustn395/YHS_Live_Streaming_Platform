@@ -2,8 +2,12 @@ package com.yhs.livestreaming.broadcast;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.yhs.livestreaming.broadcast.app.BroadcastAutoEndService;
 import com.yhs.livestreaming.broadcast.app.BroadcastRepository;
@@ -551,7 +555,12 @@ class BroadcastLifecycleConcurrencyIntegrationTest {
 
         // 다시 돌린 자동 종료: ENDED라 대상이 없다(충돌 결과는 실패 기록에 남지 않는다, BroadcastAutoEndService.expire).
         // 상태·세션·이벤트 그대로
+        clearInvocations(broadcasts);
         autoEnd.runOnce();
+        // 경합 때 만료의 결과는 반환값 대신 효과로 판정한다(expireIfDue는 package-private): 다른 RuntimeException이었다면 실패
+        // 추적기에 기록돼 이번 주기가 그 기록을 다시 확인(findInterruptedAmong)한다. 호출이 없으면 기록이 없다 = 시도·롤백 + 예외
+        // 아님 = CONFLICT(CodeRabbit R1). 이전 기록은 경합 주기 첫머리의 정리(forgetVanishedTargets)에서 이미 지워진다
+        verify(broadcasts, never()).findInterruptedAmong(any());
         assertThat(row()).isEqualTo(afterEnd);
         assertThat(usedSessions()).containsExactlyInAnyOrder(first, second);
         assertEventCounts(0, 0, 1, 1);

@@ -168,6 +168,10 @@
 | 2026-12-06 22:43 | `./gradlew :app:test --tests "...BroadcastLifecycleConcurrencyIntegrationTest" --tests "...ModuleBoundaryTest"` (S6 반영 뒤 S5 재검증) | 성공(exit 0). 23건·13건 통과, 실패·오류 0 | 이름·주석·fixture 운영 제외 확인·필드 위치만 바뀜(판정 로직 무변경). 다른 클래스는 22:33 회귀 결과 유지 |
 | 2026-12-06 22:46~22:47 | `./gradlew :app:test --tests "...BroadcastApiIntegrationTest.createReturnsLocationOfNewBroadcast" --tests "...BroadcastOpenApiIntegrationTest"` (Spec 201 `application/json` 명시 뒤, S6 Q2=b) | 성공(exit 0) | OpenAPI 8건(201 content 키 = `application/json`, 스키마 `BroadcastResponse`) 통과. 실제 생성 응답 Content-Type `application/json`은 임시 단언으로 확인한 뒤 그 단언을 원본으로 되돌림(파일 변경 없음 확인) |
 | 2026-12-06 22:55~23:03 | `./gradlew :app:build --console=plain` (#95 Commit 직전, clean 없음) | 성공(exit 0, 7m 37s). app 447건 통과, 실패·오류·건너뜀 0(테스트 결과 XML 44개, 모두 이번 실행 구간) | `:app:bootWar`·`:app:war` 실행(실행 WAR 22:55:26·plain WAR 22:55:28). S7은 사용자 생략 예외(PASS 아님) |
+| 2026-12-06 23:42 | `./gradlew :app:test --tests "...BroadcastLifecycleConcurrencyIntegrationTest"` (CodeRabbit 1차 R1 반영 뒤) | 성공(exit 0). 23건 통과 | BC-T076 ① 마지막 자동 종료 주기에서 실패 추적 기록 재확인(`findInterruptedAmong`) 호출 없음 단언 추가. 만료 결과는 반환값이 아니라 효과(시도·롤백 + 실패 기록 없음)로 판정 |
+| 2026-12-06 23:43 | 같은 명령, 임시 변이: 만료 스레드의 BEFORE_COMMIT에서 `IllegalStateException` | 의도대로 실패(exit 1). 23건 중 1건 실패(①만, 새 단언 `NeverWantedButInvoked` 564행). ①의 기존 단언(시도 기록·상태·이벤트·재호출)은 모두 통과, 나머지 22건 통과 | 실패 로그 `방송 자동 종료 실패: broadcastId=..., error=IllegalStateException` 1건. 다른 테스트 통과로 실패 추적 기록이 테스트 사이에 남지 않음 확인(경합 주기 첫머리 정리). 원복 뒤 해시 일치(6082ff71) |
+| 2026-12-06 23:44 | 같은 명령(원복 뒤 S5 재검증) | 성공(exit 0). 23건 통과 | `git diff --check` 이상 없음, CRLF 유지. R2는 test-spec 문서 정정만(BC-D042 (3) 검증 순서 차이) |
+| 2026-12-06 23:45~23:52 | `./gradlew :app:build --console=plain` (CodeRabbit 1차 반영, Commit 직전, clean 없음) | 성공(exit 0, 7m 32s). app 447건 통과, 실패·오류·건너뜀 0(결과 XML 모두 이번 실행 구간) | 운영 코드 변경이 없어 `:app:bootWar`·`:app:war`는 UP-TO-DATE(WAR 22:55 산출물 유지) |
 | — | 외부 Tomcat 11 plain WAR 실제 배포·렌더링 검증 (#91 BC-T075) | 미실행 | 1라운드 Q5=a. 근거: JSP 명세상 page encoding은 지시자가 있는 파일 단위로 적용되어 실행 환경(내장·외부 Tomcat)과 무관하다. 위 행은 패키징 검증이며 외부 Tomcat 실행 결과가 아니다 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)

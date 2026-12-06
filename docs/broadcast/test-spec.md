@@ -106,7 +106,7 @@ Swagger 응답 대조(BC-T032, BC-D072 (6)): Spec이 선언한 코드 집합 = �
 | GET `/me` | 200·400·401 | `BroadcastApiIntegrationTest`(200, 400 페이지 범위, 401) |
 | GET `/api/v1/broadcasts` | 200·400·500 | `BroadcastPublicListApiIntegrationTest`(200, 400 검색어·페이지, 500 소유자 없음) |
 
-JSP·REST 판정 대조(원문 완료 기준 4, BC-D072 (5)): 두 진입 계층은 같은 `BroadcastService`·요청 DTO로 같은 판정을 쓴다. 응답 형식(HTML 오류 화면·폼 재표시와 ProblemDetail)만 다르다.
+JSP·REST 판정 대조(원문 완료 기준 4, BC-D072 (5)): 두 진입 계층은 같은 `BroadcastService`·요청 DTO의 업무 규칙을 쓴다. 다만 수정 요청의 검증 순서는 다르다([BC-D042](decisions.md#1-확정-결정) (3)). JSP는 존재·소유권을 먼저 판정한 뒤 입력 오류를 처리하고, REST `PATCH`는 요청 본문을 먼저 검증한다. 그래서 잘못된 입력으로 타인 방송을 수정하면 JSP 403·REST 400, 없는 방송이면 JSP 404·REST 400이다(JSP는 `ManageBroadcastEditSecurityIntegrationTest.invalidInputRerendersWith400AfterOwnershipWithoutChanging`, REST는 `ApiV1BroadcastController`의 `@Valid @RequestBody`). 응답 형식(HTML 오류 화면·폼 재표시와 ProblemDetail)도 다르다.
 
 | 판정 | REST 테스트 | JSP 테스트 |
 | --- | --- | --- |
