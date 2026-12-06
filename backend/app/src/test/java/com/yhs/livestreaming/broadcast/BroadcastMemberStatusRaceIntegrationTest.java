@@ -2,12 +2,7 @@ package com.yhs.livestreaming.broadcast;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import static testsupport.TestAuthentications.member;
 
-import com.yhs.livestreaming.broadcast.app.BroadcastErrorCode;
 import com.yhs.livestreaming.broadcast.app.BroadcastService;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.error.BusinessException;
@@ -20,9 +15,6 @@ import com.yhs.livestreaming.member.app.password.PasswordHasher;
 import com.yhs.livestreaming.member.app.withdrawal.WithdrawalRepository;
 import com.yhs.livestreaming.member.app.withdrawal.WithdrawalService;
 import com.yhs.livestreaming.member.domain.AccountStatus;
-import java.sql.Connection;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -33,7 +25,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,24 +32,23 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
-import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
 import testsupport.AppIntegrationTest;
-import testsupport.RealCsrf;
 
 /**
- * BC-T071~BC-T074(실제 PostgreSQL): 방송 생성의 회원 행 공유 잠금(BC-D068·BC-D069, MB-D049)과 탈퇴(MB-D045 ④)·정지(MB-D037)의
+ * BC-T071·BC-T072·BC-T074(실제 PostgreSQL): 방송 생성의 회원 행 공유 잠금(BC-D068·BC-D069, MB-D049)과 탈퇴(MB-D045 ④)·정지(MB-D037)의
  * 직렬화. 생성 쪽 멈춤은 실제 {@link MemberStatusLockApi}를 감싼 대역이 잠금을 잡은 직후에 둔다(생성 트랜잭션은 실제 서비스 그대로).
  * 탈퇴·정지 쪽 잠금 보유는 member 저장소의 실제 잠금 경로(서비스와 같은 순서)로 하고, 생성 선점 뒤 탈퇴는 실제
  * {@link WithdrawalService}로 한다. 순서는 래치와 pg_stat_activity 대기 확인으로 고정하고 Thread.sleep은 쓰지 않는다.
+ *
+ * <p>잠금 대기 상한(테스트 전용 30s)은 대기하는 쪽(생성·탈퇴 서비스)이 테스트 자신의 대기 상한 합(대기 확인 10s + 조회 2s
+ * + 결과 10s = 22s)보다 오래 기다리게 해, 느린 환경에서도 잠금 시간 초과가 아니라 테스트 단언으로 실패하게 한다. 대기 초과
+ * (BC-T073)는 짧은 상한이 필요해 {@link BroadcastCreateLockTimeoutIntegrationTest}로 나눴다(상한이 서비스 생성 때 고정되므로
+ * 테스트별로 바꿀 수 없다).
  */
-@SpringBootTest(properties = "member.admin.lock-timeout=500ms")
-@AutoConfigureMockMvc
+@SpringBootTest(properties = "member.admin.lock-timeout=30s")
 @AppIntegrationTest
 class BroadcastMemberStatusRaceIntegrationTest {
 
@@ -111,9 +101,6 @@ class BroadcastMemberStatusRaceIntegrationTest {
     }
 
     @Autowired
-    private MockMvc mockMvc;
-
-    @Autowired
     private BroadcastService broadcasts;
 
     @Autowired
@@ -133,9 +120,6 @@ class BroadcastMemberStatusRaceIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
-
-    @Autowired
-    private DataSource dataSource;
 
     @Autowired
     private StringRedisTemplate redis;
@@ -236,32 +220,6 @@ class BroadcastMemberStatusRaceIntegrationTest {
         assertThat(statusOf(me)).isEqualTo("WITHDRAWN");
     }
 
-    // ---- BC-T073: 잠금 대기 초과 ----
-
-    @Test
-    void createLockTimeoutIsAConflictWithoutSaving() throws Exception {
-        long me = activeMember("tester01", "USER");
-        String csrf = RealCsrf.issue(mockMvc);
-
-        try (Connection holder = dataSource.getConnection()) {
-            holder.setAutoCommit(false);
-            try (Statement st = holder.createStatement()) {
-                st.execute("SELECT id FROM members WHERE id = " + me + " FOR UPDATE");
-            }
-
-            mockMvc.perform(post("/api/v1/broadcasts").contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"title\":\"방송\"}").with(member(me)).with(RealCsrf.token(csrf)))
-                    .andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.code").value(BroadcastErrorCode.BROADCAST_CHANGE_CONFLICT.code()));
-            holder.rollback();
-        }
-
-        assertThat(broadcastCount()).isZero();
-        assertThat(LockHook.lastFailure.get()).as("잠금 계약에서 나온 원래 예외")
-                .isExactlyInstanceOf(CannotAcquireLockException.class)
-                .satisfies(e -> assertThat(sqlStateOf(e)).isEqualTo("55P03"));
-    }
-
     // ---- BC-T074: 같은 회원 동시 생성 ----
 
     @Test
@@ -317,15 +275,6 @@ class BroadcastMemberStatusRaceIntegrationTest {
             return e.getCause();
         }
         throw new AssertionError("실패해야 한다");
-    }
-
-    private static String sqlStateOf(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof SQLException sql) {
-                return sql.getSQLState();
-            }
-        }
-        return null;
     }
 
     private static void await(CountDownLatch latch) {

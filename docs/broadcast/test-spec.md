@@ -74,7 +74,7 @@
 | BC-T070 | 생성 회원 상태 거부 | REST·관리 화면 생성에서 소유자가 PENDING·DISABLED·WITHDRAWN이면 403(`AUTH_ACCESS_DENIED`, 관리 화면은 403 HTML)·저장 0건·이벤트 없음. ACTIVE는 기존대로 생성. 회원 없음은 BC-T040 그대로 | — | BC-D068 | BC-W12 (`BroadcastServiceCreateTest`·`BroadcastApiIntegrationTest`·`ManageBroadcastRenderingIntegrationTest`) |
 | BC-T071 | 탈퇴·정지 선점 뒤 생성 | 실제 PostgreSQL에서 탈퇴(실제 탈퇴 경로)·관리자 정지가 회원 행 잠금을 쥔 동안 생성은 기다리고, 탈퇴·정지 커밋 뒤 403·저장 0건 | — | BC-D068 | BC-W12 (`BroadcastMemberStatusRaceIntegrationTest`) |
 | BC-T072 | 생성 선점 뒤 탈퇴 | 실제 PostgreSQL에서 생성이 공유 잠금을 쥔 동안 탈퇴는 기다리고, 생성 커밋 뒤 탈퇴 성공. 방송 1건은 탈퇴 전 생성으로 남음 | — | BC-D068 | BC-W12 (`BroadcastMemberStatusRaceIntegrationTest`) |
-| BC-T073 | 잠금 대기 초과 | 생성의 공유 잠금 대기가 상한을 넘으면 409 `BROADCAST_CHANGE_CONFLICT`·롤백(저장 0건)·자동 재시도 없음. 실제 PostgreSQL 55P03의 변환 예외(`CannotAcquireLockException`)와 원인 체인을 확인하고, 40P01·40001·SQLState 확인 불가·잠금과 관계없는 DB 오류는 원래 예외 그대로(409 아님). 관리 화면은 409 HTML | — | BC-D069 | BC-W12 (`BroadcastMemberStatusRaceIntegrationTest`·`BroadcastServiceCreateTest`·`ManageBroadcastRenderingIntegrationTest`) |
+| BC-T073 | 잠금 대기 초과 | 생성의 공유 잠금 대기가 상한을 넘으면 409 `BROADCAST_CHANGE_CONFLICT`·롤백(저장 0건)·자동 재시도 없음. 실제 PostgreSQL 55P03의 변환 예외(`CannotAcquireLockException`)와 원인 체인을 확인하고, 40P01·40001·SQLState 확인 불가·잠금과 관계없는 DB 오류는 원래 예외 그대로(409 아님). 관리 화면은 409 HTML | — | BC-D069 | BC-W12 (`BroadcastCreateLockTimeoutIntegrationTest`·`BroadcastServiceCreateTest`·`ManageBroadcastRenderingIntegrationTest`) |
 | BC-T074 | 같은 회원 동시 생성 | 실제 PostgreSQL에서 같은 ACTIVE 회원의 동시 생성 두 건이 모두 성공(공유 잠금끼리 호환) | — | BC-D068 | BC-W12 (`BroadcastMemberStatusRaceIntegrationTest`) |
 
 ## 2. 집계

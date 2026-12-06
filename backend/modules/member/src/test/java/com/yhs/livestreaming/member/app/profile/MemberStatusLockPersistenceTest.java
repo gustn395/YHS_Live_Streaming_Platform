@@ -2,7 +2,6 @@ package com.yhs.livestreaming.member.app.profile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
 import com.yhs.livestreaming.member.app.admin.MemberAdminProperties;
@@ -19,11 +18,14 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -160,7 +162,7 @@ class MemberStatusLockPersistenceTest {
                 st.execute("SELECT id FROM members WHERE id = " + id + " FOR UPDATE");
             }
 
-            assertThatThrownBy(() -> inTx(() -> locks.lockStatusForShare(id)))
+            assertThatThrownBy(() -> callBounded(holder, Duration.ofSeconds(10), () -> inTx(() -> locks.lockStatusForShare(id))))
                     .isExactlyInstanceOf(CannotAcquireLockException.class)
                     .satisfies(e -> assertThat(sqlStateOf(e)).as("원래 예외(잠금 대기 초과)").isEqualTo("55P03"))
                     // 실제 원인 체인: 가장 깊은 원인만으로 SQLException·SQLState를 판별할 수 있는지(BC-D069 (1))
@@ -187,7 +189,7 @@ class MemberStatusLockPersistenceTest {
                 st.execute("SELECT id FROM members WHERE id = " + id + " FOR UPDATE");
             }
 
-            boolean active = assertTimeout(Duration.ofSeconds(2), () -> queries.isActive(id));
+            boolean active = callBounded(holder, Duration.ofSeconds(2), () -> queries.isActive(id));
 
             assertThat(active).isTrue();
             holder.rollback();
@@ -203,6 +205,27 @@ class MemberStatusLockPersistenceTest {
 
     private <T> T inTx(java.util.function.Supplier<T> work) {
         return new TransactionTemplate(transactionManager).execute(status -> work.get());
+    }
+
+    /**
+     * 행 잠금을 기다릴 수 있는 호출을 작업 스레드에서 제한 시간 안에 실행한다. 회귀로 대기가 끝나지 않으면 멈추지 않고
+     * {@link TimeoutException}으로 실패한다. 끝나면 holder를 먼저 롤백해 잠금을 풀고 작업 스레드를 끝낸다. 작업이 던진 예외는
+     * {@link ExecutionException}을 풀어 원래 예외 그대로 던진다(원래 예외 단언 유지). holder는 풀 밖 연결이라 작업이 기다리는 것은
+     * 풀 연결이 아니라 행 잠금이다.
+     */
+    private static <T> T callBounded(Connection holder, Duration limit, Callable<T> work) throws Exception {
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try {
+            return worker.submit(work).get(limit.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException original) {
+                throw original;
+            }
+            throw e;
+        } finally {
+            holder.rollback();
+            worker.shutdownNow();
+        }
     }
 
     private static Connection rawConnection() throws SQLException {

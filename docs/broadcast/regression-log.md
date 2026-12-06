@@ -151,6 +151,10 @@
 | 2026-12-06 19:33~19:35 | (#90 ⑤, main 05f19e7(#89) 병합 726fe00 뒤) 결과 폴더를 지운 뒤 `./gradlew :modules:member:test :modules:broadcast:test :app:test --tests …`(16:1x app 범위와 같음) | 실패(exit 1, 테스트 컴파일). `BroadcastServiceCreateTest.FakeRepository`가 #89에서 `BroadcastRepository`에 더한 `findExpiredInterrupted`·`findInterruptedAmong`·`findLiveTargets`·`findLiveAmong` 미구현. member 540 통과, broadcast·app 미실행 | 텍스트 충돌 없는 병합 불일치. 운영 코드 영향 없음 |
 | 2026-12-06 19:38~19:44 | 대역에 4개 메서드(`UnsupportedOperationException`) 추가 뒤 같은 명령 | 성공(exit 0). member 540·broadcast 204+#89 47 = 251·app 25개 클래스 250건 통과, 실패·오류·건너뜀 0 | |
 | 2026-12-06 19:44~19:52 | `./gradlew :app:build --console=plain` (병합 뒤 Commit 직전, clean 없음) | 성공(exit 0, 8m 1s). app 43개 클래스 439건 통과, 실패·오류·건너뜀 0 | 모듈 test는 19:38 결과 재사용 |
+| 2026-12-06 20:30~20:31 | (#90 CodeRabbit 1차 R1·R2) `./gradlew :modules:member:test --tests '*MemberStatusLockPersistenceTest' :app:test --tests '*BroadcastMemberStatusRaceIntegrationTest' --tests '*BroadcastCreateLockTimeoutIntegrationTest'` | 성공(exit 0). member 6·경쟁 4(테스트 전용 `lock-timeout` 30s)·대기 초과 1(500ms, 클래스 분리) 통과 | R1: 상한이 서비스 생성 때 고정돼 테스트별 설정 불가 → BC-T073만 분리 |
+| 2026-12-06 20:31~20:32 | 변이 확인(커밋 안 함, 원복 해시 일치): `MemberStatusLockStoreAdapter`의 `lock_timeout` 설정 제거 뒤 `:modules:member:test --tests '*MemberStatusLockPersistenceTest'` | 기대대로 실패(exit 1). 실패 테스트가 멈추지 않고 10.6s에 시간 제한(`TimeoutException`)으로 실패 | R2 제한 시간 확인 |
+| 2026-12-06 20:33~20:39 | (S5) 결과 폴더를 지운 뒤 19:38 행과 같은 명령 | 성공(exit 0). member 540·broadcast 251·app 26개 클래스 250건 통과, 실패·오류·건너뜀 0 | 클래스 분리로 app 클래스 +1, 건수 같음 |
+| 2026-12-06 20:40~20:49 | `./gradlew :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 9m 8s). app 44개 클래스 439건 통과, 실패·오류·건너뜀 0 | |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 
