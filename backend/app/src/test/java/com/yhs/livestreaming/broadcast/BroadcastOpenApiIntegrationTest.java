@@ -10,6 +10,8 @@ import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -139,6 +141,48 @@ class BroadcastOpenApiIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.PublicBroadcastResponse.properties.description").doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.PublicBroadcastResponse.properties.streamPathId").doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.PublicBroadcastPageResponse.properties.totalPages").exists());
+    }
+
+    /**
+     * BC-T032(BC-W11, BC-D072 (6)): Endpoint마다 Spec이 선언한 응답 코드 집합이 실제 응답 계약과 정확히 같다(빠짐·남는 코드 없음).
+     * 각 코드를 실제로 내는 경로는 REST 통합 테스트가 확인한다(대조는 test-spec 2장). 성공 응답 본문 형식과 오류 응답의
+     * ProblemDetail 형식도 Endpoint별로 본다.
+     */
+    @Test
+    void eachEndpointDocumentsExactlyItsActualResponses() throws Exception {
+        String docs = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        Map<String, Set<String>> contract = Map.of(
+                CREATE, Set.of("201", "400", "401", "403", "409", "500"),
+                UPDATE, Set.of("204", "400", "401", "403", "404", "409"),
+                DELETE, Set.of("204", "401", "403", "404", "409"),
+                DETAIL, Set.of("200", "404", "500"),
+                MINE, Set.of("200", "400", "401"),
+                LIST, Set.of("200", "400", "500"));
+
+        contract.forEach((operation, codes) -> {
+            Map<String, Object> responses = JsonPath.read(docs, operation + ".responses");
+            assertThat(responses.keySet()).as(operation).containsExactlyInAnyOrderElementsOf(codes);
+            codes.stream().filter(code -> code.charAt(0) != '2').forEach(code -> assertThat(
+                    (String) JsonPath.read(docs, operation + ".responses['" + code + "']" + PROBLEM))
+                    .as(operation + " " + code).isEqualTo(PROBLEM_REF));
+        });
+        assertThat(successSchema(docs, CREATE, "201")).isEqualTo("#/components/schemas/BroadcastResponse"); // 본문 있음
+        // 생성 응답의 실제 형식(JSON)을 Spec에 명시한다(추론값 */* 아님, BC-W11 S6 별도 보고 Q2=b)
+        assertThat(JsonPath.<Map<String, Object>>read(docs, CREATE + ".responses['201'].content").keySet())
+                .containsExactly("application/json");
+        assertThat(JsonPath.<Map<String, Object>>read(docs, UPDATE + ".responses['204']")).doesNotContainKey("content");
+        assertThat(JsonPath.<Map<String, Object>>read(docs, DELETE + ".responses['204']")).doesNotContainKey("content");
+        assertThat(successSchema(docs, DETAIL, "200")).isEqualTo("#/components/schemas/BroadcastResponse");
+        assertThat(successSchema(docs, MINE, "200")).isEqualTo("#/components/schemas/MyBroadcastPageResponse");
+        assertThat(successSchema(docs, LIST, "200")).isEqualTo("#/components/schemas/PublicBroadcastPageResponse");
+    }
+
+    /** 성공 응답 본문 스키마. 미디어 유형 표기는 springdoc 추론값이라 보지 않는다(관찰 기록은 regression-log). */
+    private static String successSchema(String docs, String operation, String code) {
+        List<String> refs = JsonPath.read(docs, operation + ".responses['" + code + "'].content.*.schema['$ref']");
+        assertThat(refs).as(operation + " " + code).hasSize(1);
+        return refs.get(0);
     }
 
     @Test
