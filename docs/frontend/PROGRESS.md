@@ -11,7 +11,7 @@
 | FE-W05 | FE-05 인증 생명주기: 실제 인증 어댑터, 인증 복원, Access 만료 대응, 탭 간 조정·동기화, 재인증 필요, 로그아웃, 인증된 사용자의 가입 화면(FE-D045~FE-D054, FE-U02·FE-U10) | #35 | 완료(#38). 검증 결과는 [regression-log.md](regression-log.md) |
 | FE-W06 | FE-06 Playwright E2E GitHub Actions CI 연동([fe06-e2e-ci.md](../testing/fe06-e2e-ci.md), FE-D044) | #32 | 완료(#34). main push FULL(L4) 정상 동작은 사용자 확인. 필수 체크 전환·이월 검증은 FE-U12 |
 
-- FE 모듈 PROGRESS([FE-D091](decisions.md#1-확정-결정) (2)): [member/PROGRESS.md](member/PROGRESS.md#1-작업-상태)(FE-W03·FE-W04·FE-W07~FE-W12), [broadcast/PROGRESS.md](broadcast/PROGRESS.md#1-작업-상태)(FE-W13~FE-W15). 이 문서에는 공통 작업, 모듈 PROGRESS 목록, 이동 표만 둔다.
+- FE 모듈 PROGRESS([FE-D091](decisions.md#1-확정-결정) (2)): [member/PROGRESS.md](member/PROGRESS.md#1-작업-상태)(FE-W03·FE-W04·FE-W07~FE-W12), [broadcast/PROGRESS.md](broadcast/PROGRESS.md#1-작업-상태)(FE-W13~FE-W15), [streaming/PROGRESS.md](streaming/PROGRESS.md#1-작업-상태)(착수 전, 계획은 [streaming PROGRESS](../streaming/PROGRESS.md) ST-FE-01~07). 이 문서에는 공통 작업, 모듈 PROGRESS 목록, 이동 표만 둔다.
 - 후속 순서(2026-12-01 FE 후속 계획, FE-10·FE-13·FE-11 완료): FE-12 의존성 보안 갱신([FE-D015](decisions.md#1-확정-결정), 2026-12-07 이후).
   Broadcast React 작업(BC-FE-01~03, [broadcast PROGRESS](../broadcast/PROGRESS.md))은 선행 BC-BE가 준비되면 시작한다(BC-FE-01 = FE-W13, BC-FE-02 = FE-W14). `FE-W##`는 착수 순서대로 받는다.
 

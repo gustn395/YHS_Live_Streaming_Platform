@@ -1,0 +1,36 @@
+# frontend/streaming — module
+
+FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재 상태다. FE 공통 구조·인증 기반·API Client·라우팅은 [공통 module.md](../module.md). 작성 규칙: [docs/INDEX.md 4장](../../INDEX.md#4-작성-규칙)
+
+## 1. To-Be 설계
+
+원문은 [streaming source-plan.md](../../streaming/source-plan.md) 2장(S-01~S-04·S-06~S-09·S-12)·5.2·11.7이다. 아래는 작업 범위의 요지이며, 화면 세부·상태 갱신 방식·라이브러리는
+각 ST-FE 작업에서 정한다([ST-D002](../../streaming/decisions.md#1-확정-결정)). Backend 응답 필드·경로가 미결([streaming decisions](../../streaming/decisions.md) 2장)인 부분은 그 결정을 따른다.
+
+| 구성 요소 | 범위 요지 | 근거 |
+| --- | --- | --- |
+| 공통 기반 (ST-FE-01) | 공통 API Client·인증 기반 재사용, Streaming API 호출·타입, WHIP·WHEP 연결과 PeerConnection·MediaStream 생명주기, 공통 오류 처리 | 원문 원안 ST-FE-02, [FE-D090](../decisions.md#1-확정-결정) (2) |
+| PC 스튜디오 (ST-FE-02) | getDisplayMedia(모니터·창·탭), getUserMedia 마이크, 음소거·입력 장치 변경, 권한 거부·화면 공유 종료 감지, Web Audio로 화면 오디오와 마이크를 단일 오디오 트랙으로 합성, 미지원 안내. 초기 검증 Windows Chrome | 원문 S-01~S-03, 11.7 |
+| 모바일 스튜디오 (ST-FE-03) | getUserMedia 카메라·마이크, 전면·후면 선택, 화면 회전, 권한 거부 | 원문 S-04 |
+| 시청 플레이어 (ST-FE-04) | 공개 방송 상세의 시청 영역([BC-D013](../../broadcast/decisions.md#1-확정-결정), 상세 화면 [FE-D101](../broadcast/decisions.md#1-확정-결정)), 비로그인 WHEP 재생, 자동재생 정책, 연결 오류, 실제 미디어 연결 상태와 방송 상태의 구분([BC-U07](../../broadcast/decisions.md#2-미결) 남은 몫) | 원문 S-06 |
+| 재연결·종료 UI (ST-FE-05) | 비정상 단절 감지, INTERRUPTED 안내, 서버 `reconnectDeadlineAt` 기준 남은 시간(0초에 ENDED로 확정하지 않음, [FE-D103](../broadcast/decisions.md#1-확정-결정)), 새 WHIP 연결, 종료 API·트랙 종료, 방송자·시청자 종료 표시 | 원문 S-07~S-09, 5.3 |
+| 시청자 수 (ST-FE-06) | Backend 집계 계약에 따른 조회·표시 | 원문 S-12 |
+| 실기기 E2E (ST-FE-07) | PC↔모바일, 비로그인, 오디오 믹싱, 권한 거부, 단절·재연결·종료, 외부망. 일반 PR CI와 분리해 필요 시 실행 | 원문 10장·11.8 |
+
+- 방송 비즈니스 상태 갱신은 기존 5초 조건부 REST polling([FE-D102](../broadcast/decisions.md#1-확정-결정))이 있다. Streaming 화면에 그대로 쓸지는 해당 ST-FE 작업에서 정한다.
+
+## 2. As-Is
+
+- 해당 없음 (구현 전)
+
+## 3. 공개 API
+
+- 해당 없음 (구현 전)
+
+## 4. 다른 모듈 의존
+
+- 해당 없음 (구현 전)
+
+## 5. 데이터 모델
+
+- 해당 없음 (구현 전)
