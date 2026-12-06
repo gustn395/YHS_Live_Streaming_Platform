@@ -102,3 +102,31 @@ FE broadcast 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 | lint·typecheck | `npx eslint`(바꾼 테스트)·`npx tsc -b --noEmit` | 0·0 |
 | S6 지적 반영 | 위 범위 Vitest·상세 3회·eslint·tsc | 8파일 150건 통과, 상세 3회 모두 50건, R2·R3 단독 통과, eslint 0·tsc 0. R2 마감 타이머를 10:16:00(약 10분)·`delay > 60초`로 식별하고 polling은 `DETAIL_POLL_MS` import, R3 상대 비교. 변이는 S6 반영 전 테스트로 1회씩만 실행(승인 범위), 반영 뒤 변이 재실행은 하지 않음 |
 | 전체 Vitest·M-05·Playwright·CodeRabbit CLI | 실행하지 않음 | 사용자 지시 |
+
+### 2026-12-06 BC-FE-03(Issue #87) Broadcast 독립 E2E — 브랜치 `feature/87-frontend-broadcast-e2e`, 기준 커밋 ea03952 → main 9e03f2d fast-forward + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| Fixture RED | `npx vitest run e2e/support/dbFixture.test.ts` | 첫 실행은 모듈 없음(import 오류, 의도한 RED 아님) → 미구현 스텁으로 행동 RED 12/12 실패(`Error: 미구현`·단언 실패) |
+| Fixture GREEN | 같은 명령 | 12/12 통과: 대상 컨테이너 확인 인자(compose 프로젝트·서비스 라벨·실행 상태)와 정확히 1개 조건, psql 인자(`-X -q -1 -v ON_ERROR_STOP=1`·`-f -`·값은 psql 변수), SQL 본문에 값 없음, 잘못된 ID·상태 값은 docker 호출 없음, psql 실패는 롤백 안내 예외. main 반영 뒤 재실행 12/12 통과 |
+| 정적 검사 | `npx eslint e2e`·`npx tsc -b --noEmit`·`playwright test --list` | 0·0. E2E-16~19 4건, `--grep-invert @slow` 9건, 전체 19건 |
+| 1차 기동(ea03952) | [공통 test-spec 3장](../test-spec.md#3-e2e-실행-절차-fe-d039-fe-d040) 2·4번 + HIBP·가짜 OIDC 스텁(8번) + 이 PC 메일 호스트 이름 조건. 비밀 값은 실행 프로세스 환경의 난수, 스크래치패드 스크립트 | `oidc_env_check` `passed=True`. compose 파일·DB 비밀번호 환경변수 없이 `docker compose -p yhs-e2e exec -T postgres psql`이 동작해 [FE-D105](decisions.md#1-확정-결정) 그대로 |
+| 범위 1회차 | `npm --prefix frontend run e2e -- --grep "E2E-1[6-9]"` | E2E-17·18·19 통과(7.7s·9.3s·11.3s). **E2E-16 실패**(의도하지 않음): 로그인 복귀·JSP 빈 목록까지 통과 뒤 Header `서비스로 돌아가기` 링크 30초 시간 초과 |
+| E2E-16 원인(S4) | 스크래치패드 일회성 Playwright 하네스(로그인 뒤 `/manage/broadcasts` 응답 원본 바이트, 5초) | `Content-Type` UTF-8, 본문 `.jsp` 한글은 UTF-8, `layout-top.jspf`의 Header 링크·title 접미사는 UTF-8→ISO-8859-1→UTF-8 이중 인코딩. 원인은 `.jspf`에 page encoding 선언이 없는 main 결함(테스트 결함 아님). ①의 운영 JSP 변경 금지에 따라 BC-W14(#91, PR #93, main 9e03f2d, [BC-D070](../../broadcast/decisions.md#1-확정-결정))에서 먼저 고쳤고 E2E-16 텍스트 단언은 바꾸지 않음 |
+| RED 범위 구분 | — | E2E-17~19는 이미 구현된 화면·API를 검증하는 테스트라 "기능 없음" RED가 성립하지 않는다(처음부터 통과). E2E-16의 실패는 기존 main 결함이 원인이며 BC-FE-03 범위의 미구현이 아니다. Fixture는 Vitest로 RED를 확인했다 |
+| main 반영 | `git merge --ff-only origin/main`(ea03952→9e03f2d: BC-BE-10 #89, BC-BE-14 #93) | BC-BE-10 영향 없음: 자동 종료는 `reconnectDeadlineAt <= now`인 INTERRUPTED만 대상이고 Fixture 마감은 DB `now()` + 180초·검증 약 10초. 기동 LIVE 대사는 운영 `ActiveStreamLookup` 구현체가 없어 건너뜀(Backend 로그 WARN 1줄 확인). Scheduler 설정·유예 변경 없음 |
+| E2E-16 재실행(2차 기동, 9e03f2d) | `npm --prefix frontend run e2e -- --grep "E2E-16"` | 통과(8.5s). 같은 하네스도 통과(Header·title UTF-8, 이중 인코딩 없음). 하네스는 확인 뒤 삭제 |
+| Full(깨끗한 환경) | 프로세스 종료·`down -v`·재기동 뒤 `npm --prefix frontend run e2e` | **19/19 통과, 5.8분**(E2E-16 8.1s·17 10.5s·18 11.5s·19 16.4s). HIBP 스텁 `ok` 20(@google 아닌 17건 이상)·`unexpected` 0, OIDC 통계 authorization 3·denied 1·token 2·jwks 2·`unexpected` 0. 요청은 가입 17·로그인 23·OTP 22회 안팎으로 IP 제한 안([공통 test-spec 3장](../test-spec.md#3-e2e-실행-절차-fe-d039-fe-d040) 5번) |
+| R4 이월 | E2E-18 | **해소**: 공개 목록 API 항목 필드(id·ownerNickname·status·시각 ISO, 마감 − 중단 = 180초)의 실제 직렬화, LIVE·INTERRUPTED만 표시·READY·ENDED 미표시, 목록 화면의 제목 링크 표시(링크 이름으로 확인, 이동은 상세 주소로 직접 열어 확인) |
+| M-05 이월 | E2E-17·18 | **해소(Fixture 범위)**: READY·LIVE·INTERRUPTED·ENDED 상세의 실제 응답(id·ownerId·status)·제목·배지 글자·상태별 시각(응답 필드 ISO와 같은 값의 `<time dateTime>`, 표시 개수, 아래 S6 반영 뒤 확인), INTERRUPTED 남은 시간·마감 표시, LIVE·INTERRUPTED 목록 제목 링크 표시. 등록·수정 뒤 READY 상세 반영과 삭제 뒤 찾을 수 없음은 E2E-17. 0초 뒤 동작·polling은 계속 MSW(FE-T089~FE-T092)가 근거 |
+| Fixture와 Streaming 구분 | — | 상태는 SQL Fixture([FE-D105](decisions.md#1-확정-결정))로 만들었다. 실제 Streaming 상태 전이(Hook·재연결·자동 종료)는 검증하지 않았다([FE-D106](decisions.md#1-확정-결정) (4), Streaming 연동 뒤) |
+| 전체 Vitest | `npx vitest run`(frontend) | 1회차 1340건 중 1건 실패: `SignupForm.test.tsx` "Retry-After가 없으면 시간 없이 안내하고 버튼을 막지 않는다"(이번 변경 밖, E2E 스택 실행 중). 출력을 보존하지 못해 원인 미확인. 그 파일 단독 3회 58/58, 전체 재실행 78파일 1340건 통과 |
+| 정리 | 직접 띄운 프로세스 트리 종료(PID·명령줄 확인) + `docker compose -p yhs-e2e down -v`, 스텁 통계 파일 삭제 | 컨테이너 0·볼륨 0·사용 포트 리스닝 0 |
+| S6 확인(중복 제출) | 스크래치패드 일회성 Playwright(가짜 페이지, Backend 없음) | 같은 태스크 안 `requestSubmit()` 2회는 가드가 없어도 POST 1회(브라우저가 앞서 예정된 이동을 대체), 별도 태스크(첫 응답 500ms 지연)는 가드 없음 2회·있음 1회. 위 E2E-17은 가드 누락을 잡지 못했음 |
+| S6 반영 | `broadcast.spec.ts` | E2E-17: 첫 등록 POST를 `page.route`로 500ms 지연(실제 요청은 그대로 전달)·재제출은 별도 태스크(100ms), 수정 안내 문구 단언. E2E-18: 상태별 시각 필드·`time[datetime]` 표시·개수. 공용: 수정 링크 ID 헬퍼·고유 토큰 헬퍼. `dbFixture.ts` 내부 실행기 export 제거. eslint 0·tsc 0·Fixture Vitest 12/12 |
+| S6 재실행 | 재기동 뒤 `npm --prefix frontend run e2e -- --grep "E2E-1[78]"` | 2/2 통과(13.8s·11.5s) |
+| 변이 검사(BC-D040 가드) | 스크래치패드 일회성 spec: 등록 폼 응답 HTML에서만 `data-submit-once`를 빼 인라인 가드를 끔(운영 JSP 무변경), 고친 E2E-17과 같은 제출 방식 | 가드 있음 POST 1회, **가드 끔 POST 2회** → 고친 E2E-17의 `toBe(1)`이 가드 누락을 검출함. 실험 파일은 삭제 |
+| Full(S6 반영 뒤, 깨끗한 환경) | 프로세스 종료·`down -v`·재기동 뒤 `npm --prefix frontend run e2e` | **19/19 통과, 5.9분**(E2E-16 10.3s·17 11.2s·18 12.2s·19 14.9s). HIBP 스텁 `ok` 20·`unexpected` 0, OIDC 통계 authorization 3·denied 1·token 2·jwks 2·`unexpected` 0. 위 첫 Full(5.8분)은 S6 반영 전 코드 기준 |
+| 정리(S6 재검증) | 같은 방식 | 컨테이너 0·볼륨 0·사용 포트 리스닝 0, 스텁 통계·스크래치패드 실험 파일 삭제 |
+| Commit 전 빌드 | `npm --prefix frontend run build` | 종료 0(`tsc -b`·Vite build·`check-dist` 가안 표지 없음). Backend·JSP는 바꾸지 않아 `:app:build`는 실행하지 않음 |
+| GitHub E2E | — | 미실행: PR `e2e-ci`(9건)와 Merge 전 브랜치 수동 FULL(19건, [FE-D107](../decisions.md#1-확정-결정) (3))은 Push 뒤 |

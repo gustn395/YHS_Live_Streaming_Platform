@@ -1,0 +1,159 @@
+import { spawn } from 'node:child_process';
+
+/**
+ * Broadcast 독립 E2E의 SQL Fixture(BC-D014, FE-D105). Streaming 없이 LIVE·INTERRUPTED·ENDED를 만들 방법이 없으므로, 그 테스트가 앱으로
+ * 만든 READY 방송 한 건을 E2E 전용 PostgreSQL(compose 프로젝트 yhs-e2e)에서 직접 바꾼다. 운영 코드에는 테스트 전용 API가 없다.
+ *
+ * - 대상: compose 프로젝트·서비스 라벨이 맞고 실행 중인 postgres 컨테이너가 정확히 하나일 때만 진행한다.
+ * - 호출: 셸 없이 인자 배열로 docker를 부르고, SQL은 상수 본문을 stdin으로 보낸다. 값은 psql 변수로 넘기고 SQL은 `:'변수'`(리터럴 인용)로만 읽는다.
+ * - 원자성: `-1`(한 트랜잭션)·`ON_ERROR_STOP=1`. 대상 행 수가 1이 아니거나 사후 확인이 틀리면 예외로 상태 UPDATE·세션 이력 INSERT를 함께 롤백한다.
+ * - 불변식: DB CHECK(BC-D022)에 더해 활성 세션이 사용한 세션 이력에 있는지(BC-D059)와 시각을 확인한다. 시각은 DB `now()` 기준이고,
+ *   INTERRUPTED 마감은 중단 시각 + 180초(BC-D010 도메인 상수와 같은 값)다. 유예를 늘리지 않고 Scheduler도 끄지 않는다.
+ * 이 Fixture로 확인하는 것은 상태별 화면·응답 직렬화이고, 실제 Streaming 상태 전이 검증이 아니다(FE-D106 (4)).
+ */
+export type FixtureState = 'LIVE' | 'INTERRUPTED' | 'ENDED';
+
+export interface DockerResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** docker CLI 실행(테스트에서 바꿔 끼운다). args는 셸을 거치지 않고 그대로 프로세스 인자가 된다. */
+export type DockerRunner = (args: readonly string[], input?: string) => Promise<DockerResult>;
+
+const COMPOSE_PROJECT = 'yhs-e2e';
+const DB_SERVICE = 'postgres';
+const STATES: readonly FixtureState[] = ['LIVE', 'INTERRUPTED', 'ENDED'];
+/** docker·psql 오류를 그대로 오래 늘어놓지 않는다(실패 출력은 CI 로그에 남는다). */
+const MAX_ERROR_TEXT = 500;
+
+/**
+ * 상수 SQL. 값은 set_config로 트랜잭션 지역 설정에 옮긴 뒤 DO 블록에서 읽는다(DO 본문 안에서는 psql 변수를 쓸 수 없다).
+ * 세션 ID는 DB가 만든다(gen_random_uuid, PostgreSQL 13+ 내장).
+ */
+const STATE_SQL = `
+SELECT set_config('e2e.broadcast_id', :'broadcast_id', true),
+       set_config('e2e.owner_id', :'owner_id', true),
+       set_config('e2e.target_state', :'target_state', true);
+DO $fixture$
+DECLARE
+  b_id      bigint      := current_setting('e2e.broadcast_id')::bigint;
+  o_id      bigint      := current_setting('e2e.owner_id')::bigint;
+  target    text        := current_setting('e2e.target_state');
+  t         timestamptz := now();
+  sid       uuid        := gen_random_uuid();
+  v_started timestamptz;
+  n         integer;
+BEGIN
+  IF current_database() <> 'yhs' THEN
+    RAISE EXCEPTION 'Fixture 대상이 E2E DB(yhs)가 아님: %', current_database();
+  END IF;
+  IF target NOT IN ('LIVE', 'INTERRUPTED', 'ENDED') THEN
+    RAISE EXCEPTION 'Fixture 상태 값 오류: %', target;
+  END IF;
+  v_started := CASE target WHEN 'ENDED' THEN t - interval '10 minutes' ELSE t - interval '60 seconds' END;
+
+  UPDATE broadcasts
+     SET status = target,
+         active_stream_session_id = sid,
+         started_at = v_started,
+         interrupted_at = CASE WHEN target = 'INTERRUPTED' THEN t END,
+         reconnect_deadline_at = CASE WHEN target = 'INTERRUPTED' THEN t + interval '180 seconds' END,
+         ended_at = CASE WHEN target = 'ENDED' THEN t - interval '5 minutes' END,
+         version = version + 1,
+         updated_at = t
+   WHERE id = b_id AND owner_id = o_id AND status = 'READY' AND deleted_at IS NULL;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'Fixture 대상 행 수 % (READY·미삭제·소유자 일치 방송 1건이어야 함)', n;
+  END IF;
+
+  INSERT INTO broadcast_stream_sessions (broadcast_id, stream_session_id, used_at) VALUES (b_id, sid, v_started);
+
+  -- 사후 확인: 활성 세션이 사용한 세션 이력의 유일한 기록이고(BC-D059, 새로 시작한 방송), 상태·시각이 기대와 같다
+  PERFORM 1
+     FROM broadcasts b
+    WHERE b.id = b_id
+      AND b.status = target
+      AND b.active_stream_session_id = sid
+      AND (SELECT count(*) FROM broadcast_stream_sessions s WHERE s.broadcast_id = b_id) = 1
+      AND EXISTS (SELECT 1 FROM broadcast_stream_sessions s
+                   WHERE s.broadcast_id = b_id AND s.stream_session_id = b.active_stream_session_id AND s.used_at = b.started_at)
+      AND (target <> 'INTERRUPTED' OR b.reconnect_deadline_at = b.interrupted_at + interval '180 seconds')
+      AND (target <> 'INTERRUPTED' OR b.reconnect_deadline_at > now());
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Fixture 사후 확인 실패(방송 %)', b_id;
+  END IF;
+END
+$fixture$;
+`;
+
+function assertSafeId(name: string, value: number): void {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`Fixture 입력 오류: ${name}는 양의 안전 정수여야 합니다`);
+  }
+}
+
+function clip(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.length > MAX_ERROR_TEXT ? `${trimmed.slice(0, MAX_ERROR_TEXT)}…` : trimmed;
+}
+
+/** 기본 실행기: 셸 없이 docker를 부르고 stdin에 input을 쓴다. */
+const runDocker: DockerRunner = (args, input) =>
+  new Promise((resolve, reject) => {
+    const child = spawn('docker', [...args], { shell: false, windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }));
+    child.stdin.end(input ?? '');
+  });
+
+async function assertE2eDatabaseContainer(run: DockerRunner): Promise<void> {
+  const result = await run([
+    'ps',
+    '--filter',
+    `label=com.docker.compose.project=${COMPOSE_PROJECT}`,
+    '--filter',
+    `label=com.docker.compose.service=${DB_SERVICE}`,
+    '--filter',
+    'status=running',
+    '--format',
+    '{{.ID}}',
+  ]);
+  const ids = result.stdout.split(/\r?\n/).filter((line) => line.trim() !== '');
+  if (result.code !== 0 || ids.length !== 1) {
+    throw new Error(
+      `Fixture 대상 확인 실패: compose 프로젝트 ${COMPOSE_PROJECT}의 실행 중인 ${DB_SERVICE} 컨테이너가 정확히 하나여야 합니다` +
+        ` (발견 ${ids.length}개, 종료 코드 ${result.code}). test-spec 3장의 E2E 기동 절차를 확인하세요.`,
+    );
+  }
+}
+
+/** 그 테스트가 만든 READY 방송 한 건(소유자 일치)을 주어진 상태로 바꾼다. */
+export async function applyBroadcastState(
+  target: { broadcastId: number; ownerId: number; state: FixtureState },
+  run: DockerRunner = runDocker,
+): Promise<void> {
+  assertSafeId('방송 ID', target.broadcastId);
+  assertSafeId('회원 ID', target.ownerId);
+  if (!STATES.includes(target.state)) throw new Error('Fixture 입력 오류: 허용하지 않은 상태 값입니다');
+
+  await assertE2eDatabaseContainer(run);
+  const result = await run(
+    [
+      'compose', '-p', COMPOSE_PROJECT, 'exec', '-T', DB_SERVICE,
+      'psql', '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-U', 'yhs', '-d', 'yhs',
+      '-v', `broadcast_id=${target.broadcastId}`, '-v', `owner_id=${target.ownerId}`, '-v', `target_state=${target.state}`,
+      '-f', '-',
+    ],
+    STATE_SQL,
+  );
+  if (result.code !== 0) {
+    throw new Error(`Fixture 실패(롤백됨, 종료 코드 ${result.code}): ${clip(result.stderr)}`);
+  }
+}
