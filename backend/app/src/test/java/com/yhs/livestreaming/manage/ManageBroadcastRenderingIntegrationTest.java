@@ -14,6 +14,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -25,6 +27,8 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -178,6 +182,52 @@ class ManageBroadcastRenderingIntegrationTest {
         assertThat(response.body()).contains("data-error-status=\"403\"");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM broadcasts", Integer.class)).isZero();
         assertNoSession(response);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "DISABLED", "WITHDRAWN"})
+    void inactiveOwnerWithLiveSessionGetsForbiddenErrorPageWithoutSaving(String accountStatus) throws Exception { // BC-T070
+        HttpResponse<String> page = send(get("/manage/broadcasts/new").header("Cookie", accessCookie));
+        String cookies = accessCookie + "; XSRF-TOKEN=" + cookieValue(setCookie(page, "XSRF-TOKEN"));
+        // 로그인 세션은 그대로 둔다: 생성 판정은 세션 폐기 성공 여부와 독립이다(BC-D068 (3))
+        if ("WITHDRAWN".equals(accountStatus)) { // MB-D045 ③: 탈퇴 행의 필수 열 상태
+            jdbc.update("UPDATE members SET account_status = 'WITHDRAWN', username = NULL, password_hash = NULL, "
+                    + "email = 'withdrawn-' || id || '@withdrawn.invalid', email_verified = false WHERE id = ?", owner);
+        } else {
+            jdbc.update("UPDATE members SET account_status = ? WHERE id = ?", accountStatus, owner);
+        }
+
+        HttpResponse<String> response = submit(cookies, formFields(hiddenCsrf(page.body()), "제목", ""));
+
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
+                type -> assertThat(type).startsWith("text/html"));
+        assertThat(response.body()).contains("data-error-status=\"403\"");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM broadcasts", Integer.class)).isZero();
+        assertNoSession(response);
+    }
+
+    @Test
+    void shareLockTimeoutGetsConflictErrorPageWithoutSaving() throws Exception { // BC-T073 관리 화면(BC-D069 (1))
+        HttpResponse<String> page = send(get("/manage/broadcasts/new").header("Cookie", accessCookie));
+        String cookies = accessCookie + "; XSRF-TOKEN=" + cookieValue(setCookie(page, "XSRF-TOKEN"));
+
+        // 다른 연결이 회원 행을 FOR UPDATE로 쥔 동안 제출하면 공유 잠금이 member lock_timeout(기본 3초)을 넘긴다
+        try (Connection holder = jdbc.getDataSource().getConnection()) {
+            holder.setAutoCommit(false);
+            try (PreparedStatement lock = holder.prepareStatement("SELECT id FROM members WHERE id = ? FOR UPDATE")) {
+                lock.setLong(1, owner);
+                lock.executeQuery().close();
+            }
+            HttpResponse<String> response = submit(cookies, formFields(hiddenCsrf(page.body()), "제목", ""));
+            holder.rollback();
+
+            assertThat(response.statusCode()).isEqualTo(409);
+            assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
+                    type -> assertThat(type).startsWith("text/html"));
+            assertThat(response.body()).contains("data-error-status=\"409\"");
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM broadcasts", Integer.class)).isZero();
     }
 
     // ---- BC-T048 내 방송 목록 ----

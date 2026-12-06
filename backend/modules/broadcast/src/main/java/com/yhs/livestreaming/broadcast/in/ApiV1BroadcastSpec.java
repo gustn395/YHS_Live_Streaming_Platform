@@ -38,7 +38,8 @@ public interface ApiV1BroadcastSpec {
     @Operation(summary = "방송 생성",
             description = "로그인한 회원의 READY 방송을 만든다. 소유자는 인증 정보로 정하고 요청 본문에 받지 않는다. 제목·설명은 앞뒤 "
                     + "공백을 제거한 뒤 검사·저장한다(제목 1~150자, 설명 최대 500자, 글자 수는 유니코드 문자 기준). 소유자 회원을 "
-                    + "찾지 못하면 아무것도 저장하지 않는다.",
+                    + "찾지 못하면 아무것도 저장하지 않는다. 저장 전에 회원 상태를 확인하며, 활성 회원이 아니면(가입 대기·정지·탈퇴) "
+                    + "403이다. 회원 상태 변경(탈퇴·정지)과 겹쳐 확인이 제한 시간 안에 끝나지 않으면 409이며 자동 재시도하지 않는다.",
             security = {@SecurityRequirement(name = ACCESS_SCHEME), @SecurityRequirement(name = CSRF_SCHEME)})
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "만든 방송 상세",
@@ -49,7 +50,9 @@ public interface ApiV1BroadcastSpec {
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
-            @ApiResponse(responseCode = "403", description = "CSRF 실패. code=AUTH_CSRF_INVALID",
+            @ApiResponse(responseCode = "403", description = "활성 회원이 아님(AUTH_ACCESS_DENIED) 또는 CSRF 실패(AUTH_CSRF_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "회원 상태 변경과 경쟁해 확인 제한 시간 초과. code=BROADCAST_CHANGE_CONFLICT",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "500", description = OWNER_MISSING_DESC,
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))

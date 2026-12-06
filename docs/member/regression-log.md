@@ -202,4 +202,13 @@
 | 2026-12-02 | 임시 진단 테스트(실제 Redis, 커밋 안 함·삭제): 1ms TTL 키 생성 직후 `RedisSnapshot` 300회 | 첫 스냅숏에 키 포함 283회, 5ms 뒤 스냅숏과 다름 283회. 만료 대기 뒤 스냅숏은 0회·0회 | 원인: 이 클래스의 OTP 발급 간격 1ms 설정으로 생기는 `last-issued`(PX 1)가 스냅숏 시점에 따라 포함됨(시간 의존 테스트 결함, 제품 코드 무관) |
 | 2026-12-02 | `:app:test --tests "*GoogleOAuthLoginIntegrationTest"` (#59 PR #61 수정: 스냅숏 전 1ms 간격 키 만료 대기, Assertion·비교 범위 유지) | 성공 33건 | 로컬에서는 실패를 재현하지 못해 실제 이음매의 RED는 CI 실패 2회와 진단 루프로 대신함 |
 | 2026-12-02 00:46 | `.\gradlew.bat :app:build` (#59 PR #61 수정 Commit 전, clean 없음) | 성공(exit 0). app 227 통과 | 실패·오류 0 |
+| 2026-12-06 15:48 | (broadcast BC-W12 #90, S3 RED) `./gradlew :modules:member:test --tests '*MemberStatusLockPersistenceTest'` | 실패(의도). 컴파일 오류: `MemberStatusLockApi`·`MemberStatusLockService` 없음 | |
+| 2026-12-06 15:49 | 공개 계약·구현·전용 포트·어댑터 뒤 같은 명령 (GREEN) | 성공 6건(MB-T133~T135) | 처음 시도한 `MemberRepository` 메서드 추가는 기존 테스트 대역 5개 컴파일 오류로 되돌리고 전용 포트로 바꿈 |
+| 2026-12-06 15:50 | 변이 확인(커밋 안 함, 원복 해시 일치): 성공 경로 `lock_timeout` 복원 제거 | 실패 1건 `restoresTheCallerLockTimeoutAfterASuccessfulLock`(expected 1234ms, was 300ms) | MB-T134 (1) 검출력 |
+| 2026-12-06 16:1x | `./gradlew :modules:member:test :modules:broadcast:test` (증분) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | app 관련 통합은 broadcast regression-log |
+| 2026-12-06 18:2x | (S6 Q2 조건) `MemberStatusLockPersistenceTest`에 실제 55P03 원인 체인·가장 깊은 원인 검증 추가 뒤 같은 클래스 | 성공 6건. 체인 `CannotAcquireLockException` → `org.hibernate.exception.LockTimeoutException` → `org.postgresql.util.PSQLException`(55P03), `NestedExceptionUtils.getMostSpecificCause`가 SQLException | 40P01·40001 실제 재현은 하지 않음(바이트코드로 같은 Spring 예외 확인, broadcast 단위 테스트로 전파 검증) |
+| 2026-12-06 18:51~18:57 | (S5) `./gradlew :modules:member:test …`(broadcast regression-log 같은 시각 행) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | |
+| 2026-12-06 19:38~19:44 | (broadcast #90 ⑤, main #89 병합 뒤) `./gradlew :modules:member:test …`(broadcast regression-log 같은 시각 행) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | 19:33 첫 실행에서도 member 540 통과(broadcast 테스트 컴파일 실패로 전체 exit 1) |
+| 2026-12-06 20:30~20:39 | (broadcast #90 CodeRabbit 1차 R2) `MemberStatusLockPersistenceTest` 제한 시간 실행 반영 뒤 단독 실행·변이 확인·S5(broadcast regression-log 같은 시각 행) | 성공(exit 0). 단독 6건, S5 member 540 통과. 변이(`lock_timeout` 설정 제거)는 10.6s 시간 제한 실패로 확인 뒤 원복 | |
+| 2026-12-06 21:01~21:08 | (broadcast #90, main #93 병합 뒤) `./gradlew :modules:member:test …`(broadcast regression-log 같은 시각 행) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | |
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음).
