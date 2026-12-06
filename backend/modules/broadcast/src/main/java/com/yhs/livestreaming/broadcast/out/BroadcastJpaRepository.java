@@ -1,6 +1,8 @@
 package com.yhs.livestreaming.broadcast.out;
 
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -39,4 +41,19 @@ interface BroadcastJpaRepository extends JpaRepository<Broadcast, Long> {
     @Query(value = "select b from Broadcast b" + PUBLIC_WHERE + TITLE_ILIKE + PUBLIC_ORDER,
             countQuery = "select count(b) from Broadcast b" + PUBLIC_WHERE + TITLE_ILIKE)
     Page<Broadcast> findPublicByTitle(@Param("pattern") String pattern, Pageable pageable);
+
+    /** 주어진 방송 가운데 논리 삭제되지 않은 INTERRUPTED의 (id, 마감). 자동 종료 실패 기록 정리용(BC-D065 (4)). */
+    @Query("select b.id, b.reconnectDeadlineAt from Broadcast b where b.id in :ids and b.status = " + STATUS
+            + ".INTERRUPTED and b.deletedAt is null")
+    List<Object[]> findInterruptedAmong(@Param("ids") Collection<Long> ids);
+
+    /** 논리 삭제되지 않은 LIVE의 (id, 현재 세션). 기동 LIVE 대사 대상(BC-D063·BC-D064). */
+    @Query("select b.id, b.activeStreamSessionId from Broadcast b where b.status = " + STATUS
+            + ".LIVE and b.deletedAt is null order by b.id")
+    List<Object[]> findLiveTargets();
+
+    /** 주어진 방송 가운데 논리 삭제되지 않은 LIVE의 (id, 현재 세션). 대사 대상 정리용. */
+    @Query("select b.id, b.activeStreamSessionId from Broadcast b where b.id in :ids and b.status = " + STATUS
+            + ".LIVE and b.deletedAt is null")
+    List<Object[]> findLiveAmong(@Param("ids") Collection<Long> ids);
 }

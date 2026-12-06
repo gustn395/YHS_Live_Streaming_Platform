@@ -1,6 +1,9 @@
 package com.yhs.livestreaming.broadcast.app;
 
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 
@@ -29,4 +32,12 @@ public interface BroadcastRepository {
      * keyword가 null이면 검색하지 않고, 있으면 제목 부분 일치·대소문자 무시(와일드카드는 글자 그대로)다.
      */
     Page<Broadcast> findPublic(String keyword, int page, int size);
+
+    List<ExpiryTarget> findExpiredInterrupted(Instant now, Collection<ExpiryTarget> excluded, int limit);
+
+    List<ExpiryTarget> findInterruptedAmong(Collection<Long> ids);
+
+    List<ReconcileTarget> findLiveTargets();
+
+    List<ReconcileTarget> findLiveAmong(Collection<Long> ids);
 }

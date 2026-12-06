@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.yhs.livestreaming.broadcast.app.api.ActiveStreamLookup;
+import com.yhs.livestreaming.broadcast.app.api.ActiveStreamStatus;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastEndedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastInterruptedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi;
@@ -209,8 +210,12 @@ class BroadcastLifecycleIntegrationTest {
     }
 
     @Test
-    void contextStartsWithoutActiveStreamLookupImplementation() {
+    void contextStartsWithoutActiveStreamLookupImplementation() throws NoSuchMethodException {
         assertThat(context.getBeanProvider(ActiveStreamLookup.class).getIfAvailable()).isNull();
+        // BC-T065(BC-W10 변경): 포트는 방송 ID와 송출 세션 ID로 그 세션의 활성 여부를 묻는다(BC-D063).
+        assertThat(ActiveStreamLookup.class.getMethod("findActiveStream", long.class, UUID.class).getReturnType())
+                .isEqualTo(ActiveStreamStatus.class);
+        assertThat(ActiveStreamLookup.class.getMethods()).hasSize(1);
     }
 
     // ---- BC-W09 재연결 (BC-D054 (1)·BC-D059·BC-D061) ----

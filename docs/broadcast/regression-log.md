@@ -112,6 +112,20 @@
 | 2026-12-05 21:37 | fetch join 조회·세 명령 적용 뒤 `./gradlew :modules:broadcast:test :app:test --tests '*BroadcastLifecycleConcurrencyIntegrationTest'` (GREEN) | 성공(exit 0). broadcast 193, Concurrency 18 통과 | |
 | 2026-12-05 21:38~21:40 | `./gradlew :modules:broadcast:test :app:test --tests 'com.yhs.livestreaming.broadcast.*' --tests 'com.yhs.livestreaming.architecture.ModuleBoundaryTest' --tests 'com.yhs.livestreaming.LiveStreamingApplicationTests' --rerun --console=plain` (S5, clean 없음) | 성공(exit 0, 1m 31s). broadcast 193, app 115 통과, 실패·오류·건너뜀 0 | |
 | 2026-12-05 21:41~21:47 | `./gradlew :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 6m 27s). app 417 통과, 실패·오류·건너뜀 0 | PR #82 CodeRabbit 2차 반영 |
+| 2026-12-05 약 22:50 | (#86 BC-W10) `.\gradlew.bat :modules:broadcast:compileTestJava` (S3 RED, 운영 코드 없음) | 실패(의도). 컴파일 오류 `cannot find symbol` `BroadcastAutoEndService`·`ExpiryTarget`·`ReconcileTarget` 등 | app 통합 테스트는 모듈 컴파일 실패로 컴파일 단계까지 가지 않음(app RED는 단언 실패로 확인하지 않음) |
+| 2026-12-05 약 22:55 | 컴파일용 빈 골격(빈 결과·no-op)으로 `.\gradlew.bat :modules:broadcast:test --tests` 새·변경 테스트 8개 클래스 (S3 RED) | 실패(의도). 출력 상위 60줄에서 34건 이상 단언 실패(전체 수는 미확인): 추적기·자동 종료·대사 서비스·`expireIfDue`·스케줄러·실행기·어댑터·인덱스 계획 | `BroadcastIndexPlanTest`는 먼저 `List.getLast` 컴파일 오류 → 인덱스 접근으로 고친 뒤 실행 |
+| 2026-12-05 약 23:05 | 구현 뒤 같은 명령 (GREEN 1차) | 실패 1건: `generatedExpiryQueryWithExclusionsCanUseDeadlineIndex`(`bind message supplies 0 parameters` — `EXPLAIN (GENERIC_PLAN)`을 JDBC 확장 프로토콜로 보내 자리표시자 바인딩 요구) | 테스트를 생성 SQL에 같은 값을 바인딩한 `EXPLAIN`으로 바꿈(운영 코드 변경 없음) |
+| 2026-12-05 약 23:08 | `.\gradlew.bat :modules:broadcast:test` (GREEN) | 성공(exit 0) | |
+| 2026-12-05 약 23:10 | `.\gradlew.bat :app:test --tests "*Broadcast*"` | 성공(exit 0). AutoEnd 3, Reconciliation 4, Concurrency 19, Lifecycle 13 포함 broadcast·manage 전부 통과, 실패 0 | |
+| 2026-12-05 23:14~23:16 | `.\gradlew.bat :modules:broadcast:test :app:test --tests 'com.yhs.livestreaming.broadcast.*' --tests 'com.yhs.livestreaming.architecture.ModuleBoundaryTest' --tests 'com.yhs.livestreaming.LiveStreamingApplicationTests' --rerun --console=plain` (S5, clean 없음) | 성공(exit 0, 1m 41s). broadcast 233, app 123 통과, 실패·오류·건너뜀 0 | 문서(module As-Is) 변경은 테스트 대상 아님. `:app:build`는 Commit 직전 |
+| 2026-12-05 약 23:22 | (#86 S6 반영) `.\gradlew.bat :modules:broadcast:test --tests '*BroadcastReconciliationServiceTest'` (RED) | 실패(의도). `nullLookupResultCountsAsFailureWithoutStoppingOthers` NPE: 포트 null 결과가 단계 전체를 멈춤 | 대사에서 null 결과를 그 방송의 실패로 처리 |
+| 2026-12-05 23:27~23:29 | S6 반영(null 결과 실패 처리, `expireIfDue` `NEVER`, 실패 기록기 제네릭, 대사 통합 테스트 공허한 단언 제거·시각 상한, 만료가 지는 방향 경쟁 테스트) 뒤 같은 S5 명령(`--rerun`) | 성공(exit 0, 2m 4s). broadcast 234, app 124 통과(Concurrency 20), 실패·오류·건너뜀 0 | 추가한 경쟁 테스트 `expiryLosingToReconnectThatReadItsClockBeforeDeadlineChangesNothing`은 기존 `@Version` 동작을 지키는 회귀 테스트라 RED 없이 처음부터 통과 |
+| 2026-12-05 약 23:38 | (#86 S6 보완) 새 테스트 `failedSnapshotLeavesRunUninitializedAndNextStepRetries`·`expiryIsRefusedInsideCallerTransactionThroughRealProxy`·`BroadcastMaintenanceIsolationIntegrationTest` 실행 | 성공(exit 0). 기존 동작을 지키는 테스트라 처음부터 통과(RED 없음) | 아래 변이 확인으로 결함 검출 확인 |
+| 2026-12-05 약 23:39~23:41 | 변이 확인: `expireIfDue`의 `NEVER` 제거, 대상 조회 전 초기화 표시, 기동 이벤트 스레드에서 단계 실행 뒤 `.\gradlew.bat :modules:broadcast:test --tests '*BroadcastReconciliationServiceTest' :app:test --tests '*BroadcastAutoEndIntegrationTest' --tests '*BroadcastMaintenanceIsolationIntegrationTest' --continue` → 원복(스크래치패드 백업, 해시 일치 d8fc5534·bb07e192·54f2340c) | 변이: 실패(의도) 3건. 각 210행 단언, 행 변경(바깥 트랜잭션에 합류해 커밋), 포트 호출 스레드 `Test worker` | 원복 뒤 결과는 아래 S5 |
+| 2026-12-05 23:41~23:44 | 같은 S5 명령(`--rerun`) | 성공(exit 0, 2m 34s). broadcast 235, app 126 통과, 실패·오류·건너뜀 0 | BC-D064 (1) 문구·BC-T069·module As-Is 반영 뒤 |
+| 2026-12-06 15:13~15:15 | 같은 S5 명령(`--rerun`, S6 반영 뒤 S5 Skill 재호출) | 성공(exit 0, 1m 54s). broadcast 235, app 126 통과, 실패·오류·건너뜀 0 | 코드 변경 없음(23:41 결과와 같은 코드) |
+
+| 2026-12-06 15:15~15:22 | `.\gradlew.bat :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 7m 21s). app 428 통과, 실패·오류·건너뜀 0 | 모듈 test는 증분 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 

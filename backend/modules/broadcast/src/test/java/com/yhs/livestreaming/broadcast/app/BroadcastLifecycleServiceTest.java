@@ -392,6 +392,85 @@ class BroadcastLifecycleServiceTest {
         assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.READY);
     }
 
+    // ---- 자동 종료 (BC-W10, BC-D062) ----
+
+    @Test
+    void expireIfDueEndsAtStoredDeadlineAndPublishesEndedOnce() { // BC-T023
+        UUID session = UUID.randomUUID();
+        broadcast.start(session, T0);
+        broadcast.interrupt(session, T0.plusSeconds(10));
+        Instant deadline = broadcast.getReconnectDeadlineAt();
+
+        BroadcastTransitionResult result = service(deadline.plusSeconds(42)).expireIfDue(ID, deadline);
+
+        assertThat(result).isEqualTo(BroadcastTransitionResult.CHANGED);
+        assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.ENDED);
+        assertThat(broadcast.getEndedAt()).isEqualTo(deadline); // 처리 시각이 아니라 저장된 마감
+        assertThat(published).singleElement().isInstanceOfSatisfying(BroadcastEndedEvent.class, event -> {
+            assertThat(event.streamSessionId()).isEqualTo(session);
+            assertThat(event.occurredAt()).isEqualTo(deadline);
+        });
+        assertThat(members.calls.get()).isZero();
+    }
+
+    @Test
+    void expireIfDueAtExactDeadlineEndsButJustBeforeDoesNot() { // BC-T023 경계
+        UUID session = UUID.randomUUID();
+        broadcast.start(session, T0);
+        broadcast.interrupt(session, T0.plusSeconds(10));
+        Instant deadline = broadcast.getReconnectDeadlineAt();
+
+        assertThat(service(deadline.minusNanos(1_000)).expireIfDue(ID, deadline))
+                .isEqualTo(BroadcastTransitionResult.REJECTED);
+        assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.INTERRUPTED);
+        assertThat(published).isEmpty();
+
+        assertThat(service(deadline).expireIfDue(ID, deadline)).isEqualTo(BroadcastTransitionResult.CHANGED);
+    }
+
+    @Test
+    void expireIfDueRereadsLatestStateAndIgnoresChangedTargets() { // BC-T023 재조회
+        UUID first = UUID.randomUUID();
+        broadcast.start(first, T0);
+        broadcast.interrupt(first, T0.plusSeconds(10));
+        Instant oldDeadline = broadcast.getReconnectDeadlineAt();
+
+        // 그사이 재연결됨: 대상이 사라짐
+        UUID second = UUID.randomUUID();
+        broadcast.resume(second, T0.plusSeconds(20));
+        assertThat(service(oldDeadline.plusSeconds(1)).expireIfDue(ID, oldDeadline))
+                .isEqualTo(BroadcastTransitionResult.STALE_IGNORED);
+        assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.LIVE);
+
+        // 새 중단 주기: 이전 주기의 마감으로는 종료하지 않는다
+        broadcast.interrupt(second, T0.plusSeconds(30));
+        assertThat(service(broadcast.getReconnectDeadlineAt().plusSeconds(1)).expireIfDue(ID, oldDeadline))
+                .isEqualTo(BroadcastTransitionResult.STALE_IGNORED);
+        assertThat(broadcast.getStatus()).isEqualTo(BroadcastStatus.INTERRUPTED);
+        assertThat(published).isEmpty();
+
+        repository.stored = null;
+        assertThat(service(T0).expireIfDue(ID, oldDeadline)).isEqualTo(BroadcastTransitionResult.NOT_FOUND);
+    }
+
+    @Test
+    void expireIfDueOptimisticLockFailureBecomesConflict() {
+        UUID session = UUID.randomUUID();
+        broadcast.start(session, T0);
+        broadcast.interrupt(session, T0.plusSeconds(10));
+        Instant deadline = broadcast.getReconnectDeadlineAt();
+        TransactionOperations failingCommit = new TransactionOperations() {
+            @Override
+            public <T> T execute(TransactionCallback<T> action) {
+                action.doInTransaction(null);
+                throw new ObjectOptimisticLockingFailureException(Broadcast.class, ID);
+            }
+        };
+
+        assertThat(service(deadline, failingCommit).expireIfDue(ID, deadline))
+                .isEqualTo(BroadcastTransitionResult.CONFLICT);
+    }
+
     // ---- 상태·소유 조회 (BC-D056) ----
 
     @Test
@@ -473,6 +552,26 @@ class BroadcastLifecycleServiceTest {
 
         @Override
         public Page<Broadcast> findPublic(String keyword, int page, int size) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ExpiryTarget> findExpiredInterrupted(Instant now, Collection<ExpiryTarget> excluded, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ExpiryTarget> findInterruptedAmong(Collection<Long> ids) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ReconcileTarget> findLiveTargets() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ReconcileTarget> findLiveAmong(Collection<Long> ids) {
             throw new UnsupportedOperationException();
         }
     }
