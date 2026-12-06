@@ -114,7 +114,8 @@
 - 관리 화면(JSP) 기반(BC-W05, Issue #71 작업 트리): in `ManageHomeViewController`(GET `/manage` → View `manage/home`, `?result=`은 global
   `ManageResult` 허용 목록일 때만 모델에 넣음, [BC-D035](decisions.md#1-확정-결정)). JSP는 app `src/main/webapp/WEB-INF/views/`
   (`manage/layout-top.jspf`·`layout-bottom.jspf`·`home.jsp`, `error/manage-error.jsp`, 모두 `session="false"`, 출력은 `c:out`,
-  [BC-D037](decisions.md#1-확정-결정)). 미인증 리다이렉트·HTML 오류 화면·폼 CSRF는 global `security.manage` 패키지가 맡는다(global module.md As-Is,
+  [BC-D037](decisions.md#1-확정-결정)). 정적 include 조각 `.jspf` 3개(`layout-top`·`layout-bottom`·`csrf-field`)는 각자
+  `<%@ page pageEncoding="UTF-8" %>`를 선언한다(BC-W14 #91, [BC-D070](decisions.md#1-확정-결정), 검증 BC-T075). 미인증 리다이렉트·HTML 오류 화면·폼 CSRF는 global `security.manage` 패키지가 맡는다(global module.md As-Is,
   [G-D021](../policy.md#3-공통-결정-이력)·[BC-D036](decisions.md#1-확정-결정)). 테스트: app `ManageSecurityIntegrationTest`(MockMvc, 운영 체인)·
   `ManageRenderingIntegrationTest`(RANDOM_PORT Tomcat·Jasper, 실제 HttpSession 생성 수 0)·`ManageSessionStoreUnavailableIntegrationTest`(RANDOM_PORT, 503 HTML),
   테스트 전용 POST·예외 Controller는 스캔 밖 `testsupport.ManageTestEndpoints`(운영 WAR 제외). BC-T043~T046.

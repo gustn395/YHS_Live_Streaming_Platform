@@ -1,3 +1,3 @@
 <%-- 관리 화면 폼의 CSRF 숨김 필드(G-D021, BC-D037). 상태를 바꾸는 폼(POST 등)의 <form> 안에 include한다.
      값은 쿠키 원값과 다른 XOR 토큰이며 서버의 SpaCsrfTokenRequestHandler가 푼다. 이 조각이 폼 안에서 렌더링되는지는
-     처음 폼을 만드는 BC-W06에서 검증한다(S6 Q1=a). --%><%@ taglib prefix="c" uri="jakarta.tags.core" %><c:if test="${not empty _csrf}"><input type="hidden" name="<c:out value='${_csrf.parameterName}'/>" value="<c:out value='${_csrf.token}'/>"></c:if>
+     처음 폼을 만드는 BC-W06에서 검증한다(S6 Q1=a). pageEncoding은 조각마다 선언한다(BC-D070). --%><%@ page pageEncoding="UTF-8" %><%@ taglib prefix="c" uri="jakarta.tags.core" %><c:if test="${not empty _csrf}"><input type="hidden" name="<c:out value='${_csrf.parameterName}'/>" value="<c:out value='${_csrf.token}'/>"></c:if>
