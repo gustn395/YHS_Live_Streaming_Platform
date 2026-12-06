@@ -61,8 +61,8 @@
 
 ## 2. 집계
 
-- 요구사항 86건(FE-T001~FE-T086(FE-T086은 BC-BE-06 #75 브랜치에서 구현·통과, Merge 전), FE-T018·FE-T041·FE-T072의 GitHub 실행 검증은 PR 이후) + E2E 16건(E2E-01~15, E2E-ENV) + 수동 4건(M-01~M-04).
-  Vitest 74파일 1246건(전체 1241건 실행 뒤 CodeRabbit 대응으로 페이지 테스트 4건, #75 FE-T086 1건 추가, 전체 재실행 아님. shared/api 156, shared/time 8, features/auth 325, features/login 44, features/otp 65, features/signup 133, features/profile 50,
+- 요구사항 92건(FE-T001~FE-T092(FE-T086은 BC-BE-06 #75 브랜치에서 구현·통과, Merge 전. FE-T087~FE-T092는 BC-FE-02 #83 Vitest 구현·통과, 커밋 전), FE-T018·FE-T041·FE-T072의 GitHub 실행 검증은 PR 이후) + E2E 16건(E2E-01~15, E2E-ENV) + 수동 5건(M-01~M-05).
+  Vitest 77파일 1317건(2026-12-05 BC-FE-02 #83 Commit 직전 전체 실행. 아래 영역별 수는 직전 74파일 1246건 기준이고 이번에 features/broadcast·app이 늘었다: shared/api 156, shared/time 8, features/auth 325, features/login 44, features/otp 65, features/signup 133, features/profile 50,
   features/password 90, features/withdrawal 60, features/broadcast 25, app 189, src/test 25, scripts 14, e2e/support 62). E2E는 Playwright 15건이고 CI 실행 범위는 [FE-D044](decisions.md#1-확정-결정) (2)와
   [FE-D059](member/decisions.md#1-확정-결정)·[FE-D070](member/decisions.md#1-확정-결정)·[FE-D071](member/decisions.md#1-확정-결정)·[FE-D078](member/decisions.md#1-확정-결정)·[FE-D085](member/decisions.md#1-확정-결정)이다(PR 9건, FULL 15건).
   CI 스크립트 unittest(`.github/ci/tests/`)는 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 4장 L1·L2다.
@@ -85,7 +85,7 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
    `$b=[byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)`
    Backend 변수 이름과 형식의 원본은 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수)이다. E2E 값: DB
    `SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:15432/yhs`, 사용자 `yhs`, 비밀번호 `E2E_POSTGRES_PASSWORD`와 같은 값, Redis `127.0.0.1:16379`,
-   메일 `127.0.0.1:11025`(`MEMBER_SMTP_AUTH=false`, `MEMBER_SMTP_STARTTLS=false`), `BACKEND_PORT=18080`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`은 더미 값(Secret도 위 방식의 난수),
+   메일 `127.0.0.1:11025`(`MEMBER_SMTP_AUTH=false`, `MEMBER_SMTP_STARTTLS=false`), OTP 메일 보내는 주소 `MEMBER_OTP_MAIL_FROM=no-reply@e2e.test`(기본값 없는 필수 값, 없으면 Backend 기동 실패, MB-D016), `BACKEND_PORT=18080`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`은 더미 값(Secret도 위 방식의 난수),
    `MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`, `MEMBER_PASSWORD_RESET_LINK_BASE_URL=http://localhost:5173`(비밀번호 재설정 링크 출처, 기본값 없는 필수 값, MB-D034).
    가짜 OIDC 공급자 값(기대값 원본 [FE-T072](#1-요구사항과-합격-기준) (1)): `OIDC_STUB_PORT=18098`, `OIDC_STUB_REDIRECT_URI=http://localhost:5173/api/v1/auth/oauth2/code/google`,
    `MEMBER_OAUTH_GOOGLE_AUTHORIZATIONURI=http://127.0.0.1:18098/authorize`, `MEMBER_OAUTH_GOOGLE_TOKENURI=http://127.0.0.1:18098/token`,
@@ -135,3 +135,4 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
 | --- | --- |
 | E2E-01~E2E-03, E2E-09~E2E-15, FE-T024~FE-T031, FE-T033~FE-T039, FE-T050, FE-T054~FE-T060, FE-T062~FE-T070, FE-T073~FE-T077, M-02~M-03 | [member/test-spec.md](member/test-spec.md) |
 | FE-T080~FE-T085, M-04 | [broadcast/test-spec.md](broadcast/test-spec.md) |
+| (이동 아님, 처음부터 모듈 문서에 둠) FE-T087~FE-T092, M-05 | [broadcast/test-spec.md](broadcast/test-spec.md) |

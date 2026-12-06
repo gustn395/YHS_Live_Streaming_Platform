@@ -53,3 +53,20 @@ export function readListQuery(params: URLSearchParams): { query: ListQuery; norm
   }
   return { query, normalized };
 }
+
+/** 목록에서 상세로 넘기는 history state(FE-D101 (3)). 상세의 `목록으로`가 이 검색 조건으로 돌아온다. */
+export interface ListReturnState {
+  /** `?keyword=…&page=N`, 기본 조건이면 빈 값. */
+  listSearch: string;
+}
+
+export function toListReturnState(query: ListQuery): ListReturnState {
+  const search = toSearchParams(query).toString();
+  return { listSearch: search === '' ? '' : `?${search}` };
+}
+
+/** history state의 목록 복귀 경로. 직접 들어왔거나 모양이 다르면 `/broadcasts`. 받은 쿼리는 목록 화면이 다시 정규화한다. */
+export function listPathFromState(state: unknown): string {
+  const search = typeof state === 'object' && state !== null ? (state as Partial<Record<keyof ListReturnState, unknown>>).listSearch : undefined;
+  return typeof search === 'string' && search.startsWith('?') ? `/broadcasts${search}` : '/broadcasts';
+}

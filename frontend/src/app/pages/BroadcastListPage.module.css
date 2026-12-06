@@ -20,6 +20,12 @@
   margin: var(--space-4) 0 0;
 }
 
+/* 긴 제목(공백 없는 문자열 포함)이 flex 항목 최소 폭 때문에 320px에서 가로로 넘치지 않게 줄을 바꾼다(FE-D028) */
+.header h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* 공용 secondary 버튼(폭 100%)을 이 화면의 가로 배치에 맞춘다 */
 .header button,
 .pagination button {

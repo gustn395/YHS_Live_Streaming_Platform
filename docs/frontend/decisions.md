@@ -60,6 +60,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | FE-D091 | FE 문서 ID와 원본 연결([FE-D090](#1-확정-결정) 구조에서): (1) 접두어 `FE` 하나와 FE 전체 단일 일련번호(`FE-D###`·`FE-U##`·`FE-T###`·`FE-W##`)를 유지한다. 행은 FE-D090 (2)에 맞는 파일에 두며, 다음 번호는 공통·모듈 FE 문서 전체를 검색해 정한다. 병렬 작업은 시작할 때 번호 구간을 정하고 기록·Commit 직전에 다시 확인한다. (2) FE 작업 상태의 원본은 그 FE 모듈의 `PROGRESS.md`(`FE-W##`)다. Backend 모듈 PROGRESS의 FE 작업 행(예: broadcast BC-FE-01)은 계획(선행·완료 기준)을 유지하고 Issue·상태 칸에 FE-W 링크와 상태 요약만 두며, FE 작업 상태가 바뀔 때 함께 고친다(자동 동기화 없음). 공통 FE PROGRESS에는 모듈 PROGRESS 목록과 공통 작업만 둔다. (3) FE 화면의 합격 기준 원본은 FE 모듈 test-spec의 `FE-T###`다. Backend test-spec의 원문 추적 행(예: BC-T034)은 원문 요구 추적을 유지하고 FE-T 링크만 둔다. | 재번호 없이 기존 ID 패턴·검색이 그대로 동작한다. 상태·합격 기준의 원본을 하나로 두고 Backend 계획표에서는 요약과 링크로 따라간다. | BC-FE-01 1라운드 Q4, 2라운드 Q2·Q3와 사용자 보완, Issue #73, 2026-12-04 |
 | FE-D092 | TanStack Query 도입 보류([FE-U06](#2-미결)): BC-FE-01(방송 목록)은 TanStack Query를 들이지 않고 공통 API Client와 화면 지역 상태로 조회한다. 영구 미도입이 아니라 보류이며, 방송 상세·실시간 상태 갱신·채팅·댓글 등 서버 상태 관리가 늘어나므로 BC-FE-02의 상태 갱신 방식 결정([BC-U07](../broadcast/decisions.md#2-미결)) 때 다시 검토한다. | 목록 한 화면은 캐시 필요가 낮고, 들이면 자동 Retry 금지([FE-D007](#1-확정-결정))·인증 세대 규칙([FE-D011](#1-확정-결정))과 맞추는 설정·캐시 무효화 규칙이 함께 필요하다. 서버 상태 관리가 늘어날 때 필요가 커진다. | BC-FE-01 1라운드 Q6과 사용자 보완, Issue #73, 2026-12-04 |
 | FE-D099 | 관리 화면(JSP) 진입 링크([BC-D003](../broadcast/decisions.md#1-확정-결정), BC-W06). (1) 로그인 앱 레이아웃 Header(`AppLayout`)에 "방송 관리" 링크를 두고 `<a href="/manage/broadcasts">`로 문서 전체를 이동한다(router `Link` 아님, [FE-D089](#1-확정-결정)와 같은 문서 이동). 미인증 처리는 서버([G-D021](../policy.md#3-공통-결정-이력))가 한다. (2) 같은 Header의 다른 링크(BC-FE-01의 "방송 보기" 등)와 함께 둔다. 병렬 작업을 병합할 때 두 링크를 모두 보존한다. (3) BC-BE-06(Issue #75)은 backend·frontend 혼합 Issue라 본 저장소에서 진행하며, [FE-D030](#1-확정-결정)의 Worktree 진입 규칙 예외는 이 Issue에만 적용한다. | `/manage/**`는 React 라우트가 아니라 router 이동은 없는 경로 화면이 된다. 링크 한 줄 변경을 위해 Worktree를 따로 두면 한 Issue의 작업 위치가 둘이 된다. | BC-BE-06 Phase 1 1라운드 Q6=a 및 추가 조건, Issue #75, 2026-12-05 |
+| FE-D100 | TanStack Query 도입 계속 보류([FE-U06](#2-미결)): BC-FE-02(방송 상세·5초 polling)도 TanStack Query를 들이지 않고 공통 API Client, 화면 지역 상태, 직접 만든 타이머로 구현한다. 영구 미도입이 아니며 서버 상태 화면이 늘어나는 후속 작업(채팅·댓글 등)에서 다시 검토한다. | 화면 하나의 polling은 직접 타이머로 충분하고, 도입하면 자동 Retry 금지([FE-D007](#1-확정-결정))·인증 세대([FE-D011](#1-확정-결정))에 맞춘 기본값 조정과 두 방식 혼재가 생긴다([FE-D092](#1-확정-결정) 이유와 같음). | BC-FE-02 1라운드 Q3=a, Issue #83, 2026-12-05 |
 
 ## 2. 미결
 
@@ -70,7 +71,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | FE-U03 | 로그인 성공 뒤 이동 처리와 Open Redirect 방어 후속 | 확정 ([FE-D036](#1-확정-결정)) | FE 4차 보완. 결정 시점: 로그인 화면 FE 작업 |
 | FE-U04 | XSRF 자동 처리 활성화 방식 | 확정 ([FE-D020](#1-확정-결정): 자동 처리는 끈 채 공통 Client가 직접 부착) | FE 3차 Q1. 결정 시점: [G-U02](../policy.md#4-공통-미결) 확정 뒤 |
 | FE-U05 | React Router v8 이전 | 미결 | FE 4차 Q4. 결정 시점: 별도 작업 |
-| FE-U06 | TanStack Query 도입 | 미결 (보류. FE-07은 도입하지 않고 공통 Client와 레이아웃 범위 Context로 구현, [FE-D056](member/decisions.md#1-확정-결정). BC-FE-01도 도입 보류, [FE-D092](#1-확정-결정). 재검토: BC-FE-02 상태 갱신 결정) | FE 2차 Q5, FE-07 1라운드 Q4. 결정 시점: 목록·페이지 조회 화면(예: 방송 목록) FE 작업 |
+| FE-U06 | TanStack Query 도입 | 미결 (보류. FE-07은 도입하지 않고 공통 Client와 레이아웃 범위 Context로 구현, [FE-D056](member/decisions.md#1-확정-결정). BC-FE-01도 도입 보류, [FE-D092](#1-확정-결정). BC-FE-02도 보류, [FE-D100](#1-확정-결정). 재검토: 서버 상태 화면이 늘어나는 후속 작업) | FE 2차 Q5, FE-07 1라운드 Q4. 결정 시점: 목록·페이지 조회 화면(예: 방송 목록) FE 작업 |
 | FE-U07 | E2E 테스트 도구와 Frontend CI | 확정 (Frontend CI: [fe02-ci-split.md](../testing/fe02-ci-split.md#1-결정-사항) Q4, FE-D017·FE-D018). E2E는 [FE-U09](#2-미결)로 분리 | FE 1차 Q3, FE 2차 Q2. 분리: FE-02 1차 Q6, 2026-11-26 |
 | FE-U09 | E2E 테스트 도구 | 확정 ([FE-D039](#1-확정-결정): Playwright 로컬 전용) | FE-U07에서 분리(FE-02 1차 Q6). 결정 시점: 로그인·OTP 화면 FE 작업(FE-03에서 이월) |
 | FE-U11 | E2E([FE-D039](#1-확정-결정))의 GitHub Actions CI 연동 | 확정 ([FE-D044](#1-확정-결정). 구현 PR #34 Squash Merge, main push FULL E2E CI(L4) 정상 동작을 사용자가 직접 확인(2026-11-29). 실행 기록은 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 6장) | Issue #26. 결정 시점: FE-06(Issue #32) |
@@ -122,6 +123,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | 2026-12-05 | FE-D098 기록, FE-D094·FE-D096 보완 표시(Issue #73, BC-FE-01 S6 리뷰 Q1·Q2와 사용자 추가 조건) |
 | 2026-12-05 | FE 문서 구조 개편(FE-D090·FE-D091, Issue #73 분류 Q1~Q4=a): member·broadcast 행을 `member/`·`broadcast/` decisions.md로 이동(ID·본문·날짜 유지, 상대 링크 경로만 조정), 4장 이동 표 추가 |
 | 2026-12-05 | FE-D099 기록(Issue #75, BC-BE-06 Phase 1 1라운드 Q6과 사용자 추가 조건) |
+| 2026-12-05 | FE-D100 기록, FE-U06 행 갱신(Issue #83, BC-FE-02 1라운드 Q3). BC-FE-02 화면 결정 FE-D101~FE-D104는 [broadcast/decisions.md](broadcast/decisions.md) |
 
 ## 4. 이동 표
 

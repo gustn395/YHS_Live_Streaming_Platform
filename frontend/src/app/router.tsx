@@ -2,6 +2,7 @@ import { createBrowserRouter, Outlet, type RouteObject } from 'react-router';
 import { RedirectIfAuthenticated } from '../features/auth/RedirectIfAuthenticated';
 import { RequireAuth } from '../features/auth/RequireAuth';
 import { AppLayout } from './layout/AppLayout';
+import { BroadcastDetailPage } from './pages/BroadcastDetailPage';
 import { BroadcastListPage } from './pages/BroadcastListPage';
 import { LoginPage } from './pages/LoginPage';
 import { MyInfoPage } from './pages/MyInfoPage';
@@ -38,6 +39,8 @@ export const appRoutes: RouteObject[] = [
           { path: 'password-reset', element: <PasswordResetPage /> },
           // 공개 방송 목록(FE-D093). 비로그인으로 보고 인증 초기화를 기다리지 않는다
           { path: 'broadcasts', element: <BroadcastListPage /> },
+          // 공개 방송 상세(FE-D101). 목록과 같이 인증 초기화를 기다리지 않는다
+          { path: 'broadcasts/:id', element: <BroadcastDetailPage /> },
           { path: 'forbidden', element: <Forbidden /> },
         ],
       },
