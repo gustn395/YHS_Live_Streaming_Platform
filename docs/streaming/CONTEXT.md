@@ -4,23 +4,42 @@
 
 ## 1. 모듈 역할
 
-- 역할 원문: [backend/README.md 5장](../../backend/README.md#5-모듈과-패키지-규칙)의 `streaming/` 항목과
-  [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) 주석(스트리밍: MediaMTX 연동, WHIP 송출·WHEP 시청 인증, 방송 송출 제어).
+- 라이브 미디어 송출·시청·연결 제어. 송출 세션, Publish 자격증명, MediaMTX 연결 제어, 실제 송출 상태 감지를 맡는다([source-plan.md](source-plan.md) 1장·6장).
+- 방송 메타데이터와 방송 비즈니스 상태의 최종 결정은 broadcast가 하고, streaming은 broadcast 공개 계약으로 전이를 요청한다([module.md](module.md) 1.2).
+- 역할 원문: [backend/README.md 5장](../../backend/README.md#5-모듈과-패키지-규칙)의 `streaming/` 항목과 [build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) 주석.
 
 ## 2. 액터
 
-- 미정 (결정 전)
+| 액터 | 설명 |
+| --- | --- |
+| 방송자 | 방송 소유자인 로그인 회원. PC·모바일 브라우저에서 송출 준비·송출·재연결·종료를 한다 |
+| 시청자 | 로그인 여부와 관계없는 사용자. 다른 기기에서 실시간 시청한다(원문 S-06) |
+| MediaMTX | 미디어 서버. WHIP 송출·WHEP 시청을 받고, 인증 요청과 송출 상태 신호를 streaming에 보낸다 |
+| broadcast 모듈 | 송출 허용 판정·방송 상태 전이·자동 종료·기동 LIVE 대사를 하고, streaming이 구현한 대사 포트를 호출한다 |
 
 ## 3. 유스케이스
 
-- 미정 (결정 전)
+| 유스케이스 | 요지 | 작업 |
+| --- | --- | --- |
+| 송출 준비 | 소유자가 송출 세션과 단기 자격증명을 받는다. LIVE는 되지 않는다 | ST-W09 |
+| 송출 시작 | 실제 송출이 확인되면 방송이 LIVE가 된다 | ST-W09, ST-W10 |
+| 비정상 중단 | 실제 송출이 끊기면 방송이 INTERRUPTED가 된다 | ST-W10 |
+| 시청 | 비로그인 사용자도 재생 정보를 받아 WHEP로 시청한다 | ST-W11, ST-FE-04 |
+| 재연결 | 마감 전 소유자가 새 세션으로 복구한다 | ST-W12, ST-FE-05 |
+| 명시적 종료 | 소유자가 끝내면 ENDED 커밋 뒤 실제 송출이 끊긴다 | ST-W13, ST-FE-05 |
+| 대사·복구 | 재시작·신호 누락·장애 뒤 세션과 실제 미디어 상태를 맞춘다 | ST-W08, ST-W14 |
+| 시청자 수 | 실제 시청 연결 기준 시청자 수를 제공한다 | ST-W15, ST-FE-06 |
 
 ## 4. 모듈 용어
 
-저장소 코드·문서에 이미 쓰이는 기술 용어다. 저장소 안에 정의가 없어 뜻은 적지 않았다. 정의는 정책을 정할 때 출처와 함께 더한다.
+두 모듈 이상이 쓰는 용어(송출 세션, 송출 경로 식별자, 송출 자격증명, 방송 상태, 재연결 마감)는 [GLOSSARY.md](../GLOSSARY.md)에 있다.
 
-| 용어 | 쓰는 곳 |
-| --- | --- |
-| MediaMTX | [build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) 역할 주석, [POC](../testing/poc-mediamtx-webrtc.md) |
-| WHIP | 역할 주석("WHIP 송출"), POC |
-| WHEP | 역할 주석("WHEP 시청 인증"), POC |
+| 용어 | 뜻 | 쓰는 곳 |
+| --- | --- | --- |
+| MediaMTX | WebRTC 송출·시청을 중계하는 미디어 서버. POC 기준 버전은 v1.21.4 | [POC](../testing/poc-mediamtx-webrtc.md), [module.md](module.md) 1.4 |
+| WHIP | 브라우저가 WebRTC로 송출(Publish)하는 HTTP 협상 방식 | 원문 1장 |
+| WHEP | 브라우저가 WebRTC로 시청(Read)하는 HTTP 협상 방식 | 원문 1장 |
+| Publish / Read | MediaMTX의 송출 권한과 시청 권한. 서로 분리한다(원문 5.1) | [module.md](module.md) 1.4 |
+| 송출 세션 상태 | streaming이 관리하는 송출 세션의 단계. 방송 상태와 다른 값이다. 값과 전이는 미결([ST-U08](decisions.md#2-미결)) | [module.md](module.md) 1.6 |
+| 송출 확인 | 실제 송출 시작을 확인해 broadcast에 LIVE 전이(최초 시작·재연결)를 요청하는 것. 송출 준비 API 성공과 다르다 | [module.md](module.md) 1.2 |
+| 송출 준비 | 송출 세션·자격증명을 받는 단계(원문 `/start`). 방송 시작(LIVE)이 아니다 | 원문 S-05 |

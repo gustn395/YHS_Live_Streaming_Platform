@@ -4,8 +4,57 @@
 
 ## 1. 요구사항과 합격 기준
 
-- 미정 (결정 전)
+"원문" 열은 [source-plan.md](source-plan.md)의 기능 요구사항(S-xx)·테스트 명세(STR-xx)·절 번호, broadcast에서 넘겨받은 BRD-xx([BC-D014](../broadcast/decisions.md#1-확정-결정))와
+[POC](../testing/poc-mediamtx-webrtc.md) 항목이다. "담당"은 구현·검증 책임 작업([PROGRESS.md](PROGRESS.md))이고 둘 이상이면 마지막이 최종 검증 책임이다.
+합격 기준은 요구 수준으로 적고, 미결([decisions.md](decisions.md) 2장)에 달린 값(오류 코드·상태 이름·주기·TTL 등)은 결정한 Issue가 이 표에 더한다.
+FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../frontend/streaming/test-spec.md)의 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)).
+테스트 클래스 이름은 구현할 때 더한다.
+
+| ID | 요구사항 | 합격 기준 | 원문 | 근거 | 담당 |
+| --- | --- | --- | --- | --- | --- |
+| ST-T001 | 송출 준비 | 인증된 소유자가 송출 가능한 방송에 요청하면 송출 세션을 만들고 송출 주소·세션 ID·단기 자격증명 만료 정보를 돌려준다. 이 응답만으로 방송은 LIVE가 되지 않는다 | S-05(1~5), 4.1, 4.3 | BC-D054, BC-D055 | ST-W09 |
+| ST-T002 | 송출 준비 거부 | 비로그인 401(G-D003). 방송 없음·소유자 아님·회원 비ACTIVE·송출 불가 상태는 broadcast 송출 허용 결과에 따라 거부하고 세션·자격증명을 만들지 않는다. 오류 코드는 Spec(원문 4.5의 401/403/404/409/503 범위) | S-05(1~3), 4.5 | BC-D011, BC-D055, G-D004 | ST-W09 |
+| ST-T003 | Publish 인증 | 유효한 자격증명의 소유자 Publish는 Publish 인증을 통과한다(방식은 ST-U01, 원문 5.1은 MediaMTX 외부 HTTP 인증). 새 Publish 시도마다 broadcast 송출 허용을 다시 확인한다. Member JWT를 자격증명으로 쓰지 않는다. 비밀값이 로그에 남지 않는다 | S-05(5·7), 5.1, 5.4 | BC-D011, ST-U01, ST-U09 | ST-W09 |
+| ST-T004 | 타 사용자 Publish | 다른 사용자의 요청·자격증명 없는 요청·다른 방송 자격증명은 Publish가 거부된다 | STR-09, 5.1 | BC-D055 | ST-W09, ST-W16 |
+| ST-T005 | 중복 Publish | 한 방송에 유효한 송출 세션이 동시에 둘 생기지 않고(DB 제약·동시 요청), 송출 중인 방송에 다른 Publish를 시도하면 거부된다(원문 STR-10. MediaMTX 기존 송출 교체 설정과의 차이는 ST-U06에서 정한 뒤 기준을 구체화) | STR-10, 3장, 11.2 | BC-D055, ST-U06, ST-U08 | ST-W07, ST-W09, ST-W16 |
+| ST-T006 | 자격증명 만료·폐기 | 만료된 자격증명과 종료·실패한 세션의 자격증명으로 새 Publish가 거부된다 | 5.1, S-09, S-11, 11.3 | ST-U01 | ST-W09, ST-W13 |
+| ST-T007 | 실제 송출 확인 뒤 LIVE | 실제 Publish가 확인된 뒤에만 송출 확인 명령을 호출해 READY가 LIVE가 된다(현재 세션 = 그 세션). 결과 enum별 후속 처리가 정의대로 동작한다 | S-05(8·9), BRD-08, 11.4 | BC-D053, BC-D054 | ST-W10, ST-W16 |
+| ST-T008 | 비정상 단절 | 송출 끊김(브라우저 강제 종료·네트워크 단절·화면 공유 종료·WebRTC 종료)을 감지해 현재 세션이면 비정상 중단 명령으로 INTERRUPTED가 된다. 명시적 종료와 구분한다. 실제 네트워크 단절 확인 포함 | S-07, STR-11, BRD-09, POC-10 | BC-D054 | ST-W10, ST-W16 |
+| ST-T009 | 중복 신호 | 같은 송출 시작·끊김 신호가 여러 번 와도 상태·이벤트가 한 번만 바뀐다 | S-10, STR-15, 11.5 | BC-D019, ST-U02 | ST-W10, ST-W16 |
+| ST-T010 | 오래된 신호 | 이전 세션의 신호와 순서가 뒤바뀐 신호가 현재 세션·방송 상태를 바꾸지 않는다 | S-10, STR-16, BRD-13, 5.3 | BC-D054, ST-U02 | ST-W10, ST-W16 |
+| ST-T011 | 신호 출처 검증 | 출처를 검증하지 못한 신호·인증 요청은 거부되고 상태를 바꾸지 않는다 | S-10, 5.4 | ST-U07 | ST-W09, ST-W10 |
+| ST-T012 | 내부 경로 보호 | 내부 API와 MediaMTX Control API는 외부에서 접근할 수 없다 | 5.4, 11.3 | ST-U07 | ST-W06, ST-W09 |
+| ST-T013 | 공개 시청 정보 | 비로그인 사용자가 시청 가능한 방송의 재생 정보를 받는다. 시청 불가 상태는 상태에 맞는 응답 | S-06, STR-08, 4.4 | ST-U10 | ST-W11 |
+| ST-T014 | 송출 상태 조회 | 공개 상태 조회가 방송·송출 상태를 돌려준다. Broadcast 비즈니스 상태와 송출 세션 상태를 섞지 않는다 | 4.1, 3장 | BC-D013, BC-D056 | ST-W11 |
+| ST-T015 | 시청 인증 | 시청(Read) 인증이 Publish 권한과 분리돼 있고 정해진 상태에서만 허용된다 | 5.1, 5.4 | ST-U10 | ST-W09, ST-W11 |
+| ST-T016 | 마감 안 재연결 | INTERRUPTED에서 마감 전 소유자가 새 세션으로 재연결하고 실제 송출 확인 뒤 LIVE로 복구된다. 같은 방송 ID 유지 | S-08, STR-12, BRD-10 | BC-D010, BC-D054, BC-D059 | ST-W12, ST-W16 |
+| ST-T017 | 마감 경과 재연결 | 마감 정각·이후 재연결 요청은 거부되고 새 자격증명을 발급하지 않는다(판정은 broadcast 결과) | S-08, STR-13 | BC-D010, BC-D055 | ST-W12 |
+| ST-T018 | 재연결 권한·세션 구분 | 타인 재연결 거부, 이전에 쓴 세션으로는 재연결되지 않는다 | S-08 | BC-D059 | ST-W12 |
+| ST-T019 | 명시적 종료 | LIVE·INTERRUPTED에서 소유자 종료는 ENDED를 먼저 커밋하고 그 뒤 자격증명 폐기·실제 송출 연결 종료로 송출이 실제로 끊긴다. 타인 거부, 중복 종료 멱등 | S-09, STR-14, BRD-12 | BC-D008, BC-D060 | ST-W13, ST-W16 |
+| ST-T020 | 종료 뒤 차단 보장 | 연결 종료 실패를 재시도하고, 종료 응답 유실 뒤 멱등 재시도에서도 차단을 확인한다. ENDED 방송의 신규 송출은 거부된다 | S-09, 11.4 | BC-D008, ST-U04 | ST-W13, ST-W14 |
+| ST-T021 | 재시작 대사 | 서버·MediaMTX 재시작 뒤 송출 세션 상태가 실제 미디어와 맞춰지고 broadcast 기동 LIVE 대사가 대사 포트로 동작한다 | S-11, STR-17, BRD-15 | BC-D063, ST-U03, ST-U11 | ST-W14, ST-W16 |
+| ST-T022 | 신호 누락 보정 | 신호가 누락돼도 실제 상태 재조회로 보정되고, DB의 활성 세션이 실제로 없으면 정리된다 | S-11, 11.5 | ST-U11 | ST-W14 |
+| ST-T023 | MediaMTX 장애 | MediaMTX 조회·제어 장애는 비활성으로 오판하지 않고 오류 응답(Spec)으로 알리며 복구 뒤 정합성이 맞는다 | STR-19, 4.5, 11.5 | BC-D007, ST-U03, ST-U11 | ST-W08, ST-W14, ST-W16 |
+| ST-T024 | 마감 경과 뒤 송출 차단 | broadcast 자동 종료로 ENDED가 된 방송·논리 삭제된 방송에 남은 실제 송출이 차단되고 자격증명이 무효화된다 | S-11, 4.6(180초 만료), BRD-11 | BC-D062, ST-U04 | ST-W14 |
+| ST-T025 | 대사 포트 구현 | `ActiveStreamLookup`이 세션 단위로 활성·비활성·조회 불가를 구분하고 Timeout을 비활성으로 보지 않는다. Streaming이 켜진 환경에서 구현체 누락이 드러난다 | 11.5 | BC-D007, BC-D057, BC-D063, ST-U03 | ST-W08 |
+| ST-T026 | 시청자 수 | 정한 집계 기준으로 시청자 수를 제공하고 채팅 접속자 수와 분리된다. 중복 연결·연결 종료가 반영된다 | S-12, 11.5 | ST-U12 | ST-W15 |
+| ST-T027 | 복합 경쟁 | 재연결·명시적 종료·자동 종료·송출 신호가 경쟁해도 한 전이만 성공하고 실제 송출 상태와 방송 상태가 맞는다 | 5.3, BRD-14, 원안 ST-BE-12 | BC-D052, BC-D062 | ST-W16 |
+| ST-T028 | Swagger 일치 | 송출 제어·시청 REST API의 실제 응답·오류가 `ApiV1StreamingSpec`과 일치하고 내부 API는 공개 문서에 없다 | STR-20, 4.5, 4.2, 10장 | G-D008, G-D012 | ST-W09, ST-W11~ST-W13, ST-W15, ST-W16 |
+| ST-T029 | 모듈 경계 | streaming은 broadcast·member 공개 패키지만 참조하고 순환 의존이 없다 | 11.1, 6장 | BC-D007, G-D015 | ST-W16 |
+| ST-T030 | HTTPS·외부망 | HTTPS와 ICE·UDP 설정으로 외부 네트워크에서 송출·시청이 된다(TURN 필요 여부 판단 포함) | STR-18, 5.2 | ST-U13 | ST-W06, ST-FE-07 |
+| ST-T031 | PC 송출(추적) | FE 원본: [FE-T093](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준)·[FE-T094](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | S-01, S-02, STR-01, STR-02 | — | ST-FE-02 |
+| ST-T032 | 화면 오디오 믹싱(추적) | FE 원본: [FE-T095](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | S-03, STR-03 | — | ST-FE-02 |
+| ST-T033 | 모바일 송출(추적) | FE 원본: [FE-T096](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준). 실기기 가능성 확인은 ST-W06 | S-04, STR-05, STR-06, POC-06·07 | — | ST-W06, ST-FE-03 |
+| ST-T034 | 기기 간 시청(추적) | FE 원본: [FE-T097](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준)·[FE-T098](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준). 가능성 확인은 ST-W06 | S-06, STR-04, STR-07, POC-05·08 | — | ST-W06, ST-FE-04, ST-FE-07 |
 
 ## 2. 집계
 
-- 해당 없음 (구현 전)
+2026-12-07 ST-W00(Issue #97) 기준. 구현 전이라 실행한 테스트는 없다([regression-log.md](regression-log.md)).
+
+| 구분 | 수 |
+| --- | --- |
+| ST-T 전체 | 34 (BE 합격 기준 30, FE 추적 4) |
+| 원문 기능 요구사항 S-01~S-12 | 12/12 추적 |
+| 원문 테스트 명세 STR-01~STR-20 | 20/20 추적 |
+| 넘겨받은 BRD-08~BRD-15·POC-10 | 9/9 추적 |
+| 연결한 FE-T | 6 (FE-T093~FE-T098). 나머지 FE 화면 기준은 FE streaming test-spec |

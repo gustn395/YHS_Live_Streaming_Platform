@@ -68,8 +68,9 @@
   CI 스크립트 unittest(`.github/ci/tests/`)는 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 4장 L1·L2다.
   FE-T001은 명령 실행으로 검증한다. 실행 결과는 [regression-log.md](regression-log.md).
 
-- 파일별([FE-D090](decisions.md#1-확정-결정)): 공통 요구사항 43건·E2E 6건(E2E-04~E2E-08, E2E-ENV)·수동 1건(M-01), [member](member/test-spec.md#2-집계) 요구사항 37건·E2E 10건·수동 2건, [broadcast](broadcast/test-spec.md#2-집계) 요구사항 6건·E2E 0건·수동 1건. 합은 위 FE 전체 집계와 같다.
+- 파일별([FE-D090](decisions.md#1-확정-결정)): 공통 요구사항 43건·E2E 6건(E2E-04~E2E-08, E2E-ENV)·수동 1건(M-01), [member](member/test-spec.md#2-집계) 요구사항 37건·E2E 10건·수동 2건, [broadcast](broadcast/test-spec.md#2-집계) 요구사항 6건·E2E 0건·수동 1건. 합은 위 FE 전체 집계와 같다(아래 streaming 구현 전 행 제외).
   Vitest 수는 FE 전체로만 센다(모듈 화면의 테스트 파일이 공통 `app/`에도 있다).
+- [streaming](streaming/test-spec.md#2-집계) 요구사항 11건(FE-T093~FE-T103)은 원문 추적용으로 먼저 만든 구현 전 행이라 위 92건에 넣지 않았다(Issue #97, [FE-D109](decisions.md#1-확정-결정)).
 
 ## 3. E2E 실행 절차 (FE-D039, FE-D040)
 

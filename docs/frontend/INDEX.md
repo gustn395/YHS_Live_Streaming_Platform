@@ -15,6 +15,7 @@ frontend(React SPA) 공통 문서의 시작점이다. FE 모듈 문서는 `docs/
 | [PROGRESS.md](PROGRESS.md) | 작업 상태(`FE-W##`)·차단 요소 |
 | [member/INDEX.md](member/INDEX.md) | FE member 모듈 문서(member Backend 계약 화면, 같은 7종) |
 | [broadcast/INDEX.md](broadcast/INDEX.md) | FE broadcast 모듈 문서(broadcast Backend 계약 화면, 같은 7종) |
+| [streaming/INDEX.md](streaming/INDEX.md) | FE streaming 모듈 문서(streaming Backend 계약 화면, 같은 7종, [FE-D109](decisions.md#1-확정-결정)) |
 
 ## 2. 읽는 순서
 
@@ -32,7 +33,7 @@ frontend(React SPA) 공통 문서의 시작점이다. FE 모듈 문서는 `docs/
 | 구현 계획·구현 | [module.md](module.md), [test-spec.md](test-spec.md), [AGENTS.md](../../frontend/AGENTS.md), [decisions.md](decisions.md) 1장 |
 | 테스트 결과 기록 | [regression-log.md](regression-log.md), [test-spec.md](test-spec.md) |
 | 진행 상태 확인 | [PROGRESS.md](PROGRESS.md) |
-| 모듈 화면(member·broadcast) 작업 | 해당 모듈 INDEX([member](member/INDEX.md)·[broadcast](broadcast/INDEX.md)), 공통 결정은 이 문서의 표 |
+| 모듈 화면(member·broadcast·streaming) 작업 | 해당 모듈 INDEX([member](member/INDEX.md)·[broadcast](broadcast/INDEX.md)·[streaming](streaming/INDEX.md)), 공통 결정은 이 문서의 표 |
 
 ## 4. 원본 관계
 

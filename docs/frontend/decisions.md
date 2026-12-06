@@ -62,6 +62,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | FE-D099 | 관리 화면(JSP) 진입 링크([BC-D003](../broadcast/decisions.md#1-확정-결정), BC-W06). (1) 로그인 앱 레이아웃 Header(`AppLayout`)에 "방송 관리" 링크를 두고 `<a href="/manage/broadcasts">`로 문서 전체를 이동한다(router `Link` 아님, [FE-D089](#1-확정-결정)와 같은 문서 이동). 미인증 처리는 서버([G-D021](../policy.md#3-공통-결정-이력))가 한다. (2) 같은 Header의 다른 링크(BC-FE-01의 "방송 보기" 등)와 함께 둔다. 병렬 작업을 병합할 때 두 링크를 모두 보존한다. (3) BC-BE-06(Issue #75)은 backend·frontend 혼합 Issue라 본 저장소에서 진행하며, [FE-D030](#1-확정-결정)의 Worktree 진입 규칙 예외는 이 Issue에만 적용한다. | `/manage/**`는 React 라우트가 아니라 router 이동은 없는 경로 화면이 된다. 링크 한 줄 변경을 위해 Worktree를 따로 두면 한 Issue의 작업 위치가 둘이 된다. | BC-BE-06 Phase 1 1라운드 Q6=a 및 추가 조건, Issue #75, 2026-12-05 |
 | FE-D100 | TanStack Query 도입 계속 보류([FE-U06](#2-미결)): BC-FE-02(방송 상세·5초 polling)도 TanStack Query를 들이지 않고 공통 API Client, 화면 지역 상태, 직접 만든 타이머로 구현한다. 영구 미도입이 아니며 서버 상태 화면이 늘어나는 후속 작업(채팅·댓글 등)에서 다시 검토한다. | 화면 하나의 polling은 직접 타이머로 충분하고, 도입하면 자동 Retry 금지([FE-D007](#1-확정-결정))·인증 세대([FE-D011](#1-확정-결정))에 맞춘 기본값 조정과 두 방식 혼재가 생긴다([FE-D092](#1-확정-결정) 이유와 같음). | BC-FE-02 1라운드 Q3=a, Issue #83, 2026-12-05 |
 | FE-D107 | Broadcast 독립 E2E의 CI 실행 범위([FE-D044](#1-확정-결정) (2)·[FE-D085](member/decisions.md#1-확정-결정)의 FULL 실행 건수 부분 변경): (1) Broadcast E2E 4건(E2E-16~E2E-19, [FE-D106](broadcast/decisions.md#1-확정-결정))은 모두 `@slow`로 분류해 PR 실행에서 뺀다. 실행 범위는 PR 9건 유지, main push·수동 실행 19건이다(ID·합격 기준은 [broadcast/test-spec.md](broadcast/test-spec.md)). (2) CI Workflow 구조는 바꾸지 않는다. (3) PR 자동 실행에서 broadcast E2E가 돌지 않으므로, 이 E2E를 더하는 BC-FE-03 PR(Issue #87)은 Merge 전에 그 브랜치의 수동 실행(`workflow_dispatch`) FULL 성공을 확인한다. | 기존 E2E 추가와 같게 PR CI 시간을 늘리지 않으면서 실제 Backend·JSP·DB 연결을 FULL에서 확인한다. | BC-FE-03 1라운드 Q4=a와 사용자 조건, ② 조건(공통 분류), Issue #87, 2026-12-05 |
+| FE-D109 | Streaming 화면 문서 위치([FE-D090](#1-확정-결정) 적용): (1) Streaming Backend 계약을 쓰는 화면(PC·모바일 스튜디오, 시청 플레이어, 재연결·종료 UI, 시청자 수, 실기기 E2E)의 문서는 `docs/frontend/streaming/`에 모듈 문서 7종으로 둔다. (2) ID는 FE 전체 단일 일련번호를 이어서 쓴다([FE-D091](#1-확정-결정) (1)). ST-DOC-01에서는 원문 요구 추적에 필요한 FE-T만 먼저 받고(FE-T093~), FE-D·FE-U는 각 ST-FE 작업에서, FE-W는 착수 순서대로 받는다([PROGRESS.md](PROGRESS.md) 1장). (3) Streaming 작업 계획(선행·완료 기준)은 [streaming PROGRESS](../streaming/PROGRESS.md)에 두고 상태 원본은 FE streaming PROGRESS다([FE-D091](#1-확정-결정) (2)). | 방송 상세의 시청 영역 등 Streaming 화면도 한 Backend 모듈(streaming) 계약을 쓰는 화면이므로 FE-D090 (2) 분류 기준에 따라 모듈 폴더에 둔다. | ST-DOC-01 1라운드 Q4=a, Issue #97, 2026-12-07 |
 
 ## 2. 미결
 
@@ -126,6 +127,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | 2026-12-05 | FE-D099 기록(Issue #75, BC-BE-06 Phase 1 1라운드 Q6과 사용자 추가 조건) |
 | 2026-12-05 | FE-D100 기록, FE-U06 행 갱신(Issue #83, BC-FE-02 1라운드 Q3). BC-FE-02 화면 결정 FE-D101~FE-D104는 [broadcast/decisions.md](broadcast/decisions.md) |
 | 2026-12-05 | FE-D107 기록, FE-D044·FE-D085 실행 건수 부분 변경 표시(Issue #87, BC-FE-03 1라운드 Q4와 사용자 조건). Broadcast E2E 결정 FE-D105·FE-D106은 [broadcast/decisions.md](broadcast/decisions.md) |
+| 2026-12-07 | FE-D109 기록(Issue #97, ST-DOC-01 1라운드 Q4). Streaming 화면 문서는 [streaming/](streaming/INDEX.md) |
 
 ## 4. 이동 표
 
