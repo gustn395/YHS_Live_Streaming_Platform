@@ -1,4 +1,4 @@
-<%-- 관리 화면 공통 레이아웃 아랫부분(BC-D037). --%>
+<%-- 관리 화면 공통 레이아웃 아랫부분(BC-D037). pageEncoding은 조각마다 선언한다(BC-D070). --%><%@ page pageEncoding="UTF-8" %>
 </main>
 </body>
 </html>

@@ -147,6 +147,18 @@ class ManageRenderingIntegrationTest {
         assertErrorPage(send(get("/manage/does-not-exist").header("Cookie", accessCookie)), 404);
     }
 
+    /** BC-T075·BC-D070: 공통 레이아웃 조각(layout-top.jspf)의 한글이 실제 응답 바이트에서 UTF-8로 나온다. */
+    @Test
+    void manageHomeLayoutKoreanIsUtf8Encoded() throws Exception {
+        assertLayoutKoreanIsUtf8(sendBytes(get("/manage").header("Cookie", accessCookie)), 200);
+    }
+
+    /** BC-T075·BC-D070: error/ 경로에서 같은 조각을 include하는 관리 화면 오류 화면도 같다. */
+    @Test
+    void managePathErrorPageLayoutKoreanIsUtf8Encoded() throws Exception {
+        assertLayoutKoreanIsUtf8(sendBytes(get("/manage/does-not-exist").header("Cookie", accessCookie)), 404);
+    }
+
     @Test
     void controllerFailureRendersInternalServerErrorPageWithoutInternals() throws Exception {
         HttpResponse<String> response = send(get("/manage/__test/boom").header("Cookie", accessCookie));
@@ -190,6 +202,18 @@ class ManageRenderingIntegrationTest {
         assertNoSession(response);
     }
 
+    private static void assertLayoutKoreanIsUtf8(HttpResponse<byte[]> response, int status) {
+        assertThat(response.statusCode()).isEqualTo(status);
+        assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
+                type -> assertThat(type).startsWith("text/html").containsIgnoringCase("charset=UTF-8"));
+        // 헤더 charset에 기대지 않고 실제 응답 바이트를 UTF-8로 디코딩한다
+        String body = new String(response.body(), StandardCharsets.UTF_8);
+        assertThat(body).contains(">YHS Live 관리<").contains(">서비스로 돌아가기<").contains(" - YHS Live 관리</title>");
+        // UTF-8 바이트를 ISO-8859-1로 읽었다가 다시 UTF-8로 쓴 이중 인코딩 문자열이 없다
+        String doubleEncoded = new String("관리".getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1);
+        assertThat(body).doesNotContain(doubleEncoded);
+    }
+
     private void assertNoSession(HttpResponse<String> response) {
         assertThat(response.headers().allValues("Set-Cookie")).noneMatch(value -> value.startsWith("JSESSIONID"));
         assertThat(CREATED_SESSIONS.get()).as("서버에서 생성된 HttpSession 수").isZero();
@@ -205,6 +229,10 @@ class ManageRenderingIntegrationTest {
 
     private HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
         return client.send(request.timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<byte[]> sendBytes(HttpRequest.Builder request) throws Exception {
+        return client.send(request.timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
     private static String metaToken(String body) {
