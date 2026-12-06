@@ -57,6 +57,10 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
     방송별로 `key={id}` 마운트(`DetailSection`). 상주 `role="status"`는 첫 조회 중 로딩 문구, 그 뒤에는 `changedStatus`가 있을 때만 `방송 상태가 바뀌었습니다: {배지 글자}`(같은 상태·남은 시간 숫자는 넣지 않음, FE-D028).
     제목 `h1`은 `.header h1`(`min-width: 0`·`overflow-wrap: anywhere`)로 320px에서 줄바꿈(`BroadcastListPage.module.css`, 목록 제목과 공유). 새로고침·`다시 시도`는 요청 중 `aria-disabled`(클릭 무시, `RequestButton`). 404는 찾을 수 없음(갱신 중이면 상세 제거), 첫 조회 실패와 갱신 실패
     경고는 `role="alert"`와 `다시 시도`. `목록으로`는 `listPathFromState`.
+- Broadcast 독립 E2E(BC-FE-03, [FE-D105·FE-D106](decisions.md#1-확정-결정)·[FE-D107](../decisions.md#1-확정-결정)), `frontend/e2e/`(공통 E2E 구성은 [공통 module.md 2장](../module.md#2-as-is)):
+  - `broadcast.spec.ts`: E2E-16~E2E-19(모두 `@slow`, 테스트마다 새 계정). 방송 등록은 JSP 폼 제출로 하고 방송 ID는 목록의 수정 링크에서 읽는다. 상태 문구는 React 배지와 JSP 목록을 따로 상수로 둔다.
+  - `support/dbFixture.ts`: SQL Fixture `applyBroadcastState`(그 테스트가 만든 READY 방송 1건을 LIVE·INTERRUPTED·ENDED로). 대상 확인·호출 방식·트랜잭션·불변식 확인 규칙의 원본은
+    [FE-D105](decisions.md#1-확정-결정)(실행 대상 고정은 [FE-D108](decisions.md#1-확정-결정))이고, 구현은 셸 없는 `docker` CLI 인자 배열 + 상수 SQL(stdin)·psql 변수다. 단위 검증은 `support/dbFixture.test.ts`(Vitest, 가짜 실행기와 `spawn` 모킹, 실제 프로세스 없음).
 
 ## 3. 공개 API
 
