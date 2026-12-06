@@ -1,6 +1,9 @@
 package com.yhs.livestreaming.broadcast.app;
 
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 
@@ -29,4 +32,16 @@ public interface BroadcastRepository {
      * keyword가 null이면 검색하지 않고, 있으면 제목 부분 일치·대소문자 무시(와일드카드는 글자 그대로)다.
      */
     Page<Broadcast> findPublic(String keyword, int page, int size);
+
+    /**
+     * 마감이 {@code now} 이하인 논리 삭제되지 않은 INTERRUPTED 한 페이지(BC-D066 (3)·BC-D067). 마감 오름차순, 같으면 방송 ID 오름차순이다.
+     * {@code after}가 있으면 그 행(마지막으로 읽은 행) 다음부터 읽는다(keyset). 없으면 첫 페이지다.
+     */
+    List<ExpiryTarget> findExpiredInterrupted(Instant now, ExpiryTarget after, int limit);
+
+    List<ExpiryTarget> findInterruptedAmong(Collection<Long> ids);
+
+    List<ReconcileTarget> findLiveTargets();
+
+    List<ReconcileTarget> findLiveAmong(Collection<Long> ids);
 }

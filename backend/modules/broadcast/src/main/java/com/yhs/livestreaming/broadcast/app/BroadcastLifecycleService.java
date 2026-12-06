@@ -124,6 +124,31 @@ public class BroadcastLifecycleService implements BroadcastTransitionApi, Broadc
         });
     }
 
+    /**
+     * 자동 종료(BC-D062): 자기 트랜잭션에서 BC-W09와 같은 스냅샷 조회로 다시 읽고, 여전히 같은 중단 주기(마감)의 INTERRUPTED이고
+     * {@code now >= 마감}일 때만 종료 로직({@link #endBroadcast})을 쓴다. 종료 시각은 저장된 마감이다. 대상이 사라졌으면(재연결·종료·
+     * 새 중단 주기) 오래된 대상 무시, 마감 전이면 전이 거부다. 공개 계약이 아니라 같은 모듈의 자동 종료 작업만 부른다(BC-D062 (5)).
+     * 트랜잭션 밖에서 불러야 한다.
+     */
+    @Transactional(propagation = Propagation.NEVER)
+    BroadcastTransitionResult expireIfDue(long broadcastId, Instant expectedDeadline) {
+        return inOwnTransaction(() -> {
+            Optional<Broadcast> found = broadcasts.findActiveWithSessionsById(broadcastId);
+            if (found.isEmpty()) {
+                return BroadcastTransitionResult.NOT_FOUND;
+            }
+            Broadcast broadcast = found.get();
+            if (broadcast.getStatus() != BroadcastStatus.INTERRUPTED
+                    || !expectedDeadline.equals(broadcast.getReconnectDeadlineAt())) {
+                return BroadcastTransitionResult.STALE_IGNORED;
+            }
+            if (Instant.now(clock).isBefore(expectedDeadline)) {
+                return BroadcastTransitionResult.REJECTED;
+            }
+            return toResult(endBroadcast(broadcastId, broadcast, expectedDeadline));
+        });
+    }
+
     /** 재연결 판정: 사용한 세션은 Entity 판정 전에 거부한다(BC-D059 (3)). 바뀌면 이력은 Entity가 같은 트랜잭션에 더한다. */
     private BroadcastTransitionResult reconnect(long broadcastId, Broadcast broadcast, UUID streamSessionId,
                                                 Instant now) {
