@@ -147,3 +147,13 @@ FE broadcast 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 | R1 방식 한계(사용자 수용, S6 Q2=a) | — | 재제출 시점은 "첫 POST 송신"이 아니라 "이동 시작(`beforeunload`)"이라 두 번째 제출이 첫 POST가 route에 잡히기 전에 일어날 수 있다. 가드가 있으면 POST는 항상 1회라 정상 테스트가 잘못 실패하지 않고, 가드가 없을 때 판별력만 이론상 약해진다(실측 4회 모두 2회). 추가 테스트 구조·변이 검사 반복은 하지 않음(사용자 판단) |
 | S6 반영 | 주석 정확화(continue 실패 무시 범위)·이름(`verifiedE2eDatabaseContainerId`·`CONTAINER_ID_PATTERN`)·FE-D108 분리(Q1=a) 뒤 eslint·tsc·`npx vitest run e2e/support/dbFixture.test.ts` | eslint 0·tsc 0·14/14. 주석·이름·문서만 바뀌어 E2E 재실행 안 함 |
 | 전체 Vitest·Backend 테스트·CodeRabbit CLI | 실행하지 않음 | 사용자 지시 |
+
+### 2026-12-06 BC-FE-03(Issue #87) main 병합 뒤 검증 — 브랜치 `feature/87-frontend-broadcast-e2e`, 병합 커밋 531cf8d(8692ac4 + origin/main a4b4dd1, #92 BC-BE-12)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 병합 | `git merge --no-ff origin/main`(일반 병합, rebase·stash 없음) | 충돌 1곳: `docs/broadcast/test-spec.md` BC-T 집계 줄(이 브랜치는 main #93 문구, main은 #92 문구). main 쪽 문구로 해결, 표 실제 행 수 67 확인, 충돌 표지 0. main과 다른 파일은 이 브랜치의 14개뿐 |
+| BC-BE-12 영향 확인 | 코드·결정 읽기(BC-D068·BC-D069) | 생성 때 소유자 회원 행 공유 잠금 + ACTIVE가 아니면 403. E2E 계정은 생성 전 OTP 로그인으로 ACTIVE(MB-D003). Fixture는 `broadcasts`·`broadcast_stream_sessions`만 바꾸고 `members`를 잠그지 않음. Scheduler·유예·Rate Limit·스키마 무변경 |
+| Full(깨끗한 환경) | 컨테이너 0·포트 리스닝 0 확인 뒤 기동, `npm --prefix frontend run e2e` | **19/19 통과, 5.3분**(E2E-16 7.4s·17 7.7s·18 8.9s·19 11.4s). HIBP 스텁 `ok` 20·`unexpected` 0, OIDC 통계 authorization 3·denied 1·token 2·jwks 2·`unexpected` 0 |
+| 정리 | 직접 띄운 프로세스 트리 종료(PID·명령줄 확인) + `docker compose -p yhs-e2e down -v` | 컨테이너 0·볼륨 0·사용 포트 리스닝 0, 스텁 통계 삭제 |
+| 전체 Vitest·Backend 테스트 | 실행하지 않음 | 병합으로 frontend 무변경, Backend는 main과 같은 코드(사용자 지시) |
