@@ -42,6 +42,7 @@
 - 관리 화면 방송 수정·삭제(BC-W07): `GET·POST /manage/broadcasts/{id}/edit`(수정 폼·수정)·`POST /manage/broadcasts/{id}/delete`(논리 삭제). REST와 같은 app 서비스·판정 순서(삭제 제외 조회 → 소유권 → 상태)를 쓰고, GET 수정 화면도 소유권을 판정한다. 잘못된 `{id}`는 Controller에서 404로 처리한다. 폼·PRG·삭제 확인·409 오류 화면은 [BC-D042~BC-D044](decisions.md#1-확정-결정).
 - 관리 화면 컨테이너 오류(BC-W13): View 렌더링 예외·`sendError`의 ERROR 디스패치는 원래 URI가 관리 경로일 때만 global 보안 체인이 허용하고 관리 HTML 오류 화면으로 응답한다([G-D022](../policy.md#3-공통-결정-이력)). 구현 위치(global `security.manage`·`GlobalSecurityConfig`)는 global 모듈 문서 As-Is에 적는다.
 - 상세 응답에는 Broadcast 소유 데이터만 담는다([BC-D013](decisions.md#1-확정-결정)).
+- 생성의 회원 상태 판정(BC-W12, Issue #90, 구현은 2장 As-Is): 생성 트랜잭션 맨 앞에서 member 공개 계약으로 소유자 회원 행에 공유 잠금을 걸고, ACTIVE가 아니면 403·저장 0건, 잠금 대기 초과만 409로 응답한다. 잠금은 생성 커밋까지 유지해 탈퇴·정지와 직렬화한다([BC-D068](decisions.md#1-확정-결정)·[BC-D069](decisions.md#1-확정-결정)).
 - 공개 목록: 노출·정렬 [BC-D031](decisions.md#1-확정-결정), 검색어 [BC-D032](decisions.md#1-확정-결정), 페이지·항목·닉네임 일괄 조회 [BC-D033](decisions.md#1-확정-결정), JPA 조회와 성능 확인 [BC-D034](decisions.md#1-확정-결정).
 
 ## 2. As-Is
@@ -58,6 +59,7 @@
   `BroadcastDetail`, `BroadcastErrorCode`(`BROADCAST_NOT_FOUND`·`BROADCAST_DELETE_NOT_ALLOWED`·`BROADCAST_CHANGE_CONFLICT`), 저장소 포트 `BroadcastRepository`(save·findById·findActiveById·findActiveByOwner·findPublic),
   `StreamPathIdGenerator`(`@Component`). page·size·곱 범위 검사는 서비스의 private `PageArgs`가 내 방송·공개 목록에 같이 쓴다([BC-D025](decisions.md#1-확정-결정)·[BC-D033](decisions.md#1-확정-결정)).
   수정·삭제는 `@Transactional`과 JPA Dirty Checking을 사용하며 소유권 거부는 공통 `ACCESS_DENIED`다. 정규화된 동일 값 수정은 강제 갱신하지 않는다(BC-D028).
+- 생성의 회원 상태 판정(BC-W12, Issue #90 작업 트리, Merge 전): `BroadcastService.create`가 저장 전에 `member.app.api.MemberStatusLockApi.lockStatusForShare`(회원 행 `FOR SHARE`, 생성 트랜잭션에 합류)로 상태를 읽는다. 없으면 `IllegalStateException` → 500. 소유자 없음 ERROR 로그(BC-D027)는 경로에 따라 구분된다: 저장된 방송을 읽는 상세·내 방송·공개 목록은 기존대로 실제 `broadcastId`, 생성은 저장 전 판정이라 `broadcastId=none`(메시지 형식은 `ownerNotFound` 한 곳). ACTIVE가 아니면 `BusinessException(ACCESS_DENIED)` → 403(관리 화면은 `ManageExceptionResolver`의 403 HTML), 잠금 호출에서 나온 `CannotAcquireLockException` 중 가장 깊은 원인(`NestedExceptionUtils.getMostSpecificCause`)이 SQLState 55P03인 `SQLException`일 때만 `BROADCAST_CHANGE_CONFLICT` 409(문구는 생성용 `CREATE_CONFLICT_DETAIL`)로 바꾼다. 40P01·40001·SQLState 확인 불가와 그 밖의 DB 오류는 원래 예외를 그대로 던진다(실제 체인 `CannotAcquireLockException` → Hibernate `LockTimeoutException` → `PSQLException`, MB-T134에서 확인. [BC-D068](decisions.md#1-확정-결정)·[BC-D069](decisions.md#1-확정-결정)). Spec 생성 API에 403(`AUTH_ACCESS_DENIED`)·409 설명을 더했다. 테스트: 모듈 `BroadcastServiceCreateTest`, app `BroadcastApiIntegrationTest`·`ManageBroadcastRenderingIntegrationTest`(BC-T070), `BroadcastMemberStatusRaceIntegrationTest`(BC-T071~T074, MB-T135), 관리 화면 409 HTML은 `ManageBroadcastRenderingIntegrationTest`(BC-T073), `BroadcastOpenApiIntegrationTest`.
 - out: `BroadcastJpaRepository`(삭제 제외 조회 파생 쿼리, 공개 목록 JPQL `@Query` 2개(검색 없음·있음)와 명시적 countQuery. 검색은 Hibernate HQL 확장 `ilike ... escape '\'`),
   `BroadcastRepositoryAdapter`(내 방송 정렬 createdAt·id 내림차순, 공개 목록 검색어 `\`·`%`·`_` 이스케이프 뒤 `%…%` 바인딩) [BC-D031](decisions.md#1-확정-결정)·[BC-D034](decisions.md#1-확정-결정).
 - 스키마: `db/migration/V20261201_1__broadcast_create_broadcasts.sql` — 15열, CHECK 5개([BC-D022](decisions.md#1-확정-결정)), UNIQUE `stream_path_id`,
@@ -150,6 +152,7 @@ To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broa
 | --- | --- |
 | broadcast → global | 인증 주체(`@CurrentMember`), 공개 경로 등록(`PublicEndpointContributor`), 오류 응답, Clock, 스케줄링 |
 | broadcast → member | `member.app.api`의 `MemberQueryApi`(닉네임 일괄 조회 최대 100개, 활성 회원 여부, MB-D029) |
+| broadcast → member (BC-W12, Issue #90 작업 트리) | `member.app.api`의 `MemberStatusLockApi`(생성 트랜잭션 안에서만 호출, [MB-D049](../member/decisions.md#1-확정-결정)·[BC-D068](decisions.md#1-확정-결정)) |
 | streaming → broadcast | `broadcast.app.api`(상태 전환 명령, 상태·소유·송출 허용 조회). 전이 명령은 트랜잭션 밖에서 호출([BC-D051](decisions.md#1-확정-결정)~[BC-D056](decisions.md#1-확정-결정)) |
 | 포트(broadcast 정의, streaming 구현) | 활성 송출 조회(활성·비활성·조회 불가). 구현체가 없으면 LIVE 대사를 건너뛴다. 계약 정의는 BC-W08, 호출은 BC-W10([BC-D057](decisions.md#1-확정-결정)) |
 | chat·comment·donation·recording → broadcast | 이벤트 수신, 공개 상태 조회([BC-D015](decisions.md#1-확정-결정)) |

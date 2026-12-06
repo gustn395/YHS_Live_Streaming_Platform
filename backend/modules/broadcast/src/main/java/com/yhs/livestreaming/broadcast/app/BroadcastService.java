@@ -5,15 +5,21 @@ import com.yhs.livestreaming.broadcast.domain.Broadcast;
 import com.yhs.livestreaming.broadcast.domain.TransitionOutcome;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
+import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
+import com.yhs.livestreaming.member.app.api.MemberStatusLockApi;
 import com.yhs.livestreaming.member.app.api.MemberSummary;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,18 +33,24 @@ public class BroadcastService {
     static final int DEFAULT_SIZE = 20;
     static final int MAX_SIZE = 100;
     static final int MAX_KEYWORD_LENGTH = 150;
+    /** PostgreSQL lock_not_available(잠금 대기 시간 초과). */
+    private static final String LOCK_NOT_AVAILABLE = "55P03";
+    /** 생성의 공유 잠금 대기 초과(BC-D069). 오류 코드는 재사용하고 문구만 생성 상황에 맞춘다. */
+    static final String CREATE_CONFLICT_DETAIL = "회원 상태 변경과 겹쳐 방송을 만들지 못했습니다. 잠시 뒤 다시 시도하세요.";
 
     private final BroadcastRepository broadcasts;
     private final StreamPathIdGenerator streamPathIds;
     private final MemberQueryApi members;
+    private final MemberStatusLockApi memberLocks;
     private final Clock clock;
     private final ApplicationEventPublisher events;
 
     BroadcastService(BroadcastRepository broadcasts, StreamPathIdGenerator streamPathIds, MemberQueryApi members,
-                     Clock clock, ApplicationEventPublisher events) {
+                     MemberStatusLockApi memberLocks, Clock clock, ApplicationEventPublisher events) {
         this.broadcasts = broadcasts;
         this.streamPathIds = streamPathIds;
         this.members = members;
+        this.memberLocks = memberLocks;
         this.clock = clock;
         this.events = events;
     }
@@ -82,9 +94,18 @@ public class BroadcastService {
         return broadcast;
     }
 
-    /** READY 방송을 만든다. 소유자 닉네임을 찾지 못하면 예외로 트랜잭션 전체가 롤백된다(BC-D027). */
+    /**
+     * READY 방송을 만든다. 저장 전에 소유자 회원 행을 공유 잠금으로 잡고 상태를 판정한다(BC-D068): ACTIVE가 아니면 403, 회원이
+     * 없으면 500(BC-D027). 잠금은 이 트랜잭션이 끝날 때까지 유지되어 탈퇴·정지와 직렬화된다. 잠금 대기 초과(55P03)만 409로 바꾸고
+     * 그 밖의 DB 오류는 그대로 둔다(BC-D069). 어느 경우든 예외로 트랜잭션 전체가 롤백된다.
+     */
     @Transactional
     public BroadcastDetail create(long ownerId, String title, String description) {
+        MemberAccountStatus ownerStatus = lockOwnerStatus(ownerId)
+                .orElseThrow(() -> ownerNotFound("none", ownerId));
+        if (ownerStatus != MemberAccountStatus.ACTIVE) {
+            throw new BusinessException(CommonErrorCode.ACCESS_DENIED, "방송을 만들 수 없는 회원 상태입니다.");
+        }
         Broadcast saved = broadcasts.save(Broadcast.create(ownerId, title, description, streamPathIds.generate()));
         return withOwnerNickname(saved);
     }
@@ -123,7 +144,7 @@ public class BroadcastService {
         return found.map(b -> {
             String nickname = nicknames.get(b.getOwnerId());
             if (nickname == null) {
-                throw ownerNotFound(b);
+                throw ownerNotFound(b.getId(), b.getOwnerId());
             }
             return new BroadcastDetail(b, nickname);
         });
@@ -161,13 +182,34 @@ public class BroadcastService {
         }
     }
 
+    /**
+     * 공유 잠금 대기 초과(PostgreSQL 55P03)만 409로 바꾼다(BC-D069 (1)). {@link CannotAcquireLockException}에는 교착(40P01)·직렬화
+     * 실패(40001)도 들어오므로 가장 깊은 원인의 SQLState로 고른다. 그 밖의 경우는 원래 예외를 그대로 던진다.
+     */
+    private Optional<MemberAccountStatus> lockOwnerStatus(long ownerId) {
+        try {
+            return memberLocks.lockStatusForShare(ownerId);
+        } catch (CannotAcquireLockException e) {
+            if (isLockWaitTimeout(e)) {
+                throw new BusinessException(BroadcastErrorCode.BROADCAST_CHANGE_CONFLICT, CREATE_CONFLICT_DETAIL);
+            }
+            throw e;
+        }
+    }
+
+    private static boolean isLockWaitTimeout(CannotAcquireLockException e) {
+        return NestedExceptionUtils.getMostSpecificCause(e) instanceof SQLException sql
+                && LOCK_NOT_AVAILABLE.equals(sql.getSQLState());
+    }
+
     private BroadcastDetail withOwnerNickname(Broadcast broadcast) {
-        MemberSummary owner = members.findById(broadcast.getOwnerId()).orElseThrow(() -> ownerNotFound(broadcast));
+        MemberSummary owner = members.findById(broadcast.getOwnerId())
+                .orElseThrow(() -> ownerNotFound(broadcast.getId(), broadcast.getOwnerId()));
         return new BroadcastDetail(broadcast, owner.nickname());
     }
 
-    private static IllegalStateException ownerNotFound(Broadcast broadcast) {
-        return new IllegalStateException(
-                "broadcast owner not found: broadcastId=" + broadcast.getId() + ", ownerId=" + broadcast.getOwnerId());
+    /** 소유자 없음 로그 형식(BC-D027)을 한 곳에서 만든다. 생성은 저장 전 판정이라 방송 ID가 "none"이다. */
+    private static IllegalStateException ownerNotFound(Object broadcastId, long ownerId) {
+        return new IllegalStateException("broadcast owner not found: broadcastId=" + broadcastId + ", ownerId=" + ownerId);
     }
 }

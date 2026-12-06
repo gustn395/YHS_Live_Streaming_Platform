@@ -112,6 +112,20 @@
 | 2026-12-05 21:37 | fetch join 조회·세 명령 적용 뒤 `./gradlew :modules:broadcast:test :app:test --tests '*BroadcastLifecycleConcurrencyIntegrationTest'` (GREEN) | 성공(exit 0). broadcast 193, Concurrency 18 통과 | |
 | 2026-12-05 21:38~21:40 | `./gradlew :modules:broadcast:test :app:test --tests 'com.yhs.livestreaming.broadcast.*' --tests 'com.yhs.livestreaming.architecture.ModuleBoundaryTest' --tests 'com.yhs.livestreaming.LiveStreamingApplicationTests' --rerun --console=plain` (S5, clean 없음) | 성공(exit 0, 1m 31s). broadcast 193, app 115 통과, 실패·오류·건너뜀 0 | |
 | 2026-12-05 21:41~21:47 | `./gradlew :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 6m 27s). app 417 통과, 실패·오류·건너뜀 0 | PR #82 CodeRabbit 2차 반영 |
+| 2026-12-06 15:48 | (BC-W12 #90, S3 RED) `./gradlew :modules:member:test --tests '*MemberStatusLockPersistenceTest'` | 실패(의도). 컴파일 오류: `MemberStatusLockApi`·`MemberStatusLockService` 없음 | member 기록과 같음 |
+| 2026-12-06 15:5x | (RED) `:modules:broadcast:test --tests '*BroadcastServiceCreateTest'` | 실패(의도). 컴파일 오류: `BroadcastService` 생성자에 `MemberStatusLockApi` 없음 | |
+| 2026-12-06 15:5x | `BroadcastService.create` 잠금 판정 뒤 같은 명령 (GREEN) | 성공 7건 | BC-T070·T073 판정 |
+| 2026-12-06 16:0x | (RED) `:app:test --tests '*BroadcastOpenApiIntegrationTest'` 외 3개 클래스 | 실패(의도) 1건: 생성 403 설명에 `AUTH_ACCESS_DENIED` 없음. 나머지 39건 통과(경쟁·REST·JSP 테스트는 구현 뒤 작성) | Spec 보완 뒤 7건 통과 |
+| 2026-12-06 16:0x | 변이 확인 2건(커밋 안 함, 원복 해시 일치): ① 공유 잠금 → `isActive` 일반 조회 ② 비활성 거부 제거 | ① `BroadcastMemberStatusRaceIntegrationTest` 5건 모두 실패 ② BC-T070 REST 3건·JSP 1건 실패 | 테스트 검출력 확인 |
+| 2026-12-06 16:1x | `./gradlew :modules:member:test :modules:broadcast:test` (증분) | 성공(exit 0). member 540·broadcast 200 통과, 실패·오류·건너뜀 0 | |
+| 2026-12-06 16:1x | `./gradlew :app:test --tests 'com.yhs.livestreaming.broadcast.*' --tests 'com.yhs.livestreaming.manage.*' --tests 'com.yhs.livestreaming.architecture.*' --tests 'com.yhs.livestreaming.openapi.*' --tests '*WithdrawalApiIntegrationTest' --tests '*AdminMemberApiIntegrationTest' --tests '*MemberOpenApiIntegrationTest'` | 성공(exit 0). 22개 클래스 237건 통과, 실패·오류·건너뜀 0 | BC-T070~T074, `ModuleBoundaryTest` 포함. `:app:build` 미실행(Commit 직전) |
+| 2026-12-06 16:14~16:20 | (S5) 결과 폴더를 지운 뒤 `./gradlew :modules:member:test :modules:broadcast:test :app:test --rerun --tests …`(위 app 범위와 같음) | 성공(exit 0). member 540·broadcast 200·app 22개 클래스 237건 통과, 실패·오류·건너뜀 0 | 문서 반영 뒤 재검증 |
+| 2026-12-06 18:0x | (S6 R4·R7) `./gradlew :modules:broadcast:test :app:test --tests '*ManageBroadcastRenderingIntegrationTest' --tests '*BroadcastMemberStatusRaceIntegrationTest' --tests '*BroadcastApiIntegrationTest'` | 성공(exit 0). broadcast 200, app Manage 13(관리 화면 3상태·409 HTML 포함)·Race 5(MB-T135 실제 탈퇴 잠금 중 `isActive` 포함)·Api 18 | 생성 409 문구·소유자 없음 메시지 단일화(R2·R3) 포함 |
+| 2026-12-06 18:1x | 변이 확인(커밋 안 함, 원복 해시 일치): 비활성 거부 제거 뒤 `:app:test --tests '*ManageBroadcastRenderingIntegrationTest'` | 실패 3건(관리 화면 PENDING·DISABLED·WITHDRAWN, expected 403 but was 303) | R4 검출력 |
+| 2026-12-06 18:3x | (S6 Q2=a, S3 red) 55P03 판별을 항상 409로 바꾼 변이에서 `:modules:broadcast:test --tests '*BroadcastServiceCreateTest'` | 실패(의도) 4건: 40P01·40001·원인 없음·SQLState 없음이 409로 바뀜 | 원복 해시 일치 |
+| 2026-12-06 18:3x | 원복 뒤 `./gradlew :modules:broadcast:test` (green) | 성공(exit 0). broadcast 204 통과(`BroadcastServiceCreateTest` 11) | `CannotAcquireLockException` 중 가장 깊은 원인 SQLState 55P03만 409 |
+| 2026-12-06 18:51~18:57 | (S5) 결과 폴더를 지운 뒤 `./gradlew :modules:member:test :modules:broadcast:test :app:test --rerun --tests …`(16:1x app 범위와 같음) | 성공(exit 0). member 540·broadcast 204·app 22개 클래스 240건 통과, 실패·오류·건너뜀 0 | S6 반영 뒤 재검증. `:app:build` 미실행(Commit 직전) |
+| 2026-12-06 19:16~19:23 | `./gradlew :app:build --console=plain` (Commit 직전, clean 없음) | 성공(exit 0, 7m 23s). app 40개 클래스 429건 통과, 실패·오류·건너뜀 0 | 모듈 test는 증분(18:51 S5 결과 재사용). origin/main 05f19e7(#89) 미반영 상태 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 

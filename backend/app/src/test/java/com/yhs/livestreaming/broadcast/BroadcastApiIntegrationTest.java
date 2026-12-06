@@ -16,6 +16,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -328,7 +330,30 @@ class BroadcastApiIntegrationTest {
 
         // 요청이 끝난 뒤(서비스 트랜잭션 종료 뒤) 별도 연결로 확인한다
         assertThat(broadcastCount()).isZero();
-        // 롤백돼 행이 없으므로 broadcastId는 저장 직후 받은 숫자 ID로만 확인한다
-        assertOwnerMissingErrorLogged(output, "\\d+");
+        // 저장 전에 소유자 회원 행 잠금에서 판정하므로(BC-D068 (2)) 방송 ID가 아직 없다
+        assertOwnerMissingErrorLogged(output, "none");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "DISABLED", "WITHDRAWN"})
+    void inactiveOwnerCannotCreate(String accountStatus) throws Exception { // BC-T070
+        long owner = insertMember("owner01", "방송자");
+        setStatus(owner, accountStatus);
+
+        mockMvc.perform(createRequest("{\"title\":\"제목\"}").with(member(owner)).with(RealCsrf.token(csrf)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("AUTH_ACCESS_DENIED"));
+
+        assertThat(broadcastCount()).isZero();
+    }
+
+    /** 상태별 필수 열(MB-D045 ③: 탈퇴는 username·password_hash NULL, 예약 이메일)을 맞춰 바꾼다. */
+    private void setStatus(long id, String accountStatus) {
+        if ("WITHDRAWN".equals(accountStatus)) {
+            jdbc.update("UPDATE members SET account_status = 'WITHDRAWN', username = NULL, password_hash = NULL, "
+                    + "email = 'withdrawn-' || id || '@withdrawn.invalid', email_verified = false WHERE id = ?", id);
+        } else {
+            jdbc.update("UPDATE members SET account_status = ? WHERE id = ?", accountStatus, id);
+        }
     }
 }

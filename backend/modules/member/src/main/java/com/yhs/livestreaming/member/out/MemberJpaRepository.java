@@ -146,6 +146,14 @@ interface MemberJpaRepository extends JpaRepository<Member, Long>, JpaSpecificat
             + "updated_at = :now where id = :id and account_status = 'ACTIVE'", nativeQuery = true)
     int anonymizeActive(@Param("id") long id, @Param("nickname") String nickname, @Param("now") Instant now);
 
+    /** 회원 상태 공유 잠금(MB-D049): 현재 트랜잭션의 {@code lock_timeout} 값. 복원용이다. */
+    @Query(value = "select current_setting('lock_timeout')", nativeQuery = true)
+    String currentLockTimeout();
+
+    /** 회원 상태 공유 잠금(MB-D049): 회원 행을 공유 잠금으로 잡고 상태 문자열만 읽는다. 호출자 트랜잭션 안에서만 부른다. */
+    @Query(value = "select account_status from members where id = :id for share", nativeQuery = true)
+    Optional<String> findAccountStatusForShare(@Param("id") long id);
+
     @Query("select count(m) from Member m where m.id <> :excludedId and m.role = :admin and m.accountStatus = :active")
     long countActiveAdminsExcept(@Param("excludedId") long excludedId, @Param("admin") MemberRole admin,
                                  @Param("active") AccountStatus active);

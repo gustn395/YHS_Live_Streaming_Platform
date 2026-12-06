@@ -200,12 +200,21 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
 - Redis: 정리·회수는 Redis를 쓰지 않는다. 남는 OTP Challenge(회원 ID 기준, 10분)·로그인 실패 카운터와 차단 키(`sha256(username)` 기준)는 TTL에 맡긴다. 새 회원은 새 ID(IDENTITY, 재사용 없음)라 이전 Challenge로 인증할 수 없고, 같은 username의 실패 카운터는 MB-D017("없는 username에도 같은 규칙")대로 이어진다.
 - 인덱스: 정리 조회는 `members`를 조건으로 훑고, GOOGLE 연결 행 삭제·FK 확인은 `member_oauth_accounts.member_id` 인덱스 `ix_member_oauth_accounts_member_id`를 쓴다([MB-D043](decisions.md#1-확정-결정), Flyway `V20261129_2`). 도입 근거(Issue #46 측정, 조건마다 3회 중앙값): 회원 행 삭제(LOCAL·GOOGLE 모두)마다 FK `fk_member_oauth_accounts_member` 확인이 연결 테이블을 조회한다. 500건 배치 FK 확인 시간은 인덱스 없이 10,000행 25.5~39.0ms, 50,000행(연결 10,000행) 261.8~295.1ms였고, 인덱스가 있으면 10,000행 13.0~13.3ms, 50,000행 27.8~32.9ms였다(배치 DELETE 전체는 50,000행 316~359ms → 75~91ms). 1,000행에서는 차이가 잡음 수준이었다. `updateEmail`은 Seq Scan(50,000행 0.61ms, 버퍼 135)에서 Index Scan(0.08ms, 버퍼 17)으로, `deleteLinksOf`도 Index Scan으로 바뀐다. 인덱스 크기는 1,000·10,000·50,000행에서 16·64·240kB(연결 테이블 24·200·992kB)다. `deleteLink`는 기존 UNIQUE(provider, provider_user_id)를 쓴다(10,000행 이상).
 
+### 회원 상태 공유 잠금 (broadcast BC-W12)
+
+- 결정: [MB-D049](decisions.md#1-확정-결정). Issue #90 작업 트리, Merge 전. 이 절은 구현 위치만 적는다.
+- app: 공개 계약 `app.api.MemberStatusLockApi`, 구현 `app.profile.MemberStatusLockService`(MANDATORY, `MemberAdminProperties.lockTimeout()` 사용, 상태 변환은 `MemberQueryService.toPublic` 재사용), 전용 포트 `app.profile.MemberStatusLockStore`(기존 `MemberRepository`는 바꾸지 않음).
+- out: `MemberStatusLockStoreAdapter`가 같은 트랜잭션에서 `current_setting('lock_timeout')` → `set_config(…, true)` → `select account_status from members where id = ? for share`(Entity 미적재) → 성공 시 이전 값 복원. 쿼리는 `MemberJpaRepository`의 `currentLockTimeout`·`findAccountStatusForShare`(기존 `setLocalLockTimeout` 재사용).
+- 테스트: `app.profile.MemberStatusLockPersistenceTest`(MB-T133·T134, 연결 풀 1개로 실패 뒤 설정 유출·실제 원인 체인 확인. MB-T135는 보조), MB-T135 실제 탈퇴 잠금 경로는 app `BroadcastMemberStatusRaceIntegrationTest`.
+
 ## 3. 공개 API
 
 - `com.yhs.livestreaming.member.app.api.MemberQueryApi`(Spring Bean, 구현은 `app.profile.MemberQueryService`, 읽기 전용 트랜잭션, [MB-D029](decisions.md#1-확정-결정)·[MB-D042](decisions.md#1-확정-결정)):
   - `findById(long)` → `Optional<MemberSummary>`
   - `findAllByIds(Collection<Long>)` → `List<MemberSummary>`: 최대 `MAX_BATCH_SIZE`(100)개(중복 포함, 넘으면 `IllegalArgumentException`), 빈 목록이면 조회 없이 빈 결과, 없는 ID는 빠지고 같은 ID는 한 번, 순서 보장 없음
   - `isActive(long)`: ACTIVE일 때만 참
+- `com.yhs.livestreaming.member.app.api.MemberStatusLockApi`(BC-W12 / Issue #90 작업 트리, Merge 전. 구현은 `app.profile.MemberStatusLockService`, `@Transactional(propagation = MANDATORY)`, [MB-D049](decisions.md#1-확정-결정)):
+  - `lockStatusForShare(long)` → `Optional<MemberAccountStatus>`: 호출자 쓰기 트랜잭션 안에서만(없으면 `IllegalTransactionStateException`) 회원 행 `FOR SHARE` 뒤 상태. 잠금은 호출자 트랜잭션 끝까지 유지. `lock_timeout`은 `member.admin.lock-timeout`, 성공하면 복원하고 실패하면 원래 예외를 그대로 던진다(잠금 대기 초과는 `CannotAcquireLockException`, 가장 깊은 원인 `PSQLException` SQLState 55P03. 같은 예외 타입에 교착 40P01·직렬화 실패 40001도 올 수 있어 호출자가 SQLState로 구분한다). `MemberQueryApi`와 별개이며 일반 조회에는 잠금이 없다.
 - `MemberSummary(memberId, nickname, role, accountStatus)`: role은 문자열(`AuthenticatedMember.role`과 같은 값, G-D006), accountStatus는 공개 enum `MemberAccountStatus`(PENDING·ACTIVE·DISABLED·WITHDRAWN, 탈퇴 회원은 nickname 고정값 "탈퇴한 회원", [MB-D045](decisions.md#1-확정-결정) ⑧). email·username은 없다.
 - 다른 모듈은 이 패키지만 참조한다. `app` 모듈 테스트 `ModuleBoundaryTest`(ArchUnit)가 검사한다([G-D015](../policy.md#3-공통-결정-이력)).
 
