@@ -157,3 +157,15 @@ FE broadcast 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 | Full(깨끗한 환경) | 컨테이너 0·포트 리스닝 0 확인 뒤 기동, `npm --prefix frontend run e2e` | **19/19 통과, 5.3분**(E2E-16 7.4s·17 7.7s·18 8.9s·19 11.4s). HIBP 스텁 `ok` 20·`unexpected` 0, OIDC 통계 authorization 3·denied 1·token 2·jwks 2·`unexpected` 0 |
 | 정리 | 직접 띄운 프로세스 트리 종료(PID·명령줄 확인) + `docker compose -p yhs-e2e down -v` | 컨테이너 0·볼륨 0·사용 포트 리스닝 0, 스텁 통계 삭제 |
 | 전체 Vitest·Backend 테스트 | 실행하지 않음 | 병합으로 frontend 무변경, Backend는 main과 같은 코드(사용자 지시) |
+
+### 2026-12-06 BC-FE-03(Issue #87) CodeRabbit 2차 대응 — 브랜치 `feature/87-frontend-broadcast-e2e`, 기준 커밋 45d6eb0 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| Fixture RED | `npx vitest run e2e/support/dbFixture.test.ts`(테스트 먼저: 사후 검사 `clock_timestamp()`, stdin 오류, `spawn` 모킹 `shell: false`, 종료 코드 3만 롤백·그 밖 결과 불명) | 18건 중 6건 실패(기대). stdin 2건은 리스너가 없어 처리되지 않은 `EPIPE`로 실패(지적 R4 재현). `shell: false` 확인은 기존 동작이라 처음부터 통과 |
+| Fixture GREEN | 같은 명령 | 18/18 통과. INTERRUPTED 사후 검사만 `clock_timestamp()`(시각 생성은 `now()` 유지), stdin 오류 저장·docker 0 종료여도 실패, 비정상 종료는 종료 코드·stderr 그대로, 종료 코드 3 외 실패는 "결과 불명"과 `down -v` 초기화 안내(자동 재시도·복구 없음). eslint 0·tsc 0·`git diff --check` 정상 |
+| E2E-18 | 기동 뒤 `npm --prefix frontend run e2e -- --grep "E2E-18"` | 1/1 통과(13.2s). 바뀐 합격 기준(라벨·datetime 연결, 남은 시간 범위)은 [test-spec](test-spec.md) E2E-18 행 |
+| Full(깨끗한 환경) | 프로세스 종료·`down -v`·재기동 뒤 `npm --prefix frontend run e2e` | **19/19 통과, 5.5분**(E2E-16 9.0s·17 9.8s·18 12.3s·19 14.5s). HIBP 스텁 `ok` 20·`unexpected` 0, OIDC 통계 authorization 3·denied 1·token 2·jwks 2·`unexpected` 0 |
+| 정리 | 직접 띄운 프로세스 트리 종료(PID·명령줄 확인) + `docker compose -p yhs-e2e down -v` | 컨테이너 0·볼륨 0·사용 포트 리스닝 0, 스텁 통계 삭제 |
+| S6 반영 | 머리말 시각 기준 주석, 변수 이름, module.md 단위 검증 설명, 이 절의 기준 중복 정리 뒤 eslint·tsc·`npx vitest run e2e/support/dbFixture.test.ts`·`git diff --check` | 주석·이름·문서만 바뀌어 E2E 재실행 안 함(결과는 아래 S5 재검증) |
+| 전체 Vitest·Backend 테스트·중복 제출 변이 반복·CodeRabbit CLI | 실행하지 않음 | 사용자 지시 |

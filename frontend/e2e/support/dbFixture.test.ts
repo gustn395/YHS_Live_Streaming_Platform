@@ -1,6 +1,11 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyBroadcastState, type DockerResult, type DockerRunner } from './dbFixture';
+
+const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
+vi.mock('node:child_process', () => ({ spawn: spawnMock }));
 
 /**
  * Broadcast 독립 E2E의 SQL Fixture 헬퍼 안전 조건(FE-D105 (2)·(3), FE-D108). SQL 자체의 불변식은 실제 DB에서 E2E-18이 확인하고,
@@ -45,7 +50,7 @@ describe('applyBroadcastState', () => {
     ]);
   });
 
-  it('확인한 그 컨테이너 ID로 psql을 셸 없이 인자 배열로 부르고 값은 psql 변수로만 넘기며 SQL은 stdin으로 보낸다', async () => {
+  it('확인한 그 컨테이너 ID로 psql 인자 배열을 넘기고 값은 psql 변수로만, SQL은 stdin으로 보낸다', async () => {
     const { run, calls } = recorder([ONE_CONTAINER, OK]);
     await applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'INTERRUPTED' }, run);
 
@@ -59,6 +64,8 @@ describe('applyBroadcastState', () => {
     // SQL 본문은 상수다: 값이 들어가지 않고 psql의 리터럴 인용(:'변수')으로만 읽는다
     expect(psql?.input).toContain(":'broadcast_id'");
     expect(psql?.input).not.toContain('11');
+    // 마감 경과 사후 검사는 트랜잭션 시작 시각(now())이 아니라 실제 현재 시각으로 본다
+    expect(psql?.input).toContain('b.reconnect_deadline_at > clock_timestamp()');
   });
 
   it.each([
@@ -105,16 +112,73 @@ describe('applyBroadcastState', () => {
     const gone: DockerResult = { code: 1, stdout: '', stderr: `Error response from daemon: No such container: ${CONTAINER_ID}\n` };
     const { run, calls } = recorder([ONE_CONTAINER, gone]);
     await expect(applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'LIVE' }, run)).rejects.toThrow(
-      /Fixture 실패.*No such container/s,
+      /Fixture 결과 불명.*No such container/s,
     );
     expect(calls).toHaveLength(2);
     expect(calls[1]?.args.slice(0, 3)).toEqual(['exec', '-i', CONTAINER_ID]);
   });
 
-  it('psql이 실패하면(대상 행 수 불일치 등으로 롤백) stderr 요지와 함께 실패한다', async () => {
+  it('psql 스크립트 오류(종료 코드 3, ON_ERROR_STOP + 한 트랜잭션)면 롤백됐다고 stderr 요지와 함께 실패한다', async () => {
     const { run } = recorder([ONE_CONTAINER, { code: 3, stdout: '', stderr: 'ERROR:  Fixture 대상 행 수 0\n' }]);
     await expect(applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'LIVE' }, run)).rejects.toThrow(
-      /Fixture 실패.*대상 행 수 0/s,
+      /Fixture 실패\(psql 오류로 롤백됨, 종료 코드 3\).*대상 행 수 0/s,
+    );
+  });
+
+  it('그 밖의 실패는 커밋 여부를 알 수 없으므로 롤백이라 하지 않고 결과 불명과 E2E 스택 초기화를 안내한다', async () => {
+    const { run } = recorder([ONE_CONTAINER, { code: 2, stdout: '', stderr: 'server closed the connection unexpectedly\n' }]);
+    const failure = applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'LIVE' }, run);
+    await expect(failure).rejects.toThrow(/Fixture 결과 불명\(종료 코드 2\).*server closed.*down -v/s);
+    await expect(failure).rejects.not.toThrow('롤백됨');
+  });
+});
+
+/** 기본 실행기 확인용 가짜 docker 프로세스. 실제 프로세스는 띄우지 않는다. */
+function fakeDocker(result: DockerResult, stdinError?: Error) {
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    stdin: Object.assign(new EventEmitter(), {
+      end: () =>
+        setImmediate(() => {
+          if (stdinError) child.stdin.emit('error', stdinError);
+          child.stdout.end(result.stdout);
+          child.stderr.end(result.stderr);
+          setImmediate(() => child.emit('close', result.code));
+        }),
+    }),
+  });
+  return child;
+}
+
+describe('applyBroadcastState 기본 실행기', () => {
+  afterEach(() => spawnMock.mockReset());
+
+  it('docker를 셸 없이(shell: false) 띄운다', async () => {
+    spawnMock.mockReturnValueOnce(fakeDocker(ONE_CONTAINER)).mockReturnValueOnce(fakeDocker(OK));
+    await applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'LIVE' });
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+    for (const [command, , options] of spawnMock.mock.calls) {
+      expect(command).toBe('docker');
+      expect(options).toMatchObject({ shell: false });
+    }
+  });
+
+  it('SQL을 stdin으로 넘기지 못하면 docker가 0으로 끝나도 성공으로 보지 않는다', async () => {
+    spawnMock
+      .mockReturnValueOnce(fakeDocker(ONE_CONTAINER))
+      .mockReturnValueOnce(fakeDocker(OK, Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })));
+    await expect(applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'LIVE' })).rejects.toThrow(
+      /Fixture 결과 불명.*EPIPE/s,
+    );
+  });
+
+  it('stdin 오류가 있어도 docker가 비정상 종료하면 그 종료 코드와 stderr를 그대로 보고한다', async () => {
+    spawnMock
+      .mockReturnValueOnce(fakeDocker(ONE_CONTAINER))
+      .mockReturnValueOnce(fakeDocker({ code: 3, stdout: '', stderr: 'ERROR:  syntax error\n' }, new Error('write EPIPE')));
+    await expect(applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'LIVE' })).rejects.toThrow(
+      /Fixture 실패\(psql 오류로 롤백됨, 종료 코드 3\).*syntax error/s,
     );
   });
 });

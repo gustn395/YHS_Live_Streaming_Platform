@@ -8,7 +8,8 @@ import { spawn } from 'node:child_process';
  *   `docker exec -i`를 부른다(확인과 실행 사이의 대상 바뀜 방지, 사라졌으면 실패).
  * - 호출: 셸 없이 인자 배열로 docker를 부르고, SQL은 상수 본문을 stdin으로 보낸다. 값은 psql 변수로 넘기고 SQL은 `:'변수'`(리터럴 인용)로만 읽는다.
  * - 원자성: `-1`(한 트랜잭션)·`ON_ERROR_STOP=1`. 대상 행 수가 1이 아니거나 사후 확인이 틀리면 예외로 상태 UPDATE·세션 이력 INSERT를 함께 롤백한다.
- * - 불변식: DB CHECK(BC-D022)에 더해 활성 세션이 사용한 세션 이력에 있는지(BC-D059)와 시각을 확인한다. 시각은 DB `now()` 기준이고,
+ *   롤백을 확인할 수 있는 것은 psql 스크립트 오류(종료 코드 3)뿐이고, 그 밖의 실패는 결과 불명으로 보고하고 E2E 스택 초기화를 안내한다.
+ * - 불변식: DB CHECK(BC-D022)에 더해 활성 세션이 사용한 세션 이력에 있는지(BC-D059)와 시각을 확인한다. 시각 생성은 DB `now()`(트랜잭션 시작 시각), 마감 경과 확인은 `clock_timestamp()`(실제 현재 시각) 기준이고,
  *   INTERRUPTED 마감은 중단 시각 + 180초(BC-D010 도메인 상수와 같은 값)다. 유예를 늘리지 않고 Scheduler도 끄지 않는다.
  * 이 Fixture로 확인하는 것은 상태별 화면·응답 직렬화이고, 실제 Streaming 상태 전이 검증이 아니다(FE-D106 (4)).
  */
@@ -26,6 +27,8 @@ export type DockerRunner = (args: readonly string[], input?: string) => Promise<
 const COMPOSE_PROJECT = 'yhs-e2e';
 const DB_SERVICE = 'postgres';
 const STATES: readonly FixtureState[] = ['LIVE', 'INTERRUPTED', 'ENDED'];
+/** psql 종료 코드 3: ON_ERROR_STOP으로 스크립트 오류에서 멈춤(이 Fixture는 -1이라 롤백 확정). */
+const PSQL_SCRIPT_ERROR = 3;
 /** `docker ps --no-trunc`의 전체 컨테이너 ID. */
 const CONTAINER_ID_PATTERN = /^[0-9a-f]{64}$/;
 /** docker·psql 오류를 그대로 오래 늘어놓지 않는다(실패 출력은 CI 로그에 남는다). */
@@ -84,7 +87,8 @@ BEGIN
       AND EXISTS (SELECT 1 FROM broadcast_stream_sessions s
                    WHERE s.broadcast_id = b_id AND s.stream_session_id = b.active_stream_session_id AND s.used_at = b.started_at)
       AND (target <> 'INTERRUPTED' OR b.reconnect_deadline_at = b.interrupted_at + interval '180 seconds')
-      AND (target <> 'INTERRUPTED' OR b.reconnect_deadline_at > now());
+      -- 마감 경과는 트랜잭션 시작 시각(now())이 아니라 실제 현재 시각으로 본다. 시각 생성은 위의 now() 기준 그대로다
+      AND (target <> 'INTERRUPTED' OR b.reconnect_deadline_at > clock_timestamp());
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Fixture 사후 확인 실패(방송 %)', b_id;
   END IF;
@@ -103,16 +107,25 @@ function clip(text: string): string {
   return trimmed.length > MAX_ERROR_TEXT ? `${trimmed.slice(0, MAX_ERROR_TEXT)}…` : trimmed;
 }
 
-/** 기본 실행기: 셸 없이 docker를 부르고 stdin에 input을 쓴다. */
+/**
+ * 기본 실행기: 셸 없이 docker를 부르고 stdin에 input을 쓴다. stdin 쓰기 오류(EPIPE 등)는 저장해 두고, docker가 0으로 끝나도
+ * 성공으로 보지 않는다(SQL이 다 전달됐는지 알 수 없다). docker가 비정상 종료하면 그 종료 코드와 stderr를 그대로 돌려준다.
+ */
 const runDocker: DockerRunner = (args, input) =>
   new Promise((resolve, reject) => {
     const child = spawn('docker', [...args], { shell: false, windowsHide: true });
     let stdout = '';
     let stderr = '';
+    let stdinError: Error | undefined;
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+    child.stdin.on('error', (error: Error) => (stdinError = error));
     child.on('error', reject);
-    child.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }));
+    child.on('close', (code) => {
+      const exit = code ?? -1;
+      if (exit === 0 && stdinError !== undefined) reject(new Error(`docker stdin 전달 실패: ${stdinError.message}`));
+      else resolve({ code: exit, stdout, stderr });
+    });
     child.stdin.end(input ?? '');
   });
 
@@ -158,16 +171,34 @@ export async function applyBroadcastState(
   if (!STATES.includes(target.state)) throw new Error('Fixture 입력 오류: 허용하지 않은 상태 값입니다');
 
   const containerId = await verifiedE2eDatabaseContainerId(run);
-  const result = await run(
-    [
-      'exec', '-i', containerId,
-      'psql', '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-U', 'yhs', '-d', 'yhs',
-      '-v', `broadcast_id=${target.broadcastId}`, '-v', `owner_id=${target.ownerId}`, '-v', `target_state=${target.state}`,
-      '-f', '-',
-    ],
-    STATE_SQL,
-  );
-  if (result.code !== 0) {
-    throw new Error(`Fixture 실패(롤백됨, 종료 코드 ${result.code}): ${clip(result.stderr)}`);
+  let result: DockerResult;
+  try {
+    result = await run(
+      [
+        'exec', '-i', containerId,
+        'psql', '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-U', 'yhs', '-d', 'yhs',
+        '-v', `broadcast_id=${target.broadcastId}`, '-v', `owner_id=${target.ownerId}`, '-v', `target_state=${target.state}`,
+        '-f', '-',
+      ],
+      STATE_SQL,
+    );
+  } catch (error) {
+    throw unknownOutcome(`: ${error instanceof Error ? error.message : String(error)}`);
   }
+  // 종료 코드 3만 psql 스크립트 오류다: ON_ERROR_STOP + 한 트랜잭션(-1)이라 롤백이 확정된다
+  if (result.code === PSQL_SCRIPT_ERROR) {
+    throw new Error(`Fixture 실패(psql 오류로 롤백됨, 종료 코드 ${result.code}): ${clip(result.stderr)}`);
+  }
+  if (result.code !== 0) throw unknownOutcome(`(종료 코드 ${result.code}): ${clip(result.stderr)}`);
+}
+
+/**
+ * 롤백을 확인하지 못한 실패. 연결 끊김·docker 오류 등에서는 커밋 여부를 알 수 없으므로 롤백됐다고 말하지 않는다.
+ * 자동 재시도·복구는 하지 않고 E2E 스택 초기화를 안내한다.
+ */
+function unknownOutcome(cause: string): Error {
+  return new Error(
+    `Fixture 결과 불명${cause}. 방송 상태·세션 이력이 이미 커밋됐을 수 있습니다. ` +
+      `E2E 스택을 초기화한 뒤(\`docker compose -p ${COMPOSE_PROJECT} -f infrastructure/docker/e2e/compose.yml down -v\`, test-spec 3장) 다시 실행하세요.`,
+  );
 }

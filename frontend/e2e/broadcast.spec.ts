@@ -200,13 +200,14 @@ test('E2E-18 Fixture 4가지 상태의 공개 목록·상세 응답과 화면, J
   await expect(page.getByRole('link', { name: `${token} READY` })).toHaveCount(0);
   await expect(page.getByRole('link', { name: `${token} ENDED` })).toHaveCount(0);
 
-  // React 상세: 4가지 배지와 상태별 시각(BC-D022 상태별 필수 시각만 표시), INTERRUPTED 남은 시간(M-05 이월)
+  // React 상세: 4가지 배지와 상태별 시각(BC-D022 상태별 필수 시각만 표시)을 라벨과 함께, INTERRUPTED 남은 시간(M-05 이월)
   const shownTimes = {
-    READY: ['createdAt'],
-    LIVE: ['startedAt'],
-    ENDED: ['startedAt', 'endedAt'],
-    INTERRUPTED: ['startedAt', 'interruptedAt', 'reconnectDeadlineAt'],
+    READY: { createdAt: '등록' },
+    LIVE: { startedAt: '시작' },
+    ENDED: { startedAt: '시작', endedAt: '종료' },
+    INTERRUPTED: { startedAt: '시작', interruptedAt: '중단', reconnectDeadlineAt: '재연결 마감' },
   } as const;
+  let interruptedDeadline = '';
   for (const state of states) {
     const detailResponse = page.waitForResponse((r: Response) => new URL(r.url()).pathname === `/api/v1/broadcasts/${ids[state]}`);
     await page.goto(`/broadcasts/${ids[state]}`);
@@ -214,15 +215,31 @@ test('E2E-18 Fixture 4가지 상태의 공개 목록·상세 응답과 화면, J
     expect(detail).toMatchObject({ id: ids[state], ownerId, status: state });
     await expect(page.getByRole('heading', { name: `${token} ${state}` })).toBeVisible();
     await expect(page.getByText(STATUS_TEXT[state], { exact: true })).toBeVisible();
-    for (const field of shownTimes[state]) {
+    const fields = Object.entries(shownTimes[state]);
+    for (const [field, label] of fields) {
       expect(detail[field], `${state} ${field}`).toMatch(ISO_INSTANT);
-      await expect(page.locator(`time[datetime="${String(detail[field])}"]`)).toBeVisible();
+      // 그 라벨 줄 안의 <time>이 응답의 그 필드 값이다(시작·종료가 뒤바뀌어도 잡는다)
+      const time = page.locator(`time[datetime="${String(detail[field])}"]`);
+      await expect(time).toBeVisible();
+      await expect(page.locator('p').filter({ has: time }), `${state} ${field} 라벨`).toHaveText(new RegExp(`^${label} `));
     }
-    await expect(page.locator('time'), `${state} 시각 표시 수`).toHaveCount(shownTimes[state].length);
+    await expect(page.locator('time'), `${state} 시각 표시 수`).toHaveCount(fields.length);
+    if (state === 'INTERRUPTED') interruptedDeadline = String(detail.reconnectDeadlineAt);
   }
-  // 마지막 상세가 INTERRUPTED다: 남은 시간과 마감 시각
-  await expect(page.getByText(/남은 시간 \d+분 \d+초/)).toBeVisible();
-  await expect(page.getByText('재연결 마감')).toBeVisible();
+  // 마지막 상세가 INTERRUPTED다: 남은 시간은 마감과 브라우저 시각의 차이(초 올림, FE-D103 (1))로 마감 전에는 양수다.
+  // 화면 값은 읽기 전 마지막 갱신 시점의 값이라 읽기 직전·직후 브라우저 시각으로 범위를 잡고 갱신 지연 1초를 허용한다.
+  // 마감 뒤 0초 안내는 FE-T090(Vitest)이 확인하므로 여기서는 180초를 기다리지 않는다.
+  const remaining = page.getByText(/^남은 시간 \d+분 \d+초$/);
+  await expect(remaining).toBeVisible();
+  const browserNowBeforeRead = await page.evaluate(() => Date.now());
+  const [, minutes, seconds] = /(\d+)분 (\d+)초/.exec((await remaining.textContent()) ?? '') ?? [];
+  const browserNowAfterRead = await page.evaluate(() => Date.now());
+  const shownSeconds = Number(minutes) * 60 + Number(seconds);
+  const deadlineMs = Date.parse(interruptedDeadline);
+  expect(shownSeconds, '남은 시간(초) 하한').toBeGreaterThanOrEqual(
+    Math.max(1, Math.ceil((deadlineMs - browserNowAfterRead) / 1000)),
+  );
+  expect(shownSeconds, '남은 시간(초) 상한').toBeLessThanOrEqual(Math.ceil((deadlineMs - browserNowBeforeRead) / 1000) + 1);
   await expect(page.getByText(/^종료 /)).toHaveCount(0);
 
   // JSP 내 방송 목록 문구와 LIVE·INTERRUPTED 삭제 제한(BC-D041 (2), BC-D043 (2))
