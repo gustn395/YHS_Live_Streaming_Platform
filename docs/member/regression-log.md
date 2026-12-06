@@ -210,4 +210,5 @@
 | 2026-12-06 18:51~18:57 | (S5) `./gradlew :modules:member:test …`(broadcast regression-log 같은 시각 행) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | |
 | 2026-12-06 19:38~19:44 | (broadcast #90 ⑤, main #89 병합 뒤) `./gradlew :modules:member:test …`(broadcast regression-log 같은 시각 행) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | 19:33 첫 실행에서도 member 540 통과(broadcast 테스트 컴파일 실패로 전체 exit 1) |
 | 2026-12-06 20:30~20:39 | (broadcast #90 CodeRabbit 1차 R2) `MemberStatusLockPersistenceTest` 제한 시간 실행 반영 뒤 단독 실행·변이 확인·S5(broadcast regression-log 같은 시각 행) | 성공(exit 0). 단독 6건, S5 member 540 통과. 변이(`lock_timeout` 설정 제거)는 10.6s 시간 제한 실패로 확인 뒤 원복 | |
+| 2026-12-06 21:01~21:08 | (broadcast #90, main #93 병합 뒤) `./gradlew :modules:member:test …`(broadcast regression-log 같은 시각 행) | 성공(exit 0). member 540 통과, 실패·오류·건너뜀 0 | |
 - 미실행: 로컬 전체 `./gradlew clean build`(빌드 정책상 실행하지 않음).
