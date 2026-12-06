@@ -34,8 +34,8 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 | 별칭 | 우선 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
 | BC-FE-01 | P0 | Broadcast API 연동·React 방송 목록 | BC-W04 | 공통 API Client·인증 기반 재사용, FE-U06 결정([BC-U07](decisions.md#2-미결)), 목록·검색·페이징·상태 표시, 비로그인 조회 | #73 | 완료(PR #76, [FE-W13](../frontend/broadcast/PROGRESS.md#1-작업-상태)) |
-| BC-FE-02 | P0 | React 방송 상세·상태별 UI·재연결 안내 | BC-FE-01, BC-W02 | 상태 갱신 방식 결정(BC-U07), 남은 시간은 서버의 `reconnectDeadlineAt` 기준, 0초가 돼도 ENDED로 확정하지 않음, 4가지 상태 MSW 테스트 | #83 | 진행 중([FE-W14](../frontend/broadcast/PROGRESS.md#1-작업-상태)) |
-| BC-FE-03 | P2 | Broadcast 독립 E2E | BC-FE-01, BC-FE-02, BC-W07, BC-W14 | React↔JSP 흐름(로그인 뒤 `/manage` 복귀 포함), 인증·권한·오류, 불변식을 지키는 SQL Fixture로 4가지 상태([BC-D014](decisions.md#1-확정-결정)) | — | 대기 |
+| BC-FE-02 | P0 | React 방송 상세·상태별 UI·재연결 안내 | BC-FE-01, BC-W02 | 상태 갱신 방식 결정(BC-U07), 남은 시간은 서버의 `reconnectDeadlineAt` 기준, 0초가 돼도 ENDED로 확정하지 않음, 4가지 상태 MSW 테스트 | #83 | 완료(PR #85, [FE-W14](../frontend/broadcast/PROGRESS.md#1-작업-상태)) |
+| BC-FE-03 | P2 | Broadcast 독립 E2E | BC-FE-01, BC-FE-02, BC-W07, BC-W14 | React↔JSP 흐름(로그인 뒤 `/manage` 복귀 포함), 인증·권한·오류, 불변식을 지키는 SQL Fixture로 4가지 상태([BC-D014](decisions.md#1-확정-결정)). 세부 [FE-D105·FE-D106](../frontend/broadcast/decisions.md#1-확정-결정)·[FE-D107](../frontend/decisions.md#1-확정-결정), E2E-16~E2E-19 | #87 | 진행 중(구현·검증 완료, Merge 전, [FE-W15](../frontend/broadcast/PROGRESS.md#1-작업-상태)) |
 
 ### 다른 모듈로 이관한 작업
 
@@ -53,5 +53,6 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 - 배포 전 확인(BC-BE-09, [BC-D059](decisions.md#1-확정-결정) (6), PR #82 CodeRabbit R5): 사용한 세션 backfill은 마이그레이션 때 한 번만 돈다. 단일 인스턴스 배포([G-D016](../policy.md#3-공통-결정-이력))라도 배포 중 구버전 쓰기가 없다고 단정하지 않는다. 순서: (1) 마이그레이션 전에 구버전의 쓰기(방송 시작)를 멈춘다. (2) 마이그레이션 뒤, 그리고 구버전으로 롤백했다가 다시 올린 뒤에는 트래픽을 열기 전에 현재 세션이 이력에 없는 방송을 찾는다(`SELECT b.id FROM broadcasts b WHERE b.active_stream_session_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM broadcast_stream_sessions s WHERE s.broadcast_id = b.id AND s.stream_session_id = b.active_stream_session_id)`). (3) 있으면 같은 backfill로 현재 세션을 채우고(`INSERT … SELECT id, active_stream_session_id, started_at … ON CONFLICT DO NOTHING`) (2)를 다시 조회해 0건을 확인한다. (4) 그 뒤에 트래픽(재연결)을 연다. 한계: 이 SQL은 현재 세션만 복구한다. 누락 상태에서 재연결로 세션이 바뀐 방송의 과거 세션은 복구할 수 없다.
 - BC-W08~W10의 실제 미디어 연동과 원문 완료 기준 2는 Streaming 모듈 구현이 필요하다([BC-D014](decisions.md#1-확정-결정)). Broadcast 독립 구현·검증은 막지 않는다.
-- BC-FE-03(#87) E2E-16("서비스로 돌아가기" 링크)은 BC-W14(#91) Merge 뒤 main을 반영해 다시 검증한다(FE 단언 유지, [BC-D070](decisions.md#1-확정-결정)). main 병합 때 PROGRESS의 양쪽 변경(BC-FE-02·BC-FE-03 행과 BC-W14 선행)을 모두 살린다.
+- ~~BC-FE-03(#87) E2E-16("서비스로 돌아가기" 링크)은 BC-W14(#91) Merge 뒤 main을 반영해 다시 검증한다(FE 단언 유지, [BC-D070](decisions.md#1-확정-결정)). main 병합 때 PROGRESS의 양쪽 변경(BC-FE-02·BC-FE-03 행과 BC-W14 선행)을 모두 살린다.~~ — 해소: main 9e03f2d 반영 뒤 E2E-16 통과, 양쪽 변경 보존(2026-12-06, [FE broadcast regression-log](../frontend/broadcast/regression-log.md)).
+- 후속 후보(BC-FE-03 #87, [FE-D106](../frontend/broadcast/decisions.md#1-확정-결정) (5)): JSP 내 방송 목록에서 React 공개 상세로 가는 링크([BC-D041](decisions.md#1-확정-결정)이 React 상세 뒤로 미룬 부분). BC-FE-03은 운영 코드를 바꾸지 않아 넣지 않았다. 별도 Issue는 착수 때 만든다.
 - ~~BC-FE-01은 frontend Worktree 작업 순서(FE-09 진행 중) 뒤에 시작한다.~~ — 해소: FE-W13(#73)으로 착수.
