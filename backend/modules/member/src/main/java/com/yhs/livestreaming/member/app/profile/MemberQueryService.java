@@ -54,7 +54,7 @@ class MemberQueryService implements MemberQueryApi {
     }
 
     /** 내부 상태를 공개 상태로 옮긴다. 내부 상태가 늘면 컴파일 오류로 알 수 있게 switch로 둔다. */
-    private static MemberAccountStatus toPublic(AccountStatus status) {
+    static MemberAccountStatus toPublic(AccountStatus status) {
         return switch (status) {
             case PENDING -> MemberAccountStatus.PENDING;
             case ACTIVE -> MemberAccountStatus.ACTIVE;
