@@ -19,8 +19,10 @@ EXPECTED_CADDY_IMAGE="caddy:2.11.9-alpine"
 HTTPS_PORT=8443
 API="http://127.0.0.1:9997"
 # 테스트용 경로 이름(송출 경로 식별자 형식: 소문자 hex 32자, ST-D007). 실제 방송 값이 아니다.
+# HEX_A는 송출하지 않는 경로(공개 범위 확인용), HEX_B는 이번 실행만 쓰는 송출 경로다(동시에 실행된 다른 smoke와 겹치지 않게).
 HEX_A="0123456789abcdef0123456789abcdef"
-HEX_B="fedcba9876543210fedcba9876543210"
+HEX_B=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+RUN_ID=${HEX_B:0:8}
 
 pass=0
 fail=0
@@ -32,7 +34,12 @@ if [ ! -f .env ]; then
   echo "[FAIL] infrastructure/docker/streaming/.env가 없습니다. .env.example을 복사해 STREAMING_LAN_IP를 설정하세요."
   exit 1
 fi
-LAN_IP=$(grep -E '^STREAMING_LAN_IP=' .env | tail -1 | cut -d= -f2 | tr -d '[:space:]\r')
+# Compose가 해석한 값(따옴표 제거·변수 치환 뒤)을 쓴다. MediaMTX에 실제로 들어가는 값과 같다.
+LAN_IP=$($COMPOSE config 2>/dev/null | grep -E '^ +MTX_WEBRTCADDITIONALHOSTS:' | head -1 | cut -d: -f2- | tr -d "[:space:]\"'")
+if [ -z "$LAN_IP" ]; then
+  echo "[FAIL] Compose 설정에서 STREAMING_LAN_IP를 읽지 못했습니다($COMPOSE config)."
+  exit 1
+fi
 BASE="https://${LAN_IP}:${HTTPS_PORT}"
 TMP=$(mktemp -d)
 PUBS=()
@@ -167,15 +174,26 @@ out=$($COMPOSE exec -T mediamtx wget -qO- -T 5 --post-data 'v=0' --header 'Conte
 echo "$out" | grep -q '400' && ok "MediaMTX 직접: 허용하지 않은 경로 live/smoke 송출 → 400" || ng "MediaMTX 직접 live/smoke 응답: $out"
 
 echo "-- 7. 실제 WHIP 세션 (ffmpeg 테스트 송출, Caddy 경유)"
-publish() { # publish <컨테이너 이름> <경로 이름>
-  docker run -d --rm --name "$1" --entrypoint ffmpeg "$EXPECTED_MEDIAMTX_IMAGE" \
+PUB_ID=""
+publish() { # publish <컨테이너 이름> <경로 이름> → 성공하면 PUB_ID에 컨테이너 ID, 이번 실행이 만든 것만 정리 대상
+  PUB_ID=$(docker run -d --rm --name "$1-$RUN_ID" --entrypoint ffmpeg "$EXPECTED_MEDIAMTX_IMAGE" \
     -hide_banner -loglevel debug -re \
     -f lavfi -i "testsrc=size=320x240:rate=15" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
     -c:v libx264 -profile:v baseline -preset ultrafast -tune zerolatency -g 30 -pix_fmt yuv420p \
-    -c:a libopus -ac 2 -t 120 -f whip "$BASE/live/$2/whip" >/dev/null 2>&1
-  PUBS+=("$1")
+    -c:a libopus -ac 2 -t 120 -f whip "$BASE/live/$2/whip" 2>/dev/null) || PUB_ID=""
+  [ -n "$PUB_ID" ] && PUBS+=("$PUB_ID")
 }
-path_ready() { curl -s --max-time 3 "$API/v3/paths/get/live/$1" | grep -q '"ready":true'; }
+# 경로 상태: ready / gone(정상 응답으로 송출 없음 확인) / error(요청 실패·Timeout·예상하지 않은 응답)
+path_state() {
+  local body code
+  body=$(curl -s --max-time 3 -w '\n%{http_code}' "$API/v3/paths/get/live/$1") || { echo error; return; }
+  code=${body##*$'\n'}; body=${body%$'\n'*}
+  if [ "$code" = "200" ] && echo "$body" | grep -q '"ready":true'; then echo ready
+  elif [ "$code" = "200" ] && echo "$body" | grep -q '"ready":false'; then echo gone
+  elif [ "$code" = "404" ] && echo "$body" | grep -q '"path not found"'; then echo gone
+  else echo error; fi
+}
+path_ready() { [ "$(path_state "$1")" = "ready" ]; }
 source_id() { # 경로의 현재 송출 세션 id
   curl -s --max-time 3 "$API/v3/paths/get/live/$1" | grep -oE '"source":\{[^}]*\}' | grep -oE '"id":"[0-9a-f-]{36}"' | grep -oE '[0-9a-f-]{36}'
 }
@@ -184,11 +202,13 @@ wait_until() { # wait_until <초> <명령...>
   for _ in $(seq 1 "$n"); do "$@" && return 0; sleep 1; done
   return 1
 }
-not_ready() { ! path_ready "$1"; }
+not_ready() { [ "$(path_state "$1")" = "gone" ]; }
 
 T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 publish yhs-streaming-smoke-pub1 "$HEX_B"
-if wait_until 20 path_ready "$HEX_B"; then
+PUB1_ID=$PUB_ID
+info "이번 실행 경로: live/$HEX_B, 송출 컨테이너: ${PUB1_ID:0:12}"
+if [ -n "$PUB1_ID" ] && wait_until 20 path_ready "$HEX_B"; then
   ok "ffmpeg WHIP 송출 → live/<hex32> ready (Caddy 경유 POST·ICE UDP 성공)"
   sid=$(source_id "$HEX_B")
   info "송출 세션 id: ${sid:-없음}"
@@ -202,7 +222,7 @@ if wait_until 20 path_ready "$HEX_B"; then
   else
     ng "기존 송출 세션이 바뀜: 전 ${sid:-없음} → 후 ${sid2:-없음}"
   fi
-  if $COMPOSE logs --since "$T0" mediamtx 2>/dev/null | grep -q "someone is already publishing"; then
+  if $COMPOSE logs --since "$T0" mediamtx 2>/dev/null | grep -q "someone is already publishing to path 'live/$HEX_B'"; then
     ok "MediaMTX가 두 번째 송출을 거부함 (someone is already publishing)"
   else
     ng "MediaMTX 로그에 두 번째 송출 거부 기록 없음"
@@ -210,7 +230,7 @@ if wait_until 20 path_ready "$HEX_B"; then
 
   # Location 기반 세션 종료: WHIP 응답의 Location(/live/<hex32>/whip/<세션 secret>)에 Caddy 경유 DELETE.
   # Location의 마지막 값은 Control API의 세션 id와 다른 값이다(id만으로는 종료할 수 없음).
-  loc=$(docker logs yhs-streaming-smoke-pub1 2>&1 | grep -oE "location=https://[^,]+" | head -1 | cut -d= -f2-)
+  loc=$(docker logs "$PUB1_ID" 2>&1 | grep -oE "location=https://[^,]+" | head -1 | cut -d= -f2-)
   if [ -n "$loc" ]; then
     lpath="/${loc#https://*/}"
     info "Location: $lpath"
@@ -223,8 +243,8 @@ if wait_until 20 path_ready "$HEX_B"; then
     ng "ffmpeg 로그에서 Location을 찾지 못함"
   fi
 else
-  ng "ffmpeg WHIP 송출 실패 (20초 안에 ready 아님)"
-  info "$(docker logs yhs-streaming-smoke-pub1 2>&1 | tail -5)"
+  ng "ffmpeg WHIP 송출 실패 (컨테이너 생성 실패 또는 20초 안에 ready 아님, 경로 상태 $(path_state "$HEX_B"))"
+  [ -n "$PUB1_ID" ] && info "$(docker logs "$PUB1_ID" 2>&1 | tail -5)"
 fi
 
 echo

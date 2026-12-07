@@ -31,3 +31,5 @@
 | 2026-12-07 15:45 | `bash infrastructure/docker/streaming/smoke.sh` (S6 재리뷰 반영 뒤 S5 재검증) | 성공(exit 0). PASS 55 / FAIL 0 | MediaMTX 기대 버전을 변수 하나로 정리. 문서 상대 링크 검사 깨진 링크 0 |
 | 2026-12-07 17:52 | `bash infrastructure/docker/streaming/smoke.sh` (S5, 재리뷰 반영 뒤) | 성공(exit 0). PASS 55 / FAIL 0 | 문서 상대 링크 깨진 링크 0, 변경 범위 `docs/`·`infrastructure/`만, 비밀값 패턴 없음 |
 | 2026-12-07 17:53 | `.\gradlew.bat :app:build` (Commit 직전, backend) | 성공(exit 0). BUILD SUCCESSFUL, 36 tasks(1 executed, 35 up-to-date) | 이번 변경에 Java 코드 없음(인프라·문서만) |
+| 2026-12-07 18:20 | 대조군(smoke 함수 추출 실행, `.env` 임시 변경 뒤 원복·해시 확인) | Control API 연결 거부·엉뚱한 응답 → `error`(종료로 판정 안 함), 없는 경로 404 → `gone`, `docker run` 실패 → 정리 대상 0개. `.env` 값 `"…"`·`'…'`·따옴표 없음 → 새 파서 모두 `172.30.1.51`(옛 파서는 따옴표 포함) | PR CodeRabbit R2~R4·Architecture 반영 확인 |
+| 2026-12-07 18:22 | `bash infrastructure/docker/streaming/smoke.sh` 단독 1회 + 동시 2회 | 성공. 세 실행 모두 PASS 55 / FAIL 0(exit 0), 실행마다 다른 송출 경로·컨테이너, 끝난 뒤 smoke 컨테이너 0개 | 송출 경로는 실행마다 난수 hex 32자, 정리·로그 조회는 이번 실행이 만든 컨테이너 ID만 |
