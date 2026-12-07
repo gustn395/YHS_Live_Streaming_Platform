@@ -55,7 +55,9 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
 - WHIP `Authorization: Bearer` 값에 콜론이 하나 있으면 user·pass로 나뉜다. WebRTC에서 쿼리의 `token`은 토큰으로 뽑히지 않고 `query`로 그대로 전달된다(자격증명은 콜론 없는 base64url, [ST-D014](decisions.md#1-확정-결정)).
 - 인증 요청의 `id`, Control API WebRTC 세션 `id`, paths의 `source.id`, Hook 환경변수 `MTX_SOURCE_ID`는 같은 값이다.
 - Hook(`runOnAvailable`·`runOnUnavailable`)은 셸 없이 실행되는 외부 명령이고 기본 이미지에는 셸·HTTP 도구가 없다. crash·강제 종료 때는 실행되지 않는다(수신 방식 [ST-D006](decisions.md#1-확정-결정), 유실 보완 [ST-U11](decisions.md#2-미결)).
-- Control API 정식 경로는 `/v3/paths/{list,get}`, `/v3/webrtc/sessions/{list,get,kick}`이다. 경로 단위 강제 종료는 없고 송출 세션 `id`로 끊는다([ST-U03](decisions.md#2-미결)).
+- Control API 정식 경로는 `/v3/paths/{list,get}`, `/v3/webrtc/sessions/{list,get,kick}`이다. 경로 단위 강제 종료는 없고 송출 세션 `id`로 끊는다(연결 종료 Client는 ST-W13, [ST-D018](decisions.md#1-확정-결정)).
+  WebRTC 세션 조회 응답의 `peerConnectionEstablished`는 ICE·DTLS 연결 성립 뒤에만 true이고(실패하면 세션 삭제, 핸드셰이크 기본 10초), 송출 세션은 성립 뒤 경로 송출자로
+  등록되며 송출자에서 빠지면 끝난다. 없는 세션은 404, UUID가 아닌 `id`는 400이다. 대사 포트는 이 세션 조회로 판정한다([ST-D015](decisions.md#1-확정-결정)).
 - `overridePublisher` 기본값은 true(새 송출이 기존 송출을 교체)다. 이 프로젝트는 false로 둔다([ST-D008](decisions.md#1-확정-결정)).
 - 시청자 수 후보 자료: paths의 `readers` 배열(WHEP 세션 포함)([ST-U12](decisions.md#2-미결)).
 
@@ -114,7 +116,7 @@ stateDiagram-v2
 
 2026-12-07 저장소 기준.
 
-- 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock), 테스트용
+- 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock), `:modules:broadcast`(공개 계약 `broadcast.app.api`만, ST-W08), 테스트용
   Testcontainers PostgreSQL·Flyway(broadcast와 같은 묶음).
 - 송출 세션(ST-W07, [ST-D011](decisions.md#1-확정-결정)~[ST-D014](decisions.md#1-확정-결정)):
   - `domain/StreamSession`(Entity, `@Version Long`이 null이면 새 엔티티로 INSERT): 생성 `prepare(id, broadcastId, publisherId, credentialHash, credentialExpiresAt)`,
@@ -134,20 +136,26 @@ stateDiagram-v2
   제약: `uk_stream_sessions_credential_hash`, 해시 형식 CHECK(`^[0-9a-f]{64}$`), 상태 CHECK, 상태별 불변식 CHECK(PREPARING: 연결·시작·종료 없음 / CONNECTING: 연결만 /
   ACTIVE·STOPPING: 연결·시작, 종료 없음 / CLOSED: 종료, 시작했으면 연결 있음 / FAILED: 종료, 시작 없음), 시각 순서 CHECK, 부분 UNIQUE
   `ux_stream_sessions_valid_broadcast`(broadcast_id, 유효 4상태).
-- broadcast 쪽 계약(BC-W08~W10)은 main에 있고 대사 포트 구현체는 없다(broadcast는 WARN 뒤 LIVE 대사를 건너뜀, [broadcast module.md 2장](../broadcast/module.md#2-as-is)).
-- 인프라(ST-W06, #99): [compose.yml](../../infrastructure/docker/streaming/compose.yml)(MediaMTX `1.21.4-ffmpeg`·Caddy `2.11.9-alpine`, Bridge `10.251.0.0/24`),
-  [mediamtx.yml](../../infrastructure/mediamtx/mediamtx.yml), [Caddyfile](../../infrastructure/caddy/Caddyfile), 자동 확인 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh).
-  권한·Hook·테스트 페이지 등 현재 구성 상태와 실행·설정은 [media-protocol.md](media-protocol.md) 1장.
-- 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionServiceIntegrationTest`
+- 대사 포트 구현(ST-W08). 판정 규칙은 [ST-D015](decisions.md#1-확정-결정), Timeout은 [ST-D016](decisions.md#1-확정-결정), 등록 방식은 [ST-D017](decisions.md#1-확정-결정)이다:
+  - `app/StreamActivityLookup`(`ActiveStreamLookup` 구현, 조건 없이 `@Component`): `findById`로 세션을 먼저 읽고(Repository 호출의 조회 트랜잭션만, 바깥 트랜잭션 없음)
+    상태별로 판정한다. 연결 식별자는 정규 UUID 표기인지 검사하고, MediaMTX 조회는 포트 `app/MediaSessionReader`(결과 `PublishSessionState`)로 한다.
+    `DataAccessException`만 UNAVAILABLE로 바꾼다. 세션을 바꾸지 않는다.
+  - `out/MediaMtxSessionClient`(포트 구현): `RestClient` + `JdkClientHttpRequestFactory`로 `GET /v3/webrtc/sessions/get/{id}`를 부르고 응답 필드(`id`·`state`·
+    `peerConnectionEstablished`, 404의 `error`)만 record로 읽는다(전역 Jackson 설정 변경 없음). `RestClientException`(통신 실패·Timeout·역직렬화 실패)만 UNKNOWN으로
+    바꾸고 재시도하지 않는다. 로그에는 가장 구체적인 원인 클래스 이름과 HTTP 상태 코드만 남긴다(예외 메시지·응답 본문·식별자 없음).
+  - `out/MediaMtxProperties`(`streaming.mediamtx.api-base-url`·`connect-timeout`·`read-timeout`, 기본값과 기동 실패 조건은 ST-D016). 기동 중 MediaMTX를 부르지 않는다.
+  - broadcast의 `ObjectProvider` 조회·구현체 누락 WARN은 그대로이고, 이제 운영 앱에서는 구현체가 있어 기동 LIVE 대사가 실행된다([broadcast module.md 2장](../broadcast/module.md#2-as-is)).
+- 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionServiceIntegrationTest`·
+  `StreamActivityLookupTest`·`MediaMtxSessionClientTest`(JDK HttpServer 스텁)·`MediaMtxPropertiesTest`, app `StreamingReconciliationIntegrationTest`(실제 구현체로 기동 LIVE 대사)
   (영속성 3클래스는 실제 PostgreSQL). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh). 실행 결과는 [regression-log.md](regression-log.md).
 
 ## 3. 공개 API
 
-- 해당 없음 (구현 전)
+- REST API는 없다(송출 준비 API는 ST-W09). 다른 모듈에 내보내는 것은 broadcast 대사 포트 `ActiveStreamLookup`의 구현체 `StreamActivityLookup` Bean뿐이다(계약은 broadcast 소유).
 
 ## 4. 다른 모듈 의존
 
-- To-Be 의존 방향은 1.1과 [BC-D007](../broadcast/decisions.md#1-확정-결정)이다. 현재 코드 의존은 global(JPA 공통 설정·BaseTimeEntity·Clock)뿐이고 broadcast·member 의존은 아직 없다.
+- To-Be 의존 방향은 1.1과 [BC-D007](../broadcast/decisions.md#1-확정-결정)이다. 현재 코드 의존은 global(JPA 공통 설정·BaseTimeEntity·Clock)과 broadcast 공개 계약(`broadcast.app.api`의 `ActiveStreamLookup`·`ActiveStreamStatus`)이고 member 의존은 없다.
 
 ## 5. 데이터 모델
 

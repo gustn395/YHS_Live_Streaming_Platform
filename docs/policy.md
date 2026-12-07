@@ -57,12 +57,13 @@
 
 ### streaming
 
-구현 중인 확정 규칙이다(송출 세션 저장 구조까지 구현, 발급·인증 API는 미구현). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
+구현 중인 확정 규칙이다(송출 세션 저장 구조와 broadcast 대사 포트까지 구현, 발급·인증 API는 미구현). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
 
 - 송출 세션 상태는 PREPARING·CONNECTING·ACTIVE·STOPPING·CLOSED·FAILED이고 정해진 전이만 허용한다([ST-D011](streaming/decisions.md#1-확정-결정)).
 - 방송당 유효 세션(끝나지 않은 PREPARING·CONNECTING·ACTIVE·STOPPING)은 하나다. 새 세션 요청은 기존 세션이 PREPARING이면 그 세션을 닫고(만료 전 CLOSED, 만료 FAILED) 새로 만들고, CONNECTING 이후면 거부한다. 같은 세션을 두고 경쟁하면 한쪽만 반영되고 자동 재시도하지 않는다([ST-D012](streaming/decisions.md#1-확정-결정)).
 - 송출 자격증명은 `now >= 만료 시각`이면 만료이고 사용하는 시점에 판정한다. 만료는 새 세션 요청·Publish 인증에서만 쓰고 송출 중인 세션을 끝내지 않는다([ST-D013](streaming/decisions.md#1-확정-결정)).
 - 송출 자격증명은 서버가 만든 256비트 난수이고, 원문은 저장·로깅하지 않고 SHA-256 해시만 저장한다([ST-D014](streaming/decisions.md#1-확정-결정)).
+- broadcast 대사 포트의 송출 활성 여부는 MediaMTX의 실제 송출 세션으로 판정하고 DB 상태만으로 정하지 않는다. 조회 장애·Timeout·응답 이상은 비활성이 아니라 조회 불가다([ST-D015](streaming/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력
 

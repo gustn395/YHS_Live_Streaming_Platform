@@ -74,7 +74,7 @@
   `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
   `BroadcastOpenApiConfig`(생성·수정·삭제의 쿠키·CSRF 요구를 하나로 합침). Controller의 지역 예외 처리기가 `OptimisticLockingFailureException`을 409로 변환한다.
 - 공개 이벤트: `app.api.BroadcastDeletedEvent`(불변 record). 서비스의 삭제 트랜잭션 안에서 발행한다. 실제 업무 소비자는 아직 없고 테스트 소비자는 `AFTER_COMMIT`을 사용한다(G-D019·BC-U06).
-- Streaming 연계 공개 계약(BC-W08, Issue #79, PR #81): 계약 타입은 3장 "다른 모듈용 공개 계약" 표. 대사 포트는 구현체 없음, 호출은 BC-W10 기동 대사(아래 항목).
+- Streaming 연계 공개 계약(BC-W08, Issue #79, PR #81): 계약 타입은 3장 "다른 모듈용 공개 계약" 표. 대사 포트 구현체는 streaming `StreamActivityLookup`(ST-W08, [ST-D017](../streaming/decisions.md#1-확정-결정)), 호출은 BC-W10 기동 대사(아래 항목).
   구현은 app `BroadcastLifecycleService`([BC-D050](decisions.md#1-확정-결정)~[BC-D058](decisions.md#1-확정-결정)):
   전이 명령은 `@Transactional(propagation = NEVER)` 안에서 `TransactionOperations`(Spring Boot 기본 `TransactionTemplate` Bean)로 트랜잭션을 열고,
   commit 실패로 롤백이 끝난 뒤 그 바깥에서 `ObjectOptimisticLockingFailureException`만 `CONFLICT`로 바꾼다(실제 commit flush 예외 체인: `StaleObjectStateException` → `StaleStateException`).

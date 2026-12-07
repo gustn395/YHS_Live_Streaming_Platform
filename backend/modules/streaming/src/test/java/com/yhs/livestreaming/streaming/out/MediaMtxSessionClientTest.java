@@ -1,0 +1,188 @@
+package com.yhs.livestreaming.streaming.out;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.sun.net.httpserver.HttpServer;
+import com.yhs.livestreaming.streaming.app.PublishSessionState;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * ST-T025 (2)·ST-T023 ST-W08 몫: Control API 세션 조회 응답의 판정(ST-D015 (2))과 Timeout·통신 실패(ST-D016). 응답 모양은 MediaMTX
+ * v1.21.4 실측(2026-12-07): 세션 없음은 JSON 404 {@code session not found}, 잘못된 경로는 text/plain 404다.
+ */
+class MediaMtxSessionClientTest {
+
+    private static final UUID CONNECTION_ID = UUID.fromString("6b1f2a3c-4d5e-4f60-8a7b-9c0d1e2f3a4b");
+
+    private HttpServer server;
+    private final AtomicReference<String> requestedPath = new AtomicReference<>();
+    private volatile Responder responder;
+
+    @FunctionalInterface
+    private interface Responder {
+        void respond(com.sun.net.httpserver.HttpExchange exchange) throws IOException;
+    }
+
+    @BeforeEach
+    void startServer() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            requestedPath.set(exchange.getRequestURI().getPath());
+            try {
+                responder.respond(exchange);
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+    }
+
+    @AfterEach
+    void stopServer() {
+        server.stop(0);
+    }
+
+    @Test
+    void establishedPublishSessionWithSameIdIsPublishing() {
+        respondJson(200, sessionJson(CONNECTION_ID.toString(), "publish", true));
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.PUBLISHING);
+        assertThat(requestedPath.get()).isEqualTo("/v3/webrtc/sessions/get/" + CONNECTION_ID);
+    }
+
+    @Test
+    void publishSessionNotYetEstablishedIsUnknown() {
+        respondJson(200, sessionJson(CONNECTION_ID.toString(), "publish", false));
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void readSessionIsUnknown() {
+        respondJson(200, sessionJson(CONNECTION_ID.toString(), "read", true));
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void differentIdIsUnknown() {
+        respondJson(200, sessionJson(UUID.randomUUID().toString(), "publish", true));
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void missingRequiredFieldIsUnknown() {
+        respondJson(200, "{\"id\":\"" + CONNECTION_ID + "\",\"state\":\"publish\"}");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void malformedJsonIsUnknown() {
+        respondJson(200, "{\"id\":");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void sessionNotFoundIsAbsent() {
+        respondJson(404, "{\"status\":\"error\",\"error\":\"session not found\"}");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.ABSENT);
+    }
+
+    @Test
+    void routeNotFoundIsUnknown() {
+        respond(404, "text/plain", "404 page not found");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void otherJsonNotFoundIsUnknown() {
+        respondJson(404, "{\"status\":\"error\",\"error\":\"path not found\"}");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void badRequestIsUnknown() {
+        respondJson(400, "{\"status\":\"error\",\"error\":\"invalid UUID length: 10\"}");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void serverErrorIsUnknown() {
+        respondJson(500, "{\"status\":\"error\",\"error\":\"boom\"}");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void readTimeoutIsUnknown() {
+        responder = exchange -> {
+            try {
+                Thread.sleep(1_500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            write(exchange, 200, "application/json", sessionJson(CONNECTION_ID.toString(), "publish", true));
+        };
+
+        assertThat(client(Duration.ofMillis(200)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void connectionRefusedIsUnknown() throws IOException {
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        MediaMtxSessionClient refused = new MediaMtxSessionClient(new MediaMtxProperties(
+                URI.create("http://127.0.0.1:" + closedPort), Duration.ofSeconds(1), Duration.ofSeconds(1)));
+
+        assertThat(refused.findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    private MediaMtxSessionClient client(Duration readTimeout) {
+        URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+        return new MediaMtxSessionClient(new MediaMtxProperties(base, Duration.ofSeconds(1), readTimeout));
+    }
+
+    private static String sessionJson(String id, String state, boolean established) {
+        return "{\"id\":\"" + id + "\",\"created\":\"2026-12-07T10:00:00Z\",\"remoteAddr\":\"10.251.0.1:5000\","
+                + "\"peerConnectionEstablished\":" + established + ",\"state\":\"" + state + "\","
+                + "\"path\":\"live/0123456789abcdef0123456789abcdef\",\"query\":\"\",\"inboundBytes\":100}";
+    }
+
+    private void respondJson(int status, String body) {
+        respond(status, "application/json; charset=utf-8", body);
+    }
+
+    private void respond(int status, String contentType, String body) {
+        responder = exchange -> write(exchange, status, contentType, body);
+    }
+
+    private static void write(com.sun.net.httpserver.HttpExchange exchange, int status, String contentType, String body)
+            throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+}

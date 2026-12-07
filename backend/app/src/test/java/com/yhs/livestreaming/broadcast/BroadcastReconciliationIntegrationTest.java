@@ -25,6 +25,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -156,6 +157,7 @@ class BroadcastReconciliationIntegrationTest {
     @TestConfiguration(proxyBeanMethods = false)
     static class PortConfiguration {
         @Bean
+        @Primary // ST-D017로 Streaming 실제 구현체도 등록되므로 이 테스트의 대역을 우선한다
         FakePort fakePort() {
             return new FakePort();
         }

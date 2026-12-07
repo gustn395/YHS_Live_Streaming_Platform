@@ -14,6 +14,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionResult;
 import com.yhs.livestreaming.broadcast.app.api.PublishAllowance;
+import com.yhs.livestreaming.streaming.app.StreamActivityLookup;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.List;
@@ -210,8 +211,10 @@ class BroadcastLifecycleIntegrationTest {
     }
 
     @Test
-    void contextStartsWithoutActiveStreamLookupImplementation() throws NoSuchMethodException {
-        assertThat(context.getBeanProvider(ActiveStreamLookup.class).getIfAvailable()).isNull();
+    void contextHasExactlyOneStreamingActiveStreamLookup() throws NoSuchMethodException {
+        // ST-D017(ST-W08): Streaming 구현체가 조건 없이 하나 등록된다. MediaMTX 연결은 기동 조건이 아니다(기동 중 호출 없음).
+        assertThat(context.getBeansOfType(ActiveStreamLookup.class).values())
+                .singleElement().isInstanceOf(StreamActivityLookup.class);
         // BC-T065(BC-W10 변경): 포트는 방송 ID와 송출 세션 ID로 그 세션의 활성 여부를 묻는다(BC-D063).
         assertThat(ActiveStreamLookup.class.getMethod("findActiveStream", long.class, UUID.class).getReturnType())
                 .isEqualTo(ActiveStreamStatus.class);
