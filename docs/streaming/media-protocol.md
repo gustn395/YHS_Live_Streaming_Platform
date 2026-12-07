@@ -88,6 +88,11 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
 
 ffmpeg 테스트 송출은 같은 PC의 컨테이너에서 하므로 ICE 후보가 `127.0.0.1`·`prflx`로 잡힌다. LAN의 다른 기기 경로를 대신하지 않는다.
 
+- 1절(대상 Compose `yhs-streaming` 확인)이 하나라도 실패하면 송출 테스트를 만들기 전에 멈춘다(같은 포트의 다른 구성에 송출하지 않음).
+- 송출 경로·컨테이너는 실행마다 다르고, 컨테이너에는 실행 라벨 `yhs-streaming-smoke-run=<경로 hex>`를 붙인다. 종료·Ctrl+C·TERM 때 이 라벨로 정리하고,
+  남은 컨테이너가 있으면 FAIL로 알린다. 한계: SIGKILL 등으로 정리가 실행되지 않으면 컨테이너는 120초 뒤 스스로 끝나고 지워진다. 그 전에는
+  `docker ps -a --filter label=yhs-streaming-smoke-run`으로 찾아 지운다. 실행 잠금이나 별도 복구 장치는 두지 않는다.
+
 ### 2.3 수동 확인 (실기기)
 
 결과는 [regression-log.md](regression-log.md)에 적는다. 2026-12-07 ST-W06 실측(Android 1대) 결과도 그곳에 있다. iOS Safari는 미검증이다.

@@ -5,6 +5,8 @@
 #           Caddy 경로 공개 범위(WHIP/WHEP·Location 세션만 전달, /internal/** 차단),
 #           실제 WHIP 세션(ffmpeg 테스트 송출)으로 Location 기반 세션 종료와 중복 송출 거부(ST-T005 인프라 몫).
 # 확인하지 않는 것: 브라우저·모바일 실기기 송출·시청, 경로 점유 시간(수동, regression-log에 기록).
+# 정리: 종료·Ctrl+C·TERM 때 이번 실행 라벨의 송출 컨테이너를 지우고, 남으면 FAIL로 알린다. SIGKILL 등으로 정리가 돌지
+#       못하면 송출 컨테이너는 120초(-t 120) 뒤 스스로 끝나고 --rm으로 지워진다. 그 전에는 라벨로 찾아 지운다.
 #
 # 사용법(저장소 루트, Git Bash):  bash infrastructure/docker/streaming/smoke.sh
 # 필요 도구: docker(compose), curl, openssl
@@ -43,11 +45,23 @@ fi
 BASE="https://${LAN_IP}:${HTTPS_PORT}"
 TMP=$(mktemp -d)
 PUBS=()
+# 이번 실행이 만든 송출 컨테이너에 붙이는 라벨. ID를 기록하기 전에 중단돼도 이 라벨로 찾아 정리한다(다른 실행 것은 건드리지 않음).
+RUN_LABEL="yhs-streaming-smoke-run=$HEX_B"
 cleanup() {
-  for c in "${PUBS[@]}"; do docker rm -f "$c" >/dev/null 2>&1; done
+  local rc=$? left
+  local ids=("${PUBS[@]}")
+  while read -r id; do [ -n "$id" ] && ids+=("$id"); done < <(docker ps -aq --filter "label=$RUN_LABEL" 2>/dev/null)
+  for c in "${ids[@]}"; do docker rm -f "$c" >/dev/null 2>&1; done
+  left=$(docker ps -aq --filter "label=$RUN_LABEL" 2>/dev/null)
+  if [ -n "$left" ]; then
+    echo "[FAIL] 정리 실패: 이번 실행의 송출 컨테이너가 남아 있음($(echo $left)). 'docker ps -a --filter label=$RUN_LABEL'로 확인한다."
+    rc=1
+  fi
   rm -rf "$TMP"
+  exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 # curl로 요청을 보내고 "상태코드 Server헤더"를 돌려준다. Server: mediamtx면 MediaMTX가 응답한 것이다.
 probe() {
@@ -78,6 +92,11 @@ ver=$($COMPOSE logs mediamtx 2>/dev/null | grep -oE 'MediaMTX v[0-9.]+' | tail -
 [ "$ver" = "MediaMTX v${EXPECTED_MEDIAMTX_VERSION}" ] && ok "로그의 버전: $ver" || ng "로그의 버전: '${ver}' (기대값 MediaMTX v${EXPECTED_MEDIAMTX_VERSION})"
 $COMPOSE exec -T mediamtx sh -c 'command -v wget' >/dev/null 2>&1 \
   && ok "MediaMTX 컨테이너에 sh·wget 있음 (Hook HTTP 호출용, ST-D006)" || ng "MediaMTX 컨테이너에 sh·wget 없음"
+# 대상 스택(yhs-streaming) 확인이 실패하면 여기서 멈춘다. 같은 포트를 쓰는 다른 구성(POC 등)에 테스트 송출을 만들지 않기 위해서다.
+if [ "$fail" -gt 0 ]; then
+  echo "[FAIL] 대상 Compose(yhs-streaming) 확인 실패 ${fail}건. 송출 테스트 전에 중단한다."
+  exit 1
+fi
 
 echo "-- 2. MediaMTX 설정"
 cfg=$(curl -s --max-time 5 "$API/v3/config/global/get")
@@ -176,7 +195,7 @@ echo "$out" | grep -q '400' && ok "MediaMTX 직접: 허용하지 않은 경로 l
 echo "-- 7. 실제 WHIP 세션 (ffmpeg 테스트 송출, Caddy 경유)"
 PUB_ID=""
 publish() { # publish <컨테이너 이름> <경로 이름> → 성공하면 PUB_ID에 컨테이너 ID, 이번 실행이 만든 것만 정리 대상
-  PUB_ID=$(docker run -d --rm --name "$1-$RUN_ID" --entrypoint ffmpeg "$EXPECTED_MEDIAMTX_IMAGE" \
+  PUB_ID=$(docker run -d --rm --name "$1-$RUN_ID" --label "$RUN_LABEL" --entrypoint ffmpeg "$EXPECTED_MEDIAMTX_IMAGE" \
     -hide_banner -loglevel debug -re \
     -f lavfi -i "testsrc=size=320x240:rate=15" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
     -c:v libx264 -profile:v baseline -preset ultrafast -tune zerolatency -g 30 -pix_fmt yuv420p \
