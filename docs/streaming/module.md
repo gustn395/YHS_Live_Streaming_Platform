@@ -52,7 +52,7 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
 
 - 외부 HTTP 인증은 publish·read 시도마다 호출되고, 본문은 `ip, user, password, token, action, path, protocol, id, query, userAgent`, 2xx면 허용이다.
   WHIP·WHEP 페이지 요청에서는 `id` 없이도 호출된다([ST-U01](decisions.md#2-미결)·[ST-U07](decisions.md#2-미결)·[ST-U10](decisions.md#2-미결)).
-- WHIP `Authorization: Bearer` 값에 콜론이 하나 있으면 user·pass로 나뉜다. WebRTC에서 쿼리의 `token`은 토큰으로 뽑히지 않고 `query`로 그대로 전달된다([ST-U09](decisions.md#2-미결)).
+- WHIP `Authorization: Bearer` 값에 콜론이 하나 있으면 user·pass로 나뉜다. WebRTC에서 쿼리의 `token`은 토큰으로 뽑히지 않고 `query`로 그대로 전달된다(자격증명은 콜론 없는 base64url, [ST-D014](decisions.md#1-확정-결정)).
 - 인증 요청의 `id`, Control API WebRTC 세션 `id`, paths의 `source.id`, Hook 환경변수 `MTX_SOURCE_ID`는 같은 값이다.
 - Hook(`runOnAvailable`·`runOnUnavailable`)은 셸 없이 실행되는 외부 명령이고 기본 이미지에는 셸·HTTP 도구가 없다. crash·강제 종료 때는 실행되지 않는다(수신 방식 [ST-D006](decisions.md#1-확정-결정), 유실 보완 [ST-U11](decisions.md#2-미결)).
 - Control API 정식 경로는 `/v3/paths/{list,get}`, `/v3/webrtc/sessions/{list,get,kick}`이다. 경로 단위 강제 종료는 없고 송출 세션 `id`로 끊는다([ST-U03](decisions.md#2-미결)).
@@ -75,10 +75,29 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
   외부 차단은 1.7, 요청 검증은 [ST-U07](decisions.md#2-미결)(ST-W09)이다. 공개 Swagger에서 제외(원문 4.2).
 - WHIP/WHEP 프로토콜 기술 문서는 REST 문서와 분리해 [media-protocol.md](media-protocol.md)에 둔다([ST-D010](decisions.md#1-확정-결정)).
 
-### 1.6 송출 세션 상태 (후보)
+### 1.6 송출 세션 상태 (확정, ST-W07)
 
-- 원문 3장의 6상태(PREPARING·CONNECTING·ACTIVE·STOPPING·CLOSED·FAILED)와 상태도는 후보(원문)다. 누락 전이(정정표 9)·만료 기준·활성 세션 제약에 넣을
-  상태·중복 송출 준비 처리는 [ST-U08](decisions.md#2-미결)(ST-W07)에서 정한다.
+- 상태·전이: 원문 6상태를 유지하고 전이표는 [ST-D011](decisions.md#1-확정-결정)이다. 끝난 상태는 CLOSED·FAILED다. 실제 전이를 일으키는 호출은 담당 작업이
+  연결한다(Publish 인증 ST-W09, 송출 신호 ST-W10, 종료 ST-W13).
+
+```mermaid
+stateDiagram-v2
+    [*] --> PREPARING
+    PREPARING --> CONNECTING: Publish 인증 통과
+    CONNECTING --> ACTIVE: 실제 송출 시작
+    PREPARING --> FAILED: 만료 정리
+    CONNECTING --> FAILED: 만료 정리·연결 실패·송출 확인 거부
+    PREPARING --> CLOSED: 종료 요청·만료 전 대체
+    CONNECTING --> CLOSED: 종료 요청
+    ACTIVE --> CLOSED: 송출 끊김
+    ACTIVE --> STOPPING: 명시적 종료(ENDED 커밋 뒤)
+    STOPPING --> CLOSED: 종료 확인
+    CLOSED --> [*]
+    FAILED --> [*]
+```
+
+- 유효 세션(끝나지 않은 4상태)은 방송당 하나이고, 같은 방송의 새 세션 요청은 PREPARING만 대체한다([ST-D012](decisions.md#1-확정-결정)). 만료는
+  사용 시점에 `now >= credential_expires_at`으로 판정한다([ST-D013](decisions.md#1-확정-결정)).
 - 확정: 송출 세션 상태는 broadcast 방송 상태와 따로 관리한다(원문 3장, [GLOSSARY](../GLOSSARY.md) "방송 상태"). 방송당 동시에 유효한 송출 세션은 하나이고
   DB 제약과 동시성 제어로 지킨다(원문 3장·11.2). 재연결은 같은 방송 ID에 새 세션을 만든다(원문 S-08, GLOSSARY "송출 세션").
 
@@ -95,13 +114,32 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
 
 2026-12-07 저장소 기준.
 
-- 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `yhs.domain-module-conventions`만 적용, 추가 의존성 없음.
-- 코드: `com.yhs.livestreaming.streaming` 기본 패키지의 `package-info.java`만 있다. 계층 패키지(`in`·`app`·`domain`·`out`)는 아직 없다.
+- 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock), 테스트용
+  Testcontainers PostgreSQL·Flyway(broadcast와 같은 묶음).
+- 송출 세션(ST-W07, [ST-D011](decisions.md#1-확정-결정)~[ST-D014](decisions.md#1-확정-결정)):
+  - `domain/StreamSession`(Entity, `@Version Long`이 null이면 새 엔티티로 INSERT): 생성 `prepare(id, broadcastId, publisherId, credentialHash, credentialExpiresAt)`,
+    전이 `markConnecting(connectionId)`·`markActive(now)`·`requestStop()`·`close(now)`(유효 4상태 → CLOSED)·`fail(now)`(PREPARING·CONNECTING → FAILED).
+    허용되지 않은 전이는 `SessionTransitionOutcome.REJECTED`로 아무것도 바꾸지 않는다. `isCredentialExpired(now)`는 `now >= credentialExpiresAt`이고
+    상태를 바꾸지 않는다(자격증명 만료와 세션 종료를 구분). 해시는 소문자 hex 64자만 받는다. 시각은 마이크로초로 자른다.
+  - `domain/StreamSessionStatus`: 6상태, `VALID`(유효 4상태).
+  - `app/StreamSessionRepository`(포트: `save`·`saveAndFlush`·`findById`·`findValidByBroadcastId`·`findByCredentialHash`) ← `out/StreamSessionRepositoryAdapter`·`StreamSessionJpaRepository`.
+    Adapter의 `saveAndFlush`가 예상된 경쟁(낙관적 잠금 실패, `ux_stream_sessions_valid_broadcast` 위반)을 판정해 포트 예외 `app/StreamSessionConflictException`으로
+    던지고, 그 밖의 제약 위반(자격증명 해시 중복 등)은 Spring `DataIntegrityViolationException` 그대로 올린다. Hibernate 예외·제약 이름은 out 계층에만 있다.
+  - `app/StreamSessionService.open(sessionId, broadcastId, publisherId, credentialHash, credentialExpiresAt)` → `StreamSessionOpenResult`(CREATED·IN_USE·CONFLICT).
+    호출자 트랜잭션 밖에서만(`NEVER`), `TransactionOperations`로 자기 트랜잭션. PREPARING 닫기를 `saveAndFlush`로 먼저 UPDATE한 뒤 새 세션을 `saveAndFlush`로 INSERT한다.
+    트랜잭션이 롤백까지 끝난 바깥에서 `StreamSessionConflictException`만 CONFLICT로 바꾸고 나머지 예외는 전파한다. 아직 호출하는 곳은 없다(송출 준비 API는 ST-W09).
+  - 자격증명 원문 생성·해시 변환은 없다(ST-W09).
+- 스키마: `V20261207_1__streaming_create_stream_sessions.sql` — `stream_sessions`(id UUID PK, broadcast_id·publisher_id BIGINT(FK 없음), status VARCHAR(20),
+  connection_id VARCHAR(150), credential_hash VARCHAR(64), credential_expires_at·started_at·ended_at·created_at·updated_at TIMESTAMPTZ, version BIGINT).
+  제약: `uk_stream_sessions_credential_hash`, 해시 형식 CHECK(`^[0-9a-f]{64}$`), 상태 CHECK, 상태별 불변식 CHECK(PREPARING: 연결·시작·종료 없음 / CONNECTING: 연결만 /
+  ACTIVE·STOPPING: 연결·시작, 종료 없음 / CLOSED: 종료, 시작했으면 연결 있음 / FAILED: 종료, 시작 없음), 시각 순서 CHECK, 부분 UNIQUE
+  `ux_stream_sessions_valid_broadcast`(broadcast_id, 유효 4상태).
 - broadcast 쪽 계약(BC-W08~W10)은 main에 있고 대사 포트 구현체는 없다(broadcast는 WARN 뒤 LIVE 대사를 건너뜀, [broadcast module.md 2장](../broadcast/module.md#2-as-is)).
 - 인프라(ST-W06, #99): [compose.yml](../../infrastructure/docker/streaming/compose.yml)(MediaMTX `1.21.4-ffmpeg`·Caddy `2.11.9-alpine`, Bridge `10.251.0.0/24`),
   [mediamtx.yml](../../infrastructure/mediamtx/mediamtx.yml), [Caddyfile](../../infrastructure/caddy/Caddyfile), 자동 확인 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh).
   권한·Hook·테스트 페이지 등 현재 구성 상태와 실행·설정은 [media-protocol.md](media-protocol.md) 1장.
-- 테스트: Java 테스트 없음. 인프라 자동 확인은 smoke.sh([regression-log.md](regression-log.md)).
+- 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionServiceIntegrationTest`
+  (영속성 3클래스는 실제 PostgreSQL). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh). 실행 결과는 [regression-log.md](regression-log.md).
 
 ## 3. 공개 API
 
@@ -109,11 +147,13 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
 
 ## 4. 다른 모듈 의존
 
-- To-Be 의존 방향은 1.1과 [BC-D007](../broadcast/decisions.md#1-확정-결정)이다. 구현 전이라 코드 의존은 아직 없다.
+- To-Be 의존 방향은 1.1과 [BC-D007](../broadcast/decisions.md#1-확정-결정)이다. 현재 코드 의존은 global(JPA 공통 설정·BaseTimeEntity·Clock)뿐이고 broadcast·member 의존은 아직 없다.
 
 ## 5. 데이터 모델
 
-- 테이블 `stream_sessions`(원문 3장 10열)는 후보(원문)다. 자격증명 저장 열은 [ST-U09](decisions.md#2-미결), 상태 값·제약은 [ST-U08](decisions.md#2-미결)에서 ST-W07이 확정한다.
+- 테이블 `stream_sessions`(ST-W07): 원문 3장 10열에 자격증명 해시 열과 낙관적 잠금 version 열을 더한다. 자격증명은 SHA-256 해시만 UNIQUE로 저장하고 원문은 저장하지 않는다
+  ([ST-D014](decisions.md#1-확정-결정)). 상태 값은 6상태이고, `broadcast_id` 부분 UNIQUE 인덱스(유효 세션 4상태)로 방송당 유효 세션 하나를 지킨다
+  ([ST-D012](decisions.md#1-확정-결정)). 열·제약의 실제 정의는 2장 As-Is와 마이그레이션 파일이다.
 - 확정: 세션 ID는 UUID(broadcast 계약의 `streamSessionId`와 같은 값), `broadcast_id`·`publisher_id`는 다른 모듈 데이터를 가리키는 논리 참조이며 FK·JPA 연관을 두지
   않는다(원문 3장, [BC-D007](../broadcast/decisions.md#1-확정-결정)). 시간은 TIMESTAMPTZ·`Instant`(원문 11.2). 사용한 세션 기록은 broadcast의 `broadcast_stream_sessions`가
   따로 가지며([BC-D059](../broadcast/decisions.md#1-확정-결정)) streaming 테이블이 대신하지 않는다.

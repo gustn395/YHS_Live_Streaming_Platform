@@ -14,9 +14,10 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 | --- | --- | --- | --- | --- | --- |
 | ST-T001 | 송출 준비 | 인증된 소유자가 READY 방송에 요청하면 송출 세션을 만들고 송출 주소·세션 ID·단기 자격증명 만료 정보를 돌려준다. 이 응답만으로 방송은 LIVE가 되지 않는다 | S-05(1~5), 4.1, 4.3 | BC-D054, BC-D055 | ST-W09 |
 | ST-T002 | 송출 준비 거부 | 비로그인 401(G-D003). 방송 없음·소유자 아님·회원 비ACTIVE·송출 불가 상태는 broadcast 송출 허용 결과에 따라, 송출 허용이어도 READY가 아닌 방송(마감 전 INTERRUPTED 포함)은 상태 조회 결과에 따라 거부하고 세션·자격증명을 만들지 않는다. 오류 코드는 Spec(원문 4.5의 401/403/404/409/503 범위) | S-05(1~3), 4.5 | BC-D011, BC-D055, BC-D056, G-D004 | ST-W09 |
-| ST-T003 | Publish 인증 | 유효한 자격증명의 소유자 Publish는 Publish 인증을 통과한다(방식은 ST-U01, 원문 5.1은 MediaMTX 외부 HTTP 인증). 새 Publish 시도마다 broadcast 송출 허용을 다시 확인한다. Member JWT를 자격증명으로 쓰지 않는다. 비밀값이 로그에 남지 않는다 | S-05(5·7), 5.1, 5.4 | BC-D011, ST-U01, ST-U09 | ST-W09 |
+| ST-T003 | Publish 인증 | 유효한 자격증명의 소유자 Publish는 Publish 인증을 통과한다(방식은 ST-U01, 원문 5.1은 MediaMTX 외부 HTTP 인증). 새 Publish 시도마다 broadcast 송출 허용을 다시 확인한다. Member JWT를 자격증명으로 쓰지 않는다. 비밀값이 로그에 남지 않는다. ST-W07 몫: 자격증명 원문 열이 없고 SHA-256 해시만 UNIQUE로 저장되며, 해시로 세션을 찾는다(해시 변환·발급은 ST-W09). `StreamSessionSchemaConstraintTest`, `StreamSessionRepositoryAdapterTest` | S-05(5·7), 5.1, 5.4 | BC-D011, ST-U01, ST-D014 | ST-W07, ST-W09 |
 | ST-T004 | 타 사용자 Publish | 다른 사용자의 요청·자격증명 없는 요청·다른 방송 자격증명은 Publish가 거부된다 | STR-09, 5.1 | BC-D055 | ST-W09, ST-W16 |
-| ST-T005 | 중복 Publish | 한 방송에 유효한 송출 세션이 동시에 둘 생기지 않고(DB 제약·동시 요청), 송출 중인 방송에 다른 Publish를 시도하면 거부되고 기존 송출은 끊기지 않는다(원문 STR-10). MediaMTX 단계에서도 송출 중인 경로의 새 송출을 거부한다(ST-W06 인프라 몫, 옛 세션 경로 점유 시간은 정상 종료·브라우저 강제 종료·네트워크 단절로 나눠 측정) | STR-10, 3장, 11.2 | BC-D055, ST-D008, ST-U08 | ST-W06, ST-W07, ST-W09, ST-W16 |
+| ST-T005 | 중복 Publish | 한 방송에 유효한 송출 세션이 동시에 둘 생기지 않고(DB 제약·동시 요청), 송출 중인 방송에 다른 Publish를 시도하면 거부되고 기존 송출은 끊기지 않는다(원문 STR-10). MediaMTX 단계에서도 송출 중인 경로의 새 송출을 거부한다(ST-W06 인프라 몫, 옛 세션 경로 점유 시간은 정상 종료·브라우저 강제 종료·네트워크 단절로 나눠 측정). ST-W07 몫([ST-D012](decisions.md#1-확정-결정), 실제 PostgreSQL): (1) 유효 세션이 없는 방송에 새 세션 INSERT가 겹치면 하나만 성공하고 다른 쪽은 충돌 결과다(부분 UNIQUE). (2) 두 요청이 겹쳐도 뒤 요청이 앞 요청의 커밋 뒤에 조회하면 앞 요청의 PREPARING 세션을 대체하므로 둘 다 생성 결과일 수 있다(앞 세션은 CLOSED·FAILED). 어느 경우에도 커밋된 유효 세션은 방송당 하나다. `StreamSessionSchemaConstraintTest`, `StreamSessionServiceIntegrationTest` | STR-10, 3장, 11.2 | BC-D055, ST-D008, ST-D012 | ST-W06, ST-W07, ST-W09, ST-W16 |
+
 | ST-T006 | 자격증명 만료·폐기 | 만료된 자격증명과 종료·실패한 세션의 자격증명으로 새 Publish가 거부된다 | 5.1, S-09, S-11, 11.3 | ST-U01 | ST-W09, ST-W13 |
 | ST-T007 | 실제 송출 확인 뒤 LIVE | 실제 Publish가 확인된 뒤에만 송출 확인 명령을 호출해 READY가 LIVE가 된다(현재 세션 = 그 세션). 결과 enum별 후속 처리가 정의대로 동작한다 | S-05(8·9), BRD-08, 11.4 | BC-D053, BC-D054 | ST-W10, ST-W16 |
 | ST-T008 | 비정상 단절 | 송출 끊김(브라우저 강제 종료·네트워크 단절·화면 공유 종료·WebRTC 종료)을 감지해 현재 세션이면 비정상 중단 명령으로 INTERRUPTED가 된다. 명시적 종료와 구분한다. 실제 네트워크 단절 확인 포함 | S-07, STR-11, BRD-09, POC-10 | BC-D054 | ST-W10, ST-W16 |
@@ -46,14 +47,16 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 | ST-T032 | 화면 오디오 믹싱(추적) | FE 원본: [FE-T095](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | S-03, STR-03 | — | ST-FE-02 |
 | ST-T033 | 모바일 송출(추적) | FE 원본: [FE-T096](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준). 실기기 가능성 확인은 ST-W06 | S-04, STR-05, STR-06, POC-06·07 | — | ST-W06, ST-FE-03 |
 | ST-T034 | 기기 간 시청(추적) | FE 원본: [FE-T097](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준)·[FE-T098](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준). 가능성 확인은 ST-W06 | S-06, STR-04, STR-07, POC-05·08 | — | ST-W06, ST-FE-04, ST-FE-07 |
+| ST-T035 | 송출 세션 상태 전이 | [ST-D011](decisions.md#1-확정-결정) 전이표의 전이만 성공하고, 표에 없는 전이와 끝난 상태(CLOSED·FAILED)에서의 전이는 거부되며 상태가 바뀌지 않는다. STOPPING에서 종료 확인 실패는 STOPPING을 유지한다. DB 상태별 불변식 CHECK(PREPARING에서 온 CLOSED·FAILED는 연결 식별자·시작 시각 없이 허용). `StreamSessionTest`, `StreamSessionSchemaConstraintTest` | 3장, 정정표 9 | ST-D011 | ST-W07 |
+| ST-T036 | PREPARING 대체·만료 경계 | 같은 방송에 PREPARING 세션이 있을 때 새 세션 요청은 한 트랜잭션에서 기존 세션을 닫고(만료 전 CLOSED, 만료 FAILED) 새 세션을 만든다(UPDATE→INSERT 순서). CONNECTING·ACTIVE·STOPPING이 있으면 거부되고 기존 세션은 바뀌지 않는다. 대체와 그 세션의 CONNECTING 전환이 경쟁하면 한쪽만 성공하고 CONNECTING이 된 세션은 대체되지 않는다(실제 PostgreSQL). `now == credential_expires_at`이면 만료다. 새 INSERT가 실패하면 기존 PREPARING 종료도 롤백된다. 예상된 경쟁(낙관적 잠금·부분 UNIQUE)만 충돌 결과이고 다른 제약 위반은 예외로 전파된다. 자격증명 만료는 세션 상태를 바꾸지 않는다(ACTIVE 유지). `StreamSessionTest`, `StreamSessionRepositoryAdapterTest`(경쟁 판정), `StreamSessionServiceIntegrationTest` | 3장, 11.2 | ST-D012, ST-D013 | ST-W07 |
 
 ## 2. 집계
 
-2026-12-07 ST-W00(Issue #97) 기준. 구현 전이라 실행한 테스트는 없다([regression-log.md](regression-log.md)).
+2026-12-07 ST-W07(Issue #100) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| ST-T 전체 | 34 (BE 합격 기준 30, FE 추적 4) |
+| ST-T 전체 | 36 (BE 합격 기준 32, FE 추적 4) |
 | 원문 기능 요구사항 S-01~S-12 | 12/12 추적 |
 | 원문 테스트 명세 STR-01~STR-20 | 20/20 추적 |
 | 넘겨받은 BRD-08~BRD-15·POC-10 | 9/9 추적 |
