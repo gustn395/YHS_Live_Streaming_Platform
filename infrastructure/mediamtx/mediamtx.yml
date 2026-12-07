@@ -1,0 +1,68 @@
+# Streaming MediaMTX 설정(ST-W06). 결정: docs/streaming/decisions.md ST-D005~ST-D009, 설명: docs/streaming/media-protocol.md
+# - 버전: bluenviron/mediamtx:1.21.4-ffmpeg(compose.yml). 버전을 바꾸면 smoke.sh 기대값과 media-protocol.md를 함께 고친다.
+# - 이 구성은 같은 LAN 개발·검증 전용이다. 송출 인증(ST-W09) 전에는 인터넷에 공개하지 않는다(ST-D005).
+
+logLevel: info
+logDestinations: [stdout]
+
+###############################################
+# 인증·권한
+# 송출·시청 인증은 ST-W09에서 외부 HTTP 인증(Spring)으로 바꾼다(ST-U01). 그 전까지는 누구나 송출·시청할 수 있으므로
+# 신뢰할 수 있는 LAN에서만 실행한다. Control API는 localhost와 이 Compose의 컨테이너 서브넷만 허용한다(ST-D009).
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+      - action: read
+  - user: any
+    pass:
+    # 호스트에서 127.0.0.1:9997로 들어온 요청은 컨테이너 안에서 Docker 게이트웨이(서브넷의 .1)로 보인다.
+    # 그래서 실제 허용 범위는 서브넷 전체(Caddy 컨테이너 포함)다. 공개 주소로 API가 새지 않는 근거는
+    # 호스트 포트를 127.0.0.1에만 여는 것(compose.yml)과 Caddy가 /v3를 전달하지 않는 것(smoke.sh 3절)이다.
+    ips: ["127.0.0.1", "::1", "10.251.0.0/24"]
+    permissions:
+      - action: api
+
+###############################################
+# Control API (호스트에는 compose.yml에서 127.0.0.1에만 연다)
+api: true
+apiAddress: :9997
+
+###############################################
+# 프로토콜: WebRTC(WHIP/WHEP)만 쓴다
+rtsp: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+playback: false
+metrics: false
+pprof: false
+
+webrtc: true
+webrtcAddress: :8889
+webrtcEncryption: false
+webrtcAllowOrigins: []
+# Caddy가 넘긴 X-Forwarded-For를 믿을 대역(로그에 실제 클라이언트 IP)
+webrtcTrustedProxies: ["10.251.0.0/24"]
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: ""
+# 컨테이너 내부 IP는 다른 기기가 닿을 수 없으므로 알리지 않는다. 알릴 주소는 MTX_WEBRTCADDITIONALHOSTS(compose.yml)가 넣는다.
+webrtcIPsFromInterfaces: false
+webrtcAdditionalHosts: []
+# STUN/TURN을 쓰지 않는다(ST-D005, 외부망 실측 뒤 재검토).
+webrtcICEServers2: []
+
+###############################################
+# 경로: live/<송출 경로 식별자(소문자 hex 32자)>만 허용한다(ST-D007).
+# 송출 중인 경로의 새 송출은 거부한다(ST-D008, 기본값 true는 기존 송출을 교체).
+# runOnAvailable·runOnUnavailable Hook은 ST-W10에서 설정한다(ST-D006).
+pathDefaults:
+  overridePublisher: false
+
+paths:
+  "~^live/[a-f0-9]{32}$":
+    source: publisher

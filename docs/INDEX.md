@@ -49,6 +49,7 @@
 | 실제 실행한 테스트 결과 | `docs/<module>/regression-log.md` | 실행하지 않은 것을 적지 않는다 |
 | 작업 상태·차단 요소 | `docs/<module>/PROGRESS.md` (`<P>-W##`) | 이유·이력 문장을 쓰지 않는다 |
 | 모듈 기획안 원문(입력 기록, 현재 규칙 아님) | `docs/<module>/source-plan.md` (있는 모듈만) | 고치지 않는다. 바뀐 내용은 결정 ID로 적고, 요구사항은 `<P>-T###`로 추적한다 |
+| WHIP/WHEP 미디어 프로토콜·MediaMTX 인프라 실행 | `docs/streaming/media-protocol.md` ([ST-D010](streaming/decisions.md#1-확정-결정)) | REST 계약은 Spec, 결정은 decisions, 실행 결과는 regression-log에 두고 이 문서는 링크한다 |
 | Step 3 결정 Q1~Q10 | `backend/README.md` 9장 | 옮기지 않고 링크한다 |
 | Step 4 결정 Q1~Q7 | `docs/testing/step4-ci-coderabbit.md` 1장 | 옮기지 않고 링크한다 |
 | Step 4.5 결정 | `docs/testing/step4-5-agent-harness.md` 1장 | 옮기지 않고 링크한다 |
@@ -89,7 +90,8 @@ MB-D001  MB-U01  MB-T001  MB-W01  G-D001  G-U01
   (<새 결정 ID>)`로 바꾼다.
 - **링크**: 저장소 안 문서는 상대 경로로 링크한다. 모듈 문서 첫머리에는 이 절로 가는 링크를 둔다.
 - **문서 구조**: 모듈 문서 7종과 모듈 `AGENTS.md`의 필수 절은 각 파일의 `## N.` 절을 그대로 유지한다. 절을 더할 때는 번호를 이어서
-  붙인다. 기획안 원문(`source-plan.md`)은 선택 문서이며 원문의 절 구조를 고치지 않는다.
+  붙인다. 기획안 원문(`source-plan.md`)은 선택 문서이며 원문의 절 구조를 고치지 않는다. 모듈 기술 문서(예: streaming
+  `media-protocol.md`, [ST-D010](streaming/decisions.md#1-확정-결정))도 선택 문서이며 모듈 INDEX에 행을 둔다.
 
 ## 5. 읽는 순서
 

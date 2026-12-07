@@ -4,6 +4,8 @@
 - POC 코드: [`poc/mediamtx-webrtc/`](../../poc/mediamtx-webrtc/)
 - 작성일: 2026-11-24 (PC 실기기 결과 반영: 2026-11-24)
 - 상태: **PC 대상 Phase 0 POC 완료. 모바일 실기기 검증은 보류.** (요약: 0장, 상세: 7장)
+  **(2026-12-07: 보류한 모바일 항목(POC-05~08)과 문제 7은 streaming ST-W06 구성(`infrastructure/`)에서 Android 실기기로 확인했다. 결과는
+  [streaming regression-log](../streaming/regression-log.md), 이 문서의 표는 2026-11-24 POC 기록으로 둔다)**
 
 ## 0. 검증 범위 요약
 
@@ -376,16 +378,16 @@ POC 결과로 얻은 제안이다. 확정은 해당 모듈 설계 때 한다. �
 - [x] PC 실기기 PC-02~08 (POC-02·03·04, POC-09의 PC 송출 범위)
 - [x] Windows PC에 Caddy 내부 루트 CA 등록, Chrome HTTPS 접속
 - [ ] PC-06 수신 중단 감지 시간 측정 (미측정)
-- [ ] 스마트폰 LAN IP 접속 실패 원인 확인과 해결 (10장 문제 7) — **모바일 재개 전제 조건**
-- [ ] (보류) POC-05~08 모바일 실기기 검증, POC-09의 모바일 송출 종료
-- [ ] (보류) 모바일에서 Caddy 내부 CA 인증서 신뢰 (Android·iOS 각각)
+- [x] 스마트폰 LAN IP 접속 실패 원인 확인과 해결 (10장 문제 7) — **모바일 재개 전제 조건** **(2026-12-07: 원인은 PC Wi-Fi 프로필 Public·방화벽, streaming [regression-log](../streaming/regression-log.md))**
+- [x] (보류) POC-05~08 모바일 실기기 검증, POC-09의 모바일 송출 종료 **(2026-12-07: Android로 확인, streaming [regression-log](../streaming/regression-log.md))**
+- [ ] (보류) 모바일에서 Caddy 내부 CA 인증서 신뢰 (Android·iOS 각각) **(2026-12-07: Android만 확인, iOS 미검증)**
 - [ ] POC-10 실제 네트워크 단절 검증
 - [ ] 재연결 유예 시간 정책(예: 180초) — POC에서 검증하지 않음. Streaming 모듈 정책으로 정하고 검증 **(2026-12-01 대체: 유예 정책은 broadcast [BC-D010](../broadcast/decisions.md#1-확정-결정)이 정하고, 실제 단절 검증은 streaming [ST-W04](../streaming/PROGRESS.md#1-작업-상태)에서 한다)**
 - [ ] Docker Desktop UDP 포워딩 환경에서 LAN의 다른 기기 ICE 연결 (10장 문제 2)
 - [ ] Windows 방화벽·네트워크 프로필 설정과 실제 규칙 확인 (관리자 권한 필요)
 - [ ] 브라우저별 지원 여부 표 나머지 (Edge, Firefox, Safari, Android Chrome, iOS Safari), Chrome 버전 기록
 - [ ] 체감 지연(glass-to-glass) 측정
-- [ ] 후속: STUN/TURN, LTE·5G 외부망 연결 검증 (Q3)
+- [ ] 후속: STUN/TURN, LTE·5G 외부망 연결 검증 (Q3) **(2026-12-07: 외부망 실측과 TURN 재검토는 streaming ST-FE-07, [ST-D005](../streaming/decisions.md#1-확정-결정))**
 - [ ] 후속: 송출 인증·권한 검증 (Streaming 모듈, Q4)
 - [ ] 후속: 방송 종료 이벤트 전달 구조 (11장 8)
 - [ ] POC 종료 뒤 테스트 기기의 루트 인증서와 방화벽 규칙 삭제
