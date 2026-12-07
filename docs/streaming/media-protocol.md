@@ -42,6 +42,8 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
   Caddy에 전달 경로를 더할 때 이 전제를 다시 확인한다.
 - `/ca/root.crt`(루트 인증서 내려받기)와 POC 테스트 페이지(`poc/mediamtx-webrtc/web`)는 실기기 검증용으로만 Caddy가 직접 제공한다. MediaMTX로는 전달하지 않는다.
 - Caddy의 Location 경로 정규식은 MediaMTX 1.21.4가 주는 세션 secret이 UUID(36자)라는 점에 기댄다. MediaMTX 버전을 올리면 smoke 7절로 다시 확인한다.
+- Location의 마지막 값(세션 secret)은 그 세션을 끝낼 수 있는 자격증명이다. Caddy 접근 로그·오류 로그는 요청 URI의 이 값을 `<redacted>`로 가리고
+  접근 로그의 응답 `Location` 헤더는 지운다(실제 요청·응답은 바꾸지 않는다). smoke 출력도 가린다. MediaMTX 로그에는 이 값이 남지 않는다(2026-12-07 확인).
 - 송출·시청 권한은 아직 누구에게나 열려 있다(internal `any`). 외부 HTTP 인증으로의 교체는 [ST-U01](decisions.md#2-미결)(ST-W09)이다.
 - Hook(`runOnAvailable`·`runOnUnavailable`)은 설정하지 않았다. 설정과 수신 API는 ST-W10이다([ST-D006](decisions.md#1-확정-결정)).
 - Docker Desktop 4.34 이상은 Host Networking을 지원하지만 쓰지 않고 Bridge를 유지한다([ST-D009](decisions.md#1-확정-결정)).

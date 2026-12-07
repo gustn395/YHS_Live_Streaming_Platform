@@ -48,12 +48,20 @@ PUBS=()
 # 이번 실행이 만든 송출 컨테이너에 붙이는 라벨. ID를 기록하기 전에 중단돼도 이 라벨로 찾아 정리한다(다른 실행 것은 건드리지 않음).
 RUN_LABEL="yhs-streaming-smoke-run=$HEX_B"
 cleanup() {
-  local rc=$? left
+  local rc=$? found left
   local ids=("${PUBS[@]}")
-  while read -r id; do [ -n "$id" ] && ids+=("$id"); done < <(docker ps -aq --filter "label=$RUN_LABEL" 2>/dev/null)
+  # docker ps 실패(데몬 응답 없음 등)는 "남은 컨테이너 없음"과 다르다. 실패하면 정리를 확인하지 못한 것으로 보고 FAIL로 알린다.
+  if found=$(docker ps -aq --filter "label=$RUN_LABEL" 2>/dev/null); then
+    for id in $found; do ids+=("$id"); done
+  else
+    echo "[FAIL] 정리 대상 조회 실패(docker ps). 라벨 $RUN_LABEL 컨테이너가 남았을 수 있다."
+    rc=1
+  fi
   for c in "${ids[@]}"; do docker rm -f "$c" >/dev/null 2>&1; done
-  left=$(docker ps -aq --filter "label=$RUN_LABEL" 2>/dev/null)
-  if [ -n "$left" ]; then
+  if ! left=$(docker ps -aq --filter "label=$RUN_LABEL" 2>/dev/null); then
+    echo "[FAIL] 정리 확인 실패(docker ps). 'docker ps -a --filter label=$RUN_LABEL'로 확인한다."
+    rc=1
+  elif [ -n "$left" ]; then
     echo "[FAIL] 정리 실패: 이번 실행의 송출 컨테이너가 남아 있음($(echo $left)). 'docker ps -a --filter label=$RUN_LABEL'로 확인한다."
     rc=1
   fi
@@ -252,7 +260,8 @@ if [ -n "$PUB1_ID" ] && wait_until 20 path_ready "$HEX_B"; then
   loc=$(docker logs "$PUB1_ID" 2>&1 | grep -oE "location=https://[^,]+" | head -1 | cut -d= -f2-)
   if [ -n "$loc" ]; then
     lpath="/${loc#https://*/}"
-    info "Location: $lpath"
+    # Location의 마지막 값은 세션 종료 자격증명이므로 출력에서 가린다(요청에는 원본을 쓴다).
+    info "Location: ${lpath%/*}/<redacted>"
     r=$(probe DELETE "$BASE/live/$HEX_B/whip/$sid")
     [ "${r% *}" = "404" ] && ok "세션 id로 DELETE → 404 (Location secret 없이 종료 불가)" || ng "세션 id로 DELETE → $r"
     r=$(probe DELETE "${BASE}${lpath}")
@@ -263,7 +272,7 @@ if [ -n "$PUB1_ID" ] && wait_until 20 path_ready "$HEX_B"; then
   fi
 else
   ng "ffmpeg WHIP 송출 실패 (컨테이너 생성 실패 또는 20초 안에 ready 아님, 경로 상태 $(path_state "$HEX_B"))"
-  [ -n "$PUB1_ID" ] && info "$(docker logs "$PUB1_ID" 2>&1 | tail -5)"
+  [ -n "$PUB1_ID" ] && info "$(docker logs "$PUB1_ID" 2>&1 | tail -5 | sed -E 's#(/(whip|whep)/)[0-9a-f-]{36}#\1<redacted>#g')"
 fi
 
 echo
