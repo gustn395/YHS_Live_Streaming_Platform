@@ -14,6 +14,7 @@ streaming 모듈 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4장](
 | [regression-log.md](regression-log.md) | 실제 실행한 테스트 결과 |
 | [PROGRESS.md](PROGRESS.md) | 작업 상태(`ST-W##`)·차단 요소 |
 | [source-plan.md](source-plan.md) | 기획안 원문(입력 기록, 현재 규칙 아님)·정정표([ST-D001](decisions.md#1-확정-결정)) |
+| [media-protocol.md](media-protocol.md) | WHIP/WHEP 미디어 프로토콜·MediaMTX 인프라 실행 기술 문서([ST-D010](decisions.md#1-확정-결정)) |
 | [FE streaming INDEX](../frontend/streaming/INDEX.md) | Streaming 화면(React) 문서([FE-D109](../frontend/decisions.md#1-확정-결정)) |
 
 ## 2. 읽는 순서
@@ -29,6 +30,7 @@ streaming 모듈 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4장](
 | 정책 결정·미결 확인 | [decisions.md](decisions.md) 2장, [policy.md](../policy.md) 1·2·4장 |
 | 용어·도메인 모델 | [CONTEXT.md](CONTEXT.md), [GLOSSARY.md](../GLOSSARY.md) |
 | 구현 계획·구현 | [module.md](module.md), [test-spec.md](test-spec.md), [AGENTS.md](../../backend/modules/streaming/AGENTS.md), [backend/README.md](../../backend/README.md) 5·6장 |
+| MediaMTX 인프라·WHIP/WHEP | [media-protocol.md](media-protocol.md), [module.md](module.md) 1.4·1.7 |
 | 테스트 결과 기록 | [regression-log.md](regression-log.md), [test-spec.md](test-spec.md) |
 | 진행 상태 확인 | [PROGRESS.md](PROGRESS.md) |
 | 원문 요구사항 확인 | [source-plan.md](source-plan.md)(정정표 먼저), [test-spec.md](test-spec.md) 추적표 |

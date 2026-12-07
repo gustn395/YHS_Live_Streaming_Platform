@@ -12,8 +12,8 @@ Mock으로 먼저 개발을 시작할 수 있다. 합격 기준은 [test-spec.md
 
 | ID | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| ST-W00 | ST-DOC-01 | — | 초기 문서 구성·요구사항 추적·BE·FE 구현 계획 | — | 원문 보관·정정표([ST-D001](decisions.md#1-확정-결정)), ST-D001~D004·ST-U01~U13, S-01~12·STR-01~20 전부 ST-T·FE-T 추적, FE 문서 구성, 정합성 검증 | #97 | 진행 중 |
-| ST-W06 | ST-BE-01 | ST-BE-01 + ST-FE-01 | MediaMTX 인프라·남은 기술 POC | ST-W00, Phase 0 [POC](../testing/poc-mediamtx-webrtc.md)(완료 기록) | `infrastructure/`에 버전 고정 Compose·Caddy HTTPS·MediaMTX 설정(ICE 주소·UDP 포트·Control API 내부 전용), 기존 POC 페이지로 모바일 카메라·마이크 송출, PC↔모바일 다른 기기 시청, 외부망 송출·시청 가능성 확인과 TURN 필요 판단 기록. [ST-U05](decisions.md#2-미결)·[ST-U06](decisions.md#2-미결)·[ST-U07](decisions.md#2-미결)(네트워크)·[ST-U13](decisions.md#2-미결) 결정 | — | 대기 |
+| ST-W00 | ST-DOC-01 | — | 초기 문서 구성·요구사항 추적·BE·FE 구현 계획 | — | 원문 보관·정정표([ST-D001](decisions.md#1-확정-결정)), ST-D001~D004·ST-U01~U13, S-01~12·STR-01~20 전부 ST-T·FE-T 추적, FE 문서 구성, 정합성 검증 | #97 | 완료(#98) |
+| ST-W06 | ST-BE-01 | ST-BE-01 + ST-FE-01 | MediaMTX 인프라·남은 기술 POC | ST-W00, Phase 0 [POC](../testing/poc-mediamtx-webrtc.md)(완료 기록) | `infrastructure/`에 버전 고정 Compose·Caddy HTTPS·MediaMTX 설정(ICE 주소·UDP 포트·Control API 내부 전용), 기존 POC 페이지로 모바일 카메라·마이크 송출, 같은 LAN의 PC↔모바일 다른 기기 시청, Control API 허용 접근 성공·LAN 차단 실측, 옛 송출 세션 경로 점유 시간 측정(정상 종료·브라우저 강제 종료·네트워크 단절), TURN 필요 판단 기준 기록(외부망 실측은 ST-FE-07, [ST-D005](decisions.md#1-확정-결정)), [media-protocol.md](media-protocol.md) 작성. 결정: [ST-D005](decisions.md#1-확정-결정)~[ST-D010](decisions.md#1-확정-결정) | #99 | 진행 중 |
 | ST-W07 | ST-BE-02 | ST-BE-02 | 송출 세션 도메인·영속성 | ST-W00 | Entity·상태 Enum·상태 전이, Flyway(`V<yyyymmdd>_<순번>`), JPA Repository, 방송당 활성 세션 1개 DB 제약과 동시 생성 검증(실제 PostgreSQL). [ST-U08](decisions.md#2-미결)·[ST-U09](decisions.md#2-미결) 결정 | — | 대기 |
 | ST-W08 | ST-BE-03 | ST-BE-03 | MediaMTX Client·broadcast 계약 연동·대사 포트 구현 | ST-W06, ST-W07 | Control API 조회·연결 종료 Client, 장애·Timeout을 결과로 구분, broadcast 공개 계약(`broadcast.app.api`)만 사용, `ActiveStreamLookup` 구현으로 broadcast 기동 LIVE 대사([BC-D063](../broadcast/decisions.md#1-확정-결정))가 실제로 동작, 필수 어댑터 누락 방지. [ST-U03](decisions.md#2-미결) 결정, [ST-U06](decisions.md#2-미결) 계약 필드(필요 시) | — | 대기 |
 | ST-W09 | ST-BE-04 | ST-BE-04 | 송출 준비·Publish 인증 | ST-W07, ST-W08 | `POST /api/v1/broadcasts/{id}/start`·Spec, 송출 허용 조회([BC-D055](../broadcast/decisions.md#1-확정-결정))·상태 조회 재사용(READY만 진행, [module.md](module.md) 1.2), 송출 세션 생성, 자격증명 발급·검증·만료·폐기, 새 Publish마다 송출 허용 재확인(방식은 ST-U01, 원문 5.1은 MediaMTX 외부 HTTP 인증, [BC-D011](../broadcast/decisions.md#1-확정-결정)), 타인·중복 Publish 거부, 비밀값 로그 금지. [ST-U01](decisions.md#2-미결)·[ST-U07](decisions.md#2-미결)(요청 검증)·[ST-U10](decisions.md#2-미결)(인증 경로의 read 처리) 결정 | — | 대기 |
@@ -48,8 +48,8 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 | ST-FE-04 | ST-FE-06 | 실시간 시청 플레이어 | ST-FE-01, ST-W11 | 방송 상세 시청 영역([BC-D013](../broadcast/decisions.md#1-확정-결정)), 비로그인 WHEP 재생, 자동재생 정책, 연결 오류, 미디어 연결 상태와 방송 상태 구분([BC-U07](../broadcast/decisions.md#2-미결) 남은 몫) | — | 착수 전(FE-W 미부여) |
 | ST-FE-05 | ST-FE-07 + ST-FE-08 | 재연결·종료 UI | ST-FE-02~ST-FE-04, ST-W12, ST-W13 | 비정상 단절 감지, INTERRUPTED 안내·서버 마감 기준 남은 시간([FE-D103](../frontend/broadcast/decisions.md#1-확정-결정) 재사용), 새 WHIP 연결·LIVE 복구, 종료 API·트랙 종료, 방송자·시청자 종료 표시 | — | 착수 전(FE-W 미부여) |
 | ST-FE-06 | ST-FE-09 | 시청자 수 표시 | ST-FE-04, ST-W15 | 확정된 집계 계약에 따른 조회·갱신 | — | 착수 전(FE-W 미부여) |
-| ST-FE-07 | ST-FE-10 | 통합·실기기 E2E | ST-FE-01~ST-FE-06, ST-W16 | PC→모바일, 모바일→PC, 비로그인 시청, 오디오 믹싱, 권한 거부, 비정상 단절, 재연결, 정상 종료, 외부망 실기기 검증(일반 PR CI와 분리, 필요 시 실행), FE CI 통과 | — | 착수 전(FE-W 미부여) |
+| ST-FE-07 | ST-FE-10 | 통합·실기기 E2E | ST-FE-01~ST-FE-06, ST-W16 | PC→모바일, 모바일→PC, 비로그인 시청, 오디오 믹싱, 권한 거부, 비정상 단절, 재연결, 정상 종료, 외부망 실기기 검증(외부망 송출·시청 실측과 TURN 재검토 포함, [ST-D005](decisions.md#1-확정-결정). 일반 PR CI와 분리, 필요 시 실행), FE CI 통과 | — | 착수 전(FE-W 미부여) |
 
 ## 2. 차단 요소
 
-- 구현 작업(ST-W06~ST-W16, ST-FE-01~07)은 ST-W00(Issue #97)이 main에 들어간 뒤 시작한다.
+- 없음

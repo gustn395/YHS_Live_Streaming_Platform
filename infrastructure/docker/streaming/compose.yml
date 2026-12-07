@@ -1,0 +1,57 @@
+# Streaming MediaMTX 인프라(ST-W06). 같은 LAN 개발·검증 전용이며 운영 구성이 아니다.
+# - 결정: docs/streaming/decisions.md ST-D005~ST-D009, 실행 절차: docs/streaming/media-protocol.md 2장
+# - 실행(저장소 루트): docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml up -d
+# - 실행 전 이 폴더의 .env.example을 .env로 복사하고 STREAMING_LAN_IP를 설정한다(.env는 커밋하지 않는다).
+# - 송출 인증(ST-W09) 전에는 인터넷에 공개하지 않는다. 공유기 포트 포워딩을 하지 않는다(ST-D005).
+# - POC Compose(poc/mediamtx-webrtc)와 같은 호스트 포트(8443·8189)를 쓰므로 동시에 띄우지 않는다.
+# - 이미지 태그는 패치 버전까지 고정한다(latest 금지). 바꾸면 smoke.sh 기대값과 media-protocol.md를 함께 고친다.
+name: yhs-streaming
+
+services:
+  mediamtx:
+    # Hook(ST-W10)이 sh·wget으로 Spring에 알리도록 Alpine 기반 공식 변형을 쓴다(ST-D006).
+    image: bluenviron/mediamtx:1.21.4-ffmpeg
+    restart: unless-stopped
+    environment:
+      # 브라우저에 알릴 ICE 후보 주소(이 PC의 LAN IP). mediamtx.yml의 webrtcAdditionalHosts를 덮어쓴다.
+      MTX_WEBRTCADDITIONALHOSTS: ${STREAMING_LAN_IP:?STREAMING_LAN_IP를 .env에 설정하세요}
+    volumes:
+      - ../../mediamtx/mediamtx.yml:/mediamtx.yml:ro
+    ports:
+      # WebRTC 미디어(ICE/UDP). LAN의 다른 기기가 직접 붙어야 하므로 모든 인터페이스에 연다.
+      - "8189:8189/udp"
+      # Control API. 이 PC(localhost)에서만 접근한다(ST-D009). WHIP/WHEP(8889)는 호스트에 열지 않고 Caddy로만 접근한다.
+      - "127.0.0.1:9997:9997"
+    networks:
+      - streaming
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    depends_on:
+      - mediamtx
+    environment:
+      STREAMING_LAN_IP: ${STREAMING_LAN_IP:?STREAMING_LAN_IP를 .env에 설정하세요}
+    ports:
+      # 테스트 페이지 + WHIP/WHEP 프록시(HTTPS, tls internal)
+      - "8443:8443"
+    volumes:
+      - ../../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # 테스트 페이지: 기존 POC 페이지를 읽기 전용으로 쓴다.
+      - ../../../poc/mediamtx-webrtc/web:/srv:ro
+      # 내부 CA(루트 인증서). 볼륨을 지우면 루트 인증서가 바뀌어 기기에 다시 설치해야 한다.
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - streaming
+
+networks:
+  streaming:
+    ipam:
+      config:
+        # mediamtx.yml의 API 허용 대역·신뢰 프록시 대역과 같아야 한다. POC(10.250.0.0/24)와 겹치지 않게 한다.
+        - subnet: 10.251.0.0/24
+
+volumes:
+  caddy_data:
+  caddy_config:

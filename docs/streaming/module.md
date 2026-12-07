@@ -39,7 +39,7 @@ broadcast가 구현한 판정을 streaming에서 다시 만들지 않는다([ST-
 확정 순서만 적는다. 신호를 받는 수단·재시도·대사 세부는 미결이다.
 
 - 송출 준비(ST-W09): 인증 → 송출 허용 조회·READY 확인 → 송출 세션 생성 → 단기 자격증명 발급 → 응답. 이 단계에서 방송 상태는 바뀌지 않는다(원문 S-05).
-- 최초 시작(ST-W09·ST-W10): 브라우저 WHIP → Publish 인증(송출 허용 재확인, 방식은 [ST-U01](decisions.md#2-미결)) → 실제 송출 시작 감지([ST-U05](decisions.md#2-미결)) → 세션 식별 → 송출 확인 명령 → LIVE.
+- 최초 시작(ST-W09·ST-W10): 브라우저 WHIP → Publish 인증(송출 허용 재확인, 방식은 [ST-U01](decisions.md#2-미결)) → 실제 송출 시작 감지(Hook 내부 HTTP, [ST-D006](decisions.md#1-확정-결정)) → 세션 식별 → 송출 확인 명령 → LIVE.
 - 비정상 중단(ST-W10): 실제 송출 끊김 감지 → 현재 세션 확인 → 비정상 중단 명령 → INTERRUPTED(마감은 broadcast가 저장).
 - 재연결(ST-W12): 재연결 요청 → 송출 허용 조회(INTERRUPTED·마감 전) → 새 송출 세션·새 자격증명 → 새 WHIP → 실제 송출 확인 → 송출 확인 명령(재연결 판정) → LIVE.
 - 명시적 종료(ST-W13): 종료 요청 → 종료 명령(ENDED 커밋) → 자격증명 폐기 → MediaMTX 연결 종료 → 종료 확인. 실패는 재시도·대사([ST-U04](decisions.md#2-미결)).
@@ -54,16 +54,16 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
   WHIP·WHEP 페이지 요청에서는 `id` 없이도 호출된다([ST-U01](decisions.md#2-미결)·[ST-U07](decisions.md#2-미결)·[ST-U10](decisions.md#2-미결)).
 - WHIP `Authorization: Bearer` 값에 콜론이 하나 있으면 user·pass로 나뉜다. WebRTC에서 쿼리의 `token`은 토큰으로 뽑히지 않고 `query`로 그대로 전달된다([ST-U09](decisions.md#2-미결)).
 - 인증 요청의 `id`, Control API WebRTC 세션 `id`, paths의 `source.id`, Hook 환경변수 `MTX_SOURCE_ID`는 같은 값이다.
-- Hook(`runOnAvailable`·`runOnUnavailable`)은 셸 없이 실행되는 외부 명령이고 기본 이미지에는 셸·HTTP 도구가 없다. crash·강제 종료 때는 실행되지 않는다([ST-U05](decisions.md#2-미결)).
+- Hook(`runOnAvailable`·`runOnUnavailable`)은 셸 없이 실행되는 외부 명령이고 기본 이미지에는 셸·HTTP 도구가 없다. crash·강제 종료 때는 실행되지 않는다(수신 방식 [ST-D006](decisions.md#1-확정-결정), 유실 보완 [ST-U11](decisions.md#2-미결)).
 - Control API 정식 경로는 `/v3/paths/{list,get}`, `/v3/webrtc/sessions/{list,get,kick}`이다. 경로 단위 강제 종료는 없고 송출 세션 `id`로 끊는다([ST-U03](decisions.md#2-미결)).
-- `overridePublisher` 기본값은 true(새 송출이 기존 송출을 교체)다([ST-U06](decisions.md#2-미결)).
+- `overridePublisher` 기본값은 true(새 송출이 기존 송출을 교체)다. 이 프로젝트는 false로 둔다([ST-D008](decisions.md#1-확정-결정)).
 - 시청자 수 후보 자료: paths의 `readers` 배열(WHEP 세션 포함)([ST-U12](decisions.md#2-미결)).
 
 ### 1.5 REST API (원문 4.1, 경로는 정정표 1 기준)
 
 | Method | 경로 | 권한 | 담당 | 비고 |
 | --- | --- | --- | --- | --- |
-| POST | `/api/v1/broadcasts/{id}/start` | 소유자 | ST-W09 | 송출 준비. 응답 필드는 후보(원문 4.3), 송출 주소 경로는 [ST-U06](decisions.md#2-미결) |
+| POST | `/api/v1/broadcasts/{id}/start` | 소유자 | ST-W09 | 송출 준비. 응답 필드는 후보(원문 4.3), 송출 주소 경로는 `live/<streamPathId>`([ST-D007](decisions.md#1-확정-결정)) |
 | POST | `/api/v1/broadcasts/{id}/reconnect` | 소유자 | ST-W12 | |
 | POST | `/api/v1/broadcasts/{id}/stop` | 소유자 | ST-W13 | |
 | GET | `/api/v1/broadcasts/{id}/stream` | 공개 | ST-W11 | 재생 정보. 응답 필드는 후보(원문 4.4), 상태별 응답은 [ST-U10](decisions.md#2-미결) |
@@ -71,8 +71,9 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
 
 - Controller·Spec·Tag 이름은 원문 4.5(`ApiV1StreamingController`·`ApiV1StreamingSpec`·`Streaming`). Spec 방식은 [G-D008](../policy.md#3-공통-결정-이력)·[G-D012](../policy.md#3-공통-결정-이력), 오류 형식은 [G-D003](../policy.md#3-공통-결정-이력).
 - 쿠키 인증 POST는 CSRF 대상이다([G-D014](../policy.md#3-공통-결정-이력)). 공개 GET은 모듈이 공개 경로로 등록한다([G-D004](../policy.md#3-공통-결정-이력)).
-- 내부 API(원문 4.2: 인증·Hook 경로)는 후보(원문)다. 형태·보호는 [ST-U05](decisions.md#2-미결)·[ST-U07](decisions.md#2-미결), 공개 Swagger에서 제외(원문 4.2).
-- WHIP/WHEP 프로토콜 기술 문서는 REST 문서와 분리한다(원문 4.5). 위치는 [ST-U13](decisions.md#2-미결).
+- 내부 API(원문 4.2: 인증·Hook 경로)의 경로·형태는 후보(원문)다. Hook은 내부 HTTP 요청으로 받고([ST-D006](decisions.md#1-확정-결정), 구현 ST-W10),
+  외부 차단은 1.7, 요청 검증은 [ST-U07](decisions.md#2-미결)(ST-W09)이다. 공개 Swagger에서 제외(원문 4.2).
+- WHIP/WHEP 프로토콜 기술 문서는 REST 문서와 분리해 [media-protocol.md](media-protocol.md)에 둔다([ST-D010](decisions.md#1-확정-결정)).
 
 ### 1.6 송출 세션 상태 (후보)
 
@@ -81,6 +82,15 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
 - 확정: 송출 세션 상태는 broadcast 방송 상태와 따로 관리한다(원문 3장, [GLOSSARY](../GLOSSARY.md) "방송 상태"). 방송당 동시에 유효한 송출 세션은 하나이고
   DB 제약과 동시성 제어로 지킨다(원문 3장·11.2). 재연결은 같은 방송 ID에 새 세션을 만든다(원문 S-08, GLOSSARY "송출 세션").
 
+### 1.7 MediaMTX 인프라 (확정)
+
+- 구성: `infrastructure/` Compose에 MediaMTX(`bluenviron/mediamtx:1.21.4-ffmpeg`)와 Caddy만 두고 Spring Boot는 호스트에서 실행한다. Bridge 네트워크
+  ([ST-D006](decisions.md#1-확정-결정)·[ST-D009](decisions.md#1-확정-결정)).
+- 경로: `live/<streamPathId>`만 허용하고 송출 중인 경로의 새 송출은 거부한다([ST-D007](decisions.md#1-확정-결정)·[ST-D008](decisions.md#1-확정-결정)).
+- 노출: Caddy는 WHIP·WHEP만 공개하고 `/internal/**`를 차단, Control API는 호스트 localhost·컨테이너 서브넷만 허용한다([ST-D009](decisions.md#1-확정-결정)).
+  송출 인증 구현 전에는 인터넷에 공개하지 않고 TURN은 두지 않는다([ST-D005](decisions.md#1-확정-결정)).
+- 실행 방법·설정 값·프로토콜 세부는 [media-protocol.md](media-protocol.md).
+
 ## 2. As-Is
 
 2026-12-07 저장소 기준.
@@ -88,8 +98,10 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
 - 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `yhs.domain-module-conventions`만 적용, 추가 의존성 없음.
 - 코드: `com.yhs.livestreaming.streaming` 기본 패키지의 `package-info.java`만 있다. 계층 패키지(`in`·`app`·`domain`·`out`)는 아직 없다.
 - broadcast 쪽 계약(BC-W08~W10)은 main에 있고 대사 포트 구현체는 없다(broadcast는 WARN 뒤 LIVE 대사를 건너뜀, [broadcast module.md 2장](../broadcast/module.md#2-as-is)).
-- 인프라: `infrastructure/{caddy,docker,mediamtx}`는 `.gitkeep`만 있다. MediaMTX 실행 구성은 POC(`poc/mediamtx-webrtc/`)에만 있다.
-- 테스트: 없음.
+- 인프라(ST-W06, #99): [compose.yml](../../infrastructure/docker/streaming/compose.yml)(MediaMTX `1.21.4-ffmpeg`·Caddy `2.11.9-alpine`, Bridge `10.251.0.0/24`),
+  [mediamtx.yml](../../infrastructure/mediamtx/mediamtx.yml), [Caddyfile](../../infrastructure/caddy/Caddyfile), 자동 확인 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh).
+  권한·Hook·테스트 페이지 등 현재 구성 상태와 실행·설정은 [media-protocol.md](media-protocol.md) 1장.
+- 테스트: Java 테스트 없음. 인프라 자동 확인은 smoke.sh([regression-log.md](regression-log.md)).
 
 ## 3. 공개 API
 
