@@ -40,6 +40,7 @@
 | WHIP | 브라우저가 WebRTC로 송출(Publish)하는 HTTP 협상 방식 | 원문 1장 |
 | WHEP | 브라우저가 WebRTC로 시청(Read)하는 HTTP 협상 방식 | 원문 1장 |
 | Publish / Read | MediaMTX의 송출 권한과 시청 권한. 서로 분리한다(원문 5.1) | [module.md](module.md) 1.4 |
-| 송출 세션 상태 | streaming이 관리하는 송출 세션의 단계. 방송 상태와 다른 값이다. 값과 전이는 미결([ST-U08](decisions.md#2-미결)) | [module.md](module.md) 1.6 |
+| 송출 세션 상태 | streaming이 관리하는 송출 세션의 단계. 방송 상태와 다른 값이다. 값과 전이는 [ST-D011](decisions.md#1-확정-결정) | [module.md](module.md) 1.6 |
+| 유효 세션 | 끝나지 않은 송출 세션(PREPARING·CONNECTING·ACTIVE·STOPPING). 방송당 하나만 있을 수 있다. 상태 이름 ACTIVE(실제 송출이 확인된 상태)와 다른 말이다. 원문의 "활성 세션"은 이 뜻이다 | [ST-D012](decisions.md#1-확정-결정), [module.md](module.md) 1.6 |
 | 송출 확인 | 실제 송출 시작을 확인해 broadcast에 LIVE 전이(최초 시작·재연결)를 요청하는 것. 송출 준비 API 성공과 다르다 | [module.md](module.md) 1.2 |
 | 송출 준비 | 송출 세션·자격증명을 받는 단계(원문 `/start`). 방송 시작(LIVE)이 아니다 | 원문 S-05 |

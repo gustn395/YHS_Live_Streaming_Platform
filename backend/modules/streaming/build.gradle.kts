@@ -3,3 +3,17 @@
 plugins {
     id("yhs.domain-module-conventions")
 }
+
+dependencies {
+    // 공통 기반: JPA 공통 설정·BaseTimeEntity·Clock(G-D001, G-D010, ST-D013)
+    implementation(project(":modules:global"))
+
+    // 영속성 테스트: Testcontainers PostgreSQL + Flyway 마이그레이션(G-D009). broadcast와 같은 묶음이다
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.springframework.boot:spring-boot-starter-flyway")
+    testRuntimeOnly("org.flywaydb:flyway-database-postgresql")
+    testRuntimeOnly("org.postgresql:postgresql")
+}
