@@ -24,3 +24,4 @@
 | 2026-12-07 | 같은 명령, 임시 변이 3종(원본 복원·`cmp` 일치 확인) | ① Adapter가 모든 제약 위반을 포트 충돌로 변환: 19건 중 2 실패 ② 낙관적 잠금 미변환: 19건 중 2 실패 ③ 닫기 즉시 flush 제거: 19건 중 4 실패 | |
 | 2026-12-07 | `./gradlew :modules:streaming:test :app:test --tests '*ModuleBoundaryTest' --tests '*LiveStreamingApplicationTests' --rerun` | 성공(exit 0). streaming 89건, app 16건 통과(실패·오류 0) | app·domain 계층에 `org.hibernate` import 0 |
 | 2026-12-07 | `./gradlew :app:build` (Commit 직전, 경쟁 판정 이동 뒤) | 성공(exit 0). app 테스트 447건 통과(44클래스, 실패·오류·건너뜀 0) | |
+| 2026-12-07 | `./gradlew :modules:streaming:test --rerun` (CodeRabbit R1: close 시작 시각 경계 테스트 2건 추가) | 성공(exit 0). 91건 통과(실패·오류 0, `StreamSessionTest` 45건) | ST-T035 종료 시각 경계(시작 −1µs 거부·필드 불변, 같은 시각 허용). 운영 코드 변경 없음 |

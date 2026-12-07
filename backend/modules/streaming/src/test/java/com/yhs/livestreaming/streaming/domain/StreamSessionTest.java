@@ -135,6 +135,30 @@ class StreamSessionTest {
     }
 
     @Test
+    void closeBeforeStartIsRejectedWithoutChangingTheSession() {
+        StreamSession session = sessionIn(StreamSessionStatus.ACTIVE);
+        Instant startedAt = session.getStartedAt();
+
+        assertThatThrownBy(() -> session.close(startedAt.minusNanos(1000)))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.ACTIVE);
+        assertThat(session.getStartedAt()).isEqualTo(startedAt);
+        assertThat(session.getEndedAt()).isNull();
+    }
+
+    @Test
+    void closeAtTheStartInstantIsAllowed() {
+        StreamSession session = sessionIn(StreamSessionStatus.ACTIVE);
+        Instant startedAt = session.getStartedAt();
+
+        assertThat(session.close(startedAt)).isEqualTo(SessionTransitionOutcome.CHANGED);
+
+        assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.CLOSED);
+        assertThat(session.getEndedAt()).isEqualTo(startedAt);
+    }
+
+    @Test
     void stoppingStaysStoppingWhenStopConfirmationFails() {
         StreamSession session = sessionIn(StreamSessionStatus.STOPPING);
 
