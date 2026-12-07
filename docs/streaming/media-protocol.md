@@ -71,6 +71,11 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
   시청 페이지는 `play.html?stream=<hex32>`로 이름을 넘길 수 있다.
 - 다른 기기 접속 조건: PC Wi-Fi 프로필이 Public이면 방화벽이 LAN 수신을 막는다(POC 10장 문제 7의 원인). Private 프로필에 TCP 8443·UDP 8189만
   RemoteAddress LocalSubnet으로 허용한다. Android Chrome이 처음 열 때 `ERR_LOCAL_NETWORK_PERMISSION_MISSING`을 보이면 다시 연다(로컬 네트워크 접근 권한).
+- Backend 시작 전 Control API 대상 확인([ST-D015](decisions.md#1-확정-결정)): 기동 LIVE 대사는 `streaming.mediamtx.api-base-url`(기본 `http://127.0.0.1:9997`)의
+  "session not found" 404를 송출 종료로 보고 방송을 INTERRUPTED로 바꾼다. 이 URL이 실제 송출을 받는 MediaMTX가 아닌 다른 인스턴스(POC Compose, 다른 호스트 등)를
+  가리키면 송출 중인 방송도 중단된다. Backend를 시작하기 전에 테스트 송출을 하나 띄우고, Backend에 설정한 URL로 그 경로가 송출 중인지 확인한다:
+  `curl -s <api-base-url>/v3/paths/get/live/<hex32>`의 `"ready":true`와 `/v3/webrtc/sessions/list`에 `"state":"publish"` 세션이 있어야 한다. Control API가
+  200으로 응답한다는 것만으로는 같은 인스턴스라고 판단하지 않는다. 확인 뒤 테스트 송출을 끝낸다. 앱은 기동 때 이 검사를 하지 않는다([ST-D017](decisions.md#1-확정-결정)).
 - 화면 공유 선택창은 사용자 동작으로만 뜬다. 자동화 플래그(`--auto-select-desktop-capture-source`)로 고른 화면은 프레임이 오지 않고 화면 오디오가
   가짜 오디오로 바뀌었으므로 실제 검증에 쓰지 않는다([regression-log.md](regression-log.md) 2026-12-07).
 

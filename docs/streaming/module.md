@@ -142,7 +142,7 @@ stateDiagram-v2
     `DataAccessException`만 UNAVAILABLE로 바꾼다. 세션을 바꾸지 않는다.
   - `out/MediaMtxSessionClient`(포트 구현): `RestClient` + `JdkClientHttpRequestFactory`로 `GET /v3/webrtc/sessions/get/{id}`를 부르고 응답 필드(`id`·`state`·
     `peerConnectionEstablished`, 404의 `error`)만 record로 읽는다(전역 Jackson 설정 변경 없음). `RestClientException`(통신 실패·Timeout·역직렬화 실패)만 UNKNOWN으로
-    바꾸고 재시도하지 않는다. 로그에는 가장 구체적인 원인 클래스 이름과 HTTP 상태 코드만 남긴다(예외 메시지·응답 본문·식별자 없음).
+    바꾸고 재시도하지 않는다. 형식이 잘못된 Content-Type(`InvalidMediaTypeException`)은 JSON이 아닌 응답으로 보아 상태 코드와 관계없이 UNKNOWN이다. 로그에는 가장 구체적인 원인 클래스 이름과 HTTP 상태 코드만 남긴다(예외 메시지·응답 본문·식별자 없음).
   - `out/MediaMtxProperties`(`streaming.mediamtx.api-base-url`·`connect-timeout`·`read-timeout`, 기본값과 기동 실패 조건은 ST-D016). 기동 중 MediaMTX를 부르지 않는다.
   - broadcast의 `ObjectProvider` 조회·구현체 누락 WARN은 그대로이고, 이제 운영 앱에서는 구현체가 있어 기동 LIVE 대사가 실행된다([broadcast module.md 2장](../broadcast/module.md#2-as-is)).
 - 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionServiceIntegrationTest`·

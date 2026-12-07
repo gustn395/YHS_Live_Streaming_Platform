@@ -8,7 +8,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.core.NestedExceptionUtils;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -18,7 +20,7 @@ import org.springframework.web.client.RestClientException;
 /**
  * MediaMTX Control API의 WebRTC 세션 조회(ST-D015 (2), ST-D016). {@code GET /v3/webrtc/sessions/get/{id}}가 200이고 응답 {@code id}가
  * 같으며 {@code state=publish}·{@code peerConnectionEstablished=true}일 때만 송출 중이다. 세션 없음 JSON 404만 ABSENT이고, 잘못된
- * 경로(text/plain 404)·그 밖의 상태 코드·필수 필드 누락·역직렬화 실패·Timeout·통신 실패는 UNKNOWN이다. 재시도하지 않는다.
+ * 경로(text/plain 404)·형식이 잘못된 Content-Type·그 밖의 상태 코드·필수 필드 누락·역직렬화 실패·Timeout·통신 실패는 UNKNOWN이다. 재시도하지 않는다.
  */
 @Component
 @EnableConfigurationProperties(MediaMtxProperties.class)
@@ -46,7 +48,7 @@ public class MediaMtxSessionClient implements MediaSessionReader {
                     .uri("/v3/webrtc/sessions/get/{id}", connectionId)
                     .exchange((request, response) -> {
                         int code = response.getStatusCode().value();
-                        boolean json = MediaType.APPLICATION_JSON.isCompatibleWith(response.getHeaders().getContentType());
+                        boolean json = isJson(response.getHeaders());
                         try {
                             if (code == HttpStatus.OK.value() && json) {
                                 return judge(response.bodyTo(SessionResponse.class), connectionId);
@@ -69,6 +71,15 @@ public class MediaMtxSessionClient implements MediaSessionReader {
             // 통신 실패·Timeout(ResourceAccessException). 메시지에 요청 URL이 들어가므로 원인 클래스 이름만 남긴다
             log.warn("MediaMTX 세션 조회 실패: cause={}", mostSpecificCause(ex));
             return PublishSessionState.UNKNOWN;
+        }
+    }
+
+    /** Content-Type이 JSON인지. 형식이 잘못된 Content-Type은 JSON이 아닌 것으로 보아 판정 불가 경로로 보낸다. */
+    private static boolean isJson(HttpHeaders headers) {
+        try {
+            return MediaType.APPLICATION_JSON.isCompatibleWith(headers.getContentType());
+        } catch (InvalidMediaTypeException ex) {
+            return false;
         }
     }
 

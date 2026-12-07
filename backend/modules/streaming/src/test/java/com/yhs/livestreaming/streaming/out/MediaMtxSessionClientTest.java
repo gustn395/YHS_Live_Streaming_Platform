@@ -118,6 +118,20 @@ class MediaMtxSessionClientTest {
     }
 
     @Test
+    void invalidContentTypeOkIsUnknown() {
+        respond(200, "invalid-type", sessionJson(CONNECTION_ID.toString(), "publish", true));
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void invalidContentTypeNotFoundIsUnknown() {
+        respond(404, "invalid-type", "{\"status\":\"error\",\"error\":\"session not found\"}");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
     void badRequestIsUnknown() {
         respondJson(400, "{\"status\":\"error\",\"error\":\"invalid UUID length: 10\"}");
 
