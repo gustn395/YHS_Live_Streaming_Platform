@@ -7,6 +7,8 @@ plugins {
 dependencies {
     // 공통 기반: JPA 공통 설정·BaseTimeEntity·Clock(G-D001, G-D010, ST-D013)
     implementation(project(":modules:global"))
+    // broadcast 공개 계약(`broadcast.app.api`)만 쓴다: 대사 포트 구현(BC-D007·ST-D017). 경계는 app ModuleBoundaryTest가 검사한다
+    implementation(project(":modules:broadcast"))
 
     // 영속성 테스트: Testcontainers PostgreSQL + Flyway 마이그레이션(G-D009). broadcast와 같은 묶음이다
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")

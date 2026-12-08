@@ -20,6 +20,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.TaskScheduler;
@@ -84,6 +85,7 @@ class BroadcastMaintenanceIsolationIntegrationTest {
     static class SeedConfiguration {
 
         @Bean
+        @Primary // ST-D017로 Streaming 실제 구현체도 등록되므로 이 테스트의 대역을 우선한다
         BlockingPort blockingPort() {
             return new BlockingPort();
         }
