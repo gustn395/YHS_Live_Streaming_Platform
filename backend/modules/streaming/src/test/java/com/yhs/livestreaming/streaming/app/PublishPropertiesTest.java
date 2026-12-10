@@ -117,7 +117,8 @@ class PublishPropertiesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"not-a-network", "10.0.0.0/33", "localhost"})
+    // ::ffff:127.0.0.1은 Java가 IPv4(4바이트)로 바꾸므로 접두사 상한은 32다(CodeRabbit R1). 기동에서 거부하지 않으면 요청 때 실패한다
+    @ValueSource(strings = {"not-a-network", "10.0.0.0/33", "localhost", "::1/129", "::ffff:127.0.0.1/128"})
     void invalidAllowedNetworkFailsStartup(String network) {
         withSecrets().withPropertyValues("streaming.publish.api-allowed-networks=" + network)
                 .run(context -> assertThat(context).hasFailed());

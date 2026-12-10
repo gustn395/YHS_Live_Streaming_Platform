@@ -95,9 +95,9 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
 
 실제 인증 설정과 실행 중인 Backend를 전제로 서버 구성·인증·공개 범위를 확인한다([ST-D024](decisions.md#1-확정-결정)). 브라우저·모바일 실기기 송출·시청은
 확인하지 않는다(2.3). 결과는 PASS·FAIL·SKIP이고 FAIL이 없으면 종료 코드 0이다. SKIP은 성공에 넣지 않고 그 항목은 미검증으로 기록한다.
-비밀 두 개는 셸 환경변수 또는 `.env`에서 읽고, Backend 포트는 `BACKEND_PORT`(기본 8080)다. 정상 송출 확인은 1회용 자격증명이 필요해
+인증 요청 비밀은 Compose가 해석한 `MTX_AUTHHTTPADDRESS`에서, Control API 비밀은 셸 환경변수 또는 `.env`(Compose와 같은 따옴표·인라인 주석 규칙, 실행 없이 텍스트로만 해석)에서 읽고, Backend 포트는 `BACKEND_PORT`(기본 8080)다. 정상 송출 확인은 1회용 자격증명이 필요해
 `SMOKE_PUBLISH_CREDENTIAL`(송출 준비 응답의 `publishCredential`)·`SMOKE_PUBLISH_PATH_ID`(그 방송의 경로 hex32)를 환경변수로 넘긴다. 없으면 7절 송출·종료가 SKIP이다.
-호스트 HTTPS 포트를 바꿔 띄웠으면 `SMOKE_HTTPS_PORT`로 맞춘다. 비밀·자격증명·`Authorization`·인증 주소·Compose config 전체·ffmpeg 원본 로그는 출력하지 않는다.
+호스트 HTTPS 포트를 바꿔 띄웠으면 `SMOKE_HTTPS_PORT`로 맞춘다. 비밀·자격증명·`Authorization`·인증 주소·Compose config 전체·ffmpeg 원본 로그는 출력하지 않는다. 송출 컨테이너의 ffmpeg 출력은 컨테이너 안에서 자격증명·Bearer 값을 가린 뒤 docker logs로 나간다(Location은 종료 확인에 쓰므로 남긴다).
 
 1. 컨테이너·이미지 태그·로그 버전, MediaMTX 컨테이너의 `sh`·`wget`
 2. MediaMTX 설정(Control API 비밀로 조회): `authMethod=http`, `authHTTPExclude` 없음, 인증 주소 형식과 비밀 가림, WebRTC만 켬, ICE, 허용 경로,

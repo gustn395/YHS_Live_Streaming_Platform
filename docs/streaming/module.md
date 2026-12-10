@@ -144,7 +144,7 @@ stateDiagram-v2
   - `app/PublishCredentials`(package-private): SecureRandom 256비트 base64url(패딩 없음, 43자) 원문과 SHA-256 소문자 hex 해시. `hashOf`는 길이·문자 집합(`[A-Za-z0-9_-]{43}`)이
     맞을 때만 해시한다.
   - `app/PublishProperties`(`streaming.publish.*`, 이 서비스가 `@EnableConfigurationProperties`): `auth-secret`·`api-secret`(기본값 없음, 영숫자·`-`·`_` 32~256자, 서로 다름,
-    오류 메시지에 값 없음), `api-allowed-networks`(기본 `127.0.0.1/32`·`::1/128`·`10.251.0.0/24`, IP 리터럴·접두사만), `credential-ttl`(기본 300초, 양수),
+    오류 메시지에 값 없음), `api-allowed-networks`(기본 `127.0.0.1/32`·`::1/128`·`10.251.0.0/24`, IP 리터럴·접두사만, 접두사 상한은 변환된 주소 길이(`::ffff:a.b.c.d`는 IPv4라 32)), `credential-ttl`(기본 300초, 양수),
     `media-public-base-url`(기본 `https://localhost:8443`, https 또는 loopback http, 경로·사용자 정보·쿼리·조각 없음). `publishUrl(streamPathId)`는
     `{base}/live/{streamPathId}/whip`. 고정 사용자 이름 `mediamtx`(인증 요청)·`yhs-backend`(Control API). 비밀은 in·out 계층이 이 app 클래스로 읽는다(app → out 의존 없음).
 - MediaMTX 외부 HTTP 인증(ST-W09, [ST-D019](decisions.md#1-확정-결정)~[ST-D021](decisions.md#1-확정-결정)):

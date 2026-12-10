@@ -9,6 +9,7 @@ import com.yhs.livestreaming.streaming.domain.StreamSession;
 import com.yhs.livestreaming.streaming.domain.StreamSessionStatus;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -61,7 +62,8 @@ public class StreamStartService {
                 .map(this::replacementIfAbsent)
                 .orElse(null);
 
-        Instant expiresAt = Instant.now(clock).plus(properties.credentialTtl());
+        // DB(timestamptz) 정밀도로 절삭해 응답과 저장 값을 같게 한다(StreamSession도 마이크로초로 저장)
+        Instant expiresAt = Instant.now(clock).plus(properties.credentialTtl()).truncatedTo(ChronoUnit.MICROS);
         PublishCredentials.Issued credential = PublishCredentials.issue();
         UUID sessionId = UUID.randomUUID();
         switch (sessionService.open(sessionId, broadcastId, memberId, credential.hash(), expiresAt, replacement)) {

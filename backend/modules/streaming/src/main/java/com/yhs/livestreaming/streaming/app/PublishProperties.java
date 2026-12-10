@@ -89,10 +89,12 @@ public record PublishProperties(String authSecret, String apiSecret, List<String
 
     private static void requireNetwork(String network) {
         String[] parts = network == null ? new String[0] : network.split("/", -1);
-        if (parts.length != 2 || !isIpLiteral(parts[0])) {
+        InetAddress address = parts.length == 2 ? parseIpLiteral(parts[0]) : null;
+        if (address == null) {
             throw new IllegalArgumentException("streaming.publish.api-allowed-networks 값은 IP/접두사 길이 형식이어야 한다: " + network);
         }
-        int max = parts[0].contains(":") ? 128 : 32;
+        // 상한은 변환된 주소 길이로 정한다(::ffff:a.b.c.d는 IPv4 4바이트로 바뀌어 32, IpAddressMatcher와 같다)
+        int max = address.getAddress().length * 8;
         int prefix;
         try {
             prefix = Integer.parseInt(parts[1]);
@@ -105,14 +107,18 @@ public record PublishProperties(String authSecret, String apiSecret, List<String
     }
 
     private static boolean isIpLiteral(String value) {
+        return parseIpLiteral(value) != null;
+    }
+
+    /** IP 리터럴이면 변환한 주소, 아니면 null. */
+    private static InetAddress parseIpLiteral(String value) {
         if (!IPV4.matcher(value).matches() && !IPV6.matcher(value).matches()) {
-            return false;
+            return null;
         }
         try {
-            InetAddress.getByName(value); // 리터럴 형식만 넘어오므로 이름 조회가 일어나지 않는다
-            return true;
+            return InetAddress.getByName(value); // 리터럴 형식만 넘어오므로 이름 조회가 일어나지 않는다
         } catch (UnknownHostException ex) {
-            return false;
+            return null;
         }
     }
 

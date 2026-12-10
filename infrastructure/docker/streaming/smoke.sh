@@ -46,23 +46,41 @@ if [ ! -f .env ]; then
   echo "[FAIL] infrastructure/docker/streaming/.env가 없습니다. .env.example을 복사해 STREAMING_LAN_IP를 설정하세요."
   exit 1
 fi
-# 비밀은 셸 환경변수 우선, 없으면 .env에서 읽는다. 값은 출력하지 않는다.
+# .env 값 읽기: Compose와 같은 규칙으로 텍스트만 해석한다(source·eval로 실행하지 않음). 셸 환경변수가 있으면 그 값이 우선이다(Compose와 같다).
+# 따옴표('…'·"…") 값은 안쪽만, 따옴표 없는 값은 공백 뒤 # 주석을 떼고 앞뒤 공백을 지운다. 값은 출력하지 않는다.
 read_env() { # read_env <이름>
-  local v="${!1:-}"
+  local v="${!1:-}" line
   if [ -z "$v" ]; then
-    v=$(grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "[:space:]\"'")
+    line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" .env 2>/dev/null | tail -1)
+    v=${line#*=}
+    v="${v#"${v%%[![:space:]]*}"}"
+    case "$v" in
+      \'*) v=${v#\'}; v=${v%%\'*} ;;
+      \"*) v=${v#\"}; v=${v%%\"*} ;;
+      *)   v=$(printf '%s' "$v" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//') ;;
+    esac
   fi
   printf '%s' "$v"
 }
-AUTH_SECRET=$(read_env STREAMING_MEDIAMTX_AUTH_SECRET)
-API_SECRET=$(read_env STREAMING_MEDIAMTX_API_SECRET)
-if [ -z "$AUTH_SECRET" ] || [ -z "$API_SECRET" ]; then
-  echo "[FAIL] STREAMING_MEDIAMTX_AUTH_SECRET·STREAMING_MEDIAMTX_API_SECRET이 없습니다(셸 환경변수 또는 .env)."
+# 32~256자. Git Bash(msys) 정규식은 반복 상한이 255라 {32,256}을 쓰지 못하므로 상한은 길이로 따로 본다.
+SECRET_RE='^[A-Za-z0-9_-]{32,}$'
+valid_secret() { [[ "$1" =~ $SECRET_RE ]] && [ "${#1}" -le 256 ]; }
+# Compose가 해석한 설정(따옴표·주석·변수 치환 뒤). 인증 비밀이 들어 있으므로 변수에만 두고 출력하지 않는다.
+CFG=$($COMPOSE config 2>/dev/null)
+if [ -z "$CFG" ]; then
+  echo "[FAIL] Compose 설정을 해석하지 못했습니다($COMPOSE config). .env의 STREAMING_LAN_IP·STREAMING_MEDIAMTX_AUTH_SECRET을 확인하세요."
   exit 1
 fi
-# Compose가 해석한 값(따옴표 제거·변수 치환 뒤)을 쓴다. MediaMTX에 실제로 들어가는 값과 같다.
-# config 출력에는 인증 비밀이 들어 있으므로 이 줄만 골라내고 나머지는 출력하지 않는다.
-LAN_IP=$($COMPOSE config 2>/dev/null | grep -E '^ +MTX_WEBRTCADDITIONALHOSTS:' | head -1 | cut -d: -f2- | tr -d "[:space:]\"'")
+# 인증 요청 비밀: MediaMTX에 실제로 들어가는 MTX_AUTHHTTPADDRESS(http://mediamtx:<비밀>@…)에서 꺼낸다.
+AUTH_SECRET=$(printf '%s\n' "$CFG" | grep -E '^ +MTX_AUTHHTTPADDRESS:' | head -1 | sed -nE 's#.*://mediamtx:([^@]*)@.*#\1#p')
+# Control API 비밀: 컨테이너 설정에 들어가지 않고(MediaMTX는 Spring에 되묻는다) smoke만 쓰므로 .env를 Compose 규칙으로 읽는다.
+API_SECRET=$(read_env STREAMING_MEDIAMTX_API_SECRET)
+if ! valid_secret "$AUTH_SECRET" || ! valid_secret "$API_SECRET"; then
+  echo "[FAIL] STREAMING_MEDIAMTX_AUTH_SECRET·STREAMING_MEDIAMTX_API_SECRET이 없거나 형식(32~256자 영숫자·-·_)이 다릅니다(값은 출력하지 않음)."
+  exit 1
+fi
+LAN_IP=$(printf '%s\n' "$CFG" | grep -E '^ +MTX_WEBRTCADDITIONALHOSTS:' | head -1 | cut -d: -f2- | tr -d "[:space:]\"'")
+unset CFG
 if [ -z "$LAN_IP" ]; then
   echo "[FAIL] Compose 설정에서 STREAMING_LAN_IP를 읽지 못했습니다($COMPOSE config)."
   exit 1
@@ -291,12 +309,17 @@ code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 -X POST -H 'Content-
 
 PUB_ID=""
 publish() { # publish <컨테이너 이름> <경로 이름> → 성공하면 PUB_ID. 자격증명은 환경변수로만 넘긴다(명령 인자에 넣지 않음)
+  # ffmpeg stdout·stderr는 컨테이너 안에서 자격증명 원문과 Bearer 값을 가린 뒤 docker logs로 나간다(awk는 줄마다 fflush).
+  # Location(세션 종료 주소)은 아래 종료 확인에 쓰므로 가리지 않는다. 화면에 보일 때는 redact가 가린다.
   PUB_ID=$(WHIP_TOKEN="$SMOKE_PUBLISH_CREDENTIAL" docker run -d --rm --name "$1-$RUN_ID" --label "$RUN_LABEL" \
     -e WHIP_TOKEN -e WHIP_URL="$BASE/live/$2/whip" --entrypoint sh "$EXPECTED_MEDIAMTX_IMAGE" -c \
-    'exec ffmpeg -hide_banner -loglevel debug -re \
+    'set -o pipefail; ffmpeg -hide_banner -loglevel debug -re \
       -f lavfi -i "testsrc=size=320x240:rate=15" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
       -c:v libx264 -profile:v baseline -preset ultrafast -tune zerolatency -g 30 -pix_fmt yuv420p \
-      -c:a libopus -ac 2 -t 120 -f whip -authorization "$WHIP_TOKEN" "$WHIP_URL"' 2>/dev/null) || PUB_ID=""
+      -c:a libopus -ac 2 -t 120 -f whip -authorization "$WHIP_TOKEN" "$WHIP_URL" 2>&1 \
+      | awk '"'"'BEGIN { t = ENVIRON["WHIP_TOKEN"] }
+        { if (t != "") while ((i = index($0, t)) > 0) $0 = substr($0, 1, i - 1) "<redacted>" substr($0, i + length(t))
+          gsub(/Bearer [^ "]+/, "Bearer <redacted>"); print; fflush() }'"'"'' 2>/dev/null) || PUB_ID=""
   [ -n "$PUB_ID" ] && PUBS+=("$PUB_ID")
 }
 # ffmpeg 로그를 보일 때 자격증명·Bearer 헤더·Location 세션 값을 가린다

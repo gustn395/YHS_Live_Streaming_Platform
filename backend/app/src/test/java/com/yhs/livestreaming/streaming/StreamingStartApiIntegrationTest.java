@@ -85,6 +85,10 @@ class StreamingStartApiIntegrationTest {
         assertThat(session.get("broadcast_id")).isEqualTo(id);
         assertThat(session.get("publisher_id")).isEqualTo(owner);
         assertThat(session.get("credential_hash")).isEqualTo(sha256(credential));
+        // 응답 만료 시각과 DB 저장 값이 마이크로초까지 같다(CodeRabbit R6)
+        assertThat(jdbc.queryForObject("SELECT credential_expires_at FROM stream_sessions WHERE id = ?",
+                java.time.OffsetDateTime.class, sessionId).toInstant())
+                .isEqualTo(java.time.Instant.parse(JsonPath.read(body, "$.credentialExpiresAt")));
         assertThat(jdbc.queryForList("SELECT credential_hash FROM stream_sessions", String.class))
                 .doesNotContain(credential);
         assertThat(statusOf(id)).isEqualTo("READY");

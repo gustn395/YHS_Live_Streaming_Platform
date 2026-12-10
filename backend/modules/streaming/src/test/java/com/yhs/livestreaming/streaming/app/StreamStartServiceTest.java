@@ -79,6 +79,19 @@ class StreamStartServiceTest {
     }
 
     @Test
+    void credentialExpiryIsTruncatedToMicrosSoResponseMatchesStoredValue() { // CodeRabbit R6, DB timestamptz 정밀도
+        Clock nanoClock = Clock.fixed(NOW.plusNanos(123_456_789), ZoneOffset.UTC);
+        StreamSessionService sessionService = new StreamSessionService(sessions, nanoClock,
+                TransactionOperations.withoutTransaction());
+        StartedStream started = new StreamStartService(broadcasts, sessions, sessionService, media, PROPERTIES, nanoClock)
+                .start(BROADCAST, OWNER);
+
+        StreamSession stored = sessions.saved.get(sessions.saved.size() - 1);
+        assertThat(started.credentialExpiresAt()).isEqualTo(NOW.plusSeconds(300).plusNanos(123_456_000));
+        assertThat(started.credentialExpiresAt()).isEqualTo(stored.getCredentialExpiresAt());
+    }
+
+    @Test
     void existingPreparingIsReplacedWithoutMediaQuery() {
         sessions.valid = StreamSession.prepare(OLD, BROADCAST, OWNER, "1".repeat(64), NOW.plusSeconds(10));
 
