@@ -197,6 +197,20 @@ class BroadcastLifecycleIntegrationTest {
     }
 
     @Test
+    void statusByStreamPathIdMatchesIdLookupAndExcludesDeleted() { // BC-T064·BC-T077 (BC-D073)
+        String pathId = (String) row().get("stream_path_id");
+
+        assertThat(queries.findStatusByStreamPathId(pathId)).isEqualTo(queries.findStatus(id))
+                .get().satisfies(view -> assertThat(view.streamPathId()).isEqualTo(pathId));
+        new TransactionTemplate(transactionManager).executeWithoutResult(
+                tx -> assertThat(queries.findStatusByStreamPathId(pathId)).isPresent());
+        assertThat(queries.findStatusByStreamPathId(pathId.toUpperCase())).isEmpty();
+
+        jdbc.update("UPDATE broadcasts SET deleted_at = now() WHERE id = ?", id);
+        assertThat(queries.findStatusByStreamPathId(pathId)).isEmpty();
+    }
+
+    @Test
     void interruptedStatusExposesStoredDeadline() {
         UUID session = UUID.randomUUID();
         makeLive(session);

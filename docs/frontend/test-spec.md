@@ -84,6 +84,8 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
 2. 환경변수(새 PowerShell 창, 실행할 때마다 새로 만든다): `E2E_POSTGRES_PASSWORD`와 Backend 키 3종(`AUTH_JWT_KEY`, `MEMBER_OTP_HMAC_KEY`,
    `MEMBER_PASSWORD_PEPPER_KEY`, 서로 다른 값)은 아래처럼 256bit 난수를 Base64로 만든다. 키 ID(`*_KEY_ID`)는 아무 식별자(예: `e2e`).
    `$b=[byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)`
+   MediaMTX 인증 비밀 2종(`STREAMING_MEDIAMTX_AUTH_SECRET`, `STREAMING_MEDIAMTX_API_SECRET`, 서로 다른 값, 없으면 Backend 기동 실패)은 Base64가 아닌 hex로 만든다(E2E는 MediaMTX를 띄우지 않지만 Backend가 요구한다).
+   `$b=[byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') })`
    Backend 변수 이름과 형식의 원본은 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수)이다. E2E 값: DB
    `SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:15432/yhs`, 사용자 `yhs`, 비밀번호 `E2E_POSTGRES_PASSWORD`와 같은 값, Redis `127.0.0.1:16379`,
    메일 `127.0.0.1:11025`(`MEMBER_SMTP_AUTH=false`, `MEMBER_SMTP_STARTTLS=false`), OTP 메일 보내는 주소 `MEMBER_OTP_MAIL_FROM=no-reply@e2e.test`(기본값 없는 필수 값, 없으면 Backend 기동 실패, MB-D016), `BACKEND_PORT=18080`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`은 더미 값(Secret도 위 방식의 난수),

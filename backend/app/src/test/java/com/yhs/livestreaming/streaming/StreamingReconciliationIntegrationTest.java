@@ -15,6 +15,7 @@ import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -32,11 +33,15 @@ import testsupport.AppIntegrationTest;
 /**
  * ST-T025 (4): broadcast 기동 LIVE 대사가 Streaming 실제 구현체(StreamActivityLookup → MediaMtxSessionClient)로 동작한다. MediaMTX는
  * 스텁 HTTP 서버로 대신한다. 판정 조합 전체는 streaming 모듈 단위 테스트가 맡고, 여기서는 연결만 확인한다(ST-D015·ST-D017).
+ * 스텁은 실제 MediaMTX처럼 Control API 비밀(Basic {@code yhs-backend})이 없거나 틀리면 401을 준다(ST-D019 (2), ST-T039).
  */
 @SpringBootTest
 @AppIntegrationTest
 class StreamingReconciliationIntegrationTest {
 
+    private static final String STUB_API_SECRET = "stub-control-api-secret-0123456789abcdef";
+    private static final String EXPECTED_AUTHORIZATION = "Basic " + Base64.getEncoder()
+            .encodeToString(("yhs-backend:" + STUB_API_SECRET).getBytes(StandardCharsets.UTF_8));
     private static final HttpServer MEDIA_SERVER = startMediaServer();
     private static final List<String> REQUESTED = new CopyOnWriteArrayList<>();
     private static volatile int responseStatus = 500;
@@ -45,6 +50,7 @@ class StreamingReconciliationIntegrationTest {
     @DynamicPropertySource
     static void mediaMtx(DynamicPropertyRegistry registry) {
         registry.add("streaming.mediamtx.api-base-url", () -> "http://127.0.0.1:" + MEDIA_SERVER.getAddress().getPort());
+        registry.add("streaming.publish.api-secret", () -> STUB_API_SECRET);
     }
 
     @Autowired
@@ -144,9 +150,12 @@ class StreamingReconciliationIntegrationTest {
             server.createContext("/", exchange -> {
                 try {
                     REQUESTED.add(exchange.getRequestURI().getPath());
-                    byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
+                    boolean authorized = EXPECTED_AUTHORIZATION.equals(
+                            exchange.getRequestHeaders().getFirst("Authorization"));
+                    String body = authorized ? responseBody : "{\"status\":\"error\",\"error\":\"authentication error\"}";
+                    byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-                    exchange.sendResponseHeaders(responseStatus, bytes.length);
+                    exchange.sendResponseHeaders(authorized ? responseStatus : 401, bytes.length);
                     try (OutputStream out = exchange.getResponseBody()) {
                         out.write(bytes);
                     }

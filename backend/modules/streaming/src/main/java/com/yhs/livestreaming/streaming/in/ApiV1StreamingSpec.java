@@ -1,0 +1,53 @@
+package com.yhs.livestreaming.streaming.in;
+
+import com.yhs.livestreaming.global.auth.AuthenticatedMember;
+import com.yhs.livestreaming.global.openapi.OpenApiConfig;
+import com.yhs.livestreaming.streaming.in.dto.StreamStartResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+
+/**
+ * 송출 제어 API의 Swagger Spec(원문 4.4, G-D008). 컨트롤러가 이 인터페이스를 구현한다. 송출 준비는 Access 쿠키와 CSRF 헤더
+ * ({@code X-XSRF-TOKEN}, G-D014)가 모두 필요하다.
+ */
+@Tag(name = "Streaming", description = "송출 준비")
+public interface ApiV1StreamingSpec {
+
+    String PROBLEM_DETAIL_REF = "#/components/schemas/ProblemDetail";
+    String PROBLEM_JSON = "application/problem+json";
+
+    // 두 요구사항은 애너테이션만으로는 "또는"으로 나가므로 StreamingOpenApiConfig가 "쿠키 그리고 CSRF" 하나로 합친다
+    @Operation(summary = "송출 준비",
+            description = "본인의 READY 방송에 송출 세션을 만들고 1회용 송출 자격증명과 WHIP 송출 주소를 돌려준다. 자격증명은 이 응답에만 "
+                    + "있고(Cache-Control: no-store) 서버는 해시만 저장한다. 만료(기본 300초) 전에 한 번 송출 연결을 시작할 수 있다. "
+                    + "이 요청은 방송을 LIVE로 바꾸지 않는다. 송출 연결 전 세션이 있으면 그 세션을 닫고 새로 만든다.",
+            security = {@SecurityRequirement(name = OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME),
+                    @SecurityRequirement(name = OpenApiConfig.CSRF_HEADER_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "송출 준비 결과",
+                    headers = @Header(name = "Cache-Control", description = "no-store", schema = @Schema(type = "string")),
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = StreamStartResponse.class))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "타인 방송·활성 회원 아님(AUTH_ACCESS_DENIED) 또는 CSRF 실패(AUTH_CSRF_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "READY가 아닌 방송(STREAM_NOT_STARTABLE), 송출 연결이 진행 중인 세션 있음"
+                    + "(STREAM_SESSION_IN_USE, 연결이 끊긴 세션은 자격증명 만료 뒤 다시 요청 가능), 동시 요청 경쟁(STREAM_SESSION_CONFLICT, "
+                    + "다시 요청 가능)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<StreamStartResponse> start(@Parameter(description = "방송 ID", example = "10") long id,
+                                              @Parameter(hidden = true) AuthenticatedMember me);
+}

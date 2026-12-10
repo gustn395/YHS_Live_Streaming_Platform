@@ -52,6 +52,11 @@ public class BroadcastRepositoryAdapter implements BroadcastRepository {
     }
 
     @Override
+    public Optional<Broadcast> findActiveByStreamPathId(String streamPathId) {
+        return jpa.findByStreamPathIdAndDeletedAtIsNull(streamPathId);
+    }
+
+    @Override
     public Optional<Broadcast> findActiveWithSessionsById(Long id) {
         return jpa.findActiveWithSessionsById(id);
     }

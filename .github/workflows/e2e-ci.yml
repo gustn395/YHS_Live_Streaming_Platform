@@ -126,7 +126,13 @@ jobs:
           google="$(openssl rand -hex 24)"
           echo "::add-mask::${google}"
           echo "GOOGLE_CLIENT_SECRET=${google}" >> "$GITHUB_ENV"
-          echo "run-scoped secrets generated (5 values, masked)"
+          # MediaMTX 인증 비밀 두 개(ST-D019 (2), ST-D024 (3)). 형식이 영숫자·-·_ 32~256자라 Base64가 아닌 hex로 만든다.
+          for name in STREAMING_MEDIAMTX_AUTH_SECRET STREAMING_MEDIAMTX_API_SECRET; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::${value}"
+            echo "${name}=${value}" >> "$GITHUB_ENV"
+          done
+          echo "run-scoped secrets generated (7 values, masked)"
 
       - name: Set up JDK 17 (Temurin)
         id: java

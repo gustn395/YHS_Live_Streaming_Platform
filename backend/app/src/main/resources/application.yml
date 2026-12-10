@@ -69,6 +69,17 @@ member:
       client-id: ${GOOGLE_CLIENT_ID}
       client-secret: ${GOOGLE_CLIENT_SECRET}
 
+# MediaMTX 외부 HTTP 인증 비밀 두 개(ST-D019 (2)). 따로 생성하고(32~256자 영숫자·-·_, 서로 다른 값) 기본값이 없어 없으면 뜨지 않는다.
+# - STREAMING_MEDIAMTX_AUTH_SECRET: MediaMTX → Spring 인증 요청 비밀. MediaMTX authHTTPAddress의 user:pass 중 pass와 같아야 한다.
+# - STREAMING_MEDIAMTX_API_SECRET: Spring → MediaMTX Control API 비밀. MediaMTX가 action=api 인증 요청으로 Spring에 되돌려 보낸다.
+# 자격증명 TTL(streaming.publish.credential-ttl, 기본 300초)·송출 주소 출처(STREAMING_MEDIA_PUBLIC_BASE_URL, 기본
+# https://localhost:8443)·Control API 주소(streaming.mediamtx.*, ST-D016)는 기본값이 있다.
+streaming:
+  publish:
+    auth-secret: ${STREAMING_MEDIAMTX_AUTH_SECRET}
+    api-secret: ${STREAMING_MEDIAMTX_API_SECRET}
+    media-public-base-url: ${STREAMING_MEDIA_PUBLIC_BASE_URL:https://localhost:8443}
+
 server:
   port: ${BACKEND_PORT:8080}
 

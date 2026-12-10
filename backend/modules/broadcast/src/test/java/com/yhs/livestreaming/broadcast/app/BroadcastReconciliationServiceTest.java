@@ -308,6 +308,11 @@ class BroadcastReconciliationServiceTest {
         }
 
         @Override
+        public Optional<Broadcast> findActiveByStreamPathId(String streamPathId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<Broadcast> findActiveWithSessionsById(Long id) {
             return Optional.ofNullable(stored.get(id));
         }

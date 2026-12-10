@@ -49,3 +49,8 @@ broadcast:
     enabled: false
   reconciliation:
     enabled: false
+streaming:
+  publish:
+    # 테스트 전용 MediaMTX 인증 비밀 두 개(ST-D019 (2)). 비밀 값이 아니며 운영 값으로 쓰면 안 된다.
+    auth-secret: test-auth-secret-0123456789abcdefghij
+    api-secret: test-api-secret-0123456789abcdefghijk

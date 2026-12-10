@@ -37,6 +37,8 @@ interface BroadcastJpaRepository extends JpaRepository<Broadcast, Long> {
 
     Optional<Broadcast> findByIdAndDeletedAtIsNull(Long id);
 
+    Optional<Broadcast> findByStreamPathIdAndDeletedAtIsNull(String streamPathId);
+
     /** 방송과 사용한 세션 이력을 한 SQL로 읽는다. 이력이 없는 방송도 나오도록 LEFT JOIN이다. */
     @Query("select b from Broadcast b left join fetch b.usedStreamSessions where b.id = :id and b.deletedAt is null")
     Optional<Broadcast> findActiveWithSessionsById(@Param("id") Long id);

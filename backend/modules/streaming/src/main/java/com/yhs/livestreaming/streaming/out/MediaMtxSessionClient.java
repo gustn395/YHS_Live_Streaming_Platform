@@ -1,8 +1,10 @@
 package com.yhs.livestreaming.streaming.out;
 
 import com.yhs.livestreaming.streaming.app.MediaSessionReader;
+import com.yhs.livestreaming.streaming.app.PublishProperties;
 import com.yhs.livestreaming.streaming.app.PublishSessionState;
 import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,7 +22,8 @@ import org.springframework.web.client.RestClientException;
 /**
  * MediaMTX Control API의 WebRTC 세션 조회(ST-D015 (2), ST-D016). {@code GET /v3/webrtc/sessions/get/{id}}가 200이고 응답 {@code id}가
  * 같으며 {@code state=publish}·{@code peerConnectionEstablished=true}일 때만 송출 중이다. 세션 없음 JSON 404만 ABSENT이고, 잘못된
- * 경로(text/plain 404)·형식이 잘못된 Content-Type·그 밖의 상태 코드·필수 필드 누락·역직렬화 실패·Timeout·통신 실패는 UNKNOWN이다. 재시도하지 않는다.
+ * 경로(text/plain 404)·형식이 잘못된 Content-Type·그 밖의 상태 코드(비밀 불일치 401 포함)·필수 필드 누락·역직렬화 실패·Timeout·통신 실패는
+ * UNKNOWN이다. 재시도하지 않는다. 요청에는 Control API 비밀을 Basic으로 붙인다(ST-D019 (2)). 로그에 헤더·비밀을 남기지 않는다.
  */
 @Component
 @EnableConfigurationProperties(MediaMtxProperties.class)
@@ -31,13 +34,16 @@ public class MediaMtxSessionClient implements MediaSessionReader {
 
     private final RestClient restClient;
 
-    public MediaMtxSessionClient(MediaMtxProperties properties) {
+    public MediaMtxSessionClient(MediaMtxProperties properties, PublishProperties publish) {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout()).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(properties.readTimeout());
         this.restClient = RestClient.builder()
                 .baseUrl(properties.apiBaseUrl().toString())
                 .requestFactory(requestFactory)
+                // Control API 비밀(ST-D019 (2)). MediaMTX가 action=api 인증 요청 본문의 user·password로 Spring에 넘긴다
+                .defaultHeaders(headers -> headers.setBasicAuth(PublishProperties.CONTROL_API_USER, publish.apiSecret(),
+                        StandardCharsets.UTF_8))
                 .build();
     }
 

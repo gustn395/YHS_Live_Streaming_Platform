@@ -1,30 +1,21 @@
 # Streaming MediaMTX 설정(ST-W06). 결정: docs/streaming/decisions.md ST-D005~ST-D009, 설명: docs/streaming/media-protocol.md
 # - 버전: bluenviron/mediamtx:1.21.4-ffmpeg(compose.yml). 버전을 바꾸면 smoke.sh 기대값과 media-protocol.md를 함께 고친다.
-# - 이 구성은 같은 LAN 개발·검증 전용이다. 송출 인증(ST-W09) 전에는 인터넷에 공개하지 않는다(ST-D005).
+# - 이 구성은 같은 LAN 개발·검증 전용이다. 인터넷에 공개하지 않는다(ST-D005).
 
 logLevel: info
 logDestinations: [stdout]
 
 ###############################################
-# 인증·권한
-# 송출·시청 인증은 ST-W09에서 외부 HTTP 인증(Spring)으로 바꾼다(ST-U01). 그 전까지는 누구나 송출·시청할 수 있으므로
-# 신뢰할 수 있는 LAN에서만 실행한다. Control API는 localhost와 이 Compose의 컨테이너 서브넷만 허용한다(ST-D009).
-authMethod: internal
-authInternalUsers:
-  - user: any
-    pass:
-    ips: []
-    permissions:
-      - action: publish
-      - action: read
-  - user: any
-    pass:
-    # 호스트에서 127.0.0.1:9997로 들어온 요청은 컨테이너 안에서 Docker 게이트웨이(서브넷의 .1)로 보인다.
-    # 그래서 실제 허용 범위는 서브넷 전체(Caddy 컨테이너 포함)다. 공개 주소로 API가 새지 않는 근거는
-    # 호스트 포트를 127.0.0.1에만 여는 것(compose.yml)과 Caddy가 /v3를 전달하지 않는 것(smoke.sh 3절)이다.
-    ips: ["127.0.0.1", "::1", "10.251.0.0/24"]
-    permissions:
-      - action: api
+# 인증·권한 (ST-D019·ST-D020·ST-D021)
+# 송출(publish)·시청(read)·Control API(api) 요청마다 Spring 인증 엔드포인트(POST /internal/streaming/mediamtx/auth)에 묻는다.
+# - authHTTPAddress는 인증 요청 비밀(user:pass)을 담으므로 이 파일에 적지 않고 Compose 환경변수 MTX_AUTHHTTPADDRESS로만 넣는다.
+#   비어 있으면 MediaMTX가 뜨지 않는다. Spring이 없거나 응답하지 않으면 모든 요청이 거부된다(Fail-closed, ST-D024 (2)).
+# - authHTTPExclude를 비워 api·metrics·pprof도 인증을 거치게 한다(MediaMTX 기본값은 이 셋을 빼므로 명시한다).
+# - Control API 허용 IP(이전 authInternalUsers의 ips)는 Spring이 action=api 판정에서 확인한다(ST-D019 (4)). 호스트에서
+#   127.0.0.1:9997로 들어온 요청은 컨테이너 안에서 Docker 게이트웨이(서브넷의 .1)로 보인다.
+authMethod: http
+authHTTPAddress:
+authHTTPExclude: []
 
 ###############################################
 # Control API (호스트에는 compose.yml에서 127.0.0.1에만 연다)

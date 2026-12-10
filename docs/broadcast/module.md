@@ -80,6 +80,9 @@
   commit 실패로 롤백이 끝난 뒤 그 바깥에서 `ObjectOptimisticLockingFailureException`만 `CONFLICT`로 바꾼다(실제 commit flush 예외 체인: `StaleObjectStateException` → `StaleStateException`).
   변경은 JPA Dirty Checking, 전이 규칙은 Entity `start`·`interrupt` 재사용, 회원 확인은 `MemberQueryApi.isActive`(송출 확인·허용 조회만), 시각은 global Clock.
   조회는 `@Transactional(readOnly = true)`. 테스트: 모듈 `BroadcastLifecycleServiceTest`, app `BroadcastLifecycleIntegrationTest`·`BroadcastLifecycleConcurrencyIntegrationTest`(BC-T060~T065).
+  송출 경로 조회(Streaming ST-W09, Issue #105, [BC-D073](decisions.md#1-확정-결정)): `BroadcastStatusView`에 `streamPathId`를 더했고, `findStatusByStreamPathId`는
+  형식(`[0-9a-f]{32}`)을 먼저 확인한 뒤 `BroadcastRepository.findActiveByStreamPathId` ← `BroadcastJpaRepository.findByStreamPathIdAndDeletedAtIsNull`(기존 UNIQUE 인덱스 사용)로
+  읽는다. 테스트: `BroadcastLifecycleServiceTest`·`BroadcastRepositoryAdapterTest`·app `BroadcastLifecycleIntegrationTest`(BC-T064·T077).
 - 재연결·명시적 종료(BC-W09, Issue #82, PR #84): 사용한 세션 이력은 Entity `Broadcast.usedStreamSessions`(`@ElementCollection` `Map<UUID, Instant>`,
   테이블 `broadcast_stream_sessions`, 지연 로딩, 밖으로 내보내지 않고 조회는 `hasUsedStreamSession`). `start`·`resume`이 CHANGED일 때만 그 세션을 더한다
   ([BC-D059](decisions.md#1-확정-결정)). Hibernate commit flush가 방송 UPDATE(version 검사) 뒤에 새 원소만 INSERT하므로 명시적 flush·저장소 포트 추가가 없고,
@@ -152,7 +155,7 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 | 계약 | 메서드·타입 | 결과·조건 원본 |
 | --- | --- | --- |
 | `BroadcastTransitionApi` | `confirmPublish(broadcastId, memberId, streamSessionId)`(INTERRUPTED면 재연결), `interrupt(broadcastId, streamSessionId)`, `end(broadcastId, memberId)` → `BroadcastTransitionResult`(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·CONFLICT). 호출자 트랜잭션 밖에서만 호출 | BC-D050·D052~D054, BC-D059·D060 |
-| `BroadcastQueryApi` | `findStatus(broadcastId)` → `Optional<BroadcastStatusView>`(broadcastId·ownerId·status·reconnectDeadlineAt), `checkPublishAllowance(broadcastId, memberId)` → `PublishAllowance`(ALLOWED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·ALREADY_LIVE·ENDED·RECONNECT_DEADLINE_PASSED) | BC-D055·D056 |
+| `BroadcastQueryApi` | `findStatus(broadcastId)` → `Optional<BroadcastStatusView>`(broadcastId·ownerId·status·reconnectDeadlineAt·streamPathId), `findStatusByStreamPathId(streamPathId)` → 같은 결과(논리 삭제 제외, 형식이 소문자 hex 32자가 아니면 조회 없이 비어 있음), `checkPublishAllowance(broadcastId, memberId)` → `PublishAllowance`(ALLOWED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·ALREADY_LIVE·ENDED·RECONNECT_DEADLINE_PASSED). `streamPathId`는 REST 응답에 내보내지 않는다 | BC-D055·D056, BC-D073 |
 | `ActiveStreamLookup`(포트, streaming 구현) | `findActiveStream(broadcastId, streamSessionId)` → `ActiveStreamStatus`(ACTIVE·INACTIVE·UNAVAILABLE), 그 세션의 활성 여부(BC-W10에서 세션 단위로 변경) | BC-D057, BC-D063 |
 | 이벤트 | `BroadcastStartedEvent`·`BroadcastInterruptedEvent`·`BroadcastResumedEvent`·`BroadcastEndedEvent`(eventId·broadcastId·ownerId·streamSessionId·occurredAt) | BC-D058·D061 |
 
