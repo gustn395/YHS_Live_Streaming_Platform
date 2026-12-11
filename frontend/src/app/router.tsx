@@ -13,6 +13,7 @@ import { PasswordResetRequestPage } from './pages/PasswordResetRequestPage';
 import { RouteError } from './pages/RouteError';
 import { SignupCompletePage } from './pages/SignupCompletePage';
 import { SignupPage } from './pages/SignupPage';
+import { StudioPage } from './pages/StudioPage';
 import { WithdrawalPage } from './pages/WithdrawalPage';
 import { Forbidden, NotFound, ProtectedHome, PublicHome } from './pages/SimplePages';
 
@@ -53,6 +54,8 @@ export const appRoutes: RouteObject[] = [
             children: [
               { path: 'app', element: <ProtectedHome /> },
               { path: 'app/me', element: <MyInfoPage /> },
+              // 방송 스튜디오(FE-D113)
+              { path: 'app/broadcasts/:id/studio', element: <StudioPage /> },
               { path: 'app/me/password', element: <PasswordChangePage /> },
               { path: 'app/me/withdrawal', element: <WithdrawalPage /> },
             ],

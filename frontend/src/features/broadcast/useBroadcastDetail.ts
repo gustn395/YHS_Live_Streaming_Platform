@@ -22,17 +22,21 @@ export type DetailView =
  *   요청이 진행 중이면 그 응답을 기다린 뒤 여전히 같은 마감의 INTERRUPTED이면 그때 1회 조회한다. 탭 복귀 조회가 마감 뒤라면 그 요청이 확인을 겸한다.
  * - 요청 중 탭 복귀(첫 조회 포함): 탭이 다시 보이기 전에 시작한 응답으로 복귀 조회를 대신하지 않는다. 그 응답 뒤 1회 조회하며, 마감 확인과 겹치면 한 요청으로 합친다.
  *   실패·404·ENDED·다시 숨김·화면 이탈이면 하지 않는다.
+ * - keepPolling: 켜져 있는 동안 탭이 숨거나 조회가 실패해도 5초 간격 조회를 계속한다(FE-D118, 스튜디오 전용). ENDED·404면 똑같이 멈춘다.
  * - changedStatus: 이전 응답과 상태가 달라진 성공 응답의 새 상태(첫 조회·같은 상태는 그대로 둠, 404면 지움). 화면이 상주 status 영역에 안내한다.
  * - 화면을 떠나면 요청을 abort하고 타이머를 지우며, 그 뒤 도착한 응답은 반영하지 않는다.
  */
 export function useBroadcastDetail(
   client: ApiClient,
   id: number,
+  { keepPolling = false }: { keepPolling?: boolean } = {},
 ): { view: DetailView; busy: boolean; changedStatus: BroadcastStatus | null; refresh: () => void } {
   const [view, setView] = useState<DetailView>({ kind: 'loading' });
   const [busy, setBusy] = useState(true);
   const [changedStatus, setChangedStatus] = useState<BroadcastStatus | null>(null);
   const refreshRef = useRef<() => void>(() => undefined);
+  const keepPollingRef = useRef(false);
+  const onKeepPollingRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     let disposed = false;
@@ -48,8 +52,10 @@ export function useBroadcastDetail(
     let refetchAfterLoad = false;
 
     const hidden = () => document.visibilityState === 'hidden';
-    /** 자동 조회(polling·마감 확인·탭 복귀)를 계속하는 상태인가. 실패·404·ENDED면 아니다(FE-D007, FE-D102). */
-    const autoRefreshing = () => !stopped && !failed && current?.status !== 'ENDED';
+    /** 탭 숨김으로 조회를 멈췄는가. */
+    const paused = () => hidden() && !keepPollingRef.current;
+    /** 자동 조회(polling·마감 확인·탭 복귀)를 계속하는 상태인가. 실패·404·ENDED면 아니다(FE-D007, FE-D102. 실패의 예외는 FE-D118). */
+    const autoRefreshing = () => !stopped && (!failed || keepPollingRef.current) && current?.status !== 'ENDED';
     const uncheckedDeadline = () =>
       current?.status === 'INTERRUPTED' && current.reconnectDeadlineAt !== checkedDeadline ? current.reconnectDeadlineAt : null;
     const deadlinePassed = (deadline: string) => remainingUntil(parseIsoInstant(deadline, 'reconnectDeadlineAt')) <= 0;
@@ -95,6 +101,7 @@ export function useBroadcastDetail(
           }
           failed = true;
           setView(current === null ? { kind: 'error' } : { kind: 'loaded', broadcast: current, stale: true });
+          if (current !== null) schedule();
         },
       );
     };
@@ -102,7 +109,7 @@ export function useBroadcastDetail(
     const schedule = () => {
       const refetch = refetchAfterLoad;
       refetchAfterLoad = false;
-      if (!autoRefreshing() || hidden()) return;
+      if (!autoRefreshing() || paused()) return;
       const deadline = uncheckedDeadline();
       // 마감 확인과 요청 중 탭 복귀를 한 요청으로 합친다(마감 뒤 시작하므로 확인도 겸한다)
       if (refetch || (deadline !== null && deadlinePassed(deadline))) {
@@ -120,7 +127,7 @@ export function useBroadcastDetail(
     };
 
     const onVisibility = () => {
-      if (hidden()) {
+      if (paused()) {
         clearTimers();
         refetchAfterLoad = false;
       } else if (controller !== null) {
@@ -136,6 +143,11 @@ export function useBroadcastDetail(
       load();
     };
 
+    onKeepPollingRef.current = () => {
+      if (!autoRefreshing() || paused()) clearTimers();
+      else if (controller === null && pollTimer === null && current !== null) schedule();
+    };
+
     document.addEventListener('visibilitychange', onVisibility);
     load();
     return () => {
@@ -145,6 +157,11 @@ export function useBroadcastDetail(
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [client, id]);
+
+  useEffect(() => {
+    keepPollingRef.current = keepPolling;
+    onKeepPollingRef.current();
+  }, [keepPolling]);
 
   return { view, busy, changedStatus, refresh: () => refreshRef.current() };
 }

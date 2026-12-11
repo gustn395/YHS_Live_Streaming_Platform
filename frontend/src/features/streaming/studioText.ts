@@ -1,0 +1,89 @@
+import { isApiError } from '../../shared/api/apiError';
+import { isMediaError } from './mediaFetch';
+import type { MicrophoneFailure } from './microphone';
+import type { ScreenFailure } from './studioSession';
+import type { PublishState } from './publisher';
+import { streamErrorCode, type StreamErrorCode } from './streamingApi';
+
+/** 방송 스튜디오 화면 문구(FE-D113~FE-D117). 송출 중단과 방송 종료를 구분해 쓴다. */
+export const STUDIO_TEXT = {
+  notOwner: '내 방송만 송출할 수 있습니다.',
+  notReady: '방송 예정 상태에서만 송출을 시작할 수 있습니다.',
+  manage: '내 방송 목록으로',
+  broadcastStatus: (label: string) => `방송 상태: ${label}`,
+  ended: '방송이 종료되어 송출을 끝냈습니다.',
+  preview: '화면 미리보기',
+  previewEmpty: '송출할 화면을 선택하면 여기에 미리 보입니다.',
+  previewMuted: '미리보기는 소리가 나지 않습니다. 시청자에게는 소리가 송출됩니다.',
+  selectScreen: '화면 선택',
+  changeScreen: '화면 다시 선택',
+  selecting: '화면을 고르고 있습니다.',
+  screenEnded: '화면 공유가 끝났습니다. 화면을 다시 선택해 주세요.',
+  screenEndedPublishing: '화면 공유가 끝났습니다. 연결은 유지되고 있으니 화면을 다시 선택해 주세요.',
+  noScreenAudio: '화면 소리가 없습니다. 브라우저나 선택한 화면이 지원하지 않거나 소리 공유를 켜지 않았을 수 있습니다.',
+  noSound: '지금은 시청자에게 소리가 들리지 않습니다. 마이크나 화면 소리를 확인해 주세요.',
+  openMicrophone: '마이크 켜기',
+  microphoneDevice: '마이크 장치',
+  mute: '마이크 음소거',
+  unmute: '마이크 음소거 해제',
+  start: '방송 시작',
+  stop: '송출 중단',
+  cannotStart: '지금은 이 화면에서 송출을 시작할 수 없습니다.',
+  confirmStopTitle: '송출을 중단할까요?',
+  confirmLeaveTitle: '송출을 중단하고 화면을 나갈까요?',
+  confirmBody: '중단하면 이 화면에서 다시 이어서 송출할 수 없고, 정해진 시간이 지나면 방송이 자동으로 종료됩니다.',
+  confirmStop: '중단하기',
+  confirmLeave: '중단하고 나가기',
+  keep: '계속 송출하기',
+} as const;
+
+export const SCREEN_FAILURE_TEXT: Record<ScreenFailure, string> = {
+  unsupported: '이 브라우저에서는 PC 화면 방송을 할 수 없습니다. PC의 Chrome에서 HTTPS 주소로 접속해 주세요.',
+  denied: '화면 선택을 취소했거나 화면 공유 권한이 거부되었습니다.',
+  'not-found': '공유할 화면을 찾지 못했습니다.',
+  failed: '화면을 가져오지 못했습니다. 다시 시도해 주세요.',
+  'replace-failed': '화면을 바꾸지 못했습니다. 기존 송출은 유지되고 있습니다.',
+};
+
+export const MICROPHONE_FAILURE_TEXT: Record<MicrophoneFailure, string> = {
+  unsupported: '이 브라우저에서는 마이크를 쓸 수 없습니다.',
+  denied: '마이크 권한이 거부되었습니다. 브라우저 설정에서 허용해 주세요.',
+  'not-found': '마이크를 찾지 못했습니다.',
+  failed: '마이크를 켜지 못했습니다. 다른 프로그램이 쓰고 있지 않은지 확인해 주세요.',
+  lost: '마이크 연결이 끊어졌습니다.',
+};
+
+const STREAM_ERROR_TEXT: Record<StreamErrorCode, string> = {
+  BROADCAST_NOT_FOUND: '방송을 찾을 수 없습니다.',
+  STREAM_NOT_STARTABLE: '지금은 송출을 시작할 수 없는 방송입니다. 방송 상태를 확인해 주세요.',
+  STREAM_SESSION_IN_USE: '이 방송의 다른 송출이 진행 중입니다. 잠시 후 다시 시도해 주세요.',
+  STREAM_SESSION_CONFLICT: '송출 요청이 겹쳤습니다. 다시 시도해 주세요.',
+};
+
+function failureText(error: unknown): string {
+  const code = streamErrorCode(error);
+  if (code !== null) return STREAM_ERROR_TEXT[code];
+  if (isMediaError(error)) return '송출 연결에 실패했거나 연결이 끊어졌습니다. 방송 상태를 확인해 주세요.';
+  if (isApiError(error) && error.failure.kind === 'http' && error.failure.status === 403) return '송출을 시작할 권한이 없거나 요청이 거부되었습니다. 다시 시도해 주세요.';
+  return '송출을 준비하지 못했습니다. 다시 시도해 주세요.';
+}
+
+/** 이 화면의 송출 연결 안내. 방송 상태는 서버 응답으로 따로 보인다(FE-D117 (2)). */
+export function publishText(state: PublishState): string {
+  switch (state.kind) {
+    case 'idle':
+      return '';
+    case 'preparing':
+      return '송출을 준비하고 있습니다.';
+    case 'connecting':
+      return '송출 서버에 연결하고 있습니다.';
+    case 'connected':
+      return '송출 서버에 연결되었습니다.';
+    case 'disconnected':
+      return '송출 연결이 불안정합니다. 복구를 기다리고 있습니다.';
+    case 'failed':
+      return failureText(state.error);
+    case 'stopped':
+      return state.cleanup === 'delete-failed' ? '송출을 중단했지만 서버 연결 정리를 확인하지 못했습니다.' : '송출을 중단했습니다.';
+  }
+}

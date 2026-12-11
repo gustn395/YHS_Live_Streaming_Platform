@@ -14,7 +14,12 @@ class FakePeer extends EventTarget {
   iceGatheringState = FakePeer.gathering;
   connectionState: RTCPeerConnectionState = 'new';
   localDescription: { sdp: string } | null = null;
-  addTransceiver = vi.fn();
+  senders: { replaceTrack: ReturnType<typeof vi.fn<(track: unknown) => Promise<void>>> }[] = [];
+  addTransceiver = vi.fn(() => {
+    const sender = { replaceTrack: vi.fn<(track: unknown) => Promise<void>>(() => Promise.resolve()) };
+    this.senders.push(sender);
+    return { sender };
+  });
   createOffer = vi.fn(() => Promise.resolve({ type: 'offer', sdp: 'offer' }));
   setLocalDescription = vi.fn((d: { sdp: string }) => {
     this.localDescription = d;
@@ -153,6 +158,33 @@ describe('연결', () => {
     expect(states).toEqual([{ kind: 'connected' }, { kind: 'disconnected' }, { kind: 'connected' }]);
     expect(peer().close).not.toHaveBeenCalled();
     expect(methods()).toEqual(['POST']);
+  });
+});
+
+describe('영상 교체(FE-D115)', () => {
+  it('같은 연결의 영상 전송만 바꾸고 재협상하지 않는다', async () => {
+    const { connection } = await connectedPublish();
+    const track = { kind: 'video' } as MediaStreamTrack;
+    await connection.replaceVideoTrack(track);
+    expect(peer().senders[0]?.replaceTrack).toHaveBeenCalledWith(track);
+    expect(peer().senders[1]?.replaceTrack).not.toHaveBeenCalled();
+    expect(FakePeer.all).toHaveLength(1);
+    expect(peer().createOffer).toHaveBeenCalledTimes(1);
+    expect(methods()).toEqual(['POST']);
+  });
+
+  it('교체가 실패하면 거부하고 연결을 유지한다', async () => {
+    const { connection, states } = await connectedPublish();
+    peer().senders[0]?.replaceTrack.mockRejectedValueOnce(new Error('교체 실패'));
+    await expect(connection.replaceVideoTrack({} as MediaStreamTrack)).rejects.toThrow('교체 실패');
+    expect(peer().close).not.toHaveBeenCalled();
+    expect(states).toEqual([{ kind: 'connected' }]);
+  });
+
+  it('연결을 만들지 못했으면 거부한다', async () => {
+    const { connection } = publish('https://evil.example/live/x/whip');
+    await tick();
+    await expect(connection.replaceVideoTrack({} as MediaStreamTrack)).rejects.toThrow();
   });
 });
 

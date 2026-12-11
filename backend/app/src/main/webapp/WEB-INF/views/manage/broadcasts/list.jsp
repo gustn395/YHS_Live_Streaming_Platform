@@ -1,6 +1,6 @@
 <%@ page contentType="text/html;charset=UTF-8" pageEncoding="UTF-8" session="false" trimDirectiveWhitespaces="true" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
-<%-- 내 방송 목록(BC-D041). 크기 20, 화면 page는 1부터. 상태는 글자로 구분하고 시각은 Asia/Seoul이다. 행마다 수정 링크(BC-D042 (5)).
+<%-- 내 방송 목록(BC-D041). 크기 20, 화면 page는 1부터. 상태는 글자로 구분하고 시각은 Asia/Seoul이다. 행마다 수정 링크(BC-D042 (5)), 방송 준비 상태면 React 스튜디오 링크(BC-D074).
      출력은 모두 c:out이다. --%>
 <c:set var="pageTitle" value="내 방송"/>
 <%@ include file="../layout-top.jspf" %>
@@ -25,7 +25,10 @@
           <td><c:out value="${item.title}"/></td>
           <td data-status="<c:out value='${item.status}'/>"><c:out value="${item.statusLabel}"/></td>
           <td><time datetime="<c:out value='${item.createdAt}'/>"><c:out value="${item.createdAtText}"/></time></td>
-          <td><a href="/manage/broadcasts/<c:out value='${item.id}'/>/edit">수정</a></td>
+          <td>
+            <a href="/manage/broadcasts/<c:out value='${item.id}'/>/edit">수정</a>
+            <c:if test="${item.status eq 'READY'}"><a href="/app/broadcasts/<c:out value='${item.id}'/>/studio">방송하기</a></c:if>
+          </td>
         </tr>
       </c:forEach>
       </tbody>

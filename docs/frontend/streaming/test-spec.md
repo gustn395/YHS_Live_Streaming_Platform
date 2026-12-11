@@ -9,9 +9,9 @@ ST-DOC-01(Issue #97)에서 원문 요구 추적에 필요한 행만 먼저 만�
 
 | ID | 요구사항 | 합격 기준 | 원문 | 담당 | 테스트 |
 | --- | --- | --- | --- | --- | --- |
-| FE-T093 | PC 화면 캡처·송출 | 모니터·창·탭을 골라 영상을 송출한다. 권한 거부와 화면 공유 중단을 감지해 안내한다 | S-01, STR-01 | ST-FE-02, ST-FE-07 | — |
-| FE-T094 | PC 마이크 캡처·제어 | 마이크 권한 요청·음성 송출, 음소거, 입력 장치 변경, 권한 거부 안내 | S-02, STR-02 | ST-FE-02, ST-FE-07 | — |
-| FE-T095 | 화면 오디오 믹싱 | 지원 환경(초기 Windows Chrome)에서 화면 오디오와 마이크를 하나의 오디오 트랙으로 동시 송출한다. 미지원 환경은 안내한다 | S-03, STR-03 | ST-FE-02, ST-FE-07 | — |
+| FE-T093 | PC 화면 캡처·송출 | (1) 스튜디오 진입: 비로그인·타인 방송·없는 방송·READY가 아닌 방송을 구분해 안내한다([FE-D113](decisions.md#1-확정-결정)). (2) 모니터·창·탭을 골라 미리보기로 확인한 뒤 송출하고, 시작을 여러 번 눌러도 `/start`는 한 번이다([FE-D114](decisions.md#1-확정-결정)). (3) 권한 거부·선택 취소·미지원을 안내한다. (4) 공유가 끝나면 연결과 소리를 유지하고 재선택을 안내하며, 같은 연결에서 영상을 바꾼다. 취소·교체 실패 때 연결을 유지하고, 종료 뒤 늦게 얻은 트랙을 정리한다([FE-D115](decisions.md#1-확정-결정)). (5) 송출 중단·React 이동·브라우저 이탈 전에 확인하고, 중단을 취소하면 송출이 유지된다. 끝나면 연결·캡처 트랙을 정리하며 INTERRUPTED·ENDED를 임의로 확정하지 않는다([FE-D117](decisions.md#1-확정-결정)). (6) 캡처하는 동안 탭이 가려지거나 조회가 실패해도 ENDED를 알아내 정리한다([FE-D118](decisions.md#1-확정-결정)). 검증: Vitest, Windows Chrome과 실제 MediaMTX 실측 1회(기존 E2E 기반을 재사용해 자동화하고 불가능한 항목만 수동, FE-T094·FE-T095 포함) | S-01, STR-01 | ST-FE-02, ST-FE-07 | `app/pages/StudioPage.test.tsx`, `features/streaming/`의 `studioSession`·`publisher`·`mediaConnection` `.test.ts`. 실측 기록 [regression-log](regression-log.md) |
+| FE-T094 | PC 마이크 캡처·제어 | 마이크 권한 요청·음성 송출, 음소거, 입력 장치 변경, 권한 거부 안내. 마이크가 없어도 경고와 함께 송출할 수 있다. 장치를 바꿔도 송출 오디오 트랙은 같다([FE-D116](decisions.md#1-확정-결정)) | S-02, STR-02 | ST-FE-02, ST-FE-07 | `app/pages/StudioPage.test.tsx`, `features/streaming/`의 `studioSession`·`audioMixer` `.test.ts`. 실측 기록 [regression-log](regression-log.md) |
+| FE-T095 | 화면 오디오 믹싱 | 지원 환경(초기 Windows Chrome)에서 화면 오디오와 마이크를 하나의 오디오 트랙으로 동시 송출한다. 미지원 환경은 안내한다. 미리보기 음소거는 송출 소리에 영향을 주지 않고, 종료 때 AudioContext·믹서 노드를 정리한다([FE-D116](decisions.md#1-확정-결정)) | S-03, STR-03 | ST-FE-02, ST-FE-07 | `app/pages/StudioPage.test.tsx`, `features/streaming/`의 `studioSession`·`audioMixer` `.test.ts`. 실측 기록 [regression-log](regression-log.md) |
 | FE-T096 | 모바일 송출 | 모바일 브라우저에서 카메라 영상·마이크 음성을 송출하고 전면·후면을 고른다. 화면 회전과 권한 거부를 처리한다 | S-04, STR-05, STR-06 | ST-FE-03, ST-FE-07 | — |
 | FE-T097 | 시청 플레이어 | 비로그인 사용자가 방송 상세에서 영상·음성을 함께 재생한다. 자동재생 제한·미디어 연결 오류를 안내한다. 상태 문구는 목록·상세 배지와 같다([FE-D095](../broadcast/decisions.md#1-확정-결정)·[FE-D101](../broadcast/decisions.md#1-확정-결정)). INTERRUPTED는 시청 연결이 허용돼도 송출자가 없으므로 미디어 오류가 아니라 `재연결 대기`로 표시한다([ST-D021](../../streaming/decisions.md#1-확정-결정)). ENDED가 되면 재생을 멈추고 WHEP 재연결 시도를 하지 않는다 | S-06, STR-08 | ST-FE-04, ST-FE-07 | — |
 | FE-T098 | 기기 간 실시간 시청 | PC 송출을 모바일에서, 모바일 송출을 PC에서 실시간 시청한다(실기기) | STR-04, STR-07, 10장 | ST-FE-07 | — |
@@ -25,4 +25,4 @@ ST-DOC-01(Issue #97)에서 원문 요구 추적에 필요한 행만 먼저 만�
 
 | 구분 | 수 |
 | --- | --- |
-| FE-T(이 모듈) | 11 (FE-T093~FE-T103), 실행 1(FE-T099) |
+| FE-T(이 모듈) | 11 (FE-T093~FE-T103), 실행 4(FE-T093~FE-T095·FE-T099. 실기기 몫 ST-FE-07 제외) |
