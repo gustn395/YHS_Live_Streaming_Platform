@@ -14,7 +14,7 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 | --- | --- | --- | --- | --- | --- |
 | ST-T001 | 송출 준비 | 인증된 소유자가 READY 방송에 요청하면 송출 세션을 만들고 송출 주소(`live/<streamPathId>` WHIP 주소, `streamPathId` 별도 필드 없음)·세션 ID·자격증명 원문·만료 정보(TTL 300초)를 돌려준다. 응답에 `Cache-Control: no-store`가 있고 DB에는 해시만 저장된다. 이 응답만으로 방송은 LIVE가 되지 않는다 | S-05(1~5), 4.1, 4.3 | BC-D054, BC-D055, ST-D020, ST-D022 | ST-W09 |
 | ST-T002 | 송출 준비 거부 | 비로그인 401(G-D003). 방송 없음·소유자 아님·회원 비ACTIVE·송출 불가 상태는 broadcast 송출 허용 결과에 따라, 송출 허용이어도 READY가 아닌 방송(마감 전 INTERRUPTED 포함)은 상태 조회 결과에 따라 거부하고 세션·자격증명을 만들지 않는다. 응답은 미인증 401, 방송 없음 404 `BROADCAST_NOT_FOUND`, 타인 방송·회원 비ACTIVE 403, 시작할 수 없는 상태 409 `STREAM_NOT_STARTABLE`, CONNECTING 이후 세션 있음 409 `STREAM_SESSION_IN_USE`, 동시 경쟁 409 `STREAM_SESSION_CONFLICT`이고 Spec과 같다 | S-05(1~3), 4.5 | BC-D011, BC-D055, BC-D056, G-D004, ST-D023 | ST-W09 |
-| ST-T003 | Publish 인증 | 유효한 자격증명의 소유자 Publish는 MediaMTX 외부 HTTP 인증을 통과한다. 세션 `id`가 있는 요청만 PREPARING→CONNECTING·연결 식별자 기록을 커밋한 뒤 2xx이고, `id` 없는 요청은 상태를 바꾸지 않는다. 새 Publish 시도마다 broadcast 송출 허용·READY를 다시 확인하고 요청 경로가 그 방송 경로인지 확인한다. 인증 거부는 세션 상태를 바꾸지 않는다. 자격증명 원문이 로그·URL 쿼리에 없다. Member JWT를 자격증명으로 쓰지 않는다. 비밀값이 로그에 남지 않는다. ST-W07 몫: 자격증명 원문 열이 없고 SHA-256 해시만 UNIQUE로 저장되며, 해시로 세션을 찾는다(해시 변환·발급은 ST-W09). `StreamSessionSchemaConstraintTest`, `StreamSessionRepositoryAdapterTest` | S-05(5·7), 5.1, 5.4 | BC-D011, ST-D014, ST-D020 | ST-W07, ST-W09 |
+| ST-T003 | Publish 인증 | 유효한 자격증명의 소유자 Publish는 MediaMTX 외부 HTTP 인증을 통과한다. 세션 `id`가 있는 요청만 PREPARING→CONNECTING·연결 식별자 기록을 커밋한 뒤 2xx이고, `id` 없는 요청은 상태를 바꾸지 않는다. 새 Publish 시도마다 broadcast 송출 허용과 방송 상태(READY·INTERRUPTED)를 다시 확인하고 요청 경로가 그 방송 경로인지 확인한다. 인증 거부는 세션 상태를 바꾸지 않는다. 자격증명 원문이 로그·URL 쿼리에 없다. Member JWT를 자격증명으로 쓰지 않는다. 비밀값이 로그에 남지 않는다. ST-W07 몫: 자격증명 원문 열이 없고 SHA-256 해시만 UNIQUE로 저장되며, 해시로 세션을 찾는다(해시 변환·발급은 ST-W09). `StreamSessionSchemaConstraintTest`, `StreamSessionRepositoryAdapterTest` | S-05(5·7), 5.1, 5.4 | BC-D011, ST-D014, ST-D020, ST-D034 | ST-W07, ST-W09, ST-W12 |
 | ST-T004 | 타 사용자 Publish | 다른 사용자의 요청·자격증명 없는 요청·다른 방송 자격증명(경로 불일치)은 Publish가 거부되고 세션 상태가 바뀌지 않는다 | STR-09, 5.1 | BC-D055, ST-D020 | ST-W09, ST-W16 |
 | ST-T005 | 중복 Publish | 한 방송에 유효한 송출 세션이 동시에 둘 생기지 않고(DB 제약·동시 요청), 송출 중인 방송에 다른 Publish를 시도하면 거부되고 기존 송출은 끊기지 않는다(원문 STR-10). MediaMTX 단계에서도 송출 중인 경로의 새 송출을 거부한다(ST-W06 인프라 몫, 옛 세션 경로 점유 시간은 정상 종료·브라우저 강제 종료·네트워크 단절로 나눠 측정). ST-W07 몫([ST-D012](decisions.md#1-확정-결정), 실제 PostgreSQL): (1) 유효 세션이 없는 방송에 새 세션 INSERT가 겹치면 하나만 성공하고 다른 쪽은 충돌 결과다(부분 UNIQUE). (2) 두 요청이 겹쳐도 뒤 요청이 앞 요청의 커밋 뒤에 조회하면 앞 요청의 PREPARING 세션을 대체하므로 둘 다 생성 결과일 수 있다(앞 세션은 CLOSED·FAILED). 어느 경우에도 커밋된 유효 세션은 방송당 하나다. `StreamSessionSchemaConstraintTest`, `StreamSessionServiceIntegrationTest` | STR-10, 3장, 11.2 | BC-D055, ST-D008, ST-D012 | ST-W06, ST-W07, ST-W09, ST-W16 |
 | ST-T006 | 자격증명 만료·폐기 | 만료된 자격증명(`now >= credential_expires_at`), 종료·실패한 세션의 자격증명, 이미 Publish 인증을 통과한 자격증명(1회 사용)으로 새 Publish가 거부된다 | 5.1, S-09, S-11, 11.3 | ST-D013, ST-D020 | ST-W09, ST-W13 |
@@ -27,9 +27,9 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 | ST-T013 | 공개 시청 정보 | 비로그인 사용자가 시청 가능한 방송의 재생 정보를 받는다. 존재하는 방송은 상태와 관계없이 200이고 `playbackUrl`은 LIVE·INTERRUPTED만 있고 READY·ENDED는 null이다. 없거나 삭제된 방송은 404. 송출 경로 식별자는 `playbackUrl`의 경로에만 있고 별도 필드·자격증명·세션 ID는 없다. 다른 메서드·하위 경로는 공개되지 않는다 | S-06, STR-08, 4.4 | ST-D022, ST-D031 | ST-W11 |
 | ST-T014 | 송출 상태 조회 | 공개 상태 조회가 방송·송출 상태를 돌려준다. Broadcast 비즈니스 상태와 송출 세션 상태를 섞지 않는다. `publishConfirmed`는 유효 세션이 ACTIVE일 때만 true이고, 방송 상태와 어긋나도(LIVE·false, INTERRUPTED·true 등) 두 값을 그대로 200으로 돌려준다. MediaMTX를 부르지 않는다. 없거나 삭제된 방송은 404 | 4.1, 3장 | BC-D013, BC-D056, ST-D032 | ST-W11 |
 | ST-T015 | 시청 인증 | 시청(Read) 인증이 Publish 권한과 분리돼 있고 정해진 상태에서만 허용된다. ST-W09 몫: 자격증명 없이 LIVE·INTERRUPTED 방송 경로의 read는 허용, READY·ENDED·삭제·없는 방송·형식이 아닌 경로는 거부. 송출 자격증명으로 read 허용 여부가 바뀌지 않는다. ST-W11 몫: 재생 정보가 준 `playbackUrl`의 경로로 read가 허용되고, 같은 방송이 READY·ENDED일 때는 거부된다 | 5.1, 5.4 | ST-D021, ST-D031 | ST-W09, ST-W11 |
-| ST-T016 | 마감 안 재연결 | INTERRUPTED에서 마감 전 소유자가 새 세션으로 재연결하고 실제 송출 확인 뒤 LIVE로 복구된다. 같은 방송 ID 유지. FE 화면 기준: [FE-T100](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | S-08, STR-12, BRD-10 | BC-D010, BC-D054, BC-D059 | ST-W12, ST-W16 |
-| ST-T017 | 마감 경과 재연결 | 마감 정각·이후 재연결 요청은 거부되고 새 자격증명을 발급하지 않는다(판정은 broadcast 결과) | S-08, STR-13 | BC-D010, BC-D055 | ST-W12 |
-| ST-T018 | 재연결 권한·세션 구분 | 타인 재연결 거부, 이전에 쓴 세션으로는 재연결되지 않는다. INTERRUPTED가 아닌 방송(READY 등)의 재연결 요청은 거부되고 세션·자격증명을 만들지 않는다 | S-08 | BC-D055, BC-D056, BC-D059 | ST-W12 |
+| ST-T016 | 마감 안 재연결 | INTERRUPTED에서 마감 전 소유자가 새 세션으로 재연결하고 실제 송출 확인 뒤 LIVE로 복구된다. 같은 방송 ID 유지. FE 화면 기준: [FE-T100](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | S-08, STR-12, BRD-10 | BC-D010, BC-D054, BC-D059, ST-D034, ST-D035 | ST-W12, ST-W16 |
+| ST-T017 | 마감 경과 재연결 | 마감 직전은 허용되고 정각·이후 재연결 요청은 409 `STREAM_RECONNECT_EXPIRED`로 거부되며 새 세션·자격증명을 만들지 않는다. 마감 전에 받은 자격증명도 정각부터 Publish 인증이 거부되고, 인증 뒤 마감이 지나면 송출 확인이 거부되어 LIVE가 되지 않는다(판정은 모두 broadcast 결과) | S-08, STR-13 | BC-D010, BC-D054, BC-D055, ST-D034, ST-D035 | ST-W12 |
+| ST-T018 | 재연결 권한·세션 구분 | 미인증 401, 타인 방송·회원 비ACTIVE 403, 방송 없음 404이고, 이전에 쓴 세션으로는 재연결되지 않는다. INTERRUPTED가 아닌 방송(READY·LIVE·ENDED)은 409 `STREAM_NOT_RECONNECTABLE`이다. 거부되면 세션·자격증명을 만들지 않고 응답은 Spec과 같다. 재연결 뒤 늦게 온 옛 세션의 신호는 LIVE 방송을 중단시키지 않는다 | S-08 | BC-D055, BC-D056, BC-D059, ST-D025, ST-D035 | ST-W12 |
 | ST-T019 | 명시적 종료 | LIVE·INTERRUPTED에서 소유자 종료는 ENDED를 먼저 커밋하고 그 뒤 자격증명 폐기·실제 송출 연결 종료로 송출이 실제로 끊긴다. 타인 거부, 중복 종료 멱등. FE 화면 기준: [FE-T101](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | S-09, STR-14, BRD-12 | BC-D008, BC-D060 | ST-W13, ST-W16 |
 | ST-T020 | 종료 뒤 차단 보장 | 연결 종료 실패를 재시도하고, 종료 응답 유실 뒤 멱등 재시도에서도 차단을 확인한다. ENDED 방송의 신규 송출은 거부된다 | S-09, 11.4 | BC-D008, ST-U04 | ST-W13, ST-W14 |
 | ST-T021 | 재시작 대사 | 서버·MediaMTX 재시작 뒤 송출 세션 상태가 실제 미디어와 맞춰지고 broadcast 기동 LIVE 대사가 대사 포트로 동작한다 | S-11, STR-17, BRD-15 | BC-D063, ST-D015, ST-U11 | ST-W14, ST-W16 |
@@ -54,14 +54,16 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 | ST-T040 | 인증 전환 smoke | 실제 인증 설정에서 smoke가 PASS·FAIL·SKIP을 구분하고(SKIP은 성공 건수 제외), Control API 비밀 200·비밀 없음 401, 자격증명 없는 WHIP 거부와 정상 자격증명 WHIP 허용으로 Spring 인증 왕복을 확인한다. `overridePublisher: false`·네트워크 차단 확인을 유지하고 출력에 비밀이 없다. 정상 자격증명 실제 송출·Location 종료를 1회 이상 실측한다(regression-log) | 5.4, 10장 | ST-D008, ST-D024 | ST-W09 |
 | ST-T041 | 신호 처리 실패 뒤 재시도 | 시작 신호의 보상 `interrupt`가 실패하면 503이고, 재전송하면 송출 확인 없이 같은 세션의 `interrupt`를 다시 불러 INTERRUPTED가 된다. 끊김 신호에서 세션 종료 커밋 뒤 `interrupt`가 실패하면 503이고, 재전송하면 세션이 이미 CLOSED·FAILED여도 같은 세션의 `interrupt`를 다시 불러 INTERRUPTED가 된다. 송출 확인 커밋(LIVE) 뒤 ACTIVE 저장이 실패하고 재전송에서 거부되면 세션은 FAILED, 방송은 INTERRUPTED가 된다(READY·ENDED·다른 세션의 LIVE는 그대로) | S-10, 11.5 | ST-D025, ST-D026, ST-D027 | ST-W10 |
 | ST-T042 | Hook 전송 스크립트 | 실측: 연결 실패·5xx는 2초 간격 최대 10회 보내고 400·401·403은 바로 멈춘다. 시작 Hook 실행 중 송출이 끊겨도 남은 재전송만 이어 가고, HTTP 타임아웃과 최대 실행 시간 안에 프로세스가 끝난다. 비밀이 출력에 없다 | S-10, 11.5 | ST-D026 | ST-W10 |
+| ST-T043 | 재연결의 옛 세션 대체 | MediaMTX 조회가 정상 404이면 CONNECTING(자격증명 만료 전 포함)은 FAILED, ACTIVE는 CLOSED가 되고 새 세션이 생긴다. 송출 중·장애·Timeout·응답 이상이면 409 `STREAM_SESSION_IN_USE`이고 기존 세션은 바뀌지 않는다. STOPPING은 대체되지 않는다. 조회는 트랜잭션 밖이고, 조회하는 동안 송출 허용·마감이나 세션 ID·상태·연결 식별자가 바뀌면 대체하지 않는다. 새 세션 INSERT가 실패하면 옛 세션 종료도 롤백된다(실제 PostgreSQL). `/start`의 대체 규칙(ST-T036·ST-T038)은 그대로다 | S-08, STR-10 | ST-D033 | ST-W12 |
+| ST-T044 | 동시·순차 재연결 | 같은 세션을 대체하려는 동시 재연결은 하나만 성공한다. 앞 요청이 만든 PREPARING을 다음 요청이 차례로 대체하는 것은 허용된다. 어느 경우든 방송당 유효 세션은 최대 하나이고, 대체된 세션의 자격증명은 Publish 인증에서 거부된다(실제 PostgreSQL) | 5.3, STR-10 | ST-D012, ST-D033 | ST-W12 |
 
 ## 2. 집계
 
-2026-12-11 ST-W10(Issue #107) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-11 ST-W12(Issue #111) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| ST-T 전체 | 42 (BE 합격 기준 38, FE 추적 4) |
+| ST-T 전체 | 44 (BE 합격 기준 40, FE 추적 4) |
 | 원문 기능 요구사항 S-01~S-12 | 12/12 추적 |
 | 원문 테스트 명세 STR-01~STR-20 | 20/20 추적 |
 | 넘겨받은 BRD-08~BRD-15·POC-10 | 9/9 추적 |

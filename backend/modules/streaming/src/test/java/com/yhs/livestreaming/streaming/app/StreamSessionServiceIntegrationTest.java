@@ -21,6 +21,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -310,7 +311,7 @@ class StreamSessionServiceIntegrationTest {
 
     private StreamSessionOpenResult openReplacing(UUID expectedId, String expectedConnection) {
         return service.open(NEW, BROADCAST, PUBLISHER, NEW_HASH, NOW.plusSeconds(300),
-                new ConnectingReplacement(expectedId, expectedConnection));
+                new SessionReplacement(expectedId, StreamSessionStatus.CONNECTING, expectedConnection, false));
     }
 
     @Test
@@ -408,6 +409,13 @@ class StreamSessionServiceIntegrationTest {
     /** 다른 트랜잭션이 같은 행을 먼저 바꾸고 커밋하면 대체는 낙관적 잠금으로 지고 아무것도 바꾸지 않는다. */
     private void assertOtherTransitionWins(java.util.function.Consumer<StreamSession> transition,
                                            StreamSessionStatus expected) throws Exception {
+        assertOtherTransitionWins(transition, expected, () -> openReplacing(OLD, CONN));
+    }
+
+    private void assertOtherTransitionWins(java.util.function.Consumer<StreamSession> transition,
+                                           StreamSessionStatus expected,
+                                           java.util.function.Supplier<StreamSessionOpenResult> replacement)
+            throws Exception {
         CountDownLatch changed = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> new TransactionTemplate(transactionManager)
@@ -420,13 +428,126 @@ class StreamSessionServiceIntegrationTest {
                 }));
         await(changed);
 
-        CompletableFuture<StreamSessionOpenResult> replacer = CompletableFuture.supplyAsync(() -> openReplacing(OLD, CONN));
+        CompletableFuture<StreamSessionOpenResult> replacer = CompletableFuture.supplyAsync(replacement);
         awaitLockWaiters(1);
         release.countDown();
         holder.get(10, TimeUnit.SECONDS);
 
         assertThat(replacer.get(10, TimeUnit.SECONDS)).isEqualTo(StreamSessionOpenResult.CONFLICT);
         assertThat(statusOf(OLD)).isEqualTo(expected);
+        assertThat(repository.findById(NEW)).isEmpty();
+    }
+
+    // ---- 재연결 대체 (ST-T043·ST-T044, ST-D033) ----
+
+    private StreamSessionOpenResult reconnectReplacing(UUID id, StreamSessionStatus status, String connection) {
+        return service.open(NEW, BROADCAST, PUBLISHER, NEW_HASH, NOW.plusSeconds(300),
+                new SessionReplacement(id, status, connection, true));
+    }
+
+    /** 자격증명이 만료되지 않은 옛 세션. */
+    private void saveOld(StreamSessionStatus status) {
+        StreamSession old = StreamSession.prepare(OLD, BROADCAST, PUBLISHER, OLD_HASH, NOW.plusSeconds(200));
+        old.markConnecting(CONN);
+        if (status != StreamSessionStatus.CONNECTING) {
+            old.markActive(NOW.minusSeconds(30));
+        }
+        if (status == StreamSessionStatus.STOPPING) {
+            old.requestStop();
+        }
+        repository.save(old);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CONNECTING,FAILED", "ACTIVE,CLOSED"})
+    void reconnectEndsOldSessionThenInsertsNew(StreamSessionStatus status, StreamSessionStatus ended) {
+        saveOld(status);
+        CapturedSql.clear();
+
+        assertThat(reconnectReplacing(OLD, status, CONN)).isEqualTo(StreamSessionOpenResult.CREATED);
+
+        StreamSession old = repository.findById(OLD).orElseThrow();
+        assertThat(old.getStatus()).isEqualTo(ended);
+        assertThat(old.getEndedAt()).isEqualTo(NOW);
+        assertThat(statusOf(NEW)).isEqualTo(StreamSessionStatus.PREPARING);
+        List<String> writes = CapturedSql.writes();
+        assertThat(writes).hasSize(2);
+        assertThat(writes.get(0)).startsWith("update stream_sessions");
+        assertThat(writes.get(1)).startsWith("insert into stream_sessions");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StreamSessionStatus.class, names = {"CONNECTING", "ACTIVE"})
+    void reconnectRollsBackOldSessionEndWhenNewInsertFails(StreamSessionStatus status) {
+        saveOld(status);
+        StreamSession other = StreamSession.prepare(OTHER, 99L, PUBLISHER, NEW_HASH, NOW.plusSeconds(60));
+        other.close(NOW.minusSeconds(1));
+        repository.save(other); // 새 세션과 같은 자격증명 해시 → INSERT 실패
+        CapturedSql.clear();
+
+        assertThatThrownBy(() -> reconnectReplacing(OLD, status, CONN))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(CapturedSql.writes()).hasSize(2); // 종료 UPDATE까지 실행된 뒤 함께 롤백된다
+        assertKept(status);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"00000000-0000-4000-8000-000000000003,ACTIVE,6b1f2a3c-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+            "00000000-0000-4000-8000-000000000001,CONNECTING,6b1f2a3c-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+            "00000000-0000-4000-8000-000000000001,ACTIVE,00000000-0000-4000-8000-0000000000ff"})
+    void reconnectKeepsSessionWhenRecheckDiffers(UUID id, StreamSessionStatus status, String connection) {
+        saveOld(StreamSessionStatus.ACTIVE);
+
+        assertThat(reconnectReplacing(id, status, connection)).isEqualTo(StreamSessionOpenResult.IN_USE);
+        assertKept(StreamSessionStatus.ACTIVE);
+    }
+
+    @Test
+    void reconnectKeepsSessionThatMovedToStopping() {
+        saveOld(StreamSessionStatus.STOPPING);
+
+        assertThat(reconnectReplacing(OLD, StreamSessionStatus.ACTIVE, CONN)).isEqualTo(StreamSessionOpenResult.IN_USE);
+        assertKept(StreamSessionStatus.STOPPING);
+    }
+
+    @Test
+    void reconnectDoesNotReplacePreparingCreatedByAnotherReconnect() { // 옛 세션을 확인한 뒤 다른 요청이 먼저 대체했다
+        saveOld(StreamSessionStatus.ACTIVE);
+        assertThat(reconnectReplacing(OLD, StreamSessionStatus.ACTIVE, CONN)).isEqualTo(StreamSessionOpenResult.CREATED);
+
+        StreamSessionOpenResult late = service.open(OTHER, BROADCAST, PUBLISHER, OTHER_HASH, NOW.plusSeconds(300),
+                new SessionReplacement(OLD, StreamSessionStatus.ACTIVE, CONN, true));
+
+        assertThat(late).isEqualTo(StreamSessionOpenResult.CONFLICT);
+        assertThat(statusOf(NEW)).isEqualTo(StreamSessionStatus.PREPARING);
+        assertThat(repository.findById(OTHER)).isEmpty();
+    }
+
+    @Test
+    void reconnectLosingToCommittedTransitionIsConflict() throws Exception {
+        saveOld(StreamSessionStatus.ACTIVE);
+        assertOtherTransitionWins(session -> session.close(NOW), StreamSessionStatus.CLOSED,
+                () -> reconnectReplacing(OLD, StreamSessionStatus.ACTIVE, CONN));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StreamSessionStatus.class, names = {"CONNECTING", "ACTIVE"}, mode = EnumSource.Mode.EXCLUDE)
+    void replacementTargetMustBeConnectingOrActive(StreamSessionStatus status) {
+        assertThatThrownBy(() -> new SessionReplacement(OLD, status, CONN, true))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void startCannotTargetActiveSession() { // 송출 준비는 만료 CONNECTING만 대체한다(ST-D023)
+        assertThatThrownBy(() -> new SessionReplacement(OLD, StreamSessionStatus.ACTIVE, CONN, false))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private void assertKept(StreamSessionStatus status) {
+        StreamSession old = repository.findById(OLD).orElseThrow();
+        assertThat(old.getStatus()).isEqualTo(status);
+        assertThat(old.getEndedAt()).isNull();
         assertThat(repository.findById(NEW)).isEmpty();
     }
 

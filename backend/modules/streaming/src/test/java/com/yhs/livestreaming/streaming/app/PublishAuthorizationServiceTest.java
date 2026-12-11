@@ -156,9 +156,27 @@ class PublishAuthorizationServiceTest {
     }
 
     @Test
-    void allowedButNotReadyIsRejected() { // INTERRUPTED 재송출은 ST-W12
+    void offerForInterruptedBroadcastIsAllowed() { // 재연결(ST-D034 (1)). 마감은 송출 허용이 판정한다
         broadcasts.status = new BroadcastStatusView(BROADCAST, OWNER, BroadcastState.INTERRUPTED, NOW.plusSeconds(60),
                 PATH_ID);
+
+        assertThat(publish(credential.value(), PATH, CONNECTION)).isEqualTo(MediaMtxAuthResult.ALLOWED);
+        assertThat(session().getStatus()).isEqualTo(StreamSessionStatus.CONNECTING);
+    }
+
+    @Test
+    void offerAfterReconnectDeadlineIsRejected() {
+        broadcasts.status = new BroadcastStatusView(BROADCAST, OWNER, BroadcastState.INTERRUPTED, NOW, PATH_ID);
+        broadcasts.allowance = PublishAllowance.RECONNECT_DEADLINE_PASSED;
+
+        assertThat(publish(credential.value(), PATH, CONNECTION)).isEqualTo(MediaMtxAuthResult.DENIED_BROADCAST);
+        assertUnchanged();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BroadcastState.class, names = {"LIVE", "ENDED"})
+    void allowedButLiveOrEndedIsRejected(BroadcastState state) { // 두 조회 사이에 상태가 바뀐 경우
+        broadcasts.status = new BroadcastStatusView(BROADCAST, OWNER, state, null, PATH_ID);
 
         assertThat(publish(credential.value(), PATH, CONNECTION)).isEqualTo(MediaMtxAuthResult.DENIED_BROADCAST);
         assertUnchanged();
