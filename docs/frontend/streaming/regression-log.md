@@ -4,6 +4,24 @@ FE streaming 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 
 ## 1. 실행 기록
 
+### 2026-12-11 ST-FE-03(Issue #119) 모바일 방송 스튜디오 — 브랜치 `feature/119-frontend-streaming-mobile-studio`, 기준 c6f0f23 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED(로직) | `npx vitest run src/features/streaming/wakeLock.test.ts src/features/streaming/cameraStudioSession.test.ts` | 41건 중 38건 실패(동작 없는 뼈대). 통과 3건은 "하지 않아야 한다"는 단언이다 |
+| RED(화면) | `npx vitest run src/app/pages/StudioPage.test.tsx` | 60건 중 24건 실패(방송 방식 선택·카메라 화면 없음). 통과 36건은 기존 PC 테스트 |
+| 중간 실패 | `npm run lint` | 6건. 함수 이름 `use`가 React Hook 규칙에 걸려 `adopt`로 바꿨다 |
+| GREEN·전체 | `npx vitest run` / `npm run lint` / `npm run build` | 89파일 1606건 통과 / 0 / 0 |
+| RED(리뷰 반영) | `npx vitest run` 대상 3파일 | 5건 실패: 소리 안내 모순, 전환 중 옛 안내 잔류, 되돌림 안내 잔류, Wake Lock 자동 해제 안내 없음, 앞 실패로 남은 리스너의 여파 1건. 실기기 실측 뒤의 수정이며 실측은 다시 하지 않았다 |
+| GREEN·전체(리뷰 반영 뒤) | `npx vitest run` / `npm run lint` / `npm run build` | 89파일 1611건 통과 / 0 / 0 |
+| 실측 환경 | 일회성 자동화(저장소 밖): 휴대폰은 새 탭 하나에만 붙는 CDP, 시청은 PC Chrome(Playwright). `:app:bootWar`로 만든 WAR + Vite + 새 Compose 프로젝트 `yhs-stfe03-e2e`·`yhs-stfe03-media` | Galaxy S10 5G(SM-G977N, Android 12), Chrome 159. `adb reverse`로 휴대폰의 `http://127.0.0.1:5273`을 PC Vite에 연결했고 영상은 Wi-Fi UDP 8189로 흘렀다. 미디어 설정 사본으로 서브넷 10.249.0.0/24를 썼다(저장소 설정·보안 정책은 그대로). ADB는 공식 platform-tools를 임시 폴더에 받아 썼다 |
+| 실측 정리([FE-D039](../decisions.md#1-확정-결정) 예외) | E2E 묶음 `docker compose up -d --wait -V`, 미디어 묶음 `up -d` → 끝나면 `stop` | 프로젝트 이름과 `down -v` 정리를 따르지 않는 것은 2026-12-11 사용자 승인이며 Issue #119 실측에만 적용한다. 새 익명 볼륨(`-V`)으로 시작했고, 컨테이너 5개는 중지 상태로 남아 있다. ADB는 이번에 더한 `reverse`·`forward` 하나씩만 제거했다. 휴대폰은 시작 전 `127.0.0.1`에 쿠키·저장소가 없음을 확인했고, 끝날 때마다 테스트 쿠키 3개를 지우고 탭을 닫았다. 회전 설정은 원래 값이다 |
+| 자동화 시험 | 같은 스크립트, PC Chrome(임시 프로필·가짜 카메라) | 통과. 실기기 결과로 치지 않는다. 방향이 없는 카메라에서 전환이 실패해 이전 카메라로 되돌아가는 것을 확인했다 |
+| 사전 확인 1차·2차 | 휴대폰에서 인증·API·WHIP·ICE까지 | 1차 실패(Android Chrome이 `/json/new` 탭 만들기를 거절. `Target.createTarget`으로 바꿈) → 2차 통과. ICE 원격 후보 `host/udp` 휴대폰 Wi-Fi |
+| 본 실측 1차 | 같은 스크립트 전체 | 자동 판정은 통과했으나 후면 영상이 단색이라 후면은 확인하지 못한 것으로 처리(휴대폰이 놓여 있었다). 단색이면 실패하도록 판정을 강화했다 |
+| 본 실측 2차 | 같은 스크립트 전체(후면 렌즈가 보이게 세움) | 통과(1.2분). **송출**: 전면 카메라 720x1280·마이크, `/start` 1회, LIVE. **비로그인 시청**: 3초에 약 90프레임, 실제 장면(밝기 편차 70)·소리 수신. **음소거**: 소리 0.00003, 해제 뒤 다시 들림. **전환**: 후면·전면 모두 실제 장면 전달, 옛 트랙 정지. **회전**: 시청 영상 720x1280 → 1280x720 → 720x1280으로 계속 재생, 미리보기 잘림·가로 넘침 없음. **홈 화면 왕복**: 영상이 이어지고 Wake Lock을 다시 얻음. **동일성**(음소거·전환·회전·왕복 뒤): PeerConnection 1개·offer 1회·오디오 출력 트랙·서버 송출 세션이 그대로. **중단**: 카메라·마이크 트랙·AudioContext·PeerConnection 정리, Wake Lock 모두 해제하고 다시 요청하지 않음, 서버 세션 없음, 화면은 서버의 `재연결 대기` 표시. 미디어 요청에 쿠키 없음 |
+| 미실행 | — | iOS Safari·외부망(ST-FE-07), OS가 카메라를 멈추는 상황(전화 등)과 권한 거부·장치 없음의 실기기 재현, 실기기의 전환 실패 복구, 서버 ENDED 전환(모두 Vitest로만 확인) |
+
 ### 2026-12-11 ST-FE-02(Issue #115) PC 방송 스튜디오 — 브랜치 `feature/115-frontend-streaming-pc-studio`, 기준 26f7223 + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

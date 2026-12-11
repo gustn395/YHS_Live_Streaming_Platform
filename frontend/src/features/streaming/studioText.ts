@@ -1,15 +1,20 @@
 import { isApiError } from '../../shared/api/apiError';
+import type { CameraFailure } from './cameraStudioSession';
 import { isMediaError } from './mediaFetch';
 import type { MicrophoneFailure } from './microphone';
 import type { ScreenFailure } from './studioSession';
 import type { PublishState } from './publisher';
 import { streamErrorCode, type StreamErrorCode } from './streamingApi';
 
-/** 방송 스튜디오 화면 문구(FE-D113~FE-D117). 송출 중단과 방송 종료를 구분해 쓴다. */
+/** 방송 스튜디오 화면 문구(FE-D113~FE-D123). 송출 중단과 방송 종료를 구분해 쓴다. */
 export const STUDIO_TEXT = {
   notOwner: '내 방송만 송출할 수 있습니다.',
   notReady: '방송 예정 상태에서만 송출을 시작할 수 있습니다.',
   manage: '내 방송 목록으로',
+  mode: '방송 방식',
+  modeScreen: '화면 방송',
+  modeCamera: '카메라 방송',
+  modeLocked: '방송 방식은 화면·카메라·마이크를 모두 끈 뒤에 바꿀 수 있습니다.',
   broadcastStatus: (label: string) => `방송 상태: ${label}`,
   ended: '방송이 종료되어 송출을 끝냈습니다.',
   preview: '화면 미리보기',
@@ -37,6 +42,31 @@ export const STUDIO_TEXT = {
   confirmLeave: '중단하고 나가기',
   keep: '계속 송출하기',
 } as const;
+
+export const CAMERA_TEXT = {
+  preview: '카메라 미리보기',
+  previewEmpty: '카메라를 켜면 여기에 미리 보입니다.',
+  previewMuted: '미리보기는 소리가 나지 않습니다.',
+  open: '카메라 켜기',
+  reopen: '카메라 다시 켜기',
+  switch: '전면·후면 전환',
+  pending: '카메라를 준비하고 있습니다.',
+  muted: '카메라가 잠시 멈췄습니다. 다시 시작되기를 기다리고 있습니다.',
+  ended: '카메라가 꺼졌습니다. 카메라를 다시 켜 주세요.',
+  endedPublishing: '카메라가 꺼졌습니다. 연결은 유지되고 있으니 카메라를 다시 켜 주세요.',
+  noSound: '지금은 시청자에게 소리가 들리지 않습니다. 마이크를 확인해 주세요.',
+  release: '카메라·마이크 끄기',
+  wakeLockUnavailable: '화면이 자동으로 꺼지는 것을 막지 못했습니다. 방송 중에 화면이 꺼지지 않게 해 주세요.',
+} as const;
+
+export const CAMERA_FAILURE_TEXT: Record<CameraFailure, string> = {
+  unsupported: '이 브라우저에서는 카메라를 쓸 수 없습니다. HTTPS 주소로 접속했는지 확인해 주세요.',
+  denied: '카메라 권한이 거부되었습니다. 브라우저 설정에서 허용해 주세요.',
+  'not-found': '카메라를 찾지 못했습니다.',
+  failed: '카메라를 켜지 못했습니다. 다른 앱이 쓰고 있지 않은지 확인해 주세요.',
+  'switch-failed': '카메라를 바꾸지 못해 쓰던 카메라로 되돌렸습니다.',
+  'switch-lost': '카메라를 바꾸지 못했고 쓰던 카메라도 다시 켜지 못했습니다.',
+};
 
 export const SCREEN_FAILURE_TEXT: Record<ScreenFailure, string> = {
   unsupported: '이 브라우저에서는 PC 화면 방송을 할 수 없습니다. PC의 Chrome에서 HTTPS 주소로 접속해 주세요.',

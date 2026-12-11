@@ -5,10 +5,13 @@ export class FakeTrack extends EventTarget {
   readyState: 'live' | 'ended' = 'live';
   readonly kind: 'audio' | 'video';
   readonly deviceId: string;
-  constructor(kind: 'audio' | 'video', deviceId = '') {
+  readonly facingMode: string | undefined;
+  muted = false;
+  constructor(kind: 'audio' | 'video', deviceId = '', facingMode?: string) {
     super();
     this.kind = kind;
     this.deviceId = deviceId;
+    this.facingMode = facingMode;
   }
   /** 브라우저와 같이 직접 멈추면 ended 이벤트가 오지 않는다. */
   stop() {
@@ -19,8 +22,13 @@ export class FakeTrack extends EventTarget {
     this.readyState = 'ended';
     this.dispatchEvent(new Event('ended'));
   }
+  /** OS가 잠시 멈추거나 되살린 것. */
+  setMuted(muted: boolean) {
+    this.muted = muted;
+    this.dispatchEvent(new Event(muted ? 'mute' : 'unmute'));
+  }
   getSettings() {
-    return { deviceId: this.deviceId };
+    return { deviceId: this.deviceId, facingMode: this.facingMode };
   }
 }
 
@@ -102,6 +110,25 @@ export class FakeAudioContext {
 
 export const screenStream = (audio: boolean) => new FakeMediaStream([new FakeTrack('video'), ...(audio ? [new FakeTrack('audio')] : [])]);
 export const micStream = (deviceId = 'mic-1') => new FakeMediaStream([new FakeTrack('audio', deviceId)]);
+export const cameraStream = (facing: 'user' | 'environment' = 'user') => new FakeMediaStream([new FakeTrack('video', `cam-${facing}`, facing)]);
+
+/** 가짜 Wake Lock. 브라우저가 스스로 푸는 것은 releaseByBrowser로 흉내 낸다. */
+export class FakeWakeLock extends EventTarget {
+  released = false;
+  release = vi.fn(() => {
+    this.releaseByBrowser();
+    return Promise.resolve();
+  });
+  releaseByBrowser() {
+    this.released = true;
+    this.dispatchEvent(new Event('release'));
+  }
+}
+export function installFakeWakeLock() {
+  const request = vi.fn<(type?: string) => Promise<FakeWakeLock>>(() => Promise.resolve(new FakeWakeLock()));
+  Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+  return { request, uninstall: () => Reflect.deleteProperty(navigator, 'wakeLock') };
+}
 
 /** 가짜 미디어 API를 설치하고 조작할 손잡이를 돌려준다. 정리는 uninstall과 vi.unstubAllGlobals로 한다. */
 export function installFakeMedia() {

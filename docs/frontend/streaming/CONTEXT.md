@@ -6,7 +6,7 @@ FE streaming 모듈 화면의 역할·유스케이스다. 액터와 공통 용�
 
 - streaming Backend 계약(송출 준비·재연결·종료, 재생 정보·상태, 시청자 수)과 MediaMTX WHIP·WHEP를 쓰는 화면이다([FE-D109](../decisions.md#1-확정-결정)).
 - 미디어 송출·시청은 브라우저와 MediaMTX 사이에서 일어나고, 방송 비즈니스 상태의 최종 기준은 서버다([streaming module.md](../../streaming/module.md) 1.1).
-- 이번 범위(ST-DOC-01)는 기획·문서화까지이며 화면 코드는 없다.
+- 구현된 화면은 [module.md](module.md) 2장(As-Is), 작업 상태는 [PROGRESS.md](PROGRESS.md)를 본다.
 
 ## 2. 유스케이스
 

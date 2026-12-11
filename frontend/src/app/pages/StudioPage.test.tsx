@@ -8,18 +8,18 @@ import { LOGOUT_TEXT } from '../../features/auth/logoutText';
 import { createMemberAuthAdapter } from '../../features/auth/memberAuthAdapter';
 import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
 import { startPublish, type MediaConnectionState, type PublishOptions, type SessionCleanup } from '../../features/streaming/mediaConnection';
-import { MICROPHONE_FAILURE_TEXT, publishText, SCREEN_FAILURE_TEXT, STUDIO_TEXT as T } from '../../features/streaming/studioText';
+import { CAMERA_FAILURE_TEXT, CAMERA_TEXT as C, MICROPHONE_FAILURE_TEXT, publishText, SCREEN_FAILURE_TEXT, STUDIO_TEXT as T } from '../../features/streaming/studioText';
 import { MediaError } from '../../features/streaming/mediaFetch';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createFakeLocks } from '../../test/fakeLocks';
-import { FakeAudioContext, type FakeMediaStream, installFakeMedia, micStream, screenStream } from '../../test/fakeMedia';
+import { cameraStream, deferred, FakeAudioContext, type FakeMediaStream, installFakeMedia, installFakeWakeLock, micStream, screenStream } from '../../test/fakeMedia';
 import { server } from '../../test/msw/server';
 import { LAYOUT_TEXT } from '../layout/layoutText';
 import { apiClient } from '../apiClient';
 import { AppProviders } from '../AppProviders';
 import { appRoutes } from '../router';
 
-// FE-T093~FE-T095: 방송 스튜디오 화면(FE-D113~FE-D117). 실제 라우터·인증·공통 Client로 띄우고, WHIP 연결과 미디어 장치만 가짜다.
+// FE-T093~FE-T096: 방송 스튜디오 화면(FE-D113~FE-D123). 실제 라우터·인증·공통 Client로 띄우고, WHIP 연결과 미디어 장치만 가짜다.
 vi.mock('../../features/streaming/mediaConnection', () => ({ startPublish: vi.fn() }));
 
 const PROBLEM = { 'Content-Type': 'application/problem+json' };
@@ -528,5 +528,270 @@ describe('중단과 이탈', () => {
     expect(close).toHaveBeenCalledTimes(1);
     expect(allEnded(stream)).toBe(true);
     expect(dialog()).toBeNull();
+  });
+});
+
+describe('방송 방식(FE-D119)', () => {
+  const radio = (name: string) => screen.getByRole('radio', { name });
+  const ANDROID = 'Mozilla/5.0 (Linux; Android 17; SM-S942N) AppleWebKit/537.36 Chrome/158.0.0.0 Mobile Safari/537.36';
+
+  it('PC에서는 화면 방송이 기본이고 카메라 방송으로 바꿀 수 있다', async () => {
+    const { user } = await ready();
+    expect(radio(T.modeScreen)).toBeChecked();
+    await user.click(radio(T.modeCamera));
+    expect(button(C.open)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: T.selectScreen })).toBeNull();
+  });
+
+  it('모바일에서는 카메라 방송이 기본이고 화면 방송도 막지 않는다', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ANDROID);
+    const { user } = await ready();
+    expect(radio(T.modeCamera)).toBeChecked();
+    await user.click(radio(T.modeScreen));
+    expect(button(T.selectScreen)).toBeInTheDocument();
+  });
+
+  it('화면 캡처를 지원하지 않으면 카메라 방송이 기본이다', async () => {
+    Reflect.deleteProperty(media.mediaDevices, 'getDisplayMedia');
+    await ready();
+    expect(radio(T.modeCamera)).toBeChecked();
+  });
+
+  it('화면을 고른 뒤에는 바꿀 수 없고, 모두 끄면 다시 바꿀 수 있다', async () => {
+    const { user, stream } = await selected();
+    expect(radio(T.modeCamera)).toBeDisabled();
+    expect(screen.getByText(T.modeLocked)).toBeInTheDocument();
+    await user.click(button(T.releaseCapture));
+    expect(allEnded(stream)).toBe(true);
+    expect(radio(T.modeCamera)).toBeEnabled();
+  });
+
+  it('캡처를 요청하는 중에도 바꿀 수 없고, 거부되면 다시 바꿀 수 있다', async () => {
+    const pending = deferred<FakeMediaStream>();
+    const { user } = await ready();
+    media.mediaDevices.getDisplayMedia.mockReturnValueOnce(pending.promise);
+    await user.click(button(T.selectScreen));
+    expect(radio(T.modeCamera)).toBeDisabled();
+    await act(async () => {
+      pending.reject(new DOMException('', 'NotAllowedError'));
+      await pending.promise.catch(() => undefined);
+    });
+    await waitFor(() => expect(radio(T.modeCamera)).toBeEnabled());
+  });
+
+  it('카메라만 켜도, 마이크만 켜도 바꿀 수 없다', async () => {
+    const { user } = await ready();
+    await user.click(radio(T.modeCamera));
+    media.mediaDevices.getUserMedia.mockResolvedValueOnce(cameraStream());
+    await user.click(button(C.open));
+    await screen.findByLabelText(C.preview);
+    expect(radio(T.modeScreen)).toBeDisabled();
+    await user.click(button(C.release));
+    expect(radio(T.modeScreen)).toBeEnabled();
+    await user.click(button(T.openMicrophone));
+    await screen.findByLabelText(T.microphoneDevice);
+    expect(radio(T.modeScreen)).toBeDisabled();
+  });
+
+  it('카메라 송출 중에는 바꿀 수 없고, 방송이 끝나면 선택을 보이지 않는다', async () => {
+    const { user } = await ready();
+    await user.click(radio(T.modeCamera));
+    media.mediaDevices.getUserMedia.mockResolvedValueOnce(cameraStream());
+    await user.click(button(C.open));
+    await screen.findByLabelText(C.preview);
+    await user.click(button(T.start));
+    await waitFor(() => expect(publishMock).toHaveBeenCalled());
+    expect(radio(T.modeScreen)).toBeDisabled();
+    respondDetail = () => HttpResponse.json(detail('ENDED'));
+    await poll();
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(screen.queryByRole('radio')).toBeNull();
+  });
+});
+
+describe('카메라 방송(FE-T096)', () => {
+  let wake: ReturnType<typeof installFakeWakeLock>;
+  beforeEach(() => {
+    wake = installFakeWakeLock();
+  });
+  afterEach(() => wake.uninstall());
+
+  const nextCamera = (stream: FakeMediaStream) => media.mediaDevices.getUserMedia.mockResolvedValueOnce(stream);
+  const failNext = (name: string) => media.mediaDevices.getUserMedia.mockImplementationOnce(() => Promise.reject(new DOMException('', name)));
+  async function cameraMode() {
+    const app = await ready();
+    await app.user.click(screen.getByRole('radio', { name: T.modeCamera }));
+    return app;
+  }
+  async function opened(stream = cameraStream()) {
+    const app = await cameraMode();
+    nextCamera(stream);
+    await app.user.click(button(C.open));
+    await screen.findByLabelText(C.preview);
+    return { ...app, stream };
+  }
+  async function live() {
+    const app = await opened();
+    await app.user.click(button(T.start));
+    await waitFor(() => expect(publishMock).toHaveBeenCalled());
+    emit({ kind: 'connected' });
+    return app;
+  }
+
+  it('카메라를 켜기 전에는 시작할 수 없고, 켜면 소리 없는 미리보기를 보인다', async () => {
+    const { user } = await cameraMode();
+    expect(button(T.start)).toBeDisabled();
+    const stream = cameraStream();
+    nextCamera(stream);
+    await user.click(button(C.open));
+    const video = await screen.findByLabelText<HTMLVideoElement>(C.preview);
+    expect(video.srcObject).toBe(stream);
+    expect(video.muted).toBe(true);
+    expect(button(T.start)).toBeEnabled();
+    expect(startCalls).toBe(0);
+  });
+
+  it.each([
+    ['NotAllowedError', CAMERA_FAILURE_TEXT.denied],
+    ['NotFoundError', CAMERA_FAILURE_TEXT['not-found']],
+    ['NotReadableError', CAMERA_FAILURE_TEXT.failed],
+    ['NotSupportedError', CAMERA_FAILURE_TEXT.unsupported],
+  ])('%s를 안내하고 다시 켤 수 있다', async (name, text) => {
+    const { user } = await cameraMode();
+    failNext(name);
+    await user.click(button(C.open));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    nextCamera(cameraStream());
+    await user.click(button(C.open));
+    await screen.findByLabelText(C.preview);
+    expect(screen.queryByText(text)).toBeNull();
+  });
+
+  it('마이크가 거부돼도 경고와 함께 송출한다', async () => {
+    const { user } = await opened();
+    failNext('NotAllowedError');
+    await user.click(button(T.openMicrophone));
+    expect(await screen.findByText(MICROPHONE_FAILURE_TEXT.denied)).toBeInTheDocument();
+    expect(screen.getByText(C.noSound)).toBeInTheDocument();
+    await user.click(button(T.start));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('미리보기는 전면 카메라만 좌우를 뒤집는다', async () => {
+    const { user } = await opened();
+    expect(screen.getByLabelText(C.preview).className).toMatch(/mirrored/i);
+    nextCamera(cameraStream('environment'));
+    await user.click(button(C.switch));
+    await waitFor(() => expect(screen.getByLabelText(C.preview).className).not.toMatch(/mirrored/i));
+  });
+
+  it('마이크가 없으면 소리가 송출된다고 안내하지 않는다', async () => {
+    await opened();
+    expect(screen.getByText(C.noSound)).toBeInTheDocument();
+    expect(screen.queryByText(/시청자에게는 소리가 송출됩니다/)).toBeNull();
+  });
+
+  it('카메라를 바꾸는 동안에는 끈 카메라의 중단 안내를 보이지 않는다', async () => {
+    const { user, stream } = await opened();
+    act(() => stream.getVideoTracks()[0]?.setMuted(true));
+    expect(screen.getByText(C.muted)).toBeInTheDocument();
+    media.mediaDevices.getUserMedia.mockReturnValueOnce(deferred<FakeMediaStream>().promise);
+    await user.click(button(C.switch));
+    expect(screen.getByText(C.pending)).toBeInTheDocument();
+    expect(screen.queryByText(C.muted)).toBeNull();
+  });
+
+  it('송출 중 카메라를 바꿔도 연결과 송출 준비는 한 번뿐이다', async () => {
+    const { user } = await live();
+    const rear = cameraStream('environment');
+    nextCamera(rear);
+    await user.click(button(C.switch));
+    await waitFor(() => expect(screen.getByLabelText<HTMLVideoElement>(C.preview).srcObject).toBe(rear));
+    expect(publishMock).toHaveBeenCalledTimes(1);
+    expect(startCalls).toBe(1);
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('전환 중에는 전환과 시작을 막는다', async () => {
+    const { user } = await opened();
+    media.mediaDevices.getUserMedia.mockReturnValueOnce(deferred<FakeMediaStream>().promise);
+    await user.click(button(C.switch));
+    expect(button(C.switch)).toBeDisabled();
+    expect(button(T.start)).toBeDisabled();
+    expect(screen.getByText(C.pending)).toBeInTheDocument();
+  });
+
+  it('전환에 실패해 되돌렸으면 안내한다', async () => {
+    const { user } = await live();
+    failNext('OverconstrainedError');
+    nextCamera(cameraStream());
+    await user.click(button(C.switch));
+    expect(await screen.findByText(CAMERA_FAILURE_TEXT['switch-failed'])).toBeInTheDocument();
+    expect(button(T.stop)).toBeInTheDocument();
+  });
+
+  it('카메라가 잠시 멈추면 안내하고 풀리면 지운다', async () => {
+    const { stream } = await live();
+    act(() => stream.tracks[0]?.setMuted(true));
+    expect(screen.getByText(C.muted)).toBeInTheDocument();
+    act(() => stream.tracks[0]?.setMuted(false));
+    expect(screen.queryByText(C.muted)).toBeNull();
+  });
+
+  it('카메라가 끝나면 연결을 유지한 채 다시 켜도록 안내한다', async () => {
+    const { user, stream } = await live();
+    act(() => stream.tracks[0]?.endByUser());
+    expect(screen.getByText(C.endedPublishing)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: C.switch })).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    nextCamera(cameraStream());
+    await user.click(button(C.reopen));
+    await waitFor(() => expect(screen.queryByText(C.endedPublishing)).toBeNull());
+    expect(startCalls).toBe(1);
+  });
+
+  it('화면 꺼짐을 막지 못하면 안내하고 송출을 유지한다', async () => {
+    wake.uninstall();
+    await live();
+    expect(screen.getByText(C.wakeLockUnavailable)).toBeInTheDocument();
+    expect(button(T.stop)).toBeInTheDocument();
+  });
+
+  it('중단을 확인하면 연결과 카메라를 정리한다', async () => {
+    const { user, stream } = await live();
+    await user.click(button(T.stop));
+    expect(allEnded(stream)).toBe(false);
+    await user.click(button(T.confirmStop));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(allEnded(stream)).toBe(true);
+    expect(button(C.open)).toBeInTheDocument();
+  });
+
+  it('송출 중 화면 이동은 확인하고, 나가면 정리한다', async () => {
+    const { user, router, stream } = await live();
+    await user.click(screen.getByRole('link', { name: LAYOUT_TEXT.myInfo }));
+    expect(dialog()).toBeInTheDocument();
+    expect(allEnded(stream)).toBe(false);
+    await user.click(button(T.confirmLeave));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/me'));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(allEnded(stream)).toBe(true);
+  });
+
+  it('연결이 끊기면 카메라를 유지하고, 남은 카메라를 끌 수 있다', async () => {
+    const { user, stream } = await live();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    expect(allEnded(stream)).toBe(false);
+    await user.click(button(C.release));
+    expect(allEnded(stream)).toBe(true);
+  });
+
+  it('ENDED가 확인되면 모두 정리한다', async () => {
+    const { stream } = await live();
+    respondDetail = () => HttpResponse.json(detail('ENDED'));
+    await poll();
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(allEnded(stream)).toBe(true);
   });
 });
