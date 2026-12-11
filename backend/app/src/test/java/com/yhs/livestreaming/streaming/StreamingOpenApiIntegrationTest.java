@@ -7,8 +7,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -46,6 +49,39 @@ class StreamingOpenApiIntegrationTest {
                 .andExpect(jsonPath(START + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
                 .andExpect(jsonPath(START + ".responses['404']" + PROBLEM).value(PROBLEM_REF))
                 .andExpect(jsonPath(START + ".responses['409']" + PROBLEM).value(PROBLEM_REF));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/stream, StreamPlaybackResponse", "/stream/status, StreamStatusResponse"})
+    void publicReadSpecNeedsNoAuthentication(String path, String schema) throws Exception { // ST-W11 몫
+        String operation = "$.paths['/api/v1/broadcasts/{id}" + path + "'].get";
+
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(operation + ".tags[0]").value("Streaming"))
+                .andExpect(jsonPath(operation + ".security").doesNotExist())
+                .andExpect(jsonPath(operation + ".responses.length()").value(3))
+                .andExpect(jsonPath(operation + ".responses['200'].content['application/json'].schema['$ref']")
+                        .value("#/components/schemas/" + schema))
+                .andExpect(jsonPath(operation + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(operation + ".responses['404']" + PROBLEM).value(PROBLEM_REF));
+    }
+
+    @Test
+    void publicReadSchemasHaveOnlyContractFieldsAndStateTheirLimits() throws Exception { // ST-D031·ST-D032
+        String docs = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        Map<String, Object> playback = JsonPath.read(docs, "$.components.schemas.StreamPlaybackResponse.properties");
+        assertThat(playback).containsOnlyKeys("broadcastId", "status", "playbackUrl");
+        Map<String, Object> playbackUrl = JsonPath.read(docs,
+                "$.components.schemas.StreamPlaybackResponse.properties.playbackUrl");
+        assertThat(playbackUrl.get("type")).isEqualTo(List.of("string", "null")); // READY·ENDED는 null(OpenAPI 3.1)
+        Map<String, Object> streamStatus = JsonPath.read(docs, "$.components.schemas.StreamStatusResponse.properties");
+        assertThat(streamStatus).containsOnlyKeys("broadcastId", "status", "publishConfirmed");
+        assertThat((String) JsonPath.read(docs,
+                "$.components.schemas.StreamStatusResponse.properties.publishConfirmed.description"))
+                .contains("보장하지 않는다");
     }
 
     @Test

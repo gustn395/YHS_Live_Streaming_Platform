@@ -2,7 +2,9 @@ package com.yhs.livestreaming.streaming.in;
 
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
+import com.yhs.livestreaming.streaming.in.dto.StreamPlaybackResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStartResponse;
+import com.yhs.livestreaming.streaming.in.dto.StreamStatusResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -16,10 +18,10 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 /**
- * 송출 제어 API의 Swagger Spec(원문 4.4, G-D008). 컨트롤러가 이 인터페이스를 구현한다. 송출 준비는 Access 쿠키와 CSRF 헤더
- * ({@code X-XSRF-TOKEN}, G-D014)가 모두 필요하다.
+ * 송출 제어·공개 시청 정보 API의 Swagger Spec(원문 4.4, G-D008). 컨트롤러가 이 인터페이스를 구현한다. 송출 준비는 Access 쿠키와 CSRF 헤더
+ * ({@code X-XSRF-TOKEN}, G-D014)가 모두 필요하고, 재생 정보·송출 상태는 공개다.
  */
-@Tag(name = "Streaming", description = "송출 준비")
+@Tag(name = "Streaming", description = "송출 준비·시청 정보")
 public interface ApiV1StreamingSpec {
 
     String PROBLEM_DETAIL_REF = "#/components/schemas/ProblemDetail";
@@ -50,4 +52,32 @@ public interface ApiV1StreamingSpec {
     })
     ResponseEntity<StreamStartResponse> start(@Parameter(description = "방송 ID", example = "10") long id,
                                               @Parameter(hidden = true) AuthenticatedMember me);
+
+    @Operation(summary = "재생 정보",
+            description = "누구나 조회할 수 있다. 방송이 있으면 상태와 관계없이 200이고, WHEP 재생 주소는 LIVE·INTERRUPTED일 때만 준다. "
+                    + "주소가 있어도 실제 재생 가능을 보장하지 않는다.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "재생 정보",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = StreamPlaybackResponse.class))),
+            @ApiResponse(responseCode = "400", description = "방송 ID가 처리할 수 있는 숫자 범위를 넘음. code=COMMON_BAD_REQUEST",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<StreamPlaybackResponse> getPlayback(@Parameter(description = "방송 ID", example = "10") long id);
+
+    @Operation(summary = "송출 상태",
+            description = "누구나 조회할 수 있다. 방송 상태와 송출 확인 여부(publishConfirmed)를 돌려준다. publishConfirmed는 서버에 기록된 "
+                    + "유효 송출 세션이 ACTIVE인지만 뜻하고 실제 연결·재생 가능 여부를 보장하지 않는다. 두 값은 일시적으로 다를 수 있다.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "송출 상태",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = StreamStatusResponse.class))),
+            @ApiResponse(responseCode = "400", description = "방송 ID가 처리할 수 있는 숫자 범위를 넘음. code=COMMON_BAD_REQUEST",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<StreamStatusResponse> getStreamStatus(@Parameter(description = "방송 ID", example = "10") long id);
 }
