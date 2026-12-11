@@ -50,9 +50,11 @@ webrtcICEServers2: []
 ###############################################
 # 경로: live/<송출 경로 식별자(소문자 hex 32자)>만 허용한다(ST-D007).
 # 송출 중인 경로의 새 송출은 거부한다(ST-D008, 기본값 true는 기존 송출을 교체).
-# runOnAvailable·runOnUnavailable Hook은 ST-W10에서 설정한다(ST-D006).
+# 송출 시작·끊김은 Hook 스크립트가 Spring에 알린다(ST-D006·ST-D026). 주소와 비밀은 compose.yml의 STREAMING_SIGNAL_URL에 있다.
 pathDefaults:
   overridePublisher: false
+  runOnAvailable: sh /publish-signal.sh available
+  runOnUnavailable: sh /publish-signal.sh unavailable
 
 paths:
   "~^live/[a-f0-9]{32}$":

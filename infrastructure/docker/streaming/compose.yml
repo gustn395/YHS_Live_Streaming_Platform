@@ -11,7 +11,7 @@ name: yhs-streaming
 
 services:
   mediamtx:
-    # Hook(ST-W10)이 sh·wget으로 Spring에 알리도록 Alpine 기반 공식 변형을 쓴다(ST-D006).
+    # Hook이 sh·wget으로 Spring에 알리도록 Alpine 기반 공식 변형을 쓴다(ST-D006).
     image: bluenviron/mediamtx:1.21.4-ffmpeg
     restart: unless-stopped
     environment:
@@ -20,11 +20,14 @@ services:
       # Spring 인증 엔드포인트(ST-D019). user:pass의 pass는 Spring의 STREAMING_MEDIAMTX_AUTH_SECRET과 같은 값이어야 한다.
       # Spring은 호스트에서 실행하므로 host.docker.internal로 부른다. 포트는 Backend의 BACKEND_PORT와 같아야 한다.
       MTX_AUTHHTTPADDRESS: http://mediamtx:${STREAMING_MEDIAMTX_AUTH_SECRET:?STREAMING_MEDIAMTX_AUTH_SECRET를 .env에 설정하세요}@host.docker.internal:${BACKEND_PORT:-8080}/internal/streaming/mediamtx/auth
+      # Hook 스크립트가 송출 신호를 보낼 주소(ST-D028). 인증 요청과 같은 비밀을 쓴다.
+      STREAMING_SIGNAL_URL: http://mediamtx:${STREAMING_MEDIAMTX_AUTH_SECRET:?STREAMING_MEDIAMTX_AUTH_SECRET를 .env에 설정하세요}@host.docker.internal:${BACKEND_PORT:-8080}/internal/streaming/mediamtx/signals
     extra_hosts:
       # Docker Desktop은 host.docker.internal을 기본 제공한다. Linux Docker Engine에서도 같은 이름을 쓰도록 둔다.
       - "host.docker.internal:host-gateway"
     volumes:
       - ../../mediamtx/mediamtx.yml:/mediamtx.yml:ro
+      - ../../mediamtx/publish-signal.sh:/publish-signal.sh:ro
     ports:
       # WebRTC 미디어(ICE/UDP). LAN의 다른 기기가 직접 붙어야 하므로 모든 인터페이스에 연다.
       - "8189:8189/udp"

@@ -20,7 +20,8 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
 
  호스트 localhost ── 127.0.0.1:9997 ──▶ MediaMTX Control API (LAN에서 접근 불가, Basic 비밀 필요)
  MediaMTX ── 요청마다 POST http://host.docker.internal:<BACKEND_PORT>/internal/streaming/mediamtx/auth ──▶ Spring Boot(호스트 실행)
-           (publish·read·api 판정, ST-D019~D021. Spring이 없으면 거부). Hook 연동은 ST-W10
+           (publish·read·api 판정, ST-D019~D021. Spring이 없으면 거부)
+ MediaMTX Hook ── 송출 시작·끊김마다 publish-signal.sh ── POST …/internal/streaming/mediamtx/signals ──▶ Spring Boot(ST-D025~D028)
 ```
 
 | 파일 | 내용 |
@@ -52,7 +53,10 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
   인증 요청 `token`으로 넘긴다(ffmpeg `-authorization`으로 2026-12-10 실측). 시청은 LIVE·INTERRUPTED 방송 경로만 허용한다([ST-D020](decisions.md#1-확정-결정)·[ST-D021](decisions.md#1-확정-결정)).
   POC 테스트 페이지(`poc/mediamtx-webrtc/web`)는 `Authorization`을 보내지 않으므로 인증 전환 뒤에는 송출에 쓸 수 없다. 실기기 송출은 ST-FE-07 화면 또는
   자격증명을 넣을 수 있는 클라이언트로 한다.
-- Hook(`runOnAvailable`·`runOnUnavailable`)은 설정하지 않았다. 설정과 수신 API는 ST-W10이다([ST-D006](decisions.md#1-확정-결정)).
+- 송출 시작·끊김은 Hook(`runOnAvailable`·`runOnUnavailable`)이 [publish-signal.sh](../../infrastructure/mediamtx/publish-signal.sh)로 Spring에 알린다
+  ([ST-D026](decisions.md#1-확정-결정)). 주소와 비밀은 컨테이너 환경변수 `STREAMING_SIGNAL_URL`이다(`MTX_AUTHHTTPADDRESS`와 같은 비밀, 화면·로그에 남기지 않음).
+  시도마다 시간 제한을 두고(값은 스크립트) 횟수를 다 쓰면 포기한다. Backend가 그보다 늦게 돌아오면 신호를 잃고 세션이 유효한 상태로 남는다(보완 [ST-U11](decisions.md#2-미결), ST-W14). BusyBox wget은 HTTP 오류도 종료 코드 1이라 오류 메시지의 상태 코드로 4xx를 가린다.
+  포기까지 걸리는 시간과 끊김을 감지하는 데 걸리는 시간의 실측값은 [regression-log.md](regression-log.md) 2026-12-11이다.
 - Docker Desktop 4.34 이상은 Host Networking을 지원하지만 쓰지 않고 Bridge를 유지한다([ST-D009](decisions.md#1-확정-결정)).
 - POC Compose(`poc/mediamtx-webrtc`)와 같은 호스트 포트를 쓰므로 동시에 띄우지 않는다.
 
@@ -101,11 +105,12 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
 
 1. 컨테이너·이미지 태그·로그 버전, MediaMTX 컨테이너의 `sh`·`wget`
 2. MediaMTX 설정(Control API 비밀로 조회): `authMethod=http`, `authHTTPExclude` 없음, 인증 주소 형식과 비밀 가림, WebRTC만 켬, ICE, 허용 경로,
-   `overridePublisher=false`, Hook 미설정
+   `overridePublisher=false`, Hook 두 개 설정, 컨테이너의 `publish-signal.sh` 문법
 3. Control API: 호스트 `127.0.0.1:9997` 비밀 있음 200(MediaMTX → Spring 인증 왕복 허용, 인증 요청 비밀 일치의 증거)·없음 401·틀림 401, 컨테이너 서브넷
    (caddy → mediamtx) 비밀 있음 허용, `<LAN IP>:9997` 연결 불가, Caddy 공개 주소로 `/v3/*` 미전달
    3b. Spring 인증 엔드포인트 직접: 인증 요청 비밀 없음·틀림·Control API 비밀 사용 401, 올바른 비밀 + 지원하지 않는 action 403, 방송이 아닌 경로 read 403,
    같은 경로 GET 401(전용 체인은 POST만)
+   3c. Spring 송출 신호 엔드포인트 직접: 비밀 없음·틀림 401, 올바른 비밀 + 잘못된 연결 식별자 400, 모르는 연결 식별자 204
 4. 포트: 8189/udp, 9997은 127.0.0.1, 8889 미공개
 5. HTTPS: 내부 CA 체인 검증(IP SAN), 테스트 페이지, `/ca/root.crt`, `/ca/root.key` 404
 6. Caddy 경로: 응답의 `Server: mediamtx` 헤더로 MediaMTX까지 갔는지 구분한다. WHIP/WHEP OPTIONS·POST, Location 세션 PATCH·DELETE는 전달(자격증명 없는

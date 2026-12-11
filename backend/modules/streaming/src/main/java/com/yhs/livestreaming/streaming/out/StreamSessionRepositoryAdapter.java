@@ -4,6 +4,7 @@ import com.yhs.livestreaming.streaming.app.StreamSessionConflictException;
 import com.yhs.livestreaming.streaming.app.StreamSessionRepository;
 import com.yhs.livestreaming.streaming.domain.StreamSession;
 import com.yhs.livestreaming.streaming.domain.StreamSessionStatus;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
@@ -59,6 +60,11 @@ public class StreamSessionRepositoryAdapter implements StreamSessionRepository {
     @Override
     public Optional<StreamSession> findByCredentialHash(String credentialHash) {
         return jpa.findByCredentialHash(credentialHash);
+    }
+
+    @Override
+    public List<StreamSession> findByConnectionId(String connectionId) {
+        return jpa.findByConnectionId(connectionId);
     }
 
     private static String constraintName(Throwable error) {

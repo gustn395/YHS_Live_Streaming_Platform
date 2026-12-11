@@ -65,7 +65,8 @@
 - 송출 자격증명은 서버가 만든 256비트 난수이고, 원문은 저장·로깅하지 않고 SHA-256 해시만 저장한다([ST-D014](streaming/decisions.md#1-확정-결정)).
 - 송출 자격증명은 300초 동안 유효하고 Publish 인증을 한 번만 통과한다. 새 Publish마다 송출 허용을 다시 확인하며, 인증 거부는 송출 세션을 바꾸지 않는다([ST-D020](streaming/decisions.md#1-확정-결정)).
 - 시청(read)은 자격증명 없이 LIVE·INTERRUPTED 방송의 경로에서만 허용한다. 허용이 실제 재생 가능을 뜻하지는 않는다([ST-D021](streaming/decisions.md#1-확정-결정)).
-- MediaMTX 인증 요청은 streaming 전용 보안 체인이 받고, 방향별 비밀 두 개(기본값 없음, 없으면 기동 실패)로 검증하며 검증할 수 없으면 거부한다. global 보안 체인은 바꾸지 않는다([ST-D019](streaming/decisions.md#1-확정-결정)).
+- MediaMTX 인증 요청은 streaming 전용 보안 체인이 받고, 방향별 비밀 두 개(기본값 없음, 없으면 기동 실패)로 검증하며 검증할 수 없으면 거부한다. global 보안 체인은 바꾸지 않는다([ST-D019](streaming/decisions.md#1-확정-결정)). 송출 시작·끊김 신호도 같은 인증 요청 비밀로 검증한다([ST-D028](streaming/decisions.md#1-확정-결정)).
+- 송출 신호는 중복되거나 순서가 바뀔 수 있다고 보고 처리한다. 끝난 송출 세션의 시작 신호로 방송을 LIVE로 만들지 않고, 끊김 신호는 그 세션이 현재 세션일 때만 방송을 INTERRUPTED로 바꾼다([ST-D025](streaming/decisions.md#1-확정-결정)). 송출 확인이 거부되면 송출 세션을 FAILED로 닫고, 그 세션으로 LIVE가 된 방송이면 INTERRUPTED로 바꾼다([ST-D027](streaming/decisions.md#1-확정-결정)).
 - broadcast 대사 포트의 송출 활성 여부는 MediaMTX의 실제 송출 세션으로 판정하고 DB 상태만으로 정하지 않는다. 조회 장애·Timeout·응답 이상은 비활성이 아니라 조회 불가다([ST-D015](streaming/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력

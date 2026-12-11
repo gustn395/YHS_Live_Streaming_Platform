@@ -12,7 +12,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * MediaMTX 인증 요청 비밀 검사(ST-D019 (1)~(3)). {@code Authorization: Basic}의 사용자 이름과 비밀번호를 고정 사용자 이름·인증 요청
+ * MediaMTX가 보내는 요청(외부 HTTP 인증·송출 신호)의 비밀 검사(ST-D019 (1)~(3)·ST-D028). {@code Authorization: Basic}의 사용자 이름과 비밀번호를 고정 사용자 이름·인증 요청
  * 비밀과 상수 시간으로 비교한다. 헤더가 없거나 형식이 틀리거나 다르면 401(본문 없음)로 끝내고 판정으로 넘기지 않는다(Fail-closed).
  * 헤더·비밀·요청 본문은 로그에 남기지 않는다. Bean이 아니라 전용 체인에서 {@code new}로 한 번만 등록한다(서블릿 필터 중복 등록 방지).
  */
