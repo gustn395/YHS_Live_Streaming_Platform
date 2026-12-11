@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -9,6 +10,8 @@ import { unavailableAuthAdapter } from '../../features/auth/unavailableAuthAdapt
 import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
 import { ReconnectCountdown } from '../../features/broadcast/ReconnectCountdown';
 import { DETAIL_POLL_MS } from '../../features/broadcast/useBroadcastDetail';
+import { startPlayback, type MediaConnectionState, type PlaybackOptions, type SessionCleanup } from '../../features/streaming/mediaConnection';
+import { WATCH_TEXT } from '../../features/streaming/watchText';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createFakeLocks } from '../../test/fakeLocks';
 import { server } from '../../test/msw/server';
@@ -25,6 +28,11 @@ const ME = '*/api/v1/members/me';
 const REFRESH = '*/api/v1/auth/refresh';
 const PROBLEM = { 'Content-Type': 'application/problem+json' };
 const T = BROADCAST_DETAIL_TEXT;
+const W = WATCH_TEXT;
+
+// 시청 연결(WebRTC)은 jsdom에 없어 가짜로 바꾼다. 연결 자체는 mediaConnection.test.ts가 검증한다.
+vi.mock('../../features/streaming/mediaConnection', async (original) => ({ ...(await original<object>()), startPlayback: vi.fn() }));
+const start = vi.mocked(startPlayback);
 
 const at = (time: string) => `2026-12-04T${time}Z`;
 const body = (id: number, over: Record<string, unknown> = {}) => ({
@@ -52,6 +60,10 @@ let calls: string[] = [];
 let signals: AbortSignal[] = [];
 let active = 0;
 let maxActive = 0;
+/** 재생 정보 요청(방송 ID)과 시청 연결의 close. */
+let playbackCalls: string[] = [];
+let closes: ReturnType<typeof vi.fn<() => Promise<SessionCleanup>>>[] = [];
+const play = vi.fn<() => Promise<void>>();
 
 /** 상세 요청을 기록하고 resolver의 응답을 돌려준다. n은 1부터 센 요청 순서다. 응답이 끝날 때까지 동시 요청 수에 넣는다. */
 function onDetail(resolver: (n: number, id: string) => Response | Promise<Response>) {
@@ -114,11 +126,27 @@ beforeEach(() => {
   signals = [];
   active = 0;
   maxActive = 0;
+  playbackCalls = [];
+  closes = [];
+  play.mockReset().mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(play);
+  start.mockReset().mockImplementation(() => {
+    const close = vi.fn<() => Promise<SessionCleanup>>(() => Promise.resolve('deleted'));
+    closes.push(close);
+    return { stream: {} as MediaStream, close };
+  });
+  server.use(
+    http.get('*/api/v1/broadcasts/:id/stream', ({ params }) => {
+      playbackCalls.push(String(params.id));
+      return HttpResponse.json({ broadcastId: Number(params.id), status: 'LIVE', playbackUrl: 'http://localhost/live/x/whep' });
+    }),
+  );
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date(at('10:06:00')));
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
 });
@@ -173,7 +201,7 @@ describe('4가지 상태 표시 (FE-T088)', () => {
     ['LIVE', live, T.status.LIVE, [at('10:00:00')]],
     ['INTERRUPTED', interrupted('10:08:00'), T.status.INTERRUPTED, [at('10:00:00'), at('10:05:00'), at('10:08:00')]],
     ['ENDED', ended, T.status.ENDED, [at('10:00:00'), at('11:00:00')]],
-  ])('%s는 배지 글자와 그 상태의 시각만 보이고 영상 영역은 없다', async (_, over, badge, times) => {
+  ])('%s는 배지 글자와 그 상태의 시각만 보이고, 시청 연결 전에는 영상이 없다', async (_, over, badge, times) => {
     onDetail(() => HttpResponse.json(body(3, over)));
     renderApp('/broadcasts/3');
     expect(await screen.findByText(badge)).toBeInTheDocument();
@@ -710,5 +738,380 @@ describe('정리·늦은 응답 (FE-T092)', () => {
       setSpy.mockRestore();
       clearSpy.mockRestore();
     }
+  });
+});
+
+describe('시청 영역 (FE-T097)', () => {
+  const denied = () => Promise.reject(new DOMException('거부', 'NotAllowedError'));
+  const video = () => document.querySelector('video');
+  const button = (name: string) => screen.queryByRole('button', { name });
+  /** index번째(기본 마지막) 시청 연결의 상태 알림을 흉내 낸다. */
+  const emit = async (state: MediaConnectionState, index = -1) => {
+    act(() => (start.mock.calls.at(index)?.[0] as PlaybackOptions).onStateChange(state));
+    await settle();
+  };
+  const lost = () => emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+  const started = (times: number) => waitFor(() => expect(start).toHaveBeenCalledTimes(times));
+
+  /** LIVE 방송에 들어와 재생까지 한다. */
+  async function watch() {
+    const app = renderApp('/broadcasts/1');
+    await started(1);
+    await emit({ kind: 'connected' });
+    return app;
+  }
+
+  it('LIVE면 자동으로 한 번 연결해 소리와 함께 재생하고, 반복 조회에도 연결을 늘리지 않는다', async () => {
+    onDetail(() => HttpResponse.json(body(1, live)));
+    renderApp('/broadcasts/1');
+    expect(await screen.findByText(W.connecting)).toBeInTheDocument();
+    await started(1);
+    await emit({ kind: 'connected' });
+    const shown = video()!;
+    expect(shown).toHaveAttribute('playsinline');
+    expect(shown).toHaveAttribute('controls');
+    expect(shown.srcObject).toBe((start.mock.results[0]?.value as { stream: MediaStream }).stream);
+    expect(shown.muted).toBe(false);
+    expect(play).toHaveBeenCalledTimes(1);
+    await advance(5_000);
+    await advance(5_000);
+    await untilIdle();
+    expect(calls.length).toBeGreaterThan(2);
+    expect(playbackCalls).toEqual(['1']);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(video()).toBe(shown);
+  });
+
+  it('StrictMode의 이중 실행에도 열린 연결은 하나다', async () => {
+    onDetail(() => HttpResponse.json(body(1, live)));
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/broadcasts/1'] });
+    render(
+      <StrictMode>
+        <AppProviders router={router} adapter={unavailableAuthAdapter} client={apiClient} />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(start).toHaveBeenCalled());
+    await settle();
+    expect(closes.filter((close) => close.mock.calls.length === 0)).toHaveLength(1);
+    await emit({ kind: 'connected' });
+    expect(video()).not.toBeNull();
+  });
+
+  it('READY면 연결하지 않고, LIVE가 되면 자동으로 연결한다', async () => {
+    onDetail((n) => HttpResponse.json(body(1, n === 1 ? {} : live)));
+    renderApp('/broadcasts/1');
+    expect(await screen.findByText(W.ready)).toBeInTheDocument();
+    expect(playbackCalls).toEqual([]);
+    await advance(5_000);
+    await started(1);
+  });
+
+  it('소리가 막히면 음소거로 재생하며 연결 실패와 다르게 안내하고, 소리 켜기로 소리를 낸다', async () => {
+    play.mockImplementationOnce(denied);
+    onDetail(() => HttpResponse.json(body(1, live)));
+    const { user } = await watch();
+    expect(await screen.findByText(W.muted)).toBeInTheDocument();
+    expect(video()!.muted).toBe(true);
+    expect(screen.queryByText(W.failed)).toBeNull();
+    expect(button(W.reconnect)).toBeNull();
+    await user.click(button(W.unmute)!);
+    await settle();
+    expect(video()!.muted).toBe(false);
+    expect(screen.queryByText(W.muted)).toBeNull();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('플레이어의 기본 컨트롤로 소리를 켜도 음소거 안내를 지운다', async () => {
+    play.mockImplementationOnce(denied);
+    onDetail(() => HttpResponse.json(body(1, live)));
+    await watch();
+    await screen.findByText(W.muted);
+    act(() => {
+      video()!.muted = false;
+      video()!.dispatchEvent(new Event('volumechange'));
+    });
+    expect(screen.queryByText(W.muted)).toBeNull();
+  });
+
+  it('음소거 재생도 막히면 직접 재생하게 한다', async () => {
+    play.mockImplementationOnce(denied).mockImplementationOnce(denied);
+    onDetail(() => HttpResponse.json(body(1, live)));
+    const { user } = await watch();
+    expect(await screen.findByText(W.blocked)).toBeInTheDocument();
+    expect(screen.queryByText(W.failed)).toBeNull();
+    await user.click(button(W.play)!);
+    await settle();
+    expect(video()!.muted).toBe(false);
+    expect(screen.queryByText(W.blocked)).toBeNull();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('플레이어의 기본 컨트롤로 재생해도 직접 재생 안내를 지운다', async () => {
+    play.mockImplementationOnce(denied).mockImplementationOnce(denied);
+    onDetail(() => HttpResponse.json(body(1, live)));
+    await watch();
+    await screen.findByText(W.blocked);
+    act(() => void video()!.dispatchEvent(new Event('playing')));
+    expect(screen.queryByText(W.blocked)).toBeNull();
+    expect(screen.getByText(W.muted)).toBeInTheDocument(); // 막힌 뒤라 음소거 상태다
+  });
+
+  it('일시적 끊김은 영상을 유지하고 안내만 한다', async () => {
+    onDetail(() => HttpResponse.json(body(1, live)));
+    await watch();
+    await emit({ kind: 'disconnected' });
+    expect(screen.getByText(W.unstable)).toBeInTheDocument();
+    expect(video()).not.toBeNull();
+    expect(calls).toHaveLength(1);
+    await emit({ kind: 'connected' });
+    expect(screen.queryByText(W.unstable)).toBeNull();
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it('연결이 실패하면 방송 상태를 1회 조회하고, 여전히 LIVE면 오류와 다시 연결을 보인다', async () => {
+    const check = deferred();
+    onDetail((n) => (n === 2 ? check.promise : HttpResponse.json(body(1, live))));
+    const { user } = await watch();
+    await lost();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(screen.getByText(W.checking)).toBeInTheDocument();
+    expect(button(W.reconnect)).toBeNull();
+    expect(video()).toBeNull();
+    check.resolve(HttpResponse.json(body(1, live)));
+    expect(await screen.findByText(W.failed)).toBeInTheDocument();
+    await advance(1_000);
+    expect(calls).toHaveLength(2);
+    expect(start).toHaveBeenCalledTimes(1); // 자동으로 다시 연결하지 않는다
+    await user.dblClick(button(W.reconnect)!);
+    await started(2);
+    await settle();
+    expect(playbackCalls).toEqual(['1', '1']);
+    await emit({ kind: 'connected' });
+    expect(video()).not.toBeNull();
+    expect(screen.queryByText(W.failed)).toBeNull();
+  });
+
+  it('상태 확인 결과가 INTERRUPTED면 연결 오류 대신 방송자를 기다린다고 안내한다', async () => {
+    onDetail((n) => HttpResponse.json(body(1, n === 1 ? live : interrupted('10:08:00'))));
+    await watch();
+    await lost();
+    expect(await screen.findByText(W.interrupted)).toBeInTheDocument();
+    expect(screen.queryByText(W.failed)).toBeNull();
+    expect(button(W.reconnect)).toBeNull();
+  });
+
+  it('상태 확인이 실패하면 방송 상태를 바꾸지 않고 다시 보내지 않는다', async () => {
+    onDetail((n) => (n === 1 ? HttpResponse.json(body(1, live)) : serverError()));
+    await watch();
+    await lost();
+    expect(await screen.findByText(T.staleWarning)).toBeInTheDocument();
+    expect(screen.getByText(T.status.LIVE)).toBeInTheDocument();
+    expect(screen.getByText(W.failed)).toBeInTheDocument();
+    await advance(20_000);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('조회 중에 연결이 실패하면 그 응답 뒤에 1회 확인하고 요청을 겹치지 않는다', async () => {
+    const poll = deferred();
+    onDetail((n) => (n === 2 ? poll.promise : HttpResponse.json(body(1, live))));
+    await watch();
+    await advance(5_000);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await lost();
+    expect(calls).toHaveLength(2);
+    expect(screen.getByText(W.checking)).toBeInTheDocument();
+    poll.resolve(HttpResponse.json(body(1, live)));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await untilIdle();
+    await advance(1_000);
+    expect(calls).toHaveLength(3);
+    expect(maxActive).toBe(1);
+    expect(screen.getByText(W.failed)).toBeInTheDocument();
+  });
+
+  it('조회 중에 연결이 실패했는데 그 응답이 ENDED면 더 확인하지 않고, 탭에 돌아와도 조회하지 않는다', async () => {
+    const poll = deferred();
+    onDetail((n) => (n === 2 ? poll.promise : HttpResponse.json(body(1, live))));
+    await watch();
+    await advance(5_000);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await lost();
+    poll.resolve(HttpResponse.json(body(1, ended)));
+    expect(await screen.findByText(W.ended)).toBeInTheDocument();
+    setVisibility('hidden');
+    setVisibility('visible');
+    await advance(20_000);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('조회 중에 연결이 실패했는데 그 조회도 실패하면 더 조회하지 않는다', async () => {
+    const poll = deferred();
+    onDetail((n) => (n === 2 ? poll.promise : HttpResponse.json(body(1, live))));
+    await watch();
+    await advance(5_000);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await lost();
+    poll.resolve(serverError());
+    expect(await screen.findByText(T.staleWarning)).toBeInTheDocument();
+    await advance(20_000);
+    expect(calls).toHaveLength(2);
+    expect(screen.getByText(W.failed)).toBeInTheDocument();
+  });
+
+  it('앞선 조회가 실패해 멈춘 상태에서 연결이 실패해도 1회 확인하고, 성공하면 조회를 재개한다', async () => {
+    onDetail((n) => (n === 2 ? serverError() : HttpResponse.json(body(1, live))));
+    await watch();
+    await advance(5_000);
+    await screen.findByText(T.staleWarning);
+    expect(video()).not.toBeNull(); // 조회 실패로는 재생을 끊지 않는다
+    await lost();
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await untilIdle();
+    expect(screen.queryByText(T.staleWarning)).toBeNull();
+    await advance(5_000);
+    await waitFor(() => expect(calls).toHaveLength(4));
+  });
+
+  it('숨은 탭에서 연결이 실패하면 탭이 보일 때 1회 확인한다', async () => {
+    onDetail((n) => (n === 2 ? serverError() : HttpResponse.json(body(1, live))));
+    await watch();
+    await advance(5_000);
+    await screen.findByText(T.staleWarning); // 탭 복귀만으로는 조회하지 않는 상태(FE-D102 (4))
+    setVisibility('hidden');
+    await lost();
+    await advance(20_000);
+    expect(calls).toHaveLength(2);
+    expect(start).toHaveBeenCalledTimes(1);
+    setVisibility('visible');
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await untilIdle();
+    await advance(1_000);
+    expect(calls).toHaveLength(3);
+    expect(screen.getByText(W.failed)).toBeInTheDocument();
+  });
+
+  it('조회 중에 탭이 숨고 연결이 실패했으면, 그 조회가 실패해도 탭이 보일 때 1회 확인한다', async () => {
+    const poll = deferred();
+    onDetail((n) => (n === 2 ? poll.promise : HttpResponse.json(body(1, live))));
+    await watch();
+    await advance(5_000);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    setVisibility('hidden');
+    await lost();
+    poll.resolve(serverError());
+    await screen.findByText(T.staleWarning);
+    await advance(20_000);
+    expect(calls).toHaveLength(2);
+    setVisibility('visible');
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(await screen.findByText(W.failed)).toBeInTheDocument();
+    expect(calls).toHaveLength(3);
+  });
+
+  it('안내 영역은 연결·재생·실패 동안 같은 요소다', async () => {
+    onDetail(() => HttpResponse.json(body(1, live)));
+    renderApp('/broadcasts/1');
+    const region = await screen.findByText(W.connecting);
+    expect(region).toHaveAttribute('role', 'status');
+    await started(1);
+    await emit({ kind: 'connected' });
+    await emit({ kind: 'disconnected' });
+    expect(screen.getByText(W.unstable)).toBe(region);
+    await lost();
+    expect(await screen.findByText(W.failed)).toBe(region);
+  });
+
+  it('누른 버튼이 사라져도 포커스를 시청 영역 안에 둔다', async () => {
+    play.mockImplementationOnce(denied);
+    onDetail(() => HttpResponse.json(body(1, live)));
+    const { user } = await watch();
+    await screen.findByText(W.muted);
+    await user.click(button(W.unmute)!);
+    await settle();
+    expect(button(W.unmute)).toBeNull();
+    expect(screen.getByRole('region', { name: W.label })).toHaveFocus();
+    await lost();
+    await screen.findByText(W.failed);
+    await user.click(button(W.reconnect)!);
+    expect(button(W.reconnect)).toBeNull();
+    expect(screen.getByRole('region', { name: W.label })).toHaveFocus();
+  });
+
+  it('숨은 탭에서도 재생을 유지하고 조회하지 않는다', async () => {
+    onDetail(() => HttpResponse.json(body(1, live)));
+    await watch();
+    setVisibility('hidden');
+    await advance(20_000);
+    expect(calls).toHaveLength(1);
+    expect(closes[0]).not.toHaveBeenCalled();
+    expect(video()).not.toBeNull();
+  });
+
+  it('INTERRUPTED면 연결을 닫고, LIVE로 돌아와도 다시 연결을 눌러야 연결한다', async () => {
+    onDetail((n) => HttpResponse.json(body(1, n === 2 ? interrupted('10:08:00') : live)));
+    const { user } = await watch();
+    await advance(5_000);
+    expect(await screen.findByText(W.interrupted)).toBeInTheDocument();
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+    expect(video()).toBeNull();
+    expect(button(W.reconnect)).toBeNull();
+    await advance(5_000);
+    expect(await screen.findByText(W.manual)).toBeInTheDocument();
+    expect(start).toHaveBeenCalledTimes(1);
+    await user.click(button(W.reconnect)!);
+    await started(2);
+  });
+
+  it('INTERRUPTED로 들어왔으면 LIVE가 돼도 다시 연결을 눌러야 연결한다', async () => {
+    onDetail((n) => HttpResponse.json(body(1, n === 1 ? interrupted('10:08:00') : live)));
+    renderApp('/broadcasts/1');
+    await screen.findByText(W.interrupted);
+    await advance(5_000);
+    expect(await screen.findByText(W.manual)).toBeInTheDocument();
+    expect(playbackCalls).toEqual([]);
+  });
+
+  it('ENDED면 연결을 닫고 다시 연결을 보이지 않는다', async () => {
+    onDetail((n) => HttpResponse.json(body(1, n === 1 ? live : ended)));
+    await watch();
+    const shown = video()!;
+    await advance(5_000);
+    expect(await screen.findByText(W.ended)).toBeInTheDocument();
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+    expect(video()).toBeNull();
+    expect(shown.srcObject).toBeNull();
+    expect(button(W.reconnect)).toBeNull();
+  });
+
+  it('갱신 중 404면 연결을 닫는다', async () => {
+    onDetail((n) => (n === 1 ? HttpResponse.json(body(1, live)) : notFound()));
+    await watch();
+    await advance(5_000);
+    expect(await screen.findByText(T.notFound)).toBeInTheDocument();
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+    expect(video()).toBeNull();
+  });
+
+  it('다른 방송으로 바뀌면 이전 연결을 닫고, 이전 연결의 늦은 알림은 새 화면을 바꾸지 않는다', async () => {
+    onDetail((_, id) => HttpResponse.json(body(Number(id), live)));
+    const { router } = await watch();
+    await act(() => router.navigate('/broadcasts/2'));
+    await started(2);
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+    expect(playbackCalls).toEqual(['1', '2']);
+    const before = calls.length;
+    await emit({ kind: 'failed', failure: { kind: 'timeout' } }, 0);
+    expect(screen.getByText(W.connecting)).toBeInTheDocument();
+    expect(calls).toHaveLength(before);
+    expect(closes[1]).not.toHaveBeenCalled();
+  });
+
+  it('화면을 떠나면 연결을 닫는다', async () => {
+    server.use(http.get(LIST, () => HttpResponse.json({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })));
+    onDetail(() => HttpResponse.json(body(1, live)));
+    const { router } = await watch();
+    await act(() => router.navigate('/broadcasts'));
+    expect(closes[0]).toHaveBeenCalledTimes(1);
   });
 });

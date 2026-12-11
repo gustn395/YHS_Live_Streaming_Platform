@@ -14,7 +14,7 @@ function Time({ label, value }: { label: string; value: string }) {
 
 /**
  * 방송 상세 본문(FE-D101 (4)·(5)). 상태 배지는 목록과 같은 글자·스타일로 구분하고, 시각은 그 상태에 의미 있는 것만 보인다:
- * READY 등록, LIVE 시작, INTERRUPTED 시작·중단·재연결 마감, ENDED 시작·종료. 영상·미디어 연결 영역은 두지 않는다(BC-D013).
+ * READY 등록, LIVE 시작, INTERRUPTED 시작·중단·재연결 마감, ENDED 시작·종료. 시청 영역은 화면이 따로 둔다(FE-D124).
  * 응답 검사(parseBroadcastDetail)가 상태별 필수 시각을 보장한다. autoRefresh는 자동 갱신이 살아 있는지(갱신 실패면 false)로, 0초 안내 문구를 고른다.
  */
 export function BroadcastDetailBody({ broadcast, autoRefresh }: { broadcast: BroadcastDetail; autoRefresh: boolean }) {

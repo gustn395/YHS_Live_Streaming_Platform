@@ -12,7 +12,7 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 | 공통 기반 (ST-FE-01) | 공통 API Client·인증 기반 재사용, Streaming API(송출 준비·재생 정보·송출 상태) 호출·타입, WHIP·WHEP 연결과 PeerConnection 생명주기, 공통 오류 처리. 미디어 요청 출처는 [FE-D110](decisions.md#1-확정-결정), 전송 방식은 [FE-D111](decisions.md#1-확정-결정), 연결·캡처 책임과 세션 정리는 [FE-D112](decisions.md#1-확정-결정). 재연결·종료 API는 ST-FE-05 | 원문 원안 ST-FE-02, [FE-D090](../decisions.md#1-확정-결정) (2) |
 | PC 스튜디오 (ST-FE-02) | getDisplayMedia(모니터·창·탭), getUserMedia 마이크, 음소거·입력 장치 변경, 권한 거부·화면 공유 종료 감지, Web Audio로 화면 오디오와 마이크를 단일 오디오 트랙으로 합성, 미지원 안내. 초기 검증 Windows Chrome. 범위·진입은 [FE-D113](decisions.md#1-확정-결정), 시작 순서는 [FE-D114](decisions.md#1-확정-결정), 화면 공유 종료는 [FE-D115](decisions.md#1-확정-결정), 소리는 [FE-D116](decisions.md#1-확정-결정), 중단·이탈은 [FE-D117](decisions.md#1-확정-결정) | 원문 S-01~S-03, 11.7 |
 | 모바일 스튜디오 (ST-FE-03) | getUserMedia 카메라·마이크, 전면·후면 선택, 화면 회전, 권한 거부. 방송 방식 선택은 [FE-D119](decisions.md#1-확정-결정), 카메라 전환은 [FE-D120](decisions.md#1-확정-결정), 회전은 [FE-D121](decisions.md#1-확정-결정), 카메라 중단은 [FE-D122](decisions.md#1-확정-결정), 화면 꺼짐 방지는 [FE-D123](decisions.md#1-확정-결정) | 원문 S-04 |
-| 시청 플레이어 (ST-FE-04) | 공개 방송 상세의 시청 영역([BC-D013](../../broadcast/decisions.md#1-확정-결정), 상세 화면 [FE-D101](../broadcast/decisions.md#1-확정-결정)), 비로그인 WHEP 재생, 자동재생 정책, 연결 오류, 실제 미디어 연결 상태와 방송 상태의 구분([BC-U07](../../broadcast/decisions.md#2-미결) 남은 몫). 기본 상태 표시·재생 생명주기: 상태 문구는 [FE-D095](../broadcast/decisions.md#1-확정-결정)·[FE-D101](../broadcast/decisions.md#1-확정-결정) 재사용, INTERRUPTED는 재연결 대기 표시(read 허용과 실제 재생 가능 구분, [ST-D021](../../streaming/decisions.md#1-확정-결정)), ENDED에서 재생·재연결 중단 | 원문 S-06 |
+| 시청 플레이어 (ST-FE-04) | 공개 방송 상세의 시청 영역([BC-D013](../../broadcast/decisions.md#1-확정-결정), 상세 화면 [FE-D101](../broadcast/decisions.md#1-확정-결정)), 비로그인 WHEP 재생, 자동재생 정책, 연결 오류, 실제 미디어 연결 상태와 방송 상태의 구분. 기본 상태 표시·재생 생명주기: 상태 문구는 [FE-D095](../broadcast/decisions.md#1-확정-결정)·[FE-D101](../broadcast/decisions.md#1-확정-결정) 재사용, INTERRUPTED는 재연결 대기 표시(read 허용과 실제 재생 가능 구분, [ST-D021](../../streaming/decisions.md#1-확정-결정)), ENDED에서 재생·재연결 중단. 범위·책임은 [FE-D124](decisions.md#1-확정-결정), 시작·자동재생은 [FE-D125](decisions.md#1-확정-결정), 연결 실패는 [FE-D126](decisions.md#1-확정-결정), 방송 상태와의 관계는 [FE-D127](decisions.md#1-확정-결정), 숨은 탭은 [FE-D128](decisions.md#1-확정-결정) | 원문 S-06 |
 | 재연결·종료 UI (ST-FE-05) | 비정상 단절 감지, INTERRUPTED 안내, 서버 `reconnectDeadlineAt` 기준 남은 시간(0초에 ENDED로 확정하지 않음, [FE-D103](../broadcast/decisions.md#1-확정-결정)), 새 WHIP 연결, 시청자 재연결 대기 화면과 송출 재개 시 재생 자동 복구, ENDED 시 재연결 중단, 종료 API·트랙 종료, 방송자·시청자 종료 표시 | 원문 S-07~S-09, 5.3 |
 | 시청자 수 (ST-FE-06) | Backend 집계 계약에 따른 조회·표시 | 원문 S-12 |
 | 실기기 E2E (ST-FE-07) | PC↔모바일, 비로그인, 오디오 믹싱, 권한 거부, 단절·재연결·종료, 시청자 INTERRUPTED 대기·자동 복구·ENDED 재연결 중단(FE-T100·FE-T101), 외부망. 일반 PR CI와 분리해 필요 시 실행 | 원문 10장·11.8 |
@@ -75,6 +75,21 @@ PC 스튜디오와 같은 경로·진입 확인·상태 조회를 쓴다. 위치
 - 중단([FE-D122](decisions.md#1-확정-결정)): 지금 쓰는 카메라의 `mute`·`unmute`·`ended`만 반영한다. 전환하려고 끌 때는 지켜보기를 먼저 멈춰 OS의 중단과 구분한다.
 - 소리: 믹서에 마이크만 연결하고 화면 소리 입력은 만들지 않는다.
 - 정리: PC와 같고, 정리 뒤에 늦게 얻은 카메라와 Wake Lock도 바로 정리한다.
+
+### 2.4 시청 플레이어(ST-FE-04, FE-W19, Issue #122)
+
+공개 방송 상세(`src/app/pages/BroadcastDetailPage.tsx`)에 있다. 나머지는 `frontend/src/features/streaming/`에 있다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `WatchPlayer.tsx`·`watchText.ts` | 시청 화면과 문구. 재생·음량·전체 화면은 브라우저 기본 컨트롤을 쓴다 |
+| `playbackSession.ts` | 재생 정보 조회 → WHEP 연결 → 정리. 첫 자동 연결 한 번과 수동 연결, 중복 방지, 늦은 응답·알림 무시 |
+| `autoplay.ts` | 소리 → 음소거 → 직접 재생([FE-D125](decisions.md#1-확정-결정)) |
+
+- 책임: 방송 상태 조회는 FE broadcast `useBroadcastDetail`, 연결·재생은 이 모듈이 맡고 상세 화면이 둘을 잇는다([FE-D124](decisions.md#1-확정-결정)).
+- 상태 확인: 연결이 실패하면 `useBroadcastDetail`의 `checkStatus`로 1회 조회한다. 조회 중이면 그 응답 뒤에, 탭이 숨어 있으면 다시 보일 때 한다. 탭이 보이는데 기다리던 조회가 실패하면 더 조회하지 않는다. 앞선 조회 실패로 멈춘 자동 조회는 확인이 성공하면 재개한다([FE-D126](decisions.md#1-확정-결정)).
+- WebRTC `disconnected`는 안내만 하고 `failed`를 연결 실패로 본다. 숨은 탭에서 처음 열리면 자동 연결을 탭이 보일 때까지 미룬다([FE-D128](decisions.md#1-확정-결정)).
+- 송출이 끝났을 때 실측에서는 시청 연결의 상태 알림보다 5초 조회가 먼저 INTERRUPTED를 알았다.
 
 ## 3. 공개 API
 

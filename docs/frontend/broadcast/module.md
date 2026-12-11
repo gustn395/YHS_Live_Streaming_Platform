@@ -7,7 +7,7 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
 | 구성 요소 | 설계 요지 | 근거 |
 | --- | --- | --- |
 | 공개 방송 목록 (BC-FE-01) | 공개 `/broadcasts`(인증 초기화를 기다리지 않음, 첫 화면·로그인 뒤 홈·앱 Header 링크). URL 쿼리(`keyword`, 1부터 `page`)가 조회 조건의 원본, 제출할 때 검색, 이동은 push·정규화는 replace. 상태 배지 글자·제목·닉네임·시작 시각, 수동 새로고침. 검색어는 Java strip 기준 검사, `none` 범위, 자동 재시도 없음, 늦은 응답 무시. 조회 중에는 마지막 성공 목록을 busy로 유지, 끝 버튼은 `aria-disabled`, 오류 때 포커스 이동 | [FE-D093](decisions.md#1-확정-결정)~[FE-D096](decisions.md#1-확정-결정), [FE-D098](decisions.md#1-확정-결정) |
-| 공개 방송 상세 (BC-FE-02) | 공개 `/broadcasts/:id`(인증 초기화 대기 없음, 유효한 숫자 id만 요청), 목록 제목 링크·목록 복귀 링크. 상태 배지 글자 4종과 상태별 시각, 영상·미디어 영역 없음. READY·LIVE·INTERRUPTED 5초 polling(완료 뒤 예약·중첩 없음·탭 숨김 중단·ENDED 중지·실패 뒤 자동 재요청 없음)과 수동 새로고침. 재연결 남은 시간은 `reconnectDeadlineAt`−`Date.now()`(1초 갱신, 마감 절대 시각 병기), 0초 뒤 INTERRUPTED 유지·마감당 1회 조회. 404·갱신 실패 처리, 이탈·ID 변경 때 정리 | [FE-D100](../decisions.md#1-확정-결정)~[FE-D104](decisions.md#1-확정-결정) |
+| 공개 방송 상세 (BC-FE-02) | 공개 `/broadcasts/:id`(인증 초기화 대기 없음, 유효한 숫자 id만 요청), 목록 제목 링크·목록 복귀 링크. 상태 배지 글자 4종과 상태별 시각. 시청 영역은 [FE streaming module 2.4](../streaming/module.md#24-시청-플레이어st-fe-04-fe-w19-issue-122)가 원본이다. READY·LIVE·INTERRUPTED 5초 polling(완료 뒤 예약·중첩 없음·탭 숨김 중단·ENDED 중지·실패 뒤 자동 재요청 없음)과 수동 새로고침. 재연결 남은 시간은 `reconnectDeadlineAt`−`Date.now()`(1초 갱신, 마감 절대 시각 병기), 0초 뒤 INTERRUPTED 유지·마감당 1회 조회. 404·갱신 실패 처리, 이탈·ID 변경 때 정리 | [FE-D100](../decisions.md#1-확정-결정)~[FE-D104](decisions.md#1-확정-결정) |
 
 ## 2. As-Is
 
@@ -48,7 +48,7 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
     기록(`checkedDeadline`, 같은 마감 1회). 마감 순간(`shared/time/deadline.ts`의 `waitUntil`) 요청이 없고 탭이 보이고 실패가 아니면 즉시 조회, 요청이 진행 중이면 응답 뒤 여전히 같은 마감의
     INTERRUPTED일 때만 즉시 1회 조회(LIVE·ENDED·404·새 마감·실패면 안 함). 탭 숨김 중 마감은 조회하지 않고 복귀 조회가 확인을 겸함. 응답의 새 마감이 이미 지났으면 그 응답 뒤 즉시 1회 확인. `changedStatus`: 이전 응답과 상태가 달라진 성공 응답의 새 상태
     (첫 조회·같은 상태는 유지, 404면 null, id가 바뀌면 key 재마운트로 초기화). 실패하면 첫 조회는 `error`, 갱신은 마지막 정보 + `stale`이고
-    시간·탭 복귀·마감으로 자동 조회하지 않음(수동 새로고침 성공 뒤 재개). 화면을 떠나면 abort·타이머 해제, abort된 요청 결과는 반영 안 함. 공통 Client 기본 timeout(10초)을 넘긴 요청은 갱신 실패다.
+    시간·탭 복귀·마감으로 자동 조회하지 않음(수동 새로고침이나 시청 연결 실패 뒤의 상태 확인이 성공하면 재개). `checkStatus`는 시청 연결이 실패했을 때 상태를 1회 확인([FE-D126](../streaming/decisions.md#1-확정-결정)·[FE-D128](../streaming/decisions.md#1-확정-결정)). 화면을 떠나면 abort·타이머 해제, abort된 요청 결과는 반영 안 함. 공통 Client 기본 timeout(10초)을 넘긴 요청은 갱신 실패다.
   - `ReconnectCountdown.tsx`: 마감 `<time dateTime>`(ko-KR 날짜·시:분:초)과 `남은 시간 m분 s초`(`remainingUntil` = 마감 − `Date.now()`, 초 올림). polling과 별개 타이머로 남은 초가 바뀌는 순간에 맞춰
     다시 그림(effect 시점에 이미 지났으면 0ms tick으로 바로 0초 안내). 남은 시간은 live region 밖, 0초 뒤 안내만 상주 `role="status"`에 넣음(자동 갱신 중이면 확인 중, 갱신 실패로 멈췄으면 새로고침 안내, `autoRefresh`). 마감이 바뀌면 `key`로 새로 마운트.
   - `BroadcastDetailBody.tsx`: 배지 글자 4종(READY `방송 예정`·LIVE `방송 중`·INTERRUPTED `재연결 대기`·ENDED `방송 종료`, `STATUS_BADGE`, READY·ENDED는 테두리 배지)·닉네임·설명(null이면 생략)·상태별 시각
