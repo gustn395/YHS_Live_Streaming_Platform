@@ -153,7 +153,7 @@ ffmpeg 테스트 송출은 같은 PC의 컨테이너에서 하므로 ICE 후보�
 | 허용하지 않은 경로 | `/live/smoke/whip`, 대문자 hex, 하위 경로 | `404`(Caddy, MediaMTX로 전달 안 함). MediaMTX 직접 호출이면 `400` |
 
 - Location의 마지막 값은 Control API의 WebRTC 세션 `id`(인증 요청 `id`, paths `source.id`와 같은 값)와 다른 값이다. `id`만으로는 세션을 종료할 수 없다.
-  서버 쪽에서 세션을 끊는 방법은 Control API `kick`이다(정식 경로는 [module.md](module.md) 1.4, 구현은 ST-W08).
+  서버 쪽에서 세션을 끊는 방법은 Control API `kick`이다(정식 경로는 [module.md](module.md) 1.4, 구현은 ST-W13).
 - MediaMTX가 돌려주는 Location은 절대 경로라서 Caddy는 경로를 바꾸지 않고 그대로 전달한다.
 
 ## 4. 네트워크·TURN 판단 기준

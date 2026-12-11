@@ -58,6 +58,11 @@ public class StreamSessionRepositoryAdapter implements StreamSessionRepository {
     }
 
     @Override
+    public List<StreamSession> findByBroadcastId(long broadcastId) {
+        return jpa.findByBroadcastIdOrderByCreatedAtDesc(broadcastId);
+    }
+
+    @Override
     public Optional<StreamSession> findByCredentialHash(String credentialHash) {
         return jpa.findByCredentialHash(credentialHash);
     }
