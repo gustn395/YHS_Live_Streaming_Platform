@@ -44,4 +44,5 @@
 | 유효 세션 | 끝나지 않은 송출 세션(PREPARING·CONNECTING·ACTIVE·STOPPING). 방송당 하나만 있을 수 있다. 상태 이름 ACTIVE(실제 송출이 확인된 상태)와 다른 말이다. 원문의 "활성 세션"은 이 뜻이다 | [ST-D012](decisions.md#1-확정-결정), [module.md](module.md) 1.6 |
 | 실제 활성 송출 | 대사 포트(`ActiveStreamLookup`)의 ACTIVE. MediaMTX에서 그 송출 세션의 연결이 성립해 지금 송출 중인 것이다. 송출 세션 상태 ACTIVE(DB에 송출 확인을 기록한 상태)·유효 세션과 다른 말이며, DB 상태만으로 정하지 않는다. 판정 기준은 [ST-D015](decisions.md#1-확정-결정) | [module.md](module.md) 1.4 |
 | 송출 확인 | 실제 송출 시작을 확인해 broadcast에 LIVE 전이(최초 시작·재연결)를 요청하는 것. 송출 준비 API 성공과 다르다 | [module.md](module.md) 1.2 |
+| 송출 확인 여부(`publishConfirmed`) | 송출 상태 조회가 돌려주는 값. 유효 세션이 송출 세션 상태 ACTIVE인지만 뜻한다. 실제 활성 송출·방송 상태와 다른 말이다. 의미와 한계는 [ST-D032](decisions.md#1-확정-결정) | [module.md](module.md) 1.5 |
 | 송출 준비 | 송출 세션·자격증명을 받는 단계(원문 `/start`). 방송 시작(LIVE)이 아니다 | 원문 S-05 |

@@ -152,6 +152,13 @@ class PublishPropertiesTest {
                         .isEqualTo("https://192.168.0.10:8443/live/" + "a".repeat(32) + "/whip"));
     }
 
+    @Test
+    void playbackUrlIsWhepPathUnderPublicOrigin() { // ST-D031·ST-D022
+        withSecrets().withPropertyValues("streaming.publish.media-public-base-url=https://192.168.0.10:8443/")
+                .run(context -> assertThat(context.getBean(PublishProperties.class).playbackUrl("a".repeat(32)))
+                        .isEqualTo("https://192.168.0.10:8443/live/" + "a".repeat(32) + "/whep"));
+    }
+
     private static String fullMessage(Throwable failure) {
         StringBuilder messages = new StringBuilder();
         for (Throwable t = failure; t != null; t = t.getCause()) {

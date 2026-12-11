@@ -11,14 +11,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.security.web.util.matcher.IpAddressMatcher;
 
 /**
- * 송출 인증 설정(ST-D019·ST-D020). app 계층이 판정에 쓰고, in(인증 요청 비밀 검사)·out(Control API 호출)이 이 값을 받는다.
+ * 송출 인증·미디어 주소 설정(ST-D019·ST-D020). app 계층이 판정에 쓰고, in(인증 요청 비밀 검사)·out(Control API 호출)이 이 값을 받는다.
  *
  * <ul>
  *   <li>{@code authSecret}: MediaMTX → Spring 인증 요청 비밀({@code authHTTPAddress}의 user:pass 중 pass). 기본값 없음.</li>
  *   <li>{@code apiSecret}: Spring → MediaMTX Control API 비밀(MediaMTX가 {@code action=api} 인증 요청 본문으로 넘김). 기본값 없음.</li>
  *   <li>{@code apiAllowedNetworks}: {@code action=api} 허용 IP 대역(CIDR, ST-D009와 같은 기본값).</li>
  *   <li>{@code credentialTtl}: 자격증명 TTL(기본 300초).</li>
- *   <li>{@code mediaPublicBaseUrl}: 송출 주소({@code publishUrl})의 출처. 비밀이 아니다. https만, http는 localhost만.</li>
+ *   <li>{@code mediaPublicBaseUrl}: 송출·시청 주소({@code publishUrl}·{@code playbackUrl})의 출처. 비밀이 아니다. https만, http는 localhost만.</li>
  * </ul>
  *
  * 두 비밀은 32~256자 URL 안전 문자(영숫자·{@code -}·{@code _})이고 서로 달라야 한다. 없거나 비거나 형식이 틀리면 기동에 실패한다
@@ -65,11 +65,20 @@ public record PublishProperties(String authSecret, String apiSecret, List<String
 
     /** 송출 주소(WHIP): {@code <출처>/live/<streamPathId>/whip}(ST-D007·ST-D022). */
     public String publishUrl(String streamPathId) {
+        return mediaUrl(streamPathId, "whip");
+    }
+
+    /** 시청(WHEP) 주소. 경로는 {@code live/<streamPathId>}다(ST-D007·ST-D022). */
+    public String playbackUrl(String streamPathId) {
+        return mediaUrl(streamPathId, "whep");
+    }
+
+    private String mediaUrl(String streamPathId, String protocol) {
         String base = mediaPublicBaseUrl.toString();
         if (base.endsWith("/")) {
             base = base.substring(0, base.length() - 1);
         }
-        return base + "/live/" + streamPathId + "/whip";
+        return base + "/live/" + streamPathId + "/" + protocol;
     }
 
     @Override
