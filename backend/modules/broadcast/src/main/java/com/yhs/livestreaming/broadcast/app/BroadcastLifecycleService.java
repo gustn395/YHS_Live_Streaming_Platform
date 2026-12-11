@@ -20,6 +20,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,9 @@ import org.springframework.transaction.support.TransactionOperations;
  */
 @Service
 public class BroadcastLifecycleService implements BroadcastTransitionApi, BroadcastQueryApi {
+
+    /** 송출 경로 식별자 형식(BC-D018): 소문자 hex 32자. */
+    private static final Pattern STREAM_PATH_ID = Pattern.compile("[0-9a-f]{32}");
 
     private final BroadcastRepository broadcasts;
     private final MemberQueryApi members;
@@ -176,9 +180,24 @@ public class BroadcastLifecycleService implements BroadcastTransitionApi, Broadc
     @Override
     @Transactional(readOnly = true)
     public Optional<BroadcastStatusView> findStatus(long broadcastId) {
-        return broadcasts.findActiveById(broadcastId).map(broadcast -> new BroadcastStatusView(broadcastId,
-                broadcast.getOwnerId(), BroadcastState.valueOf(broadcast.getStatus().name()),
-                broadcast.getStatus() == BroadcastStatus.INTERRUPTED ? broadcast.getReconnectDeadlineAt() : null));
+        return broadcasts.findActiveById(broadcastId).map(broadcast -> statusView(broadcastId, broadcast));
+    }
+
+    /** 형식(소문자 hex 32자, BC-D018)이 아니면 조회하지 않는다(BC-D073). */
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<BroadcastStatusView> findStatusByStreamPathId(String streamPathId) {
+        if (streamPathId == null || !STREAM_PATH_ID.matcher(streamPathId).matches()) {
+            return Optional.empty();
+        }
+        return broadcasts.findActiveByStreamPathId(streamPathId).map(broadcast -> statusView(broadcast.getId(), broadcast));
+    }
+
+    private static BroadcastStatusView statusView(long broadcastId, Broadcast broadcast) {
+        return new BroadcastStatusView(broadcastId, broadcast.getOwnerId(),
+                BroadcastState.valueOf(broadcast.getStatus().name()),
+                broadcast.getStatus() == BroadcastStatus.INTERRUPTED ? broadcast.getReconnectDeadlineAt() : null,
+                broadcast.getStreamPathId());
     }
 
     /** 존재 → 소유자 → 회원 ACTIVE → 상태 순서(BC-D055). 결과는 전이를 보장하지 않는다. */

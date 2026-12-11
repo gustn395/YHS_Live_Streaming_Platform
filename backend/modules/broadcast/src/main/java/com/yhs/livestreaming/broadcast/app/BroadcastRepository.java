@@ -18,6 +18,9 @@ public interface BroadcastRepository {
     /** 논리 삭제되지 않은 방송(BC-D026). */
     Optional<Broadcast> findActiveById(Long id);
 
+    /** 송출 경로 식별자가 같은 논리 삭제되지 않은 방송(BC-D073). */
+    Optional<Broadcast> findActiveByStreamPathId(String streamPathId);
+
     /**
      * 논리 삭제되지 않은 방송과 사용한 세션 이력을 한 SQL(같은 스냅샷)로 읽는다. 이력을 판정에 쓰는 생명주기 전이 명령용이다.
      * 이력이 없는 방송(READY)도 조회된다(PR #82 CodeRabbit 2차, BC-D052·BC-D059 (5)).

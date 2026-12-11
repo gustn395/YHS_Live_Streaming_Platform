@@ -6,7 +6,7 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
 
 ## 1. 구성
 
-같은 LAN 개발·검증 전용 구성이다. 송출 인증(ST-W09) 전에는 인터넷에 공개하지 않고 공유기 포트 포워딩을 하지 않는다([ST-D005](decisions.md#1-확정-결정)).
+같은 LAN 개발·검증 전용 구성이다. 인터넷에 공개하지 않고 공유기 포트 포워딩을 하지 않는다([ST-D005](decisions.md#1-확정-결정)).
 
 ```
  PC/모바일 브라우저 (같은 LAN)
@@ -18,16 +18,17 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
  PC/모바일 브라우저
    │ ② WebRTC 미디어 (ICE/UDP) ─ Caddy를 거치지 않음 ─▶ <STREAMING_LAN_IP>:8189/udp ▶ MediaMTX
 
- 호스트 localhost ── 127.0.0.1:9997 ──▶ MediaMTX Control API (LAN에서 접근 불가)
- Spring Boot(호스트 실행) ── Control API·Hook 연동은 ST-W08·ST-W10
+ 호스트 localhost ── 127.0.0.1:9997 ──▶ MediaMTX Control API (LAN에서 접근 불가, Basic 비밀 필요)
+ MediaMTX ── 요청마다 POST http://host.docker.internal:<BACKEND_PORT>/internal/streaming/mediamtx/auth ──▶ Spring Boot(호스트 실행)
+           (publish·read·api 판정, ST-D019~D021. Spring이 없으면 거부). Hook 연동은 ST-W10
 ```
 
 | 파일 | 내용 |
 | --- | --- |
 | [compose.yml](../../infrastructure/docker/streaming/compose.yml) | 프로젝트 `yhs-streaming`. MediaMTX `bluenviron/mediamtx:1.21.4-ffmpeg`([ST-D006](decisions.md#1-확정-결정)), Caddy `caddy:2.11.9-alpine`, Bridge 서브넷 `10.251.0.0/24`([ST-D009](decisions.md#1-확정-결정)) |
-| [mediamtx.yml](../../infrastructure/mediamtx/mediamtx.yml) | WebRTC만 켬, ICE(`webrtcIPsFromInterfaces: false`, ICE 서버 없음), 경로 `~^live/[a-f0-9]{32}$`([ST-D007](decisions.md#1-확정-결정)), `overridePublisher: false`([ST-D008](decisions.md#1-확정-결정)), Control API 권한은 localhost·서브넷 |
+| [mediamtx.yml](../../infrastructure/mediamtx/mediamtx.yml) | WebRTC만 켬, ICE(`webrtcIPsFromInterfaces: false`, ICE 서버 없음), 경로 `~^live/[a-f0-9]{32}$`([ST-D007](decisions.md#1-확정-결정)), `overridePublisher: false`([ST-D008](decisions.md#1-확정-결정)), `authMethod: http`·`authHTTPExclude: []`(인증 주소는 Compose 환경변수, [ST-D019](decisions.md#1-확정-결정)) |
 | [Caddyfile](../../infrastructure/caddy/Caddyfile) | `tls internal` HTTPS 8443, 공개 경로 제한, `/ca/root.crt`, 테스트 페이지 |
-| [.env.example](../../infrastructure/docker/streaming/.env.example) | `STREAMING_LAN_IP`. 복사한 `.env`는 커밋하지 않는다 |
+| [.env.example](../../infrastructure/docker/streaming/.env.example) | `STREAMING_LAN_IP`, `STREAMING_MEDIAMTX_AUTH_SECRET`(MediaMTX가 인증 요청에 씀)·`STREAMING_MEDIAMTX_API_SECRET`(smoke·수동 curl만 씀), 값 없음, 둘 다 Backend와 같은 값, `BACKEND_PORT`. 복사한 `.env`는 커밋하지 않는다 |
 | [smoke.sh](../../infrastructure/docker/streaming/smoke.sh) | 자동 확인(2.2) |
 
 | 호스트 포트 | 바인딩 | 용도 |
@@ -37,14 +38,20 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
 | 9997/tcp | `127.0.0.1` | MediaMTX Control API |
 
 - WHIP/WHEP HTTP(8889)는 호스트에 열지 않는다. Caddy로만 접근한다.
-- Control API 권한(`authInternalUsers`의 `api`)은 실제로 컨테이너 서브넷 전체(Caddy 포함)에 열린다. 호스트 요청도 Docker 게이트웨이 주소로
-  들어오기 때문이다. 공개 주소로 API가 새지 않는 근거는 호스트 포트를 `127.0.0.1`에만 여는 것과 Caddy가 `/v3`를 전달하지 않는 것(smoke 3절)이다.
-  Caddy에 전달 경로를 더할 때 이 전제를 다시 확인한다.
+- Control API(`action=api`)는 Spring이 Basic 비밀(`yhs-backend` + `STREAMING_MEDIAMTX_API_SECRET`)과 요청 IP(허용 대역 `127.0.0.1/32`·`::1/128`·
+  `10.251.0.0/24`)를 함께 확인한다([ST-D019](decisions.md#1-확정-결정) (4)). 호스트 요청도 Docker 게이트웨이 주소(`10.251.0.1`, 2026-12-10 실측)로 들어오므로
+  IP 조건만으로는 서브넷 전체(Caddy 포함)가 통과한다. 공개 주소로 API가 새지 않는 근거는 비밀, 호스트 포트를 `127.0.0.1`에만 여는 것, Caddy가 `/v3`를 전달하지
+  않는 것(smoke 3절)이다. Caddy에 전달 경로를 더할 때 이 전제를 다시 확인한다.
+- 인증 요청 주소(`MTX_AUTHHTTPADDRESS`)에는 비밀이 들어 있다. MediaMTX는 Control API 설정 응답에서 user·pass를 `<redacted>`로, 인증 요청 실패 로그에서 pass를
+  `***`로 가린다(2026-12-10 실측). `docker compose config` 출력에는 그대로 나오므로 화면·로그에 남기지 않는다.
 - `/ca/root.crt`(루트 인증서 내려받기)와 POC 테스트 페이지(`poc/mediamtx-webrtc/web`)는 실기기 검증용으로만 Caddy가 직접 제공한다. MediaMTX로는 전달하지 않는다.
 - Caddy의 Location 경로 정규식은 MediaMTX 1.21.4가 주는 세션 secret이 UUID(36자)라는 점에 기댄다. MediaMTX 버전을 올리면 smoke 7절로 다시 확인한다.
 - Location의 마지막 값(세션 secret)은 그 세션을 끝낼 수 있는 자격증명이다. Caddy 접근 로그·오류 로그는 요청 URI의 이 값을 `<redacted>`로 가리고
   접근 로그의 응답 `Location` 헤더는 지운다(실제 요청·응답은 바꾸지 않는다). smoke 출력도 가린다. MediaMTX 로그에는 이 값이 남지 않는다(2026-12-07 확인).
-- 송출·시청 권한은 아직 누구에게나 열려 있다(internal `any`). 외부 HTTP 인증으로의 교체는 [ST-U01](decisions.md#2-미결)(ST-W09)이다.
+- 송출은 송출 준비(`POST /api/v1/broadcasts/{id}/start`)가 준 1회용 자격증명을 WHIP `Authorization: Bearer`로 보내야 한다. MediaMTX는 Bearer 값을
+  인증 요청 `token`으로 넘긴다(ffmpeg `-authorization`으로 2026-12-10 실측). 시청은 LIVE·INTERRUPTED 방송 경로만 허용한다([ST-D020](decisions.md#1-확정-결정)·[ST-D021](decisions.md#1-확정-결정)).
+  POC 테스트 페이지(`poc/mediamtx-webrtc/web`)는 `Authorization`을 보내지 않으므로 인증 전환 뒤에는 송출에 쓸 수 없다. 실기기 송출은 ST-FE-07 화면 또는
+  자격증명을 넣을 수 있는 클라이언트로 한다.
 - Hook(`runOnAvailable`·`runOnUnavailable`)은 설정하지 않았다. 설정과 수신 API는 ST-W10이다([ST-D006](decisions.md#1-확정-결정)).
 - Docker Desktop 4.34 이상은 Host Networking을 지원하지만 쓰지 않고 Bridge를 유지한다([ST-D009](decisions.md#1-확정-결정)).
 - POC Compose(`poc/mediamtx-webrtc`)와 같은 호스트 포트를 쓰므로 동시에 띄우지 않는다.
@@ -56,11 +63,12 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
 Git Bash, 저장소 루트 기준.
 
 ```bash
-cp infrastructure/docker/streaming/.env.example infrastructure/docker/streaming/.env   # STREAMING_LAN_IP를 이 PC의 LAN IP로 바꾼다
+cp infrastructure/docker/streaming/.env.example infrastructure/docker/streaming/.env   # STREAMING_LAN_IP·비밀 두 개(openssl rand -hex 32)를 채운다
 docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml up -d
-bash infrastructure/docker/streaming/smoke.sh                                       # 자동 확인
+# Backend를 같은 비밀·BACKEND_PORT로 시작한다(backend/README.md 4장). 그다음:
+bash infrastructure/docker/streaming/smoke.sh                                       # 자동 확인(2.2)
 docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml logs -f mediamtx
-curl -s http://127.0.0.1:9997/v3/paths/list                                          # 송출 중인 경로
+curl -s -u "yhs-backend:$STREAMING_MEDIAMTX_API_SECRET" http://127.0.0.1:9997/v3/paths/list   # 송출 중인 경로(비밀은 셸 변수로, 기록에 남기지 않음)
 docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml down  # 종료(Caddy 볼륨은 남아 루트 인증서 유지)
 ```
 
@@ -76,22 +84,35 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
   가리키면 송출 중인 방송도 중단된다. Backend를 시작하기 전에 테스트 송출을 하나 띄우고, Backend에 설정한 URL로 그 경로가 송출 중인지 확인한다:
   `curl -s <api-base-url>/v3/paths/get/live/<hex32>`의 `"ready":true`와 `/v3/webrtc/sessions/list`에 `"state":"publish"` 세션이 있어야 한다. Control API가
   200으로 응답한다는 것만으로는 같은 인스턴스라고 판단하지 않는다. 확인 뒤 테스트 송출을 끝낸다. 앱은 기동 때 이 검사를 하지 않는다([ST-D017](decisions.md#1-확정-결정)).
+  인증 전환 뒤에는 Control API 요청에 Basic 비밀이 필요하고, MediaMTX가 그 요청을 Spring에 물으므로 Backend가 없으면 위 확인은 401이 된다. 그래서
+  Backend 시작 **전**에는 Compose 설정만 확인하고(비밀 두 개가 Backend와 같은 값: 인증 요청 비밀이 다르면 모든 요청 거부이고 기동 LIVE 대사도 UNKNOWN으로 재시도만 반복, Control API 비밀이 다르면 smoke 확인만 실패(대사는 Backend 값끼리 비교해 영향 없음), `BACKEND_PORT` 일치, `api-base-url`이 이 Compose의 `127.0.0.1:9997`),
+  시작 **뒤**에 smoke로 인증 왕복(Control API 비밀 200)과 실제 송출 경로를 확인한다([ST-D024](decisions.md#1-확정-결정) (2)). 기동 대사가 시작 직후 대상을 조회하므로
+  같은 포트에 다른 MediaMTX(POC Compose 등)가 떠 있지 않은지 시작 전에 `docker ps`로 확인한다.
 - 화면 공유 선택창은 사용자 동작으로만 뜬다. 자동화 플래그(`--auto-select-desktop-capture-source`)로 고른 화면은 프레임이 오지 않고 화면 오디오가
   가짜 오디오로 바뀌었으므로 실제 검증에 쓰지 않는다([regression-log.md](regression-log.md) 2026-12-07).
 
 ### 2.2 자동 확인 범위 (`smoke.sh`)
 
-서버 구성과 공개 범위만 확인한다. 브라우저·모바일 실기기 송출·시청은 확인하지 않는다(2.3).
+실제 인증 설정과 실행 중인 Backend를 전제로 서버 구성·인증·공개 범위를 확인한다([ST-D024](decisions.md#1-확정-결정)). 브라우저·모바일 실기기 송출·시청은
+확인하지 않는다(2.3). 결과는 PASS·FAIL·SKIP이고 FAIL이 없으면 종료 코드 0이다. SKIP은 성공에 넣지 않고 그 항목은 미검증으로 기록한다.
+인증 요청 비밀은 Compose가 해석한 `MTX_AUTHHTTPADDRESS`에서, Control API 비밀은 셸 환경변수 또는 `.env`(Compose와 같은 따옴표·인라인 주석 규칙, 실행 없이 텍스트로만 해석)에서 읽고, Backend 포트는 `BACKEND_PORT`(기본 8080)다. 정상 송출 확인은 1회용 자격증명이 필요해
+`SMOKE_PUBLISH_CREDENTIAL`(송출 준비 응답의 `publishCredential`)·`SMOKE_PUBLISH_PATH_ID`(그 방송의 경로 hex32)를 환경변수로 넘긴다. 없으면 7절 송출·종료가 SKIP이다.
+호스트 HTTPS 포트를 바꿔 띄웠으면 `SMOKE_HTTPS_PORT`로 맞춘다. 비밀·자격증명·`Authorization`·인증 주소·Compose config 전체·ffmpeg 원본 로그는 출력하지 않는다. 송출 컨테이너의 ffmpeg 출력은 컨테이너 안에서 자격증명·Bearer 값을 가린 뒤 docker logs로 나간다(Location은 종료 확인에 쓰므로 남긴다).
 
 1. 컨테이너·이미지 태그·로그 버전, MediaMTX 컨테이너의 `sh`·`wget`
-2. MediaMTX 설정: WebRTC만 켬, ICE, 허용 경로, `overridePublisher=false`, Hook 미설정
-3. Control API: 호스트 `127.0.0.1:9997` 허용, 컨테이너 서브넷(caddy → mediamtx) 허용, `<LAN IP>:9997` 연결 불가, Caddy 공개 주소로 `/v3/*` 미전달
+2. MediaMTX 설정(Control API 비밀로 조회): `authMethod=http`, `authHTTPExclude` 없음, 인증 주소 형식과 비밀 가림, WebRTC만 켬, ICE, 허용 경로,
+   `overridePublisher=false`, Hook 미설정
+3. Control API: 호스트 `127.0.0.1:9997` 비밀 있음 200(MediaMTX → Spring 인증 왕복 허용, 인증 요청 비밀 일치의 증거)·없음 401·틀림 401, 컨테이너 서브넷
+   (caddy → mediamtx) 비밀 있음 허용, `<LAN IP>:9997` 연결 불가, Caddy 공개 주소로 `/v3/*` 미전달
+   3b. Spring 인증 엔드포인트 직접: 인증 요청 비밀 없음·틀림·Control API 비밀 사용 401, 올바른 비밀 + 지원하지 않는 action 403, 방송이 아닌 경로 read 403,
+   같은 경로 GET 401(전용 체인은 POST만)
 4. 포트: 8189/udp, 9997은 127.0.0.1, 8889 미공개
 5. HTTPS: 내부 CA 체인 검증(IP SAN), 테스트 페이지, `/ca/root.crt`, `/ca/root.key` 404
-6. Caddy 경로: 응답의 `Server: mediamtx` 헤더로 MediaMTX까지 갔는지 구분한다. WHIP/WHEP OPTIONS·POST, Location 세션 PATCH·DELETE는 전달,
-   형식이 다른 이름·대문자·하위 경로·`/internal/**`(대소문자 변형 포함)은 Caddy 404
-7. 실제 WHIP 세션: MediaMTX 이미지의 ffmpeg(8.1.3, WHIP muxer)로 테스트 영상·음성을 Caddy 경유로 송출해 경로 ready 확인 → 두 번째 송출이 거부되고 기존 세션이
-   유지되는지 → Control API 세션 id로 DELETE하면 404, WHIP 응답 Location으로 DELETE하면 200이고 경로가 내려가는지 확인
+6. Caddy 경로: 응답의 `Server: mediamtx` 헤더로 MediaMTX까지 갔는지 구분한다. WHIP/WHEP OPTIONS·POST, Location 세션 PATCH·DELETE는 전달(자격증명 없는
+   OPTIONS·방송이 아닌 경로 WHEP는 MediaMTX가 401), 형식이 다른 이름·대문자·하위 경로·`/internal/**`(인증 엔드포인트, 대소문자 변형 포함)은 Caddy 404
+7. WHIP 송출 인증: 자격증명 없는·틀린 WHIP 401 → (자격증명을 넘겼을 때) MediaMTX 이미지의 ffmpeg(8.1.3, WHIP muxer `-authorization`)로 테스트 영상·음성을
+   Caddy 경유로 송출해 경로 ready 확인 → Control API 세션 id로 DELETE하면 404, WHIP 응답 Location으로 DELETE하면 200이고 경로가 내려가는지 확인.
+   두 번째 송출 거부(ST-D008)는 같은 경로에 유효 자격증명을 둘 만들 수 없어 2절의 `overridePublisher=false`로만 확인한다
 
 ffmpeg 테스트 송출은 같은 PC의 컨테이너에서 하므로 ICE 후보가 `127.0.0.1`·`prflx`로 잡힌다. LAN의 다른 기기 경로를 대신하지 않는다.
 
@@ -116,13 +137,14 @@ ffmpeg 테스트 송출은 같은 PC의 컨테이너에서 하므로 ICE 후보�
 
 | 단계 | 요청 | 응답 |
 | --- | --- | --- |
-| 송출 시작(WHIP) | `POST /live/<hex32>/whip`, `Content-Type: application/sdp`, 본문 SDP offer | `201`, `Location: /live/<hex32>/whip/<세션 secret>`, 본문 SDP answer |
+| 송출 시작(WHIP) | `POST /live/<hex32>/whip`, `Content-Type: application/sdp`, `Authorization: Bearer <송출 자격증명>`, 본문 SDP offer | `201`, `Location: /live/<hex32>/whip/<세션 secret>`, 본문 SDP answer |
 | 시청 시작(WHEP) | `POST /live/<hex32>/whep`(recvonly offer) | `201`, `Location: /live/<hex32>/whep/<세션 secret>` |
 | 후보 추가(trickle ICE) | `PATCH <Location>`, `Content-Type: application/trickle-ice-sdpfrag` | 테스트 페이지는 쓰지 않음. Caddy는 전달한다 |
 | 종료 | `DELETE <Location>` | `200` |
-| 엔드포인트 확인 | `OPTIONS /live/<hex32>/whip` | `204` |
-| 송출 없는 경로 시청 | `POST /live/<hex32>/whep` | `404`(MediaMTX) |
-| 송출 중인 경로에 새 송출 | `POST /live/<hex32>/whip` | 거부, MediaMTX 로그 `someone is already publishing`([ST-D008](decisions.md#1-확정-결정)) |
+| 엔드포인트 확인 | `OPTIONS /live/<hex32>/whip` | 자격증명이 없으면 `401`(인증 전환 뒤, 2026-12-10 실측). 전환 전에는 `204` |
+| 자격증명 없음·틀림·만료·재사용 송출 | `POST /live/<hex32>/whip` | `401`(MediaMTX, Spring 판정 거부. 거부 이유는 응답에 넣지 않음) |
+| 방송이 아닌·LIVE·INTERRUPTED가 아닌 경로 시청 | `POST /live/<hex32>/whep` | `401`(MediaMTX, read 거부, [ST-D021](decisions.md#1-확정-결정)) |
+| 송출 중인 경로에 새 송출 | `POST /live/<hex32>/whip` | 거부, MediaMTX 로그 `someone is already publishing`([ST-D008](decisions.md#1-확정-결정)). 인증 전환 뒤에는 같은 경로에 유효 자격증명이 하나뿐이라 먼저 인증에서 거부된다 |
 | 허용하지 않은 경로 | `/live/smoke/whip`, 대문자 hex, 하위 경로 | `404`(Caddy, MediaMTX로 전달 안 함). MediaMTX 직접 호출이면 `400` |
 
 - Location의 마지막 값은 Control API의 WebRTC 세션 `id`(인증 요청 `id`, paths `source.id`와 같은 값)와 다른 값이다. `id`만으로는 세션을 종료할 수 없다.

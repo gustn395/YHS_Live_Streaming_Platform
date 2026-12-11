@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# Streaming MediaMTX 인프라 자동 확인(ST-W06). 실행 절차와 판정 기준은 docs/streaming/media-protocol.md 2장.
+# Streaming MediaMTX 인프라 자동 확인(ST-W06, 인증 전환 ST-W09). 실행 절차와 판정 기준은 docs/streaming/media-protocol.md 2장.
 #
-# 확인 범위: 컨테이너·이미지, MediaMTX 설정(ST-D006~D009), Control API 허용·차단(ST-T012), 포트 바인딩, Caddy HTTPS,
-#           Caddy 경로 공개 범위(WHIP/WHEP·Location 세션만 전달, /internal/** 차단),
-#           실제 WHIP 세션(ffmpeg 테스트 송출)으로 Location 기반 세션 종료와 중복 송출 거부(ST-T005 인프라 몫).
+# 전제(ST-D024 (1)): 실제 인증 설정(authMethod: http)과 실행 중인 Backend(Spring). Backend가 없으면 인증 왕복 항목이 FAIL이다.
+# 확인 범위: 컨테이너·이미지, MediaMTX 설정(ST-D006~D009, 인증 ST-D019), Control API 비밀·허용 IP(ST-T012), Spring 인증 엔드포인트의
+#           비밀 오류 거부, 포트 바인딩, Caddy HTTPS, Caddy 경로 공개 범위(WHIP/WHEP·Location 세션만 전달, /internal/** 차단),
+#           자격증명 없는·틀린 WHIP 거부, 정상 자격증명의 실제 WHIP 송출과 Location 기반 종료(ST-T040).
+# 결과: PASS·FAIL·SKIP. SKIP은 성공 건수에 넣지 않는다. 정상 송출은 1회용 자격증명이 필요해 환경변수로 받는다(없으면 SKIP).
+# 중복 송출 거부(ST-D008)는 같은 경로에 유효 자격증명을 둘 만들 수 없어 overridePublisher=false 설정 값으로 확인한다.
 # 확인하지 않는 것: 브라우저·모바일 실기기 송출·시청, 경로 점유 시간(수동, regression-log에 기록).
+# 비밀: 인증 비밀·자격증명·Authorization·authHTTPAddress·Compose config 전체·ffmpeg 원본 로그를 출력하지 않는다.
 # 정리: 종료·Ctrl+C·TERM 때 이번 실행 라벨의 송출 컨테이너를 지우고, 남으면 FAIL로 알린다. SIGKILL 등으로 정리가 돌지
 #       못하면 송출 컨테이너는 120초(-t 120) 뒤 스스로 끝나고 --rm으로 지워진다. 그 전에는 라벨로 찾아 지운다.
 #
 # 사용법(저장소 루트, Git Bash):  bash infrastructure/docker/streaming/smoke.sh
-# 필요 도구: docker(compose), curl, openssl
+#   비밀 두 개(STREAMING_MEDIAMTX_AUTH_SECRET·STREAMING_MEDIAMTX_API_SECRET)는 셸 환경변수, 없으면 이 폴더 .env에서 읽는다.
+#   정상 송출 확인(선택): SMOKE_PUBLISH_CREDENTIAL(송출 준비 응답의 publishCredential)·SMOKE_PUBLISH_PATH_ID(그 방송의 송출 경로
+#   식별자 hex32)를 환경변수로 넘긴다. 자격증명은 1회용이라 실행마다 새로 받는다.
+# 필요 도구: docker(compose), curl, openssl, base64
 set -u
 
 cd "$(dirname "$0")"
@@ -18,7 +25,8 @@ COMPOSE="docker compose -p yhs-streaming -f compose.yml"
 EXPECTED_MEDIAMTX_VERSION="1.21.4"
 EXPECTED_MEDIAMTX_IMAGE="bluenviron/mediamtx:${EXPECTED_MEDIAMTX_VERSION}-ffmpeg"
 EXPECTED_CADDY_IMAGE="caddy:2.11.9-alpine"
-HTTPS_PORT=8443
+# 호스트 HTTPS 포트. 기본 8443(compose.yml). 호스트 포트를 바꿔 띄운 경우(예: Windows 예약 포트)에만 SMOKE_HTTPS_PORT로 맞춘다.
+HTTPS_PORT=${SMOKE_HTTPS_PORT:-8443}
 API="http://127.0.0.1:9997"
 # 테스트용 경로 이름(송출 경로 식별자 형식: 소문자 hex 32자, ST-D007). 실제 방송 값이 아니다.
 # HEX_A는 송출하지 않는 경로(공개 범위 확인용), HEX_B는 이번 실행만 쓰는 송출 경로다(동시에 실행된 다른 smoke와 겹치지 않게).
@@ -28,22 +36,69 @@ RUN_ID=${HEX_B:0:8}
 
 pass=0
 fail=0
+skip=0
 ok()   { echo "  [PASS] $*"; pass=$((pass + 1)); }
 ng()   { echo "  [FAIL] $*"; fail=$((fail + 1)); }
+sk()   { echo "  [SKIP] $*"; skip=$((skip + 1)); }
 info() { echo "         $*"; }
 
 if [ ! -f .env ]; then
   echo "[FAIL] infrastructure/docker/streaming/.env가 없습니다. .env.example을 복사해 STREAMING_LAN_IP를 설정하세요."
   exit 1
 fi
-# Compose가 해석한 값(따옴표 제거·변수 치환 뒤)을 쓴다. MediaMTX에 실제로 들어가는 값과 같다.
-LAN_IP=$($COMPOSE config 2>/dev/null | grep -E '^ +MTX_WEBRTCADDITIONALHOSTS:' | head -1 | cut -d: -f2- | tr -d "[:space:]\"'")
+# .env 값 읽기: Compose와 같은 규칙으로 텍스트만 해석한다(source·eval로 실행하지 않음). 셸 환경변수가 있으면 그 값이 우선이다(Compose와 같다).
+# 따옴표('…'·"…") 값은 안쪽만, 따옴표 없는 값은 공백 뒤 # 주석을 떼고 앞뒤 공백을 지운다. 값은 출력하지 않는다.
+read_env() { # read_env <이름>
+  local v="${!1:-}" line
+  if [ -z "$v" ]; then
+    line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" .env 2>/dev/null | tail -1)
+    v=${line#*=}
+    v="${v#"${v%%[![:space:]]*}"}"
+    case "$v" in
+      \'*) v=${v#\'}; v=${v%%\'*} ;;
+      \"*) v=${v#\"}; v=${v%%\"*} ;;
+      *)   v=$(printf '%s' "$v" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//') ;;
+    esac
+  fi
+  printf '%s' "$v"
+}
+# 32~256자. Git Bash(msys) 정규식은 반복 상한이 255라 {32,256}을 쓰지 못하므로 상한은 길이로 따로 본다.
+SECRET_RE='^[A-Za-z0-9_-]{32,}$'
+valid_secret() { [[ "$1" =~ $SECRET_RE ]] && [ "${#1}" -le 256 ]; }
+# Compose가 해석한 설정(따옴표·주석·변수 치환 뒤). 인증 비밀이 들어 있으므로 변수에만 두고 출력하지 않는다.
+CFG=$($COMPOSE config 2>/dev/null)
+if [ -z "$CFG" ]; then
+  echo "[FAIL] Compose 설정을 해석하지 못했습니다($COMPOSE config). .env의 STREAMING_LAN_IP·STREAMING_MEDIAMTX_AUTH_SECRET을 확인하세요."
+  exit 1
+fi
+# 인증 요청 비밀: MediaMTX에 실제로 들어가는 MTX_AUTHHTTPADDRESS(http://mediamtx:<비밀>@…)에서 꺼낸다.
+AUTH_SECRET=$(printf '%s\n' "$CFG" | grep -E '^ +MTX_AUTHHTTPADDRESS:' | head -1 | sed -nE 's#.*://mediamtx:([^@]*)@.*#\1#p')
+# Control API 비밀: 컨테이너 설정에 들어가지 않고(MediaMTX는 Spring에 되묻는다) smoke만 쓰므로 .env를 Compose 규칙으로 읽는다.
+API_SECRET=$(read_env STREAMING_MEDIAMTX_API_SECRET)
+if ! valid_secret "$AUTH_SECRET" || ! valid_secret "$API_SECRET"; then
+  echo "[FAIL] STREAMING_MEDIAMTX_AUTH_SECRET·STREAMING_MEDIAMTX_API_SECRET이 없거나 형식(32~256자 영숫자·-·_)이 다릅니다(값은 출력하지 않음)."
+  exit 1
+fi
+LAN_IP=$(printf '%s\n' "$CFG" | grep -E '^ +MTX_WEBRTCADDITIONALHOSTS:' | head -1 | cut -d: -f2- | tr -d "[:space:]\"'")
+unset CFG
 if [ -z "$LAN_IP" ]; then
   echo "[FAIL] Compose 설정에서 STREAMING_LAN_IP를 읽지 못했습니다($COMPOSE config)."
   exit 1
 fi
 BASE="https://${LAN_IP}:${HTTPS_PORT}"
+
+BACKEND_PORT_VALUE=$(read_env BACKEND_PORT)
+BACKEND="http://127.0.0.1:${BACKEND_PORT_VALUE:-8080}"
+AUTH_PATH="/internal/streaming/mediamtx/auth"
+API_USER="yhs-backend"
+basic() { printf 'Basic %s' "$(printf '%s:%s' "$1" "$2" | base64 | tr -d '\n')"; }
+# curl 인자에 비밀을 넣지 않도록 헤더는 파일로 넘긴다(-H @file).
 TMP=$(mktemp -d)
+printf 'Authorization: %s\n' "$(basic "$API_USER" "$API_SECRET")" >"$TMP/api.hdr"
+printf 'Authorization: %s\n' "$(basic "$API_USER" "wrong-$RUN_ID")" >"$TMP/api-wrong.hdr"
+printf 'Authorization: %s\n' "$(basic mediamtx "$AUTH_SECRET")" >"$TMP/auth.hdr"
+printf 'Authorization: %s\n' "$(basic mediamtx "wrong-$RUN_ID")" >"$TMP/auth-wrong.hdr"
+api_get() { curl -s --max-time 5 -H @"$TMP/api.hdr" "$API$1"; }
 PUBS=()
 # 이번 실행이 만든 송출 컨테이너에 붙이는 라벨. ID를 기록하기 전에 중단돼도 이 라벨로 찾아 정리한다(다른 실행 것은 건드리지 않음).
 RUN_LABEL="yhs-streaming-smoke-run=$HEX_B"
@@ -106,11 +161,21 @@ if [ "$fail" -gt 0 ]; then
   exit 1
 fi
 
-echo "-- 2. MediaMTX 설정"
-cfg=$(curl -s --max-time 5 "$API/v3/config/global/get")
-if [ -z "$cfg" ]; then
-  ng "Control API 응답 없음 ($API)"
+echo "-- 2. MediaMTX 설정 (Control API 비밀로 조회. 응답에 인증 주소가 들어 있어 출력하지 않는다)"
+cfg=$(api_get /v3/config/global/get)
+if ! echo "$cfg" | grep -q '"authMethod"'; then
+  ng "Control API 설정 조회 실패 ($API). Backend 실행 여부·비밀 일치(MediaMTX·Spring)를 확인한다"
 else
+  echo "$cfg" | grep -q '"authMethod":"http"' && ok "authMethod=http (ST-D019)" || ng "authMethod가 http가 아님"
+  echo "$cfg" | grep -q '"authHTTPExclude":\[\]' && ok "authHTTPExclude 없음 (api·metrics·pprof도 인증)" || ng "authHTTPExclude가 비어 있지 않음"
+  # MediaMTX는 응답에서 authHTTPAddress의 user:pass를 <redacted>로 가린다. 비밀 일치는 3절의 Control API 왕복(200)이 증명한다.
+  addr=$(echo "$cfg" | grep -oE '"authHTTPAddress":"[^"]*"' | cut -d'"' -f4 | sed 's/\\u003c/</g; s/\\u003e/>/g')
+  if [[ "$addr" =~ ^http://\<redacted\>:\<redacted\>@host\.docker\.internal:[0-9]+${AUTH_PATH}$ ]]; then
+    ok "authHTTPAddress = http://<가림>:<가림>@host.docker.internal:<포트>${AUTH_PATH} (응답에서 비밀이 가려짐)"
+  else
+    ng "authHTTPAddress 형식이 다르거나 비밀이 가려지지 않음 (값은 출력하지 않음)"
+  fi
+  unset addr
   for kv in '"webrtc":true' '"rtsp":false' '"rtmp":false' '"hls":false' '"srt":false' '"moq":false' \
             '"webrtcIPsFromInterfaces":false' '"webrtcLocalUDPAddress":":8189"' '"webrtcLocalTCPAddress":""'; do
     echo "$cfg" | grep -q "$kv" && ok "설정 $kv" || ng "설정 $kv 아님"
@@ -120,17 +185,25 @@ else
     || ng "webrtcAdditionalHosts: $(echo "$cfg" | grep -oE '"webrtcAdditionalHosts":\[[^]]*\]')"
   echo "$cfg" | grep -qE '"webrtcICEServers2":\[\]' && ok "ICE 서버(STUN/TURN) 없음 (ST-D005)" || ng "ICE 서버가 설정되어 있음"
 fi
-pcfg=$(curl -s --max-time 5 "$API/v3/config/paths/list")
+pcfg=$(api_get /v3/config/paths/list)
 names=$(echo "$pcfg" | grep -oE '"name":"[^"]*"' | sort -u | tr '\n' ' ')
 [ "$names" = '"name":"~^live/[a-f0-9]{32}$" ' ] && ok "허용 경로는 live/<hex32>만: $names" || ng "경로 설정: ${names:-없음}"
 echo "$pcfg" | grep -q '"overridePublisher":false' && ok "overridePublisher=false (ST-D008)" || ng "overridePublisher가 false가 아님"
 echo "$pcfg" | grep -qE '"runOn(Available|Unavailable)":"[^"]' && ng "Hook 명령이 설정됨 (ST-W10 범위)" || ok "Hook 명령 미설정 (ST-W10에서 설정)"
 
-echo "-- 3. Control API 허용·차단 (ST-T012, ST-D009)"
+echo "-- 3. Control API 비밀·허용 IP (ST-T012, ST-D009·ST-D019 (4))"
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @"$TMP/api.hdr" "$API/v3/paths/list")
+[ "$code" = "200" ] && ok "호스트 127.0.0.1:9997 + Control API 비밀 → 200 (MediaMTX → Spring 인증 왕복 허용)" \
+  || ng "호스트 127.0.0.1:9997 + Control API 비밀 → $code (Backend 실행·비밀 일치 확인)"
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$API/v3/paths/list")
-[ "$code" = "200" ] && ok "호스트 127.0.0.1:9997 → 200 (허용)" || ng "호스트 127.0.0.1:9997 → $code"
-out=$($COMPOSE exec -T caddy wget -qO- -T 5 http://mediamtx:9997/v3/paths/list 2>&1)
-echo "$out" | grep -q '"itemCount"' && ok "컨테이너 서브넷(caddy → mediamtx:9997) → 허용" || ng "컨테이너 서브넷 접근 실패: $out"
+[ "$code" = "401" ] && ok "호스트 127.0.0.1:9997 비밀 없음 → 401" || ng "호스트 127.0.0.1:9997 비밀 없음 → $code (기대 401)"
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @"$TMP/api-wrong.hdr" "$API/v3/paths/list")
+[ "$code" = "401" ] && ok "호스트 127.0.0.1:9997 틀린 비밀 → 401" || ng "호스트 127.0.0.1:9997 틀린 비밀 → $code (기대 401)"
+# 헤더 값은 컨테이너 환경변수로 넘긴다(명령 인자에 비밀을 넣지 않는다)
+out=$(SMOKE_AUTHZ="$(basic "$API_USER" "$API_SECRET")" $COMPOSE exec -T -e SMOKE_AUTHZ caddy \
+  sh -c 'wget -qO- -T 5 --header "Authorization: $SMOKE_AUTHZ" http://mediamtx:9997/v3/paths/list' 2>&1)
+echo "$out" | grep -q '"itemCount"' && ok "컨테이너 서브넷(caddy → mediamtx:9997) + 비밀 → 허용" \
+  || ng "컨테이너 서브넷 접근 실패: $(echo "$out" | head -1 | cut -c1-120)"
 # 대조군: 같은 LAN IP의 8443이 응답해야 9997의 연결 불가를 차단으로 읽을 수 있다(잘못된 IP·타임아웃과 구분).
 # 같은 PC에서 보내는 요청이므로 다른 기기의 차단 근거는 아니다(수동 확인, media-protocol.md 2.3).
 lan_https=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "https://${LAN_IP}:${HTTPS_PORT}/")
@@ -147,6 +220,27 @@ if [ "$code" = "404" ] && ! echo "$hdr" | grep -qi '^server: mediamtx'; then
 else
   ng "Caddy 공개 주소 /v3/paths/list → $code ($(echo "$hdr" | grep -i "^server:" | tr -d "[:cntrl:]"))"
 fi
+
+echo "-- 3b. Spring 인증 엔드포인트 비밀 검사 (ST-T011, ST-D019 (1)·(3), $BACKEND$AUTH_PATH)"
+auth_post() { # auth_post <헤더 파일 또는 -> <본문>
+  local hdr=()
+  [ "$1" != "-" ] && hdr=(-H @"$1")
+  curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X POST "${hdr[@]}" -H 'Content-Type: application/json' \
+    --data "$2" "$BACKEND$AUTH_PATH"
+}
+api_body='{"ip":"127.0.0.1","user":"","password":"","token":"","action":"playback","path":"","protocol":"","id":"","query":""}'
+code=$(auth_post - "$api_body")
+[ "$code" = "401" ] && ok "인증 요청 비밀 없음 → 401" || ng "인증 요청 비밀 없음 → $code (기대 401, 000이면 Backend 미실행)"
+code=$(auth_post "$TMP/auth-wrong.hdr" "$api_body")
+[ "$code" = "401" ] && ok "틀린 인증 요청 비밀 → 401" || ng "틀린 인증 요청 비밀 → $code (기대 401)"
+code=$(auth_post "$TMP/api.hdr" "$api_body")
+[ "$code" = "401" ] && ok "Control API 비밀을 인증 요청 비밀로 사용 → 401 (방향별 비밀 분리)" || ng "Control API 비밀로 인증 요청 → $code (기대 401)"
+code=$(auth_post "$TMP/auth.hdr" "$api_body")
+[ "$code" = "403" ] && ok "올바른 비밀 + 지원하지 않는 action → 403" || ng "올바른 비밀 + 지원하지 않는 action → $code (기대 403)"
+code=$(auth_post "$TMP/auth.hdr" "{\"ip\":\"192.168.0.2\",\"action\":\"read\",\"path\":\"live/$HEX_A\"}")
+[ "$code" = "403" ] && ok "올바른 비밀 + 방송이 아닌 경로 read → 403" || ng "올바른 비밀 + 방송이 아닌 경로 read → $code (기대 403)"
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @"$TMP/auth.hdr" "$BACKEND$AUTH_PATH")
+[ "$code" = "401" ] && ok "같은 경로 GET → 401 (전용 체인은 POST만, global 체인)" || ng "같은 경로 GET → $code (기대 401)"
 
 echo "-- 4. 포트 바인딩"
 p=$($COMPOSE port --protocol udp mediamtx 8189 2>/dev/null)
@@ -184,9 +278,10 @@ expect() { # expect <설명> <기대 코드> <mediamtx|caddy> <method> <url>
   local reached=caddy; [ "$server" = "mediamtx" ] && reached=mediamtx
   if [ "$code" = "$want" ] && [ "$reached" = "$who" ]; then ok "$desc → $code ($reached)"; else ng "$desc → $code ($reached), 기대 $want ($who)"; fi
 }
-expect "OPTIONS /live/<hex32>/whip" 204 mediamtx OPTIONS "$BASE/live/$HEX_A/whip"
-expect "OPTIONS /live/<hex32>/whep" 204 mediamtx OPTIONS "$BASE/live/$HEX_A/whep"
-expect "송출 없는 경로 WHEP POST" 404 mediamtx POST "$BASE/live/$HEX_A/whep"
+# 인증 전환 뒤(ST-D019~D021): 자격증명 없는 OPTIONS·방송이 아닌 경로의 WHEP는 MediaMTX가 Spring에 묻고 거부한다.
+expect "OPTIONS /live/<hex32>/whip (자격증명 없음)" 401 mediamtx OPTIONS "$BASE/live/$HEX_A/whip"
+expect "OPTIONS /live/<hex32>/whep (방송 아님)" 401 mediamtx OPTIONS "$BASE/live/$HEX_A/whep"
+expect "방송이 아닌 경로 WHEP POST" 401 mediamtx POST "$BASE/live/$HEX_A/whep"
 # PATCH 본문이 올바른 ICE 조각이 아니므로 MediaMTX가 400으로 거부한다. 여기서는 Caddy가 Location 경로를 넘기는지만 본다.
 expect "Location 세션 PATCH (Caddy 전달)" 400 mediamtx PATCH "$BASE/live/$HEX_A/whip/00000000-0000-4000-8000-000000000000"
 expect "Location 세션 DELETE (없는 세션)" 404 mediamtx DELETE "$BASE/live/$HEX_A/whep/00000000-0000-4000-8000-000000000000"
@@ -195,25 +290,47 @@ expect "대문자 hex 이름" 404 caddy POST "$BASE/live/0123456789ABCDEF0123456
 expect "하위 경로 /live/<hex32>/x/whip" 404 caddy POST "$BASE/live/$HEX_A/x/whip"
 expect "/live/<hex32>/whip/<세션>/x" 404 caddy DELETE "$BASE/live/$HEX_A/whip/00000000-0000-4000-8000-000000000000/x"
 expect "/internal/streaming/auth" 404 caddy POST "$BASE/internal/streaming/auth"
+expect "$AUTH_PATH" 404 caddy POST "$BASE$AUTH_PATH"
 expect "/internal/streaming/hooks/ready" 404 caddy POST "$BASE/internal/streaming/hooks/ready"
 expect "/INTERNAL/x (대소문자 변형)" 404 caddy POST "$BASE/INTERNAL/x"
 out=$($COMPOSE exec -T mediamtx wget -qO- -T 5 --post-data 'v=0' --header 'Content-Type: application/sdp' http://127.0.0.1:8889/live/smoke/whip 2>&1)
 echo "$out" | grep -q '400' && ok "MediaMTX 직접: 허용하지 않은 경로 live/smoke 송출 → 400" || ng "MediaMTX 직접 live/smoke 응답: $out"
 
-echo "-- 7. 실제 WHIP 세션 (ffmpeg 테스트 송출, Caddy 경유)"
+echo "-- 7. WHIP 송출 인증 (ffmpeg 테스트 송출, Caddy 경유, ST-T040)"
+# 자격증명 없는·틀린 송출은 MediaMTX가 Spring에 묻고 401로 거부한다. 틀린 값은 형식만 맞춘 난수다(실제 자격증명 아님).
+r=$(probe POST "$BASE/live/$HEX_B/whip")
+[ "$r" = "401 mediamtx" ] && ok "자격증명 없는 WHIP POST → 401 (mediamtx)" || ng "자격증명 없는 WHIP POST → $r (기대 401 mediamtx)"
+fake=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\r\n')
+printf 'Authorization: Bearer %s\n' "$fake" >"$TMP/fake.hdr"
+unset fake
+code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 -X POST -H 'Content-Type: application/sdp' \
+  -H @"$TMP/fake.hdr" --data 'v=0' "$BASE/live/$HEX_B/whip")
+[ "$code" = "401" ] && ok "틀린 자격증명 WHIP POST → 401" || ng "틀린 자격증명 WHIP POST → $code (기대 401)"
+
 PUB_ID=""
-publish() { # publish <컨테이너 이름> <경로 이름> → 성공하면 PUB_ID에 컨테이너 ID, 이번 실행이 만든 것만 정리 대상
-  PUB_ID=$(docker run -d --rm --name "$1-$RUN_ID" --label "$RUN_LABEL" --entrypoint ffmpeg "$EXPECTED_MEDIAMTX_IMAGE" \
-    -hide_banner -loglevel debug -re \
-    -f lavfi -i "testsrc=size=320x240:rate=15" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
-    -c:v libx264 -profile:v baseline -preset ultrafast -tune zerolatency -g 30 -pix_fmt yuv420p \
-    -c:a libopus -ac 2 -t 120 -f whip "$BASE/live/$2/whip" 2>/dev/null) || PUB_ID=""
+publish() { # publish <컨테이너 이름> <경로 이름> → 성공하면 PUB_ID. 자격증명은 환경변수로만 넘긴다(명령 인자에 넣지 않음)
+  # ffmpeg stdout·stderr는 컨테이너 안에서 자격증명 원문과 Bearer 값을 가린 뒤 docker logs로 나간다(awk는 줄마다 fflush).
+  # Location(세션 종료 주소)은 아래 종료 확인에 쓰므로 가리지 않는다. 화면에 보일 때는 redact가 가린다.
+  PUB_ID=$(WHIP_TOKEN="$SMOKE_PUBLISH_CREDENTIAL" docker run -d --rm --name "$1-$RUN_ID" --label "$RUN_LABEL" \
+    -e WHIP_TOKEN -e WHIP_URL="$BASE/live/$2/whip" --entrypoint sh "$EXPECTED_MEDIAMTX_IMAGE" -c \
+    'set -o pipefail; ffmpeg -hide_banner -loglevel debug -re \
+      -f lavfi -i "testsrc=size=320x240:rate=15" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
+      -c:v libx264 -profile:v baseline -preset ultrafast -tune zerolatency -g 30 -pix_fmt yuv420p \
+      -c:a libopus -ac 2 -t 120 -f whip -authorization "$WHIP_TOKEN" "$WHIP_URL" 2>&1 \
+      | awk '"'"'BEGIN { t = ENVIRON["WHIP_TOKEN"] }
+        { if (t != "") while ((i = index($0, t)) > 0) $0 = substr($0, 1, i - 1) "<redacted>" substr($0, i + length(t))
+          gsub(/Bearer [^ "]+/, "Bearer <redacted>"); print; fflush() }'"'"'' 2>/dev/null) || PUB_ID=""
   [ -n "$PUB_ID" ] && PUBS+=("$PUB_ID")
+}
+# ffmpeg 로그를 보일 때 자격증명·Bearer 헤더·Location 세션 값을 가린다
+redact() {
+  sed -E -e "s#${SMOKE_PUBLISH_CREDENTIAL:-__none__}#<redacted>#g" -e 's#(Bearer )[^ "]+#\1<redacted>#g' \
+    -e 's#(/(whip|whep)/)[0-9a-f-]{36}#\1<redacted>#g'
 }
 # 경로 상태: ready / gone(정상 응답으로 송출 없음 확인) / error(요청 실패·Timeout·예상하지 않은 응답)
 path_state() {
   local body code
-  body=$(curl -s --max-time 3 -w '\n%{http_code}' "$API/v3/paths/get/live/$1") || { echo error; return; }
+  body=$(curl -s --max-time 3 -H @"$TMP/api.hdr" -w '\n%{http_code}' "$API/v3/paths/get/live/$1") || { echo error; return; }
   code=${body##*$'\n'}; body=${body%$'\n'*}
   if [ "$code" = "200" ] && echo "$body" | grep -q '"ready":true'; then echo ready
   elif [ "$code" = "200" ] && echo "$body" | grep -q '"ready":false'; then echo gone
@@ -222,7 +339,7 @@ path_state() {
 }
 path_ready() { [ "$(path_state "$1")" = "ready" ]; }
 source_id() { # 경로의 현재 송출 세션 id
-  curl -s --max-time 3 "$API/v3/paths/get/live/$1" | grep -oE '"source":\{[^}]*\}' | grep -oE '"id":"[0-9a-f-]{36}"' | grep -oE '[0-9a-f-]{36}'
+  api_get "/v3/paths/get/live/$1" | grep -oE '"source":\{[^}]*\}' | grep -oE '"id":"[0-9a-f-]{36}"' | grep -oE '[0-9a-f-]{36}'
 }
 wait_until() { # wait_until <초> <명령...>
   local n=$1; shift
@@ -231,50 +348,39 @@ wait_until() { # wait_until <초> <명령...>
 }
 not_ready() { [ "$(path_state "$1")" = "gone" ]; }
 
-T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-publish yhs-streaming-smoke-pub1 "$HEX_B"
-PUB1_ID=$PUB_ID
-info "이번 실행 경로: live/$HEX_B, 송출 컨테이너: ${PUB1_ID:0:12}"
-if [ -n "$PUB1_ID" ] && wait_until 20 path_ready "$HEX_B"; then
-  ok "ffmpeg WHIP 송출 → live/<hex32> ready (Caddy 경유 POST·ICE UDP 성공)"
-  sid=$(source_id "$HEX_B")
-  info "송출 세션 id: ${sid:-없음}"
-
-  # 중복 송출: 송출 중인 경로에 두 번째 WHIP → 거부되고 기존 송출 유지 (ST-D008)
-  publish yhs-streaming-smoke-pub2 "$HEX_B"
-  sleep 6
-  sid2=$(source_id "$HEX_B")
-  if [ -n "$sid" ] && [ "$sid" = "$sid2" ] && path_ready "$HEX_B"; then
-    ok "두 번째 ffmpeg 송출 뒤에도 기존 송출 세션 유지 (교체 안 됨)"
-  else
-    ng "기존 송출 세션이 바뀜: 전 ${sid:-없음} → 후 ${sid2:-없음}"
-  fi
-  if $COMPOSE logs --since "$T0" mediamtx 2>/dev/null | grep -q "someone is already publishing to path 'live/$HEX_B'"; then
-    ok "MediaMTX가 두 번째 송출을 거부함 (someone is already publishing)"
-  else
-    ng "MediaMTX 로그에 두 번째 송출 거부 기록 없음"
-  fi
-
-  # Location 기반 세션 종료: WHIP 응답의 Location(/live/<hex32>/whip/<세션 secret>)에 Caddy 경유 DELETE.
-  # Location의 마지막 값은 Control API의 세션 id와 다른 값이다(id만으로는 종료할 수 없음).
-  loc=$(docker logs "$PUB1_ID" 2>&1 | grep -oE "location=https://[^,]+" | head -1 | cut -d= -f2-)
-  if [ -n "$loc" ]; then
-    lpath="/${loc#https://*/}"
-    # Location의 마지막 값은 세션 종료 자격증명이므로 출력에서 가린다(요청에는 원본을 쓴다).
-    info "Location: ${lpath%/*}/<redacted>"
-    r=$(probe DELETE "$BASE/live/$HEX_B/whip/$sid")
-    [ "${r% *}" = "404" ] && ok "세션 id로 DELETE → 404 (Location secret 없이 종료 불가)" || ng "세션 id로 DELETE → $r"
-    r=$(probe DELETE "${BASE}${lpath}")
-    [ "${r% *}" = "200" ] && [ "${r#* }" = "mediamtx" ] && ok "Location DELETE → 200 (mediamtx)" || ng "Location DELETE → $r"
-    wait_until 10 not_ready "$HEX_B" && ok "Location DELETE 뒤 경로 not ready (송출 종료)" || ng "Location DELETE 뒤에도 경로 ready"
-  else
-    ng "ffmpeg 로그에서 Location을 찾지 못함"
-  fi
+SMOKE_PUBLISH_CREDENTIAL=${SMOKE_PUBLISH_CREDENTIAL:-}
+SMOKE_PUBLISH_PATH_ID=${SMOKE_PUBLISH_PATH_ID:-}
+if [ -z "$SMOKE_PUBLISH_CREDENTIAL" ] || ! [[ "$SMOKE_PUBLISH_PATH_ID" =~ ^[0-9a-f]{32}$ ]]; then
+  sk "정상 자격증명 WHIP 송출 (SMOKE_PUBLISH_CREDENTIAL·SMOKE_PUBLISH_PATH_ID 없음)"
+  sk "Location DELETE 송출 종료 (정상 송출 없음)"
 else
-  ng "ffmpeg WHIP 송출 실패 (컨테이너 생성 실패 또는 20초 안에 ready 아님, 경로 상태 $(path_state "$HEX_B"))"
-  [ -n "$PUB1_ID" ] && info "$(docker logs "$PUB1_ID" 2>&1 | tail -5 | sed -E 's#(/(whip|whep)/)[0-9a-f-]{36}#\1<redacted>#g')"
+  publish yhs-streaming-smoke-pub1 "$SMOKE_PUBLISH_PATH_ID"
+  PUB1_ID=$PUB_ID
+  info "송출 경로: live/$SMOKE_PUBLISH_PATH_ID, 송출 컨테이너: ${PUB1_ID:0:12}"
+  if [ -n "$PUB1_ID" ] && wait_until 20 path_ready "$SMOKE_PUBLISH_PATH_ID"; then
+    ok "정상 자격증명 ffmpeg WHIP 송출 → live/<hex32> ready (Spring 인증 허용·Caddy 경유 POST·ICE UDP 성공)"
+    sid=$(source_id "$SMOKE_PUBLISH_PATH_ID")
+    info "송출 세션 id: ${sid:-없음}"
+    # Location 기반 세션 종료: WHIP 응답의 Location(/live/<hex32>/whip/<세션 secret>)에 Caddy 경유 DELETE.
+    loc=$(docker logs "$PUB1_ID" 2>&1 | grep -oE "location=https://[^,]+" | head -1 | cut -d= -f2-)
+    if [ -n "$loc" ]; then
+      lpath="/${loc#https://*/}"
+      info "Location: ${lpath%/*}/<redacted>"
+      r=$(probe DELETE "$BASE/live/$SMOKE_PUBLISH_PATH_ID/whip/$sid")
+      [ "${r% *}" = "404" ] && ok "세션 id로 DELETE → 404 (Location secret 없이 종료 불가)" || ng "세션 id로 DELETE → $r"
+      r=$(probe DELETE "${BASE}${lpath}")
+      [ "${r% *}" = "200" ] && [ "${r#* }" = "mediamtx" ] && ok "Location DELETE → 200 (mediamtx)" || ng "Location DELETE → $r"
+      wait_until 10 not_ready "$SMOKE_PUBLISH_PATH_ID" && ok "Location DELETE 뒤 경로 not ready (송출 종료)" \
+        || ng "Location DELETE 뒤에도 경로 ready"
+    else
+      ng "ffmpeg 로그에서 Location을 찾지 못함"
+    fi
+  else
+    ng "정상 자격증명 WHIP 송출 실패 (20초 안에 ready 아님, 경로 상태 $(path_state "$SMOKE_PUBLISH_PATH_ID"))"
+    [ -n "$PUB1_ID" ] && info "$(docker logs "$PUB1_ID" 2>&1 | tail -5 | redact)"
+  fi
 fi
 
 echo
-echo "== 결과: PASS ${pass} / FAIL ${fail}"
+echo "== 결과: PASS ${pass} / FAIL ${fail} / SKIP ${skip} (SKIP은 성공에 넣지 않는다)"
 [ "$fail" -eq 0 ]

@@ -146,6 +146,11 @@ class BroadcastServiceCreateTest {
         }
 
         @Override
+        public Optional<Broadcast> findActiveByStreamPathId(String streamPathId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<Broadcast> findActiveWithSessionsById(Long id) {
             throw new UnsupportedOperationException();
         }

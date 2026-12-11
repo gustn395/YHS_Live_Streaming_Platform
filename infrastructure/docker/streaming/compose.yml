@@ -1,8 +1,10 @@
 # Streaming MediaMTX 인프라(ST-W06). 같은 LAN 개발·검증 전용이며 운영 구성이 아니다.
 # - 결정: docs/streaming/decisions.md ST-D005~ST-D009, 실행 절차: docs/streaming/media-protocol.md 2장
 # - 실행(저장소 루트): docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml up -d
-# - 실행 전 이 폴더의 .env.example을 .env로 복사하고 STREAMING_LAN_IP를 설정한다(.env는 커밋하지 않는다).
-# - 송출 인증(ST-W09) 전에는 인터넷에 공개하지 않는다. 공유기 포트 포워딩을 하지 않는다(ST-D005).
+# - 실행 전 이 폴더의 .env.example을 .env로 복사하고 STREAMING_LAN_IP와 MediaMTX 인증 비밀 두 개를 설정한다(.env는 커밋하지 않는다).
+# - 송출·시청·Control API 인증은 Spring이 한다(ST-D019). Backend 시작 전·후 확인 절차는 media-protocol.md 2장(ST-D024).
+# - `docker compose config` 출력에는 인증 비밀이 들어가므로 화면·로그에 남기지 않는다.
+# - 인터넷에 공개하지 않는다. 공유기 포트 포워딩을 하지 않는다(ST-D005).
 # - POC Compose(poc/mediamtx-webrtc)와 같은 호스트 포트(8443·8189)를 쓰므로 동시에 띄우지 않는다.
 # - 이미지 태그는 패치 버전까지 고정한다(latest 금지). 바꾸면 smoke.sh 기대값과 media-protocol.md를 함께 고친다.
 name: yhs-streaming
@@ -15,6 +17,12 @@ services:
     environment:
       # 브라우저에 알릴 ICE 후보 주소(이 PC의 LAN IP). mediamtx.yml의 webrtcAdditionalHosts를 덮어쓴다.
       MTX_WEBRTCADDITIONALHOSTS: ${STREAMING_LAN_IP:?STREAMING_LAN_IP를 .env에 설정하세요}
+      # Spring 인증 엔드포인트(ST-D019). user:pass의 pass는 Spring의 STREAMING_MEDIAMTX_AUTH_SECRET과 같은 값이어야 한다.
+      # Spring은 호스트에서 실행하므로 host.docker.internal로 부른다. 포트는 Backend의 BACKEND_PORT와 같아야 한다.
+      MTX_AUTHHTTPADDRESS: http://mediamtx:${STREAMING_MEDIAMTX_AUTH_SECRET:?STREAMING_MEDIAMTX_AUTH_SECRET를 .env에 설정하세요}@host.docker.internal:${BACKEND_PORT:-8080}/internal/streaming/mediamtx/auth
+    extra_hosts:
+      # Docker Desktop은 host.docker.internal을 기본 제공한다. Linux Docker Engine에서도 같은 이름을 쓰도록 둔다.
+      - "host.docker.internal:host-gateway"
     volumes:
       - ../../mediamtx/mediamtx.yml:/mediamtx.yml:ro
     ports:

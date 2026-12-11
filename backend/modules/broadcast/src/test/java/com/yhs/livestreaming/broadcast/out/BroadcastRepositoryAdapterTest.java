@@ -167,6 +167,18 @@ class BroadcastRepositoryAdapterTest {
     }
 
     @Test
+    void findActiveByStreamPathIdExcludesLogicallyDeleted() { // BC-T077
+        Long active = repository.save(newBroadcast("7".repeat(32))).getId();
+        Long deleted = repository.save(newBroadcast("8".repeat(32))).getId();
+        markDeleted(deleted);
+
+        assertThat(repository.findActiveByStreamPathId("7".repeat(32))).get().extracting(Broadcast::getId)
+                .isEqualTo(active);
+        assertThat(repository.findActiveByStreamPathId("8".repeat(32))).isEmpty();
+        assertThat(repository.findActiveByStreamPathId("9".repeat(32))).isEmpty();
+    }
+
+    @Test
     void findActiveByOwnerReturnsOwnPagesNewestFirstWithIdTieBreak() { // BC-T005
         Long b1 = repository.save(Broadcast.create(7L, "1", null, "1".repeat(32))).getId();
         Long b2 = repository.save(Broadcast.create(7L, "2", null, "2".repeat(32))).getId();

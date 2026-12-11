@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionOperations;
@@ -47,6 +48,7 @@ class BroadcastLifecycleServiceTest {
     private static final long OWNER = 11L;
     private static final long OTHER = 12L;
     private static final Instant T0 = Instant.parse("2026-12-05T06:00:00Z");
+    private static final String PATH = "a".repeat(32);
 
     private final FakeRepository repository = new FakeRepository();
     private final FakeMembers members = new FakeMembers();
@@ -55,7 +57,7 @@ class BroadcastLifecycleServiceTest {
 
     @BeforeEach
     void setUp() {
-        broadcast = Broadcast.create(OWNER, "방송", null, "a".repeat(32));
+        broadcast = Broadcast.create(OWNER, "방송", null, PATH);
         repository.stored = broadcast;
         members.active.add(OWNER);
     }
@@ -474,9 +476,9 @@ class BroadcastLifecycleServiceTest {
     // ---- 상태·소유 조회 (BC-D056) ----
 
     @Test
-    void statusViewHasFourFieldsAndDeadlineOnlyWhileInterrupted() {
+    void statusViewHasFiveFieldsAndDeadlineOnlyWhileInterrupted() { // BC-T064 (BC-D073: streamPathId)
         assertThat(service(T0).findStatus(ID))
-                .contains(new BroadcastStatusView(ID, OWNER, BroadcastState.READY, null));
+                .contains(new BroadcastStatusView(ID, OWNER, BroadcastState.READY, null, PATH));
 
         UUID session = UUID.randomUUID();
         broadcast.start(session, T0);
@@ -486,13 +488,43 @@ class BroadcastLifecycleServiceTest {
         broadcast.interrupt(session, T0.plusSeconds(5));
         assertThat(service(T0).findStatus(ID))
                 .contains(new BroadcastStatusView(ID, OWNER, BroadcastState.INTERRUPTED,
-                        T0.plusSeconds(185)));
+                        T0.plusSeconds(185), PATH));
 
         broadcast.end(T0.plusSeconds(6));
         assertThat(broadcast.getReconnectDeadlineAt()).isNotNull(); // DB에는 마감이 남는다(BC-D020).
         assertThat(service(T0).findStatus(ID))
-                .contains(new BroadcastStatusView(ID, OWNER, BroadcastState.ENDED, null));
-        assertThat(BroadcastStatusView.class.getRecordComponents()).hasSize(4);
+                .contains(new BroadcastStatusView(ID, OWNER, BroadcastState.ENDED, null, PATH));
+        assertThat(BroadcastStatusView.class.getRecordComponents()).hasSize(5);
+    }
+
+    // ---- 송출 경로 조회 (BC-D073) ----
+
+    @Test
+    void statusByStreamPathIdReturnsSameViewAsIdLookup() { // BC-T077
+        ReflectionTestUtils.setField(broadcast, "id", ID);
+        UUID session = UUID.randomUUID();
+        broadcast.start(session, T0);
+        broadcast.interrupt(session, T0.plusSeconds(5));
+
+        assertThat(service(T0).findStatusByStreamPathId(PATH)).isEqualTo(service(T0).findStatus(ID))
+                .contains(new BroadcastStatusView(ID, OWNER, BroadcastState.INTERRUPTED, T0.plusSeconds(185), PATH));
+    }
+
+    @Test
+    void statusByStreamPathIdIsEmptyForMissingOrDeletedBroadcast() { // BC-T077
+        ReflectionTestUtils.setField(broadcast, "id", ID);
+        assertThat(service(T0).findStatusByStreamPathId("b".repeat(32))).isEmpty();
+        broadcast.softDelete(T0);
+        assertThat(service(T0).findStatusByStreamPathId(PATH)).isEmpty();
+    }
+
+    @Test
+    void statusByStreamPathIdRejectsMalformedValueWithoutQuery() { // BC-T077
+        for (String malformed : new String[] {null, "", "A".repeat(32), "a".repeat(31), "a".repeat(33), "g".repeat(32),
+                "../" + "a".repeat(29)}) {
+            assertThat(service(T0).findStatusByStreamPathId(malformed)).as(String.valueOf(malformed)).isEmpty();
+        }
+        assertThat(repository.pathLookups).isZero();
     }
 
     @Test
@@ -521,6 +553,16 @@ class BroadcastLifecycleServiceTest {
     /** 삭제 제외 조회만 쓰는 저장소 대역. id는 조회 키로만 쓴다. */
     private static final class FakeRepository implements BroadcastRepository {
         Broadcast stored;
+        int pathLookups;
+
+        @Override
+        public Optional<Broadcast> findActiveByStreamPathId(String streamPathId) {
+            pathLookups++;
+            if (stored == null || !stored.getStreamPathId().equals(streamPathId) || stored.getDeletedAt() != null) {
+                return Optional.empty();
+            }
+            return Optional.of(stored);
+        }
 
         @Override
         public Optional<Broadcast> findActiveById(Long id) {

@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import com.yhs.livestreaming.streaming.app.PublishProperties;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -27,6 +28,10 @@ class MediaMtxSessionClientTest {
 
     private HttpServer server;
     private final AtomicReference<String> requestedPath = new AtomicReference<>();
+    private final AtomicReference<String> authorization = new AtomicReference<>();
+    private static final String API_SECRET = "api-secret-0123456789abcdefghijklm";
+    private static final PublishProperties PUBLISH = new PublishProperties("auth-secret-0123456789abcdefghijk",
+            API_SECRET, null, null, null);
     private volatile Responder responder;
 
     @FunctionalInterface
@@ -39,6 +44,7 @@ class MediaMtxSessionClientTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             requestedPath.set(exchange.getRequestURI().getPath());
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             try {
                 responder.respond(exchange);
             } finally {
@@ -59,6 +65,24 @@ class MediaMtxSessionClientTest {
 
         assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.PUBLISHING);
         assertThat(requestedPath.get()).isEqualTo("/v3/webrtc/sessions/get/" + CONNECTION_ID);
+    }
+
+    @Test
+    void sendsControlApiSecretAsBasicAuthorization() { // ST-T039, ST-D019 (2)
+        respondJson(200, sessionJson(CONNECTION_ID.toString(), "publish", true));
+
+        client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID);
+
+        String expected = "Basic " + java.util.Base64.getEncoder().encodeToString(
+                (PublishProperties.CONTROL_API_USER + ":" + API_SECRET).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(authorization.get()).isEqualTo(expected);
+    }
+
+    @Test
+    void unauthorizedControlApiResponseIsUnknown() { // 비밀 불일치(MediaMTX 401)는 판정 불가
+        respondJson(401, "{\"status\":\"error\",\"error\":\"authentication error\"}");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
     }
 
     @Test
@@ -166,14 +190,14 @@ class MediaMtxSessionClientTest {
             closedPort = socket.getLocalPort();
         }
         MediaMtxSessionClient refused = new MediaMtxSessionClient(new MediaMtxProperties(
-                URI.create("http://127.0.0.1:" + closedPort), Duration.ofSeconds(1), Duration.ofSeconds(1)));
+                URI.create("http://127.0.0.1:" + closedPort), Duration.ofSeconds(1), Duration.ofSeconds(1)), PUBLISH);
 
         assertThat(refused.findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
     }
 
     private MediaMtxSessionClient client(Duration readTimeout) {
         URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
-        return new MediaMtxSessionClient(new MediaMtxProperties(base, Duration.ofSeconds(1), readTimeout));
+        return new MediaMtxSessionClient(new MediaMtxProperties(base, Duration.ofSeconds(1), readTimeout), PUBLISH);
     }
 
     private static String sessionJson(String id, String state, boolean established) {

@@ -299,6 +299,11 @@ class BroadcastAutoEndServiceTest {
         }
 
         @Override
+        public Optional<Broadcast> findActiveByStreamPathId(String streamPathId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<Broadcast> findActiveWithSessionsById(Long id) {
             lastProcessedIds.add(id);
             if (failingIds.contains(id)) {
