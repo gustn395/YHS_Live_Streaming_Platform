@@ -13,9 +13,10 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.context.NullSecurityContextRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 
 /**
- * MediaMTX 외부 HTTP 인증 엔드포인트 전용 보안 체인(ST-D019 (1)). global 체인보다 먼저 적용되고 {@code POST} 한 경로만 맡는다. 같은
+ * MediaMTX 전용 보안 체인(ST-D019 (1)·ST-D028). global 체인보다 먼저 적용되고 외부 HTTP 인증·송출 신호의 {@code POST} 두 경로만 맡는다. 같은
  * 경로의 다른 메서드와 다른 내부 경로는 이 체인에 걸리지 않아 global 체인(인증 필요)으로 간다. global 보안 체인·공개 경로 확장점은
  * 바꾸지 않는다.
  * <ul>
@@ -31,8 +32,9 @@ class MediaMtxAuthSecurityConfig {
     @Order(Ordered.HIGHEST_PRECEDENCE + 110)
     SecurityFilterChain mediaMtxAuthFilterChain(HttpSecurity http, PublishProperties properties) throws Exception {
         http
-                .securityMatcher(PathPatternRequestMatcher.withDefaults()
-                        .matcher(HttpMethod.POST, MediaMtxAuthController.PATH))
+                .securityMatcher(new OrRequestMatcher(
+                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, MediaMtxAuthController.PATH),
+                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, MediaMtxSignalController.PATH)))
                 .authorizeHttpRequests(authorize -> authorize.anyRequest().permitAll())
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

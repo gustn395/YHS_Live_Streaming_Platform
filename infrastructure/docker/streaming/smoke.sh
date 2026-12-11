@@ -90,6 +90,7 @@ BASE="https://${LAN_IP}:${HTTPS_PORT}"
 BACKEND_PORT_VALUE=$(read_env BACKEND_PORT)
 BACKEND="http://127.0.0.1:${BACKEND_PORT_VALUE:-8080}"
 AUTH_PATH="/internal/streaming/mediamtx/auth"
+SIGNAL_PATH="/internal/streaming/mediamtx/signals"
 API_USER="yhs-backend"
 basic() { printf 'Basic %s' "$(printf '%s:%s' "$1" "$2" | base64 | tr -d '\n')"; }
 # curl 인자에 비밀을 넣지 않도록 헤더는 파일로 넘긴다(-H @file).
@@ -189,7 +190,10 @@ pcfg=$(api_get /v3/config/paths/list)
 names=$(echo "$pcfg" | grep -oE '"name":"[^"]*"' | sort -u | tr '\n' ' ')
 [ "$names" = '"name":"~^live/[a-f0-9]{32}$" ' ] && ok "허용 경로는 live/<hex32>만: $names" || ng "경로 설정: ${names:-없음}"
 echo "$pcfg" | grep -q '"overridePublisher":false' && ok "overridePublisher=false (ST-D008)" || ng "overridePublisher가 false가 아님"
-echo "$pcfg" | grep -qE '"runOn(Available|Unavailable)":"[^"]' && ng "Hook 명령이 설정됨 (ST-W10 범위)" || ok "Hook 명령 미설정 (ST-W10에서 설정)"
+for hook in Available Unavailable; do
+  echo "$pcfg" | grep -qF "\"runOn$hook\":\"sh /publish-signal.sh ${hook,}\"" && ok "Hook runOn$hook 설정 (ST-D026)" || ng "Hook runOn$hook 설정 아님"
+done
+$COMPOSE exec -T mediamtx sh -c 'sh -n /publish-signal.sh' >/dev/null 2>&1 && ok "컨테이너의 publish-signal.sh 문법 정상" || ng "컨테이너의 publish-signal.sh 없음·문법 오류"
 
 echo "-- 3. Control API 비밀·허용 IP (ST-T012, ST-D009·ST-D019 (4))"
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @"$TMP/api.hdr" "$API/v3/paths/list")
@@ -242,6 +246,23 @@ code=$(auth_post "$TMP/auth.hdr" "{\"ip\":\"192.168.0.2\",\"action\":\"read\",\"
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @"$TMP/auth.hdr" "$BACKEND$AUTH_PATH")
 [ "$code" = "401" ] && ok "같은 경로 GET → 401 (전용 체인은 POST만, global 체인)" || ng "같은 경로 GET → $code (기대 401)"
 
+echo "-- 3c. Spring 송출 신호 엔드포인트 비밀 검사 (ST-T011, ST-D028, $BACKEND$SIGNAL_PATH)"
+signal_post() { # signal_post <헤더 파일 또는 -> <연결 식별자>
+  local hdr=()
+  [ "$1" != "-" ] && hdr=(-H @"$1")
+  curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X POST "${hdr[@]}" \
+    --data "event=unavailable&sourceType=webRTCSession&sourceId=$2&path=live/$HEX_A" "$BACKEND$SIGNAL_PATH"
+}
+unknown_id="00000000-0000-4000-8000-000000000000"
+code=$(signal_post - "$unknown_id")
+[ "$code" = "401" ] && ok "송출 신호 비밀 없음 → 401" || ng "송출 신호 비밀 없음 → $code (기대 401)"
+code=$(signal_post "$TMP/auth-wrong.hdr" "$unknown_id")
+[ "$code" = "401" ] && ok "송출 신호 틀린 비밀 → 401" || ng "송출 신호 틀린 비밀 → $code (기대 401)"
+code=$(signal_post "$TMP/auth.hdr" "not-a-uuid")
+[ "$code" = "400" ] && ok "올바른 비밀 + 잘못된 연결 식별자 → 400" || ng "올바른 비밀 + 잘못된 연결 식별자 → $code (기대 400)"
+code=$(signal_post "$TMP/auth.hdr" "$unknown_id")
+[ "$code" = "204" ] && ok "올바른 비밀 + 모르는 연결 식별자 → 204 (변화 없음)" || ng "올바른 비밀 + 모르는 연결 식별자 → $code (기대 204)"
+
 echo "-- 4. 포트 바인딩"
 p=$($COMPOSE port --protocol udp mediamtx 8189 2>/dev/null)
 [ -n "$p" ] && ok "8189/udp → $p" || ng "8189/udp 매핑 없음"
@@ -291,7 +312,7 @@ expect "하위 경로 /live/<hex32>/x/whip" 404 caddy POST "$BASE/live/$HEX_A/x/
 expect "/live/<hex32>/whip/<세션>/x" 404 caddy DELETE "$BASE/live/$HEX_A/whip/00000000-0000-4000-8000-000000000000/x"
 expect "/internal/streaming/auth" 404 caddy POST "$BASE/internal/streaming/auth"
 expect "$AUTH_PATH" 404 caddy POST "$BASE$AUTH_PATH"
-expect "/internal/streaming/hooks/ready" 404 caddy POST "$BASE/internal/streaming/hooks/ready"
+expect "$SIGNAL_PATH" 404 caddy POST "$BASE$SIGNAL_PATH"
 expect "/INTERNAL/x (대소문자 변형)" 404 caddy POST "$BASE/INTERNAL/x"
 out=$($COMPOSE exec -T mediamtx wget -qO- -T 5 --post-data 'v=0' --header 'Content-Type: application/sdp' http://127.0.0.1:8889/live/smoke/whip 2>&1)
 echo "$out" | grep -q '400' && ok "MediaMTX 직접: 허용하지 않은 경로 live/smoke 송출 → 400" || ng "MediaMTX 직접 live/smoke 응답: $out"

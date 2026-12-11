@@ -57,7 +57,7 @@
 
 ### streaming
 
-구현 중인 확정 규칙이다(송출 세션 저장 구조, broadcast 대사 포트, 송출 준비·Publish 인증(ST-W09)까지 구현, 송출 신호·시청 정보 등은 이후 작업). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
+구현 중인 확정 규칙이다(송출 세션 저장 구조, broadcast 대사 포트, 송출 준비·Publish 인증, 송출 신호, 시청 정보까지 구현, 재연결·종료 등은 이후 작업). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
 
 - 송출 세션 상태는 PREPARING·CONNECTING·ACTIVE·STOPPING·CLOSED·FAILED이고 정해진 전이만 허용한다([ST-D011](streaming/decisions.md#1-확정-결정)).
 - 방송당 유효 세션(끝나지 않은 PREPARING·CONNECTING·ACTIVE·STOPPING)은 하나다. 새 세션 요청은 기존 세션이 PREPARING이면 그 세션을 닫고(만료 전 CLOSED, 만료 FAILED) 새로 만들고, CONNECTING 이후면 거부한다. 다만 자격증명이 만료됐고 MediaMTX에 실제 연결이 없는 CONNECTING은 FAILED로 닫고 새로 만든다. 같은 세션을 두고 경쟁하면 한쪽만 반영되고 자동 재시도하지 않는다([ST-D012](streaming/decisions.md#1-확정-결정), [ST-D023](streaming/decisions.md#1-확정-결정)).
@@ -65,9 +65,10 @@
 - 송출 자격증명은 서버가 만든 256비트 난수이고, 원문은 저장·로깅하지 않고 SHA-256 해시만 저장한다([ST-D014](streaming/decisions.md#1-확정-결정)).
 - 송출 자격증명은 300초 동안 유효하고 Publish 인증을 한 번만 통과한다. 새 Publish마다 송출 허용을 다시 확인하며, 인증 거부는 송출 세션을 바꾸지 않는다([ST-D020](streaming/decisions.md#1-확정-결정)).
 - 시청(read)은 자격증명 없이 LIVE·INTERRUPTED 방송의 경로에서만 허용한다. 허용이 실제 재생 가능을 뜻하지는 않는다([ST-D021](streaming/decisions.md#1-확정-결정)).
+- MediaMTX 인증 요청은 streaming 전용 보안 체인이 받고, 방향별 비밀 두 개(기본값 없음, 없으면 기동 실패)로 검증하며 검증할 수 없으면 거부한다. global 보안 체인은 바꾸지 않는다([ST-D019](streaming/decisions.md#1-확정-결정)). 송출 시작·끊김 신호도 같은 인증 요청 비밀로 검증한다([ST-D028](streaming/decisions.md#1-확정-결정)).
+- 송출 신호는 중복되거나 순서가 바뀔 수 있다고 보고 처리한다. 끝난 송출 세션의 시작 신호로 방송을 LIVE로 만들지 않고, 끊김 신호는 그 세션이 현재 세션일 때만 방송을 INTERRUPTED로 바꾼다([ST-D025](streaming/decisions.md#1-확정-결정)). 송출 확인이 거부되면 송출 세션을 FAILED로 닫고, 그 세션으로 LIVE가 된 방송이면 INTERRUPTED로 바꾼다([ST-D027](streaming/decisions.md#1-확정-결정)).
 - 재생 정보는 공개이고, 존재하는 방송이면 상태와 관계없이 응답하되 재생 주소는 LIVE·INTERRUPTED일 때만 준다([ST-D031](streaming/decisions.md#1-확정-결정)). 송출 경로 식별자는 WHIP·WHEP 주소의 경로에만 포함하고 응답의 별도 필드로 내보내지 않는다([ST-D022](streaming/decisions.md#1-확정-결정)).
 - 송출 상태 조회의 송출 확인 여부는 DB에 기록된 송출 세션 상태만 뜻하고 실제 연결·재생 가능을 보장하지 않는다. 방송 상태와 일시적으로 달라도 정상이다([ST-D032](streaming/decisions.md#1-확정-결정)).
-- MediaMTX 인증 요청은 streaming 전용 보안 체인이 받고, 방향별 비밀 두 개(기본값 없음, 없으면 기동 실패)로 검증하며 검증할 수 없으면 거부한다. global 보안 체인은 바꾸지 않는다([ST-D019](streaming/decisions.md#1-확정-결정)).
 - broadcast 대사 포트의 송출 활성 여부는 MediaMTX의 실제 송출 세션으로 판정하고 DB 상태만으로 정하지 않는다. 조회 장애·Timeout·응답 이상은 비활성이 아니라 조회 불가다([ST-D015](streaming/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력

@@ -201,6 +201,11 @@ class StreamActivityLookupTest {
         }
 
         @Override
+        public java.util.List<StreamSession> findByConnectionId(String connectionId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<StreamSession> findByCredentialHash(String credentialHash) {
             throw new UnsupportedOperationException();
         }

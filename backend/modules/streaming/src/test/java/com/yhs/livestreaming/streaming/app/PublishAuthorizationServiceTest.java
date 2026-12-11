@@ -412,6 +412,11 @@ class PublishAuthorizationServiceTest {
         }
 
         @Override
+        public java.util.List<StreamSession> findByConnectionId(String connectionId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<StreamSession> findByCredentialHash(String credentialHash) {
             lookups++;
             return byId.values().stream().filter(s -> s.getCredentialHash().equals(credentialHash)).findFirst();

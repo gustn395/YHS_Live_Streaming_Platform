@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.streaming.app;
 
 import com.yhs.livestreaming.streaming.domain.StreamSession;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -26,4 +27,7 @@ public interface StreamSessionRepository {
 
     /** 자격증명 해시(SHA-256 소문자 hex)로 찾는다(ST-D014). 해시 변환은 호출자가 한다. */
     Optional<StreamSession> findByCredentialHash(String credentialHash);
+
+    /** MediaMTX 연결 식별자(소문자 정규 UUID)로 찾는다. DB 유일 제약이 없으므로 모두 돌려주고 유일성은 호출자가 확인한다. */
+    List<StreamSession> findByConnectionId(String connectionId);
 }

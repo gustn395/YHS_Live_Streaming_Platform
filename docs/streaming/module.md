@@ -36,15 +36,15 @@ broadcast가 구현한 판정을 streaming에서 다시 만들지 않는다([ST-
 
 ### 1.3 흐름
 
-확정 순서만 적는다. 신호를 받는 수단·재시도·대사 세부는 미결이다.
+확정 순서만 적는다. 대사 세부는 미결이다.
 
 - 송출 준비(ST-W09): 인증 → 송출 허용 조회·READY 확인 → (기존 유효 세션 처리: PREPARING 대체, 만료·실제 연결 없는 CONNECTING 대체, [ST-D012](decisions.md#1-확정-결정)·[ST-D023](decisions.md#1-확정-결정)) → 송출 세션 생성 → 단기 자격증명 발급([ST-D020](decisions.md#1-확정-결정)) → 응답. 이 단계에서 방송 상태는 바뀌지 않는다(원문 S-05).
-- 최초 시작(ST-W09·ST-W10): 브라우저 WHIP → Publish 인증(MediaMTX 외부 HTTP 인증, 1회 사용·송출 허용 재확인, [ST-D020](decisions.md#1-확정-결정)) → 실제 송출 시작 감지(Hook 내부 HTTP, [ST-D006](decisions.md#1-확정-결정)) → 세션 식별 → 송출 확인 명령 → LIVE.
-- 비정상 중단(ST-W10): 실제 송출 끊김 감지 → 현재 세션 확인 → 비정상 중단 명령 → INTERRUPTED(마감은 broadcast가 저장).
+- 최초 시작(ST-W09·ST-W10): 브라우저 WHIP → Publish 인증(MediaMTX 외부 HTTP 인증, 1회 사용·송출 허용 재확인, [ST-D020](decisions.md#1-확정-결정)) → 실제 송출 시작 감지(Hook 내부 HTTP, [ST-D006](decisions.md#1-확정-결정)) → 연결 식별자로 세션 식별 → 송출 확인 명령 → LIVE → 세션 재확인([ST-D025](decisions.md#1-확정-결정)). 거부되면 세션을 FAILED로 닫고 같은 세션의 비정상 중단 명령([ST-D027](decisions.md#1-확정-결정)).
+- 비정상 중단(ST-W10): 실제 송출 끊김 감지 → 세션 종료 커밋 → 같은 세션의 비정상 중단 명령 → INTERRUPTED(현재 세션 판정과 마감 저장은 broadcast, [ST-D025](decisions.md#1-확정-결정)).
 - 재연결(ST-W12): 재연결 요청 → 송출 허용 조회(INTERRUPTED·마감 전) → 새 송출 세션·새 자격증명 → 새 WHIP → 실제 송출 확인 → 송출 확인 명령(재연결 판정) → LIVE.
 - 명시적 종료(ST-W13): 종료 요청 → 종료 명령(ENDED 커밋) → 자격증명 폐기 → MediaMTX 연결 종료 → 종료 확인. 실패는 재시도·대사([ST-U04](decisions.md#2-미결)).
 - 대사(ST-W14): 세션 DB와 MediaMTX 실제 상태를 비교해 보정한다. 실행 시점·주기는 [ST-U11](decisions.md#2-미결).
-- 순서 역전·유실·재시도는 [ST-U02](decisions.md#2-미결)에서 정한다.
+- 순서 역전은 [ST-D025](decisions.md#1-확정-결정), 재시도는 [ST-D026](decisions.md#1-확정-결정)이다. 유실 보완은 [ST-U11](decisions.md#2-미결).
 
 ### 1.4 MediaMTX 연동 전제 (v1.21.4 기술 사실)
 
@@ -73,7 +73,7 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
 
 - Controller·Spec·Tag 이름은 원문 4.5(`ApiV1StreamingController`·`ApiV1StreamingSpec`·`Streaming`). Spec 방식은 [G-D008](../policy.md#3-공통-결정-이력)·[G-D012](../policy.md#3-공통-결정-이력), 오류 형식은 [G-D003](../policy.md#3-공통-결정-이력).
 - 쿠키 인증 POST는 CSRF 대상이다([G-D014](../policy.md#3-공통-결정-이력)). 공개 GET은 모듈이 공개 경로로 등록한다([G-D004](../policy.md#3-공통-결정-이력)).
-- 내부 API(원문 4.2): MediaMTX 인증 경로는 streaming 전용 보안 체인과 방향별 비밀로 검증한다([ST-D019](decisions.md#1-확정-결정), ST-W09). Hook은 내부 HTTP 요청으로 받는다([ST-D006](decisions.md#1-확정-결정), 구현 ST-W10).
+- 내부 API(원문 4.2): MediaMTX 인증 경로는 streaming 전용 보안 체인과 방향별 비밀로 검증한다([ST-D019](decisions.md#1-확정-결정), ST-W09). Hook은 내부 HTTP 요청으로 받고([ST-D006](decisions.md#1-확정-결정)) 같은 비밀과 정확한 POST 경로로 보호한다([ST-D028](decisions.md#1-확정-결정), 구현 ST-W10).
   외부 차단은 1.7이다. 공개 Swagger에서 제외(원문 4.2).
 - WHIP/WHEP 프로토콜 기술 문서는 REST 문서와 분리해 [media-protocol.md](media-protocol.md)에 둔다([ST-D010](decisions.md#1-확정-결정)).
 
@@ -115,7 +115,7 @@ stateDiagram-v2
 
 ## 2. As-Is
 
-2026-12-10 저장소 기준(ST-W09 반영).
+2026-12-11 저장소 기준(ST-W10·ST-W11 반영).
 
 - 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock·인증 주체·오류·OpenAPI), `:modules:broadcast`(공개 계약 `broadcast.app.api`만), springdoc(API 문서 주석, ST-W09), 테스트용
   Testcontainers PostgreSQL·Flyway(broadcast와 같은 묶음).
@@ -125,7 +125,7 @@ stateDiagram-v2
     허용되지 않은 전이는 `SessionTransitionOutcome.REJECTED`로 아무것도 바꾸지 않는다. `isCredentialExpired(now)`는 `now >= credentialExpiresAt`이고
     상태를 바꾸지 않는다(자격증명 만료와 세션 종료를 구분). 해시는 소문자 hex 64자만 받는다. 시각은 마이크로초로 자른다.
   - `domain/StreamSessionStatus`: 6상태, `VALID`(유효 4상태).
-  - `app/StreamSessionRepository`(포트: `save`·`saveAndFlush`·`findById`·`findValidByBroadcastId`·`findByCredentialHash`) ← `out/StreamSessionRepositoryAdapter`·`StreamSessionJpaRepository`.
+  - `app/StreamSessionRepository`(포트: `save`·`saveAndFlush`·`findById`·`findValidByBroadcastId`·`findByCredentialHash`·`findByConnectionId`(목록, 유일 제약·인덱스 없음)) ← `out/StreamSessionRepositoryAdapter`·`StreamSessionJpaRepository`.
     Adapter의 `saveAndFlush`가 예상된 경쟁(낙관적 잠금 실패, `ux_stream_sessions_valid_broadcast` 위반)을 판정해 포트 예외 `app/StreamSessionConflictException`으로
     던지고, 그 밖의 제약 위반(자격증명 해시 중복 등)은 Spring `DataIntegrityViolationException` 그대로 올린다. Hibernate 예외·제약 이름은 out 계층에만 있다.
   - `app/StreamSessionService.open(sessionId, broadcastId, publisherId, credentialHash, credentialExpiresAt[, ConnectingReplacement])` → `StreamSessionOpenResult`
@@ -148,7 +148,7 @@ stateDiagram-v2
     `media-public-base-url`(기본 `https://localhost:8443`, https 또는 loopback http, 경로·사용자 정보·쿼리·조각 없음). `publishUrl(streamPathId)`는
     `{base}/live/{streamPathId}/whip`. 고정 사용자 이름 `mediamtx`(인증 요청)·`yhs-backend`(Control API). 비밀은 in·out 계층이 이 app 클래스로 읽는다(app → out 의존 없음).
 - MediaMTX 외부 HTTP 인증(ST-W09, [ST-D019](decisions.md#1-확정-결정)~[ST-D021](decisions.md#1-확정-결정)):
-  - `in/MediaMtxAuthSecurityConfig`: 전용 `SecurityFilterChain`(`@Order(HIGHEST_PRECEDENCE + 110)`, `POST /internal/streaming/mediamtx/auth`만, permitAll, CSRF·세션·
+  - `in/MediaMtxAuthSecurityConfig`: 전용 `SecurityFilterChain`(`@Order(HIGHEST_PRECEDENCE + 110)`, `POST /internal/streaming/mediamtx/auth`와 송출 신호 `POST /internal/streaming/mediamtx/signals` 두 경로만, permitAll, CSRF·세션·
     요청 캐시·httpBasic·formLogin·logout 끔). `in/MediaMtxAuthSecretFilter`는 Bean이 아니라 이 체인에만 `AuthorizationFilter` 앞에 넣는다(전역 Servlet 필터 등록 없음).
     Basic 사용자 이름·비밀을 둘 다 상수 시간 비교하고 실패하면 본문 없는 401(`Cache-Control: no-store`). global 체인은 바꾸지 않았다.
   - `in/MediaMtxAuthController`(`@Hidden`): JSON 본문을 `in/dto/MediaMtxAuthBody`로 받아 app 입력 `app/MediaMtxAuthRequest`로 넘기고(둘 다 `toString`은 password·token을
@@ -160,6 +160,15 @@ stateDiagram-v2
     read는 `live/([0-9a-f]{32})` → `findStatusByStreamPathId`가 LIVE·INTERRUPTED일 때만, api는 사용자 이름·`api-secret` 상수 시간 비교와 허용 대역 확인.
     거부 로그는 action과 결과만 남긴다(자격증명·비밀·경로·IP 없음). 방송 상태 확인 뒤의 경쟁은 송출 확인(ST-W10)이 다시 확인한다.
   - `out/MediaMtxSessionClient`는 모든 Control API 요청에 Basic(`yhs-backend` + `api-secret`)을 붙인다. 401도 UNKNOWN이다.
+- 송출 신호(ST-W10, [ST-D025](decisions.md#1-확정-결정)~[ST-D028](decisions.md#1-확정-결정)):
+  - `in/MediaMtxSignalController`(`@Hidden`): 폼 파라미터 `event`·`sourceType`·`sourceId`·`path`를 받아 본문 없이 상태 코드로만 답한다. 처리했거나 거부가
+    확정되면 204, 형식 오류 400, 같은 연결 식별자의 세션이 둘 이상이면 409, 다시 보내야 하면 503. 비밀 오류 401은 전용 체인의 필터가 답한다.
+  - `app/PublishSignalService.handle(PublishSignal)`(`NEVER`) → `PublishSignalResult`(HANDLED·INVALID·AMBIGUOUS·RETRY). event(`available`·`unavailable`),
+    source type(`webRTCSession`), 정규 UUID, 경로(`live/[0-9a-f]{32}`)를 확인하고 연결 식별자로 세션을 찾는다. 세션이 없으면 아무것도 바꾸지 않고 HANDLED,
+    둘 이상이면 바꾸지 않고 AMBIGUOUS, 방송이 있는데 경로가 다르면 INVALID다.
+    시작: CONNECTING이면 `confirmPublish` → 커밋 뒤 다시 읽어 CONNECTING이면 ACTIVE(거부면 FAILED). 세션이 끝난 상태면(거부 포함) 같은 세션의 `interrupt`를 부른다.
+    끊김: 세션을 닫는 커밋 뒤 항상 같은 세션의 `interrupt`를 부른다. `CONFLICT`·세션 저장 경쟁·시스템 예외는 RETRY이고 예외 클래스 이름만 로그에 남긴다.
+  - Hook: `mediamtx.yml`의 `runOnAvailable`·`runOnUnavailable`이 `infrastructure/mediamtx/publish-signal.sh`를 실행한다([media-protocol.md](media-protocol.md) 1장).
 - 공개 시청 정보(ST-W11, [ST-D031](decisions.md#1-확정-결정)·[ST-D032](decisions.md#1-확정-결정)):
   - `in/ApiV1StreamingController`의 `GET /{id}/stream` → `in/dto/StreamPlaybackResponse`(broadcastId·status·playbackUrl), `GET /{id}/stream/status` →
     `in/dto/StreamStatusResponse`(broadcastId·status·publishConfirmed). `in/StreamingPublicEndpoints`가 두 경로를 GET·숫자 ID로만 공개한다([G-D004](../policy.md#3-공통-결정-이력)).
@@ -182,12 +191,12 @@ stateDiagram-v2
   - broadcast의 `ObjectProvider` 조회·구현체 누락 WARN은 그대로이고, 이제 운영 앱에서는 구현체가 있어 기동 LIVE 대사가 실행된다([broadcast module.md 2장](../broadcast/module.md#2-as-is)).
 - 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionServiceIntegrationTest`·
   `StreamActivityLookupTest`·`MediaMtxSessionClientTest`(JDK HttpServer 스텁)·`MediaMtxPropertiesTest`·`PublishCredentialsTest`·`PublishPropertiesTest`·
-  `PublishAuthorizationServiceTest`·`PublishAuthorizationIntegrationTest`·`StreamStartServiceTest`·`StreamPlaybackServiceTest`·`MediaMtxAuthBodyTest`, app `StreamingReconciliationIntegrationTest`(실제 구현체로 기동 LIVE 대사, 스텁은 Control API Basic 비밀이 없으면 401)·
-  `StreamingStartApiIntegrationTest`·`StreamingPlaybackApiIntegrationTest`·`MediaMtxAuthEndpointIntegrationTest`·`StreamingOpenApiIntegrationTest`(영속성·통합 클래스는 실제 PostgreSQL). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh). 실행 결과는 [regression-log.md](regression-log.md).
+  `PublishAuthorizationServiceTest`·`PublishAuthorizationIntegrationTest`·`StreamStartServiceTest`·`StreamPlaybackServiceTest`·`PublishSignalServiceTest`·`MediaMtxAuthBodyTest`, app `StreamingReconciliationIntegrationTest`(실제 구현체로 기동 LIVE 대사, 스텁은 Control API Basic 비밀이 없으면 401)·
+  `StreamingStartApiIntegrationTest`·`StreamingPlaybackApiIntegrationTest`·`MediaMtxAuthEndpointIntegrationTest`·`MediaMtxSignalEndpointIntegrationTest`·`StreamingOpenApiIntegrationTest`(영속성·통합 클래스는 실제 PostgreSQL). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh). 실행 결과는 [regression-log.md](regression-log.md).
 
 ## 3. 공개 API
 
-- REST API: `POST /api/v1/broadcasts/{id}/start`(송출 준비, 1.5·[ST-D023](decisions.md#1-확정-결정)), 공개 조회 `GET /api/v1/broadcasts/{id}/stream`·`/stream/status`([ST-D031](decisions.md#1-확정-결정)·[ST-D032](decisions.md#1-확정-결정)). 내부 엔드포인트 `POST /internal/streaming/mediamtx/auth`는 MediaMTX 전용이고
+- REST API: `POST /api/v1/broadcasts/{id}/start`(송출 준비, 1.5·[ST-D023](decisions.md#1-확정-결정)), 공개 조회 `GET /api/v1/broadcasts/{id}/stream`·`/stream/status`([ST-D031](decisions.md#1-확정-결정)·[ST-D032](decisions.md#1-확정-결정)). 내부 엔드포인트 `POST /internal/streaming/mediamtx/auth`·`/internal/streaming/mediamtx/signals`는 MediaMTX 전용이고
   API 문서에 싣지 않는다(Caddy가 외부 전달을 막는다).
 - 다른 모듈에 내보내는 것은 broadcast 대사 포트 `ActiveStreamLookup`의 구현체 `StreamActivityLookup` Bean뿐이다(계약은 broadcast 소유).
 
@@ -195,7 +204,7 @@ stateDiagram-v2
 
 - To-Be 의존 방향은 1.1과 [BC-D007](../broadcast/decisions.md#1-확정-결정)이다. 현재 코드 의존은 global(JPA 공통 설정·BaseTimeEntity·Clock, 인증 주체 `AuthenticatedMember`·`@CurrentMember`, `BusinessException`·`ErrorCode`·`CommonErrorCode`, `OpenApiConfig`)과
 broadcast 공개 계약(`broadcast.app.api`의 `ActiveStreamLookup`·`ActiveStreamStatus`, `BroadcastQueryApi`의 `checkPublishAllowance`·`findStatus`·`findStatusByStreamPathId`,
-`BroadcastStatusView`·`BroadcastState`·`PublishAllowance`)이고 member 의존은 없다(회원 상태는 broadcast 송출 허용이 확인한다).
+`BroadcastTransitionApi`의 `confirmPublish`·`interrupt`, `BroadcastTransitionResult`, `BroadcastStatusView`·`BroadcastState`·`PublishAllowance`)이고 member 의존은 없다(회원 상태는 broadcast 송출 허용이 확인한다).
 
 ## 5. 데이터 모델
 
