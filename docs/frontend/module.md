@@ -74,6 +74,8 @@ BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a3
   [regression-log.md](regression-log.md). Node `^24.15.0`(`engines`), `.nvmrc` 24.
 - 개발 서버: 5173 `strictPort`, `/api` proxy 대상은 저장소 루트 `.env`의 `FRONTEND_API_PROXY_TARGET`(없으면 `http://localhost:8080`,
   예시는 루트 `.env.example`). `VITE_` 변수는 쓰지 않는다.
+  `/live/` proxy(WHIP·WHEP, [FE-D110](streaming/decisions.md#1-확정-결정)) 대상은 `FRONTEND_MEDIA_PROXY_TARGET`(없으면 `https://localhost:8443`)이고, 인증서 검증은 loopback 대상일 때만
+  생략한다(`scripts/mediaProxy.ts`). 미디어를 쓰려면 로컬 Backend에 `STREAMING_MEDIA_PUBLIC_BASE_URL=http://localhost:5173`을 준다.
 - 스크립트: `lint`(ESLint), `typecheck`(`tsc -b --noEmit`: app·test·node·e2e 4개 tsconfig), `test`(Vitest, jsdom, `src/**`·`scripts/**`·`e2e/support/**`의
   `*.test.ts`), `build`(`tsc -b` → `vite build` → `node scripts/checkDist.ts`), `e2e`·`e2e:smoke`(Playwright. CI는 `.github/workflows/e2e-ci.yml`이
   `e2e`에 `--grep-invert @slow`(PR) 또는 인자 없이(main push·수동) 실행, [FE-D044](decisions.md#1-확정-결정)).
