@@ -5,7 +5,7 @@ import { useAuth } from '../../features/auth/useAuth';
 import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
 import { readBroadcastId } from '../../features/broadcast/detailId';
 import { useBroadcastDetail } from '../../features/broadcast/useBroadcastDetail';
-import { PcStudio } from '../../features/streaming/PcStudio';
+import { Studio } from '../../features/streaming/Studio';
 import { STUDIO_TEXT } from '../../features/streaming/studioText';
 import { apiClient } from '../apiClient';
 import styles from './BroadcastListPage.module.css';
@@ -73,7 +73,7 @@ function StudioSection({ id }: { id: number }) {
               {retry}
             </div>
           )}
-          <PcStudio client={apiClient} broadcast={broadcast} onActiveChange={setActive} />
+          <Studio client={apiClient} broadcast={broadcast} onActiveChange={setActive} />
         </>
       );
     }
