@@ -147,7 +147,7 @@ public class PublishAuthorizationService {
             return MediaMtxAuthResult.DENIED_READ;
         }
         return broadcasts.findStatusByStreamPathId(matcher.group(1))
-                .filter(view -> view.status() == BroadcastState.LIVE || view.status() == BroadcastState.INTERRUPTED)
+                .filter(view -> PlaybackPolicy.isViewable(view.status()))
                 .map(view -> MediaMtxAuthResult.ALLOWED)
                 .orElse(MediaMtxAuthResult.DENIED_READ);
     }
