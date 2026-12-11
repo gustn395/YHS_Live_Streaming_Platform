@@ -72,7 +72,7 @@
 - 재생 정보는 공개이고, 존재하는 방송이면 상태와 관계없이 응답하되 재생 주소는 LIVE·INTERRUPTED일 때만 준다([ST-D031](streaming/decisions.md#1-확정-결정)). 송출 경로 식별자는 WHIP·WHEP 주소의 경로에만 포함하고 응답의 별도 필드로 내보내지 않는다([ST-D022](streaming/decisions.md#1-확정-결정)).
 - 송출 상태 조회의 송출 확인 여부는 DB에 기록된 송출 세션 상태만 뜻하고 실제 연결·재생 가능을 보장하지 않는다. 방송 상태와 일시적으로 달라도 정상이다([ST-D032](streaming/decisions.md#1-확정-결정)).
 - broadcast 대사 포트의 송출 활성 여부는 MediaMTX의 실제 송출 세션으로 판정하고 DB 상태만으로 정하지 않는다. 조회 장애·Timeout·응답 이상은 비활성이 아니라 조회 불가다([ST-D015](streaming/decisions.md#1-확정-결정)).
-- streaming은 10초마다 송출 세션·방송 상태와 MediaMTX의 실제 송출을 비교해 놓친 신호를 보정하고, 끝난 세션·종료되거나 삭제된 방송·DB에 없는 송출을 끊는다. 실패한 조회를 근거로 상태를 바꾸거나 끊지 않는다([ST-D039](streaming/decisions.md#1-확정-결정)~[ST-D041](streaming/decisions.md#1-확정-결정)). 송출 확인이 거부된 송출은 바로 한 번 끊고 실패하면 대사가 끊으며, 노출이 끝나는 시간은 보장하지 않는다([ST-D042](streaming/decisions.md#1-확정-결정)).
+- streaming은 이전 주기가 끝나고 10초 뒤마다(실제 간격은 10초에 주기 실행 시간을 더한 값) 송출 세션·방송 상태와 MediaMTX의 실제 송출을 비교해 놓친 신호를 보정하고, 끝난 세션·종료되거나 삭제된 방송·DB에 없는 송출을 끊는다. 실패한 조회를 근거로 상태를 바꾸거나 끊지 않는다([ST-D039](streaming/decisions.md#1-확정-결정)~[ST-D041](streaming/decisions.md#1-확정-결정)). 송출 확인이 거부된 송출은 바로 한 번 끊고 실패하면 대사가 차단을 다시 시도하며, 노출이 끝나는 시간은 보장하지 않는다([ST-D042](streaming/decisions.md#1-확정-결정)).
 - 송출 준비·재연결 중 MediaMTX 조회 장애(연결 실패·Timeout·5xx)는 503이고, 다른 송출이 진행 중인 409와 구분한다([ST-D043](streaming/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력

@@ -106,28 +106,32 @@ public class PublishSignalService {
         if (otherPath) {
             return PublishSignalResult.INVALID;
         }
-        return available ? onAvailable(session) : onUnavailable(session);
+        return available ? onAvailable(session).result() : onUnavailable(session);
     }
 
-    /** 시작 신호 처리. 신호가 유실된 송출에는 대사가 부른다(ST-D040). */
-    PublishSignalResult onAvailable(StreamSession session) {
+    /**
+     * 시작 신호 처리. 신호가 유실된 송출에는 대사가 부른다(ST-D040). 방금 읽은 세션을 받는다. 그래도 읽은 뒤 끝날 수 있어 송출 확인 뒤
+     * 다시 읽고 보상한다(ST-D025).
+     */
+    StartOutcome onAvailable(StreamSession session) {
         if (!session.isValid()) {
             return interruptAndKick(session);
         }
         if (session.getStatus() != StreamSessionStatus.CONNECTING) {
-            return PublishSignalResult.HANDLED; // 이미 확인됐거나 종료 중이다
+            return new StartOutcome(PublishSignalResult.HANDLED, false); // 이미 확인됐거나 종료 중이다
         }
         BroadcastTransitionResult result = transitions.confirmPublish(session.getBroadcastId(), session.getPublisherId(),
                 session.getId());
         if (result == BroadcastTransitionResult.CONFLICT) {
-            return PublishSignalResult.RETRY;
+            return new StartOutcome(PublishSignalResult.RETRY, false);
         }
         boolean confirmed = result == BroadcastTransitionResult.CHANGED
                 || result == BroadcastTransitionResult.ALREADY_APPLIED;
         if (!confirmed) {
             log.info("송출 확인 거부: result={}", result);
         }
-        return settle(session.getId(), confirmed) ? PublishSignalResult.HANDLED : interruptAndKick(session);
+        return settle(session.getId(), confirmed) ? new StartOutcome(PublishSignalResult.HANDLED, false)
+                : interruptAndKick(session);
     }
 
     /**
@@ -169,19 +173,23 @@ public class PublishSignalService {
     }
 
     /**
-     * 끝난 세션의 송출이 시작됐다(송출 확인 거부 등). 비정상 중단(보상)을 마친 뒤 그 연결을 한 번 끊는다(ST-D042). 끊지 못해도 결과는
-     * 같고 대사가 다시 끊는다(ST-D041). 이미 사라진 연결이면 아무 일도 없다.
+     * 끝난 세션의 송출이 시작됐다(송출 확인 거부 등). 비정상 중단(보상)을 마친 뒤 그 연결을 한 번 끊는다(ST-D042). 끊지 못해도 신호
+     * 처리 결과는 같고 대사가 다시 시도한다(ST-D041). 이미 사라진 연결이면 아무 일도 없다.
      */
-    private PublishSignalResult interruptAndKick(StreamSession session) {
+    private StartOutcome interruptAndKick(StreamSession session) {
         PublishSignalResult result = interrupt(session);
-        if (result == PublishSignalResult.HANDLED) {
-            try {
-                StreamStartService.canonicalUuid(session.getConnectionId()).ifPresent(media::kick);
-            } catch (RuntimeException ex) {
-                log.warn("거부된 송출 차단 실패: type={}", ex.getClass().getName());
-            }
+        if (result != PublishSignalResult.HANDLED) {
+            return new StartOutcome(result, false);
         }
-        return result;
+        try {
+            boolean outage = StreamStartService.canonicalUuid(session.getConnectionId()).map(media::kick)
+                    .filter(kicked -> kicked == MediaKickResult.RETRYABLE)
+                    .isPresent();
+            return new StartOutcome(result, outage);
+        } catch (RuntimeException ex) {
+            log.warn("거부된 송출 차단 실패: type={}", ex.getClass().getName());
+            return new StartOutcome(result, true);
+        }
     }
 
     private PublishSignalResult interrupt(StreamSession session) {
@@ -192,6 +200,10 @@ public class PublishSignalService {
 
     private StreamSession reread(UUID sessionId) {
         return sessions.findById(sessionId).orElseThrow(() -> new IllegalStateException("stream session disappeared"));
+    }
+
+    /** 시작 신호 처리 결과와, 끝난 세션의 연결을 끊다가 미디어 서버 장애를 만났는지(대사의 연속 장애 판단용. Hook 응답에는 쓰지 않는다). */
+    record StartOutcome(PublishSignalResult result, boolean kickOutage) {
     }
 
     /** 정규 UUID 표기일 때만 소문자로 돌려준다(저장 값과 같은 표기). {@code UUID.fromString}은 짧은 구획도 받으므로 다시 비교한다. */

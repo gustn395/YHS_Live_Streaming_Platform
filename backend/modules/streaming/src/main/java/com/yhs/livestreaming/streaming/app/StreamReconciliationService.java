@@ -11,8 +11,10 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -63,6 +65,8 @@ public class StreamReconciliationService {
     private UUID lastCorrected = FIRST;
     private long lastLive;
     private String lastKicked = "";
+    /** 둘 이상의 세션이 쓰던 연결. 풀린 것을 다시 조회해 확인한 뒤에만 지운다. */
+    private final Set<UUID> duplicated = new HashSet<>();
 
     StreamReconciliationService(StreamSessionRepository sessions, BroadcastQueryApi broadcasts,
                                 BroadcastTransitionApi transitions, MediaSessionReader reader, MediaSessionKicker kicker,
@@ -128,7 +132,7 @@ public class StreamReconciliationService {
                     return confirmIfPathPublisher(session, connectionId.get());
                 }
             }
-            case ABSENT -> signals.onUnavailable(session);
+            case ABSENT -> onlySession(connectionId.get()).ifPresent(signals::onUnavailable);
             case UNKNOWN -> { }
             case UNAVAILABLE -> {
                 return false;
@@ -139,7 +143,8 @@ public class StreamReconciliationService {
 
     /**
      * 경로의 현재 송출자일 때만 시작으로 본다(ST-D044). 연결 성립 뒤 송출자로 등록되지 못하고 끝나는 연결로 방송을 시작하지 않는다. 삭제된
-     * 방송은 확인할 경로가 없어 남은 송출 차단에 맡긴다. 조회 장애면 false다.
+     * 방송은 확인할 경로가 없어 남은 송출 차단에 맡긴다. 조회하는 동안 세션이 끝났을 수 있어 다시 읽은 세션을 넘긴다(ST-D025 (3)).
+     * 조회하거나 거부된 송출을 끊다가 미디어 서버 장애를 만나면 false다.
      */
     private boolean confirmIfPathPublisher(StreamSession session, UUID connectionId) {
         Optional<BroadcastStatusView> broadcast = broadcasts.findStatus(session.getBroadcastId());
@@ -148,9 +153,48 @@ public class StreamReconciliationService {
         }
         PublishSessionState state = reader.findPathPublisher(broadcast.get().streamPathId(), connectionId);
         if (state == PublishSessionState.PUBLISHING) {
-            signals.onAvailable(session);
+            Optional<StreamSession> latest = onlySession(connectionId);
+            return latest.isEmpty() || !signals.onAvailable(latest.get()).kickOutage();
         }
         return state != PublishSessionState.UNAVAILABLE;
+    }
+
+    /** 그 연결을 쓰는 세션을 다시 읽는다. 둘 이상이면 어느 쪽인지 알 수 없어 비운다(Hook과 같다). */
+    private Optional<StreamSession> onlySession(UUID connectionId) {
+        List<StreamSession> found = readByConnection(connectionId);
+        if (found.size() > 1) {
+            reportDuplicate(connectionId);
+            return Optional.empty();
+        }
+        return found.stream().findFirst();
+    }
+
+    /**
+     * 지금 DB에 있는 값을 읽는다. {@code NEVER}는 트랜잭션은 없어도 동기화를 켜서, 자기 트랜잭션이 없는 조회들이 한 주기 동안 영속성
+     * 컨텍스트 하나를 함께 쓴다. 그대로 읽으면 앞에서 읽은 낡은 엔티티가 나오므로 새 트랜잭션(새 영속성 컨텍스트)에서 읽는다.
+     */
+    private List<StreamSession> readByConnection(UUID connectionId) {
+        return transactions.execute(status -> sessions.findByConnectionId(connectionId.toString()));
+    }
+
+    private void reportDuplicate(UUID connectionId) {
+        duplicated.add(connectionId);
+        failures.failed(DUPLICATE, "연결 식별자 중복");
+    }
+
+    /** 다시 조회해 겹치지 않거나, 송출이 끝나고 유효한 세션도 남지 않은 중복을 지운다. 모두 풀리면 복구를 남긴다. */
+    private void checkDuplicates(List<UUID> publishing) {
+        if (duplicated.isEmpty()) {
+            return;
+        }
+        duplicated.removeIf(connectionId -> {
+            List<StreamSession> found = readByConnection(connectionId);
+            return found.size() <= 1
+                    || !publishing.contains(connectionId) && found.stream().noneMatch(StreamSession::isValid);
+        });
+        if (duplicated.isEmpty()) {
+            failures.recovered(DUPLICATE);
+        }
     }
 
     /** 현재 세션이 끝났거나 없는데 LIVE로 남은 방송을 중단한다(ST-D040 (2)). */
@@ -181,8 +225,8 @@ public class StreamReconciliationService {
         Attempts attempts = new Attempts();
         boolean all = forEach(KICK, afterLastKicked(publishing.get()), () -> attempts.count >= BATCH,
                 connectionId -> lastKicked = connectionId.toString(), connectionId -> kickIfLeft(connectionId, attempts));
-        if (all && !attempts.duplicated) {
-            failures.recovered(DUPLICATE);
+        if (all) {
+            run(DUPLICATE, () -> checkDuplicates(publishing.get()));
         }
     }
 
@@ -195,10 +239,9 @@ public class StreamReconciliationService {
     }
 
     private boolean kickIfLeft(UUID connectionId, Attempts attempts) {
-        List<StreamSession> found = sessions.findByConnectionId(connectionId.toString());
+        List<StreamSession> found = readByConnection(connectionId);
         if (found.size() > 1) {
-            failures.failed(DUPLICATE, "연결 식별자 중복");
-            attempts.duplicated = true;
+            reportDuplicate(connectionId);
             return true;
         }
         if (found.isEmpty()) {
@@ -265,6 +308,5 @@ public class StreamReconciliationService {
 
     private static final class Attempts {
         private int count;
-        private boolean duplicated;
     }
 }

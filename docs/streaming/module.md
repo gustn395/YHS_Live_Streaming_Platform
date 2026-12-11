@@ -166,10 +166,12 @@ stateDiagram-v2
   - `in/StreamReconciliationRunner`: 기동 완료(`ApplicationReadyEvent`) 뒤 전용 단일 스레드(`stream-reconcile-`)에서 10초 fixed delay로 `reconcile()`을 부른다.
     `streaming.reconciliation.enabled=false`면 만들지 않는다(기본 true, 자동 테스트 프로필은 false). 앱 종료 때 스레드를 중단하고 최대 5초 기다린다.
   - `app/StreamReconciliationService.reconcile()`(한 스레드에서만 부름): ① 만료 PREPARING → FAILED ② 연결 식별자가 있는 유효 세션을 MediaMTX 단건 조회와 비교해 `PublishSignalService`의
-    시작·끊김 처리를 그대로 부름(시작은 `findPathPublisher`로 경로의 현재 송출자가 그 연결일 때만, [ST-D044](decisions.md#1-확정-결정)) ③ `BroadcastQueryApi.findLiveBroadcasts`의 방송에서 현재 세션이 없거나 끝났으면 `interrupt`(세션 조회가 예외면 건드리지 않음) ④ MediaMTX 송출 목록을 먼저,
+    시작·끊김 처리를 그대로 부름(시작은 `findPathPublisher`로 경로의 현재 송출자가 그 연결일 때만, [ST-D044](decisions.md#1-확정-결정). 부르기 직전에 연결 식별자로 세션을 다시 읽고, 둘 이상이면 바꾸지 않음) ③ `BroadcastQueryApi.findLiveBroadcasts`의 방송에서 현재 세션이 없거나 끝났으면 `interrupt`(세션 조회가 예외면 건드리지 않음) ④ MediaMTX 송출 목록을 먼저,
     DB 세션·방송 상태를 나중에 읽어 남은 송출을 `stopOnce` 또는 `kick`으로 끊음. ①~③은 대상 100건, ④는 종료 시도 100건이 상한이고 단계·대상마다 예외를 격리한다.
     처리 위치는 필드에만 두고 끝에 닿으면 처음부터다. 연속 장애 3번이면 그 단계만 멈추고 다음 주기에 이어 간다.
-  - 거부된 송출: `PublishSignalService`가 세션 FAILED 커밋과 `interrupt`(HANDLED) 뒤 kick을 한 번 부르고 결과·예외는 무시한다.
+    연결 식별자 조회는 새 트랜잭션에서 한다(`NEVER`도 동기화는 켜서 자기 트랜잭션이 없는 조회들이 한 주기 동안 영속성 컨텍스트 하나를 쓰고, 그대로 읽으면 앞에서 읽은 낡은 엔티티가 나온다).
+    중복 연결은 필드에 기억했다가 다시 조회해 풀린 것을 확인한 뒤에만 복구를 기록한다.
+  - 거부된 송출: `PublishSignalService`가 세션 FAILED 커밋과 `interrupt`(HANDLED) 뒤 kick을 한 번 부른다. 결과·예외는 Hook 응답을 바꾸지 않고, 대사가 부른 경우에만 장애(RETRYABLE·예외)를 ②의 연속 장애로 센다.
   - `app/RepeatedFailureLog`: 작업·원인별로 처음 한 번, 그 뒤 1분에 한 번, 복구 한 번만 기록한다(`MediaMtxSessionClient`·대사가 사용).
 - MediaMTX 외부 HTTP 인증(ST-W09, [ST-D019](decisions.md#1-확정-결정)~[ST-D021](decisions.md#1-확정-결정)):
   - `in/MediaMtxAuthSecurityConfig`: 전용 `SecurityFilterChain`(`@Order(HIGHEST_PRECEDENCE + 110)`, `POST /internal/streaming/mediamtx/auth`와 송출 신호 `POST /internal/streaming/mediamtx/signals` 두 경로만, permitAll, CSRF·세션·

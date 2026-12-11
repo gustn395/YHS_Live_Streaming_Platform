@@ -31,6 +31,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -190,6 +191,50 @@ class StreamReconciliationServiceTest {
 
         assertThat(unreadable.getStatus()).isEqualTo(StreamSessionStatus.ACTIVE);
         assertThat(gone.getStatus()).isEqualTo(StreamSessionStatus.CLOSED);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CONNECTING,PUBLISHING", "CONNECTING,ABSENT", "ACTIVE,ABSENT"})
+    void sessionsSharingAConnectionAreNotCorrected(StreamSessionStatus status, PublishSessionState state,
+                                                   CapturedOutput output) {
+        StreamSession first = session(1, status);
+        StreamSession second = sessions.add(2, 2L, status, first.getConnectionId());
+        media.lookup = id -> state;
+        publishing(first);
+
+        service.reconcile();
+
+        assertThat(List.of(first, second)).extracting(StreamSession::getStatus).containsExactly(status, status);
+        assertThat(broadcasts.calls).isEmpty();
+        assertThat(media.kicked).isEmpty();
+        assertThat(output).contains("연결 식별자 중복");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void kickOutageOfRefusedPublishersStopsTheStep(boolean exception) {
+        IntStream.rangeClosed(1, 5).forEach(n -> session(n, StreamSessionStatus.CONNECTING));
+        broadcasts.confirm = BroadcastTransitionResult.REJECTED;
+        media.kick = MediaKickResult.RETRYABLE;
+        media.kickError = exception ? new IllegalStateException("boom") : null;
+
+        service.reconcile();
+        assertThat(media.kicked).containsExactlyElementsOf(connections(1, 3));
+
+        service.reconcile();
+        assertThat(media.kicked).containsExactlyElementsOf(connections(1, 5));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MediaKickResult.class, names = "RETRYABLE", mode = EnumSource.Mode.EXCLUDE)
+    void kickResultThatIsNotAnOutageDoesNotStopTheStep(MediaKickResult result) {
+        IntStream.rangeClosed(1, 5).forEach(n -> session(n, StreamSessionStatus.CONNECTING));
+        broadcasts.confirm = BroadcastTransitionResult.REJECTED;
+        media.kick = result;
+
+        service.reconcile();
+
+        assertThat(media.kicked).containsExactlyElementsOf(connections(1, 5));
     }
 
     // ---- 공정성 (ST-T047, ST-D039 (2)) ----
@@ -414,6 +459,75 @@ class StreamReconciliationServiceTest {
     }
 
     @Test
+    void duplicatedConnectionIsNotReportedAsRecoveredWhenItsLookupFails(CapturedOutput output) {
+        StreamSession duplicated = duplicatedPublisher();
+        service.reconcile();
+
+        sessions.failingConnections.add(duplicated.getConnectionId());
+        service.reconcile();
+
+        assertThat(output).contains("연결 식별자 중복").doesNotContain("송출 세션 식별 복구");
+    }
+
+    /** 중복을 확인하다 실패해도 남은 송출 차단의 실패로 기록하지 않는다. */
+    @Test
+    void failedDuplicateCheckIsNotLoggedAsKickFailure(CapturedOutput output) {
+        StreamSession first = session(1, StreamSessionStatus.CONNECTING);
+        sessions.add(2, 2L, StreamSessionStatus.CONNECTING, first.getConnectionId());
+        media.lookup = id -> PublishSessionState.ABSENT;
+        service.reconcile();
+
+        sessions.failingConnections.add(first.getConnectionId()); // 송출 목록에는 없어 차단 단계는 조회하지 않는다
+        service.reconcile();
+
+        assertThat(output).contains("송출 세션 식별 실패: cause=").doesNotContain("남은 송출 차단 실패");
+    }
+
+    /** 장애(3번 연속)와 처리량 상한(100건)으로 멈춘 경우. */
+    @ParameterizedTest
+    @EnumSource(value = MediaKickResult.class, names = {"RETRYABLE", "FAILED"})
+    void duplicatedConnectionIsNotReportedAsRecoveredWhenTheStepStopsEarly(MediaKickResult kick, CapturedOutput output) {
+        duplicatedPublisher();
+        media.kick = kick;
+        IntStream.rangeClosed(3, 152).forEach(n -> publishing(media.unknown(n)));
+
+        IntStream.range(0, 6).forEach(i -> service.reconcile());
+
+        assertThat(output).contains("연결 식별자 중복").doesNotContain("송출 세션 식별 복구");
+    }
+
+    @Test
+    void duplicatedConnectionIsNotReportedAsRecoveredWhileItsSessionsAreStillUsed(CapturedOutput output) {
+        StreamSession first = session(1, StreamSessionStatus.CONNECTING);
+        sessions.add(2, 2L, StreamSessionStatus.CONNECTING, first.getConnectionId());
+        media.lookup = id -> PublishSessionState.ABSENT; // 송출 목록에는 없다
+
+        IntStream.range(0, 3).forEach(i -> service.reconcile());
+
+        assertThat(output).contains("연결 식별자 중복").doesNotContain("송출 세션 식별 복구");
+    }
+
+    @Test
+    void duplicatedConnectionIsReportedAsRecoveredWhenOnlyOneSessionIsLeft(CapturedOutput output) {
+        StreamSession duplicated = duplicatedPublisher();
+        service.reconcile();
+
+        sessions.byId.remove(sessionId(2).toString());
+        service.reconcile();
+
+        assertThat(output).containsOnlyOnce("송출 세션 식별 복구");
+        assertThat(media.kicked).containsExactly(UUID.fromString(duplicated.getConnectionId()));
+    }
+
+    /** 끝난 세션 둘이 같은 연결 식별자를 가진 송출. */
+    private StreamSession duplicatedPublisher() {
+        StreamSession duplicated = session(1, StreamSessionStatus.CLOSED);
+        sessions.add(2, 2L, StreamSessionStatus.CLOSED, duplicated.getConnectionId());
+        publishing(duplicated);
+        return duplicated;
+    }
+
+    @Test
     void sessionStaysStoppingWhenKickFails() {
         StreamSession session = session(1, StreamSessionStatus.ACTIVE);
         broadcasts.states.put(1L, BroadcastState.ENDED);
@@ -551,6 +665,7 @@ class StreamReconciliationServiceTest {
         Function<UUID, PublishSessionState> lookup = id -> PublishSessionState.PUBLISHING;
         Function<UUID, PublishSessionState> publisher = id -> PublishSessionState.PUBLISHING;
         MediaKickResult kick = MediaKickResult.STOPPED;
+        RuntimeException kickError;
         List<UUID> listed = new ArrayList<>();
         final List<UUID> looked = new ArrayList<>();
         final List<UUID> kicked = new ArrayList<>();
@@ -579,6 +694,9 @@ class StreamReconciliationServiceTest {
         @Override
         public MediaKickResult kick(UUID connectionId) {
             kicked.add(connectionId);
+            if (kickError != null) {
+                throw kickError;
+            }
             return kick;
         }
     }

@@ -92,7 +92,7 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
   Backend 시작 **전**에는 Compose 설정만 확인하고(비밀 두 개가 Backend와 같은 값: 인증 요청 비밀이 다르면 모든 요청 거부이고 기동 LIVE 대사도 UNKNOWN으로 재시도만 반복, Control API 비밀이 다르면 smoke 확인만 실패(대사는 Backend 값끼리 비교해 영향 없음), `BACKEND_PORT` 일치, `api-base-url`이 이 Compose의 `127.0.0.1:9997`),
   시작 **뒤**에 smoke로 인증 왕복(Control API 비밀 200)과 실제 송출 경로를 확인한다([ST-D024](decisions.md#1-확정-결정) (2)). 기동 대사가 시작 직후 대상을 조회하므로
   같은 포트에 다른 MediaMTX(POC Compose 등)가 떠 있지 않은지 시작 전에 `docker ps`로 확인한다.
-  Streaming 대사([ST-D041](decisions.md#1-확정-결정))는 10초마다 같은 URL의 MediaMTX를 보고 DB에 없는 송출을 끊는다. 다른 Backend·DB가 쓰는 MediaMTX를 가리키면 그쪽의 정상 송출이 끊긴다.
+  Streaming 대사([ST-D041](decisions.md#1-확정-결정))는 이전 주기가 끝나고 10초 뒤마다 같은 URL의 MediaMTX를 보고 DB에 없는 송출을 끊는다. 다른 Backend·DB가 쓰는 MediaMTX를 가리키면 그쪽의 정상 송출이 끊긴다.
 - 화면 공유 선택창은 사용자 동작으로만 뜬다. 자동화 플래그(`--auto-select-desktop-capture-source`)로 고른 화면은 프레임이 오지 않고 화면 오디오가
   가짜 오디오로 바뀌었으므로 실제 검증에 쓰지 않는다([regression-log.md](regression-log.md) 2026-12-07).
 

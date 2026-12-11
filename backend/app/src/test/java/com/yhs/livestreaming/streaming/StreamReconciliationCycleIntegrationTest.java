@@ -3,8 +3,11 @@ package com.yhs.livestreaming.streaming;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 
 import com.sun.net.httpserver.HttpServer;
 import com.yhs.livestreaming.broadcast.app.BroadcastAutoEndService;
@@ -38,6 +41,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
@@ -63,6 +68,7 @@ class StreamReconciliationCycleIntegrationTest {
     private static volatile boolean down;
     private static volatile Runnable duringList;
     private static volatile Runnable duringKick;
+    private static volatile Runnable duringPathLookup;
     private static final HttpServer MEDIA_SERVER = startMediaServer();
 
     @DynamicPropertySource
@@ -107,6 +113,7 @@ class StreamReconciliationCycleIntegrationTest {
         down = false;
         duringList = () -> { };
         duringKick = () -> { };
+        duringPathLookup = () -> { };
         jdbc.update("DELETE FROM stream_sessions");
         jdbc.update("DELETE FROM broadcast_stream_sessions");
         jdbc.update("DELETE FROM broadcasts");
@@ -184,6 +191,58 @@ class StreamReconciliationCycleIntegrationTest {
         together(reconciliation::reconcile, () -> signal("unavailable", publish));
         assertThat(status(publish)).isEqualTo("CLOSED");
         assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+    }
+
+    // ---- 송출 확인과 끊김의 경쟁 (ST-T010·ST-T022, ST-D025) ----
+
+    /** 대사가 세션을 읽은 뒤, 송출 확인 전에 끊김이 커밋됐다. 송출 확인을 부르지 않는다. */
+    @Test
+    void disconnectCommittedAfterSessionWasReadDoesNotStartTheBroadcast() {
+        Publish publish = connecting();
+        duringPathLookup = () -> signal("unavailable", publish);
+
+        reconciliation.reconcile();
+
+        verify(transitions, never()).confirmPublish(anyLong(), anyLong(), any());
+        assertThat(status(publish)).isEqualTo("FAILED");
+        assertThat(broadcastStatus()).isEqualTo("READY");
+    }
+
+    /** 송출 확인을 부르기로 정한 뒤 끊김이 커밋됐다(송출 확인 커밋의 앞·뒤). 보상이 LIVE를 되돌린다. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void disconnectCommittedAroundConfirmIsCompensated(boolean afterConfirm) {
+        Publish publish = connecting();
+        doAnswer(call -> {
+            if (!afterConfirm) {
+                signal("unavailable", publish);
+            }
+            Object result = call.callRealMethod();
+            if (afterConfirm) {
+                signal("unavailable", publish);
+            }
+            return result;
+        }).when(transitions).confirmPublish(anyLong(), anyLong(), any());
+
+        reconciliation.reconcile();
+
+        assertThat(status(publish)).isEqualTo("FAILED");
+        assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+        assertThat(KICKED).containsExactly(publish.connection());
+    }
+
+    @RepeatedTest(10)
+    void reconciliationAndDisconnectTogetherNeverLeaveLive() throws Exception {
+        Publish publish = connecting();
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        CompletableFuture.allOf(race(barrier, reconciliation::reconcile), race(barrier, () -> {
+            while (signal("unavailable", publish) != PublishSignalResult.HANDLED) { // Hook의 재전송(ST-D026)
+                Thread.onSpinWait();
+            }
+        })).get(30, TimeUnit.SECONDS);
+
+        assertThat(status(publish)).isIn("FAILED", "CLOSED");
+        assertThat(broadcastStatus()).isIn("READY", "INTERRUPTED");
     }
 
     // ---- 장애·복구 (ST-T023) ----
@@ -302,6 +361,18 @@ class StreamReconciliationCycleIntegrationTest {
         assertThat(status(started[0])).isEqualTo("CONNECTING");
     }
 
+    /** 신호 보정이 먼저 읽은 세션이 그 뒤 끝났다. 차단 단계는 앞서 읽은 상태가 아니라 지금 상태로 판단한다. */
+    @Test
+    void publisherWhoseSessionEndedDuringTheCycleIsKicked() {
+        Publish publish = live();
+        duringList = () -> signal("unavailable", publish);
+
+        reconciliation.reconcile();
+
+        assertThat(status(publish)).isEqualTo("CLOSED");
+        assertThat(KICKED).containsExactly(publish.connection());
+    }
+
     @Test
     void publisherStartedWhileOldOneIsKickedSurvives() {
         Publish old = live();
@@ -388,6 +459,7 @@ class StreamReconciliationCycleIntegrationTest {
     private static HttpServer startMediaServer() {
         duringList = () -> { };
         duringKick = () -> { };
+        duringPathLookup = () -> { };
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/v3/webrtc/sessions/list", exchange -> {
@@ -401,6 +473,7 @@ class StreamReconciliationCycleIntegrationTest {
                 write(exchange, PUBLISHING.contains(id) ? 200 : 404, PUBLISHING.contains(id) ? json(id) : NOT_FOUND);
             });
             server.createContext("/v3/paths/get/live/", exchange -> {
+                duringPathLookup.run();
                 String path = exchange.getRequestURI().getPath();
                 UUID id = PATH_PUBLISHERS.get(path.substring(path.lastIndexOf('/') + 1));
                 write(exchange, id == null ? 404 : 200, id == null ? "{\"status\":\"error\",\"error\":\"path not found\"}"
