@@ -5,6 +5,7 @@ import com.yhs.livestreaming.global.openapi.OpenApiConfig;
 import com.yhs.livestreaming.streaming.in.dto.StreamPlaybackResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStartResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStatusResponse;
+import com.yhs.livestreaming.streaming.in.dto.StreamStopResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -18,10 +19,10 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 /**
- * 송출 제어·공개 시청 정보 API의 Swagger Spec(원문 4.4, G-D008). 컨트롤러가 이 인터페이스를 구현한다. 송출 준비·재연결은 Access 쿠키와 CSRF 헤더
+ * 송출 제어·공개 시청 정보 API의 Swagger Spec(원문 4.4, G-D008). 컨트롤러가 이 인터페이스를 구현한다. 송출 준비·재연결·종료는 Access 쿠키와 CSRF 헤더
  * ({@code X-XSRF-TOKEN}, G-D014)가 모두 필요하고, 재생 정보·송출 상태는 공개다.
  */
-@Tag(name = "Streaming", description = "송출 준비·재연결·시청 정보")
+@Tag(name = "Streaming", description = "송출 준비·재연결·종료·시청 정보")
 public interface ApiV1StreamingSpec {
 
     String PROBLEM_DETAIL_REF = "#/components/schemas/ProblemDetail";
@@ -78,6 +79,28 @@ public interface ApiV1StreamingSpec {
     })
     ResponseEntity<StreamStartResponse> reconnect(@Parameter(description = "방송 ID", example = "10") long id,
                                                   @Parameter(hidden = true) AuthenticatedMember me);
+
+    @Operation(summary = "종료",
+            description = "본인의 LIVE·INTERRUPTED 방송을 ENDED로 바꾸고 남은 송출 연결을 끊는다. 이미 ENDED여도 200이며 남은 연결을 다시 끊는다. "
+                    + "송출 연결을 끊지 못해도 방송은 ENDED로 남고 mediaStopped가 false이므로, 그때는 다시 요청한다.",
+            security = {@SecurityRequirement(name = OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME),
+                    @SecurityRequirement(name = OpenApiConfig.CSRF_HEADER_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "종료 결과",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = StreamStopResponse.class))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "타인 방송(AUTH_ACCESS_DENIED) 또는 CSRF 실패(AUTH_CSRF_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "아직 시작하지 않은 방송(STREAM_NOT_STOPPABLE), 동시 요청 "
+                    + "경쟁(STREAM_SESSION_CONFLICT, 다시 요청 가능)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<StreamStopResponse> stop(@Parameter(description = "방송 ID", example = "10") long id,
+                                            @Parameter(hidden = true) AuthenticatedMember me);
 
     @Operation(summary = "재생 정보",
             description = "누구나 조회할 수 있다. 방송이 있으면 상태와 관계없이 200이고, WHEP 재생 주소는 LIVE·INTERRUPTED일 때만 준다. "

@@ -409,6 +409,11 @@ class PublishSignalServiceTest {
         }
 
         @Override
+        public java.util.List<StreamSession> findByBroadcastId(long broadcastId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<StreamSession> findByCredentialHash(String credentialHash) {
             throw new UnsupportedOperationException();
         }

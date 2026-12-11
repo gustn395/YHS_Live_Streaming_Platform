@@ -30,8 +30,8 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 | ST-T016 | 마감 안 재연결 | INTERRUPTED에서 마감 전 소유자가 새 세션으로 재연결하고 실제 송출 확인 뒤 LIVE로 복구된다. 같은 방송 ID 유지. FE 화면 기준: [FE-T100](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | S-08, STR-12, BRD-10 | BC-D010, BC-D054, BC-D059, ST-D034, ST-D035 | ST-W12, ST-W16 |
 | ST-T017 | 마감 경과 재연결 | 마감 직전은 허용되고 정각·이후 재연결 요청은 409 `STREAM_RECONNECT_EXPIRED`로 거부되며 새 세션·자격증명을 만들지 않는다. 마감 전에 받은 자격증명도 정각부터 Publish 인증이 거부되고, 인증 뒤 마감이 지나면 송출 확인이 거부되어 LIVE가 되지 않는다(판정은 모두 broadcast 결과) | S-08, STR-13 | BC-D010, BC-D054, BC-D055, ST-D034, ST-D035 | ST-W12 |
 | ST-T018 | 재연결 권한·세션 구분 | 미인증 401, 타인 방송·회원 비ACTIVE 403, 방송 없음 404이고, 이전에 쓴 세션으로는 재연결되지 않는다. INTERRUPTED가 아닌 방송(READY·LIVE·ENDED)은 409 `STREAM_NOT_RECONNECTABLE`이다. 거부되면 세션·자격증명을 만들지 않고 응답은 Spec과 같다. 재연결 뒤 늦게 온 옛 세션의 신호는 LIVE 방송을 중단시키지 않는다 | S-08 | BC-D055, BC-D056, BC-D059, ST-D025, ST-D035 | ST-W12 |
-| ST-T019 | 명시적 종료 | LIVE·INTERRUPTED에서 소유자 종료는 ENDED를 먼저 커밋하고 그 뒤 자격증명 폐기·실제 송출 연결 종료로 송출이 실제로 끊긴다. 타인 거부, 중복 종료 멱등. FE 화면 기준: [FE-T101](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | S-09, STR-14, BRD-12 | BC-D008, BC-D060 | ST-W13, ST-W16 |
-| ST-T020 | 종료 뒤 차단 보장 | 연결 종료 실패를 재시도하고, 종료 응답 유실 뒤 멱등 재시도에서도 차단을 확인한다. ENDED 방송의 신규 송출은 거부된다 | S-09, 11.4 | BC-D008, ST-U04 | ST-W13, ST-W14 |
+| ST-T019 | 명시적 종료 | LIVE·INTERRUPTED에서 소유자 종료는 ENDED를 먼저 커밋하고 그 뒤 자격증명 폐기·실제 송출 연결 종료로 송출이 실제로 끊긴다. 미인증 401, CSRF 없음·타인 403, 방송 없음 404, READY 409 `STREAM_NOT_STOPPABLE`이고 거부되면 세션·연결을 바꾸지 않는다. 유효한 인증을 가진 소유자는 회원이 ACTIVE가 아니어도 종료할 수 있다. 중복 종료는 멱등이다. 실제 MediaMTX 종료 실측 1회를 포함한다. FE 화면 기준: [FE-T101](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | S-09, STR-14, BRD-12 | BC-D008, BC-D060, ST-D036, ST-D037 | ST-W13, ST-W16 |
+| ST-T020 | 종료 뒤 차단 보장 | 연결 종료 실패를 재시도하고, 이미 ENDED인 방송의 재요청에서도 연결 식별자가 있는 모든 세션(FAILED·CLOSED 포함)을 다시 끊는다. 확인하지 못하면 ENDED를 유지하고 `mediaStopped`는 false다. ENDED 방송의 신규 송출은 거부된다 | S-09, 11.4 | BC-D008, ST-D036, ST-D037, ST-U04 | ST-W13, ST-W14 |
 | ST-T021 | 재시작 대사 | 서버·MediaMTX 재시작 뒤 송출 세션 상태가 실제 미디어와 맞춰지고 broadcast 기동 LIVE 대사가 대사 포트로 동작한다 | S-11, STR-17, BRD-15 | BC-D063, ST-D015, ST-U11 | ST-W14, ST-W16 |
 | ST-T022 | 신호 누락 보정 | 신호가 누락돼도 실제 상태 재조회로 보정되고, DB의 활성 세션이 실제로 없으면 정리된다(끊김 신호 유실로 방송 INTERRUPTED·세션 ACTIVE로 남은 경우 포함) | S-11, 11.5 | ST-U11 | ST-W14 |
 | ST-T023 | MediaMTX 장애 | MediaMTX 조회·제어 장애는 비활성으로 오판하지 않고 오류 응답(Spec)으로 알리며 복구 뒤 정합성이 맞는다. ST-W08 몫: Control API 세션 조회의 Timeout(connect 1초·read 2초, Client 안 재시도 없음)·연결 실패·5xx·400·응답 형식 오류는 대사 포트에서 조회 불가(UNAVAILABLE)다([ST-D015](decisions.md#1-확정-결정)·[ST-D016](decisions.md#1-확정-결정)). 오류 응답(Spec)과 복구 뒤 정합성은 ST-W14. `MediaMtxSessionClientTest`, `MediaMtxPropertiesTest` | STR-19, 4.5, 11.5 | BC-D007, ST-D015, ST-D016, ST-U11 | ST-W08, ST-W14, ST-W16 |
@@ -56,14 +56,16 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 | ST-T042 | Hook 전송 스크립트 | 실측: 연결 실패·5xx는 2초 간격 최대 10회 보내고 400·401·403은 바로 멈춘다. 시작 Hook 실행 중 송출이 끊겨도 남은 재전송만 이어 가고, HTTP 타임아웃과 최대 실행 시간 안에 프로세스가 끝난다. 비밀이 출력에 없다 | S-10, 11.5 | ST-D026 | ST-W10 |
 | ST-T043 | 재연결의 옛 세션 대체 | MediaMTX 조회가 정상 404이면 CONNECTING(자격증명 만료 전 포함)은 FAILED, ACTIVE는 CLOSED가 되고 새 세션이 생긴다. 송출 중·장애·Timeout·응답 이상이면 409 `STREAM_SESSION_IN_USE`이고 기존 세션은 바뀌지 않는다. STOPPING은 대체되지 않는다. 조회는 트랜잭션 밖이고, 조회하는 동안 송출 허용·마감이나 세션 ID·상태·연결 식별자가 바뀌면 대체하지 않는다. 새 세션 INSERT가 실패하면 옛 세션 종료도 롤백된다(실제 PostgreSQL). `/start`의 대체 규칙(ST-T036·ST-T038)은 그대로다 | S-08, STR-10 | ST-D033 | ST-W12 |
 | ST-T044 | 동시·순차 재연결 | 같은 세션을 대체하려는 동시 재연결은 하나만 성공한다. 앞 요청이 만든 PREPARING을 다음 요청이 차례로 대체하는 것은 허용된다. 어느 경우든 방송당 유효 세션은 최대 하나이고, 대체된 세션의 자격증명은 Publish 인증에서 거부된다(실제 PostgreSQL) | 5.3, STR-10 | ST-D012, ST-D033 | ST-W12 |
+| ST-T045 | 연결 종료 결과와 재시도 | kick 200과 JSON `session not found` 404만 종료 확인이고, 그 밖의 응답(404 본문의 형식 오류 포함)은 미확인이다. 연결 실패·Timeout·5xx만 1번 재시도하고, 확인하지 못하면 후속 대상을 처리하지 않는다. 실패하면 ACTIVE였던 세션은 STOPPING, CONNECTING은 CONNECTING으로 남고 FAILED·CLOSED는 어느 경우에도 바뀌지 않는다. kick은 트랜잭션 밖이고 로그에 비밀값이 없다 | S-09, 11.4 | ST-D037, ST-D038 | ST-W13 |
+| ST-T046 | 종료 경쟁 | 실제 PostgreSQL에서 종료와 Publish 인증이 겹치면 인증이 먼저 커밋된 CONNECTING은 끊고, 종료가 먼저면 인증이 거부된다. 종료 대상을 읽은 뒤 생긴 PREPARING은 Publish가 거부된다. 연결 종료 중 송출 신호가 CLOSED·FAILED로 바꾼 세션을 덮어쓰지 않는다. 다시 읽는 횟수를 넘거나 확인할 수 없으면 `mediaStopped`는 false다. 종료 명령 `CONFLICT`는 1번 재시도 뒤 409 `STREAM_SESSION_CONFLICT`다 | S-09, 5.3 | ST-D036, ST-D037 | ST-W13, ST-W16 |
 
 ## 2. 집계
 
-2026-12-11 ST-W12(Issue #111) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-11 ST-W13(Issue #116) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| ST-T 전체 | 44 (BE 합격 기준 40, FE 추적 4) |
+| ST-T 전체 | 46 (BE 합격 기준 42, FE 추적 4) |
 | 원문 기능 요구사항 S-01~S-12 | 12/12 추적 |
 | 원문 테스트 명세 STR-01~STR-20 | 20/20 추적 |
 | 넘겨받은 BRD-08~BRD-15·POC-10 | 9/9 추적 |

@@ -352,7 +352,8 @@ class MediaMtxSignalEndpointIntegrationTest {
     @Test
     void refusalDoesNotInterruptAnotherSessionsLive() throws Exception {
         send("available");
-        jdbc.update("UPDATE stream_sessions SET status = 'CLOSED', ended_at = now() WHERE id = ?", session);
+        // started_at은 JVM 시계, now()는 DB 시계라 DB가 조금 늦으면 시각 순서 제약에 걸린다
+        jdbc.update("UPDATE stream_sessions SET status = 'CLOSED', ended_at = GREATEST(now(), started_at) WHERE id = ?", session);
         String other = UUID.randomUUID().toString();
         UUID refused = connecting(other, "b");
 

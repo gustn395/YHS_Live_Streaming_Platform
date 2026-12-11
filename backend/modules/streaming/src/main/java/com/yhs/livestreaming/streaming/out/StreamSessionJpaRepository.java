@@ -12,6 +12,8 @@ interface StreamSessionJpaRepository extends JpaRepository<StreamSession, UUID> 
 
     Optional<StreamSession> findByBroadcastIdAndStatusIn(Long broadcastId, Collection<StreamSessionStatus> statuses);
 
+    List<StreamSession> findByBroadcastIdOrderByCreatedAtDesc(Long broadcastId);
+
     Optional<StreamSession> findByCredentialHash(String credentialHash);
 
     List<StreamSession> findByConnectionId(String connectionId);

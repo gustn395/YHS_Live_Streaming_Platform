@@ -147,7 +147,8 @@ public class StreamStartService {
                 .isPresent();
     }
 
-    private static Optional<UUID> canonicalUuid(String value) {
+    /** 정규 UUID 문자열이면 그 값. */
+    static Optional<UUID> canonicalUuid(String value) {
         if (value == null) {
             return Optional.empty();
         }

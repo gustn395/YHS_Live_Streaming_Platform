@@ -5,9 +5,11 @@ import com.yhs.livestreaming.global.auth.CurrentMember;
 import com.yhs.livestreaming.streaming.app.StartedStream;
 import com.yhs.livestreaming.streaming.app.StreamPlaybackService;
 import com.yhs.livestreaming.streaming.app.StreamStartService;
+import com.yhs.livestreaming.streaming.app.StreamStopService;
 import com.yhs.livestreaming.streaming.in.dto.StreamPlaybackResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStartResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStatusResponse;
+import com.yhs.livestreaming.streaming.in.dto.StreamStopResponse;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,18 +20,20 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 송출 제어(ST-W09·ST-W12)와 공개 시청 정보(ST-W11) REST. global 보안 체인이 인증·CSRF를 먼저 검사한다(G-D004, G-D014). 송출자는
- * 인증 주체에서만 꺼낸다. 오류는 ProblemDetail이다(ST-D023 (1)·ST-D035).
+ * 송출 제어(ST-W09·ST-W12·ST-W13)와 공개 시청 정보(ST-W11) REST. global 보안 체인이 인증·CSRF를 먼저 검사한다(G-D004, G-D014). 송출자는
+ * 인증 주체에서만 꺼낸다. 오류는 ProblemDetail이다(ST-D023 (1)·ST-D035·ST-D036).
  */
 @RestController
 @RequestMapping("/api/v1/broadcasts")
 public class ApiV1StreamingController implements ApiV1StreamingSpec {
 
     private final StreamStartService streams;
+    private final StreamStopService stops;
     private final StreamPlaybackService playbacks;
 
-    ApiV1StreamingController(StreamStartService streams, StreamPlaybackService playbacks) {
+    ApiV1StreamingController(StreamStartService streams, StreamStopService stops, StreamPlaybackService playbacks) {
         this.streams = streams;
+        this.stops = stops;
         this.playbacks = playbacks;
     }
 
@@ -43,6 +47,12 @@ public class ApiV1StreamingController implements ApiV1StreamingSpec {
     @PostMapping("/{id:\\d+}/reconnect")
     public ResponseEntity<StreamStartResponse> reconnect(@PathVariable long id, @CurrentMember AuthenticatedMember me) {
         return issued(streams.reconnect(id, me.memberId()));
+    }
+
+    @Override
+    @PostMapping("/{id:\\d+}/stop")
+    public ResponseEntity<StreamStopResponse> stop(@PathVariable long id, @CurrentMember AuthenticatedMember me) {
+        return ResponseEntity.ok(StreamStopResponse.from(stops.stop(id, me.memberId())));
     }
 
     @Override

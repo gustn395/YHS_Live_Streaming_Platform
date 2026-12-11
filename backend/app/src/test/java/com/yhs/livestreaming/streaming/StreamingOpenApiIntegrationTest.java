@@ -65,6 +65,32 @@ class StreamingOpenApiIntegrationTest {
                         "STREAM_SESSION_CONFLICT");
     }
 
+    @Test
+    void stopSpecDocumentsResponsesAndLimits() throws Exception { // ST-D036
+        String operation = "$.paths['/api/v1/broadcasts/{id}/stop'].post";
+        String docs = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(operation + ".security.length()").value(1))
+                .andExpect(jsonPath(operation + ".security[0].accessTokenCookie").exists())
+                .andExpect(jsonPath(operation + ".security[0].csrfHeader").exists())
+                .andExpect(jsonPath(operation + ".responses.length()").value(5))
+                .andExpect(jsonPath(operation + ".responses['200'].content['application/json'].schema['$ref']")
+                        .value("#/components/schemas/StreamStopResponse"))
+                .andExpect(jsonPath(operation + ".responses['401']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(operation + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(operation + ".responses['404']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(operation + ".responses['409']" + PROBLEM).value(PROBLEM_REF))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((String) JsonPath.read(docs, operation + ".responses['409'].description"))
+                .contains("STREAM_NOT_STOPPABLE", "STREAM_SESSION_CONFLICT");
+        Map<String, Object> fields = JsonPath.read(docs, "$.components.schemas.StreamStopResponse.properties");
+        assertThat(fields).containsOnlyKeys("broadcastId", "status", "mediaStopped");
+        assertThat((String) JsonPath.read(docs,
+                "$.components.schemas.StreamStopResponse.properties.mediaStopped.description"))
+                .contains("보장하지 않는다");
+    }
+
     @ParameterizedTest
     @CsvSource({"/stream, StreamPlaybackResponse", "/stream/status, StreamStatusResponse"})
     void publicReadSpecNeedsNoAuthentication(String path, String schema) throws Exception { // ST-W11 몫

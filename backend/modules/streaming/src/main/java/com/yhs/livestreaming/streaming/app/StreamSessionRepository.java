@@ -25,6 +25,9 @@ public interface StreamSessionRepository {
     /** 방송의 유효 세션(끝나지 않은 상태, ST-D012). 부분 UNIQUE 때문에 많아야 하나다. */
     Optional<StreamSession> findValidByBroadcastId(long broadcastId);
 
+    /** 방송의 모든 송출 세션(끝난 세션 포함), 최근에 만든 순서(ST-D037). */
+    List<StreamSession> findByBroadcastId(long broadcastId);
+
     /** 자격증명 해시(SHA-256 소문자 hex)로 찾는다(ST-D014). 해시 변환은 호출자가 한다. */
     Optional<StreamSession> findByCredentialHash(String credentialHash);
 
