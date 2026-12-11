@@ -42,7 +42,7 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
-| ST-FE-01 | ST-FE-02 | Streaming API·WebRTC 공통 기반 | ST-W09~ST-W11 Spec(Mock 가능) | 공통 API Client·인증 기반 재사용, Streaming API 타입·호출, WHIP/WHEP 연결·PeerConnection·MediaStream 생명주기, 공통 오류 처리 | — | 착수 전(FE-W 미부여) |
+| ST-FE-01 | ST-FE-02 | Streaming API·WebRTC 공통 기반 | ST-W09~ST-W11 Spec(Mock 가능) | 공통 API Client·인증 기반 재사용, Streaming API 타입·호출, WHIP/WHEP 연결·PeerConnection 생명주기(캡처 정리는 후속 화면, [FE-D112](../frontend/streaming/decisions.md#1-확정-결정)), 공통 오류 처리 | #112 | 진행 중([FE-W16](../frontend/streaming/PROGRESS.md#1-작업-상태)) |
 | ST-FE-02 | ST-FE-03 + ST-FE-04 | PC 방송 스튜디오·화면 오디오 믹싱 | ST-FE-01 | 화면(모니터·창·탭)·마이크 캡처, 음소거·입력 장치 변경, 권한 거부·화면 공유 종료 처리, Web Audio 단일 오디오 트랙, 미지원 안내(초기 검증 Windows Chrome) | — | 착수 전(FE-W 미부여) |
 | ST-FE-03 | ST-FE-05 | 모바일 방송 스튜디오 | ST-FE-01 | 카메라·마이크 캡처, 전면·후면 선택, 화면 회전, 권한 거부 처리 | — | 착수 전(FE-W 미부여) |
 | ST-FE-04 | ST-FE-06 | 실시간 시청 플레이어 | ST-FE-01, ST-W11 | 방송 상세 시청 영역([BC-D013](../broadcast/decisions.md#1-확정-결정)), 비로그인 WHEP 재생, 자동재생 정책, 연결 오류, 미디어 연결 상태와 방송 상태 구분([BC-U07](../broadcast/decisions.md#2-미결) 남은 몫). 기본 상태 표시·재생 생명주기: 상태 문구는 목록·상세 배지 재사용([FE-D095](../frontend/broadcast/decisions.md#1-확정-결정)·[FE-D101](../frontend/broadcast/decisions.md#1-확정-결정)), INTERRUPTED는 미디어 오류가 아니라 재연결 대기로 표시(read 허용과 실제 재생 가능 구분, [ST-D021](decisions.md#1-확정-결정)), ENDED에서 재생·WHEP 재연결 시도 중단 | — | 착수 전(FE-W 미부여) |

@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { forbidTestModules } from './scripts/forbidTestModules.ts';
+import { mediaProxy } from './scripts/mediaProxy.ts';
 
 // .env·.env.example은 저장소 루트에 있다. FRONTEND_ 접두어 변수만 읽고 번들에는 넣지 않는다(FE-D002).
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -19,6 +20,7 @@ export default defineConfig(({ mode }) => {
       // /manage: 관리 화면(JSP)도 Backend가 렌더링한다. 같은 출처로 써야 Backend의 302 /login이 React 화면에 닿는다(FE-D089 (3))
       proxy: {
         '/api': { target: env.FRONTEND_API_PROXY_TARGET || DEFAULT_API_PROXY_TARGET },
+        '/live/': mediaProxy(env.FRONTEND_MEDIA_PROXY_TARGET),
         '^/manage(?:[/?]|$)': { target: env.FRONTEND_API_PROXY_TARGET || DEFAULT_API_PROXY_TARGET },
       },
     },

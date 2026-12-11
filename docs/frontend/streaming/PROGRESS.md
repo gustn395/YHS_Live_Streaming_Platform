@@ -5,8 +5,10 @@ FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계�
 
 ## 1. 작업 상태
 
-- 해당 없음 (구현 전)
+| ID | 작업 | Issue | 상태 |
+| --- | --- | --- | --- |
+| FE-W16 | ST-FE-01 Streaming API·WebRTC 공통 기반(확정 API 3개와 WHIP/WHEP 연결 기반, FE-D110~FE-D112) | #112 | 진행 중 |
 
 ## 2. 차단 요소
 
-- ST-FE-01~07은 ST-DOC-01(Issue #97)이 main에 들어간 뒤 시작한다. 각 작업의 Backend 선행은 [streaming PROGRESS](../../streaming/PROGRESS.md)를 따른다.
+- 없음. 각 작업의 Backend 선행은 [streaming PROGRESS](../../streaming/PROGRESS.md)를 따른다.
