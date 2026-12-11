@@ -58,7 +58,7 @@ export function createMicrophone(attach: (track: MediaStreamTrack | null) => voi
         });
         stopStream(current);
         current = opened;
-        onChange({ microphone: { deviceId: track.getSettings().deviceId ?? '' }, microphonePending: false });
+        onChange({ microphone: { deviceId: track.getSettings().deviceId ?? '' }, microphonePending: false, microphoneFailure: null });
       } catch (error) {
         stopStream(stream);
         if (mine === latest) onChange({ microphonePending: false, microphoneFailure: captureFailureOf(error) });

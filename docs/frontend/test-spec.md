@@ -71,7 +71,7 @@
 - 파일별([FE-D090](decisions.md#1-확정-결정)): 공통 요구사항 43건·E2E 6건(E2E-04~E2E-08, E2E-ENV)·수동 1건(M-01), [member](member/test-spec.md#2-집계) 요구사항 37건·E2E 10건·수동 2건, [broadcast](broadcast/test-spec.md#2-집계) 요구사항 6건·E2E 0건·수동 1건. 합은 위 FE 전체 집계와 같다(아래 streaming 구현 전 행 제외).
   Vitest 수는 FE 전체로만 센다(모듈 화면의 테스트 파일이 공통 `app/`에도 있다).
 - [streaming](streaming/test-spec.md#2-집계) 요구사항 11건(FE-T093~FE-T103)은 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #97, [FE-D109](decisions.md#1-확정-결정)). 이 중 FE-T099(#112)와 FE-T093~FE-T095(#115)를 구현했다.
-  #115 작업 트리의 Vitest 전체는 87파일 1536건이고, 이번 추가는 86건이다(2026-12-11).
+  #115 작업 트리의 Vitest 전체는 87파일 1541건이고, 이번 추가는 91건이다(2026-12-11).
 
 ## 3. E2E 실행 절차 (FE-D039, FE-D040)
 

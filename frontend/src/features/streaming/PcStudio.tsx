@@ -167,6 +167,11 @@ export function PcStudio({ client, broadcast, onActiveChange }: PcStudioProps) {
                 {STUDIO_TEXT.start}
               </button>
             )}
+            {publish.kind === 'failed' && active && (
+              <button type="button" onClick={() => studio.release()}>
+                {STUDIO_TEXT.releaseCapture}
+              </button>
+            )}
           </div>
           {!publishing && status !== 'READY' && <p>{STUDIO_TEXT.cannotStart}</p>}
           {publishing && leaving && (

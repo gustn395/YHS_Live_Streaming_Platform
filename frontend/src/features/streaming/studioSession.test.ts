@@ -170,6 +170,8 @@ describe('송출 중 화면 공유 종료와 재선택', () => {
     expect(output.readyState).toBe('live');
     expect(allEnded(stream)).toBe(true);
     expect(studio.getState().screen).toEqual({ stream: next, ended: false, hasAudio: true });
+    studio.release();
+    expect(allEnded(next)).toBe(true);
   });
 
   it('새 화면에 소리가 없으면 옛 화면 소리를 뺀다', async () => {
@@ -250,10 +252,54 @@ describe('송출 중 화면 공유 종료와 재선택', () => {
     const selecting = studio.selectScreen();
     await flush();
     studio.release();
+    // 닫힌 연결의 교체는 끝나지 않을 수 있으므로 기다리지 않고 멈춘다.
+    expect(allEnded(late)).toBe(true);
+    expect(studio.getState()).toMatchObject({ screen: null, selecting: false });
+    const next = screenStream(true);
+    nextScreen(next);
+    await studio.selectScreen();
     replacing.resolve();
     await selecting;
-    expect(allEnded(late)).toBe(true);
-    expect(studio.getState().screen).toBeNull();
+    expect(studio.getState()).toMatchObject({ screen: { stream: next }, selecting: false });
+    expect(allEnded(next)).toBe(false);
+  });
+
+  it('정리된 옛 교체가 늦게 끝나도 새 송출의 교체 대기 화면을 정리한다', async () => {
+    const { studio } = await publishing();
+    const old = deferred<void>();
+    replaceVideoTrack.mockReturnValueOnce(old.promise).mockReturnValueOnce(deferred<void>().promise);
+    const first = studio.selectScreen();
+    await flush();
+    studio.release();
+    await studio.selectScreen();
+    studio.start();
+    await flush();
+    emit({ kind: 'connected' });
+    const waiting = screenStream(true);
+    nextScreen(waiting);
+    void studio.selectScreen();
+    await flush();
+    old.resolve();
+    await first;
+    expect(allEnded(waiting)).toBe(false);
+    studio.release();
+    expect(allEnded(waiting)).toBe(true);
+  });
+
+  it('선택 창이 열린 동안 연결이 끊기면 고른 화면을 송출에 붙이지 않고 미리보기로 쓴다', async () => {
+    const { studio, stream } = await publishing();
+    const pending = deferred<FakeMediaStream>();
+    media.mediaDevices.getDisplayMedia.mockReturnValueOnce(pending.promise);
+    const selecting = studio.selectScreen();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    const next = screenStream(true);
+    pending.resolve(next);
+    await selecting;
+    expect(replaceVideoTrack).not.toHaveBeenCalled();
+    expect(studio.getState()).toMatchObject({ screen: { stream: next, ended: false }, publish: { kind: 'failed' } });
+    expect(allEnded(stream)).toBe(true);
+    studio.release();
+    expect(allEnded(next)).toBe(true);
   });
 
   it('교체하는 동안 새 화면의 공유가 끝나면 끝난 것으로 표시한다', async () => {
@@ -373,6 +419,35 @@ describe('마이크', () => {
     audio(mic).endByUser();
     expect(studio.getState()).toMatchObject({ microphone: null, microphoneFailure: 'lost' });
     expect(context().audible()).toEqual([]);
+  });
+
+  it('바꾸는 동안 쓰던 장치가 빠져도 새 마이크를 얻으면 오류를 지운다', async () => {
+    const { studio } = await selected(screenStream(false));
+    const old = micStream('mic-1');
+    nextMic(old);
+    await studio.openMicrophone();
+    const pending = deferred<FakeMediaStream>();
+    media.mediaDevices.getUserMedia.mockReturnValueOnce(pending.promise);
+    const changing = studio.openMicrophone('mic-2');
+    audio(old).endByUser();
+    expect(studio.getState()).toMatchObject({ microphone: null, microphoneFailure: 'lost' });
+    const next = micStream('mic-2');
+    pending.resolve(next);
+    await changing;
+    expect(studio.getState()).toMatchObject({ microphone: { deviceId: 'mic-2' }, microphoneFailure: null, microphonePending: false });
+    expect(context().audible()).toEqual([audio(next)]);
+  });
+
+  it('바꾼 뒤에 온 옛 마이크의 종료 이벤트는 새 마이크에 영향을 주지 않는다', async () => {
+    const { studio } = await selected(screenStream(false));
+    const [old, next] = [micStream('mic-1'), micStream('mic-2')];
+    nextMic(old);
+    await studio.openMicrophone();
+    nextMic(next);
+    await studio.openMicrophone('mic-2');
+    audio(old).endByUser();
+    expect(studio.getState()).toMatchObject({ microphone: { deviceId: 'mic-2' }, microphoneFailure: null });
+    expect(context().audible()).toEqual([audio(next)]);
   });
 
   it('음소거는 마이크 송출만 막는다', async () => {

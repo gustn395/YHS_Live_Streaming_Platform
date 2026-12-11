@@ -282,6 +282,25 @@ describe('송출', () => {
     expect(screen.queryByText(T.ended)).toBeNull();
   });
 
+  it('연결이 끊긴 뒤 남은 화면과 마이크를 끌 수 있다', async () => {
+    const { stream, user } = await publishing();
+    const mic = micStream();
+    media.mediaDevices.getUserMedia.mockResolvedValueOnce(mic);
+    await user.click(button(T.openMicrophone));
+    await screen.findByLabelText(T.microphoneDevice);
+    expect(screen.queryByRole('button', { name: T.releaseCapture })).toBeNull();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    expect(allEnded(stream) || allEnded(mic)).toBe(false);
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    await waitFor(() => expect(button(T.start)).toBeDisabled());
+    await user.click(button(T.releaseCapture));
+    expect(allEnded(stream) && allEnded(mic)).toBe(true);
+    expect(FakeAudioContext.all.every((c) => c.state === 'closed')).toBe(true);
+    expect(screen.queryByRole('button', { name: T.releaseCapture })).toBeNull();
+    expect(screen.queryByText(T.ended)).toBeNull();
+  });
+
   it('송출 중 화면 공유가 끝나면 다시 고르게 안내하고 연결을 유지한다', async () => {
     const { stream } = await publishing();
     act(() => stream.tracks.forEach((t) => t.endByUser()));

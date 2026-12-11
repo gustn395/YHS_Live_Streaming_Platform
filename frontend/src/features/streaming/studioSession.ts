@@ -38,6 +38,8 @@ export function createStudioSession({ client, broadcastId }: { client: ApiClient
   let state: StudioSessionState = { ...NOTHING, publish: { kind: 'idle' } };
   const listeners = new Set<() => void>();
   let mixer: AudioMixer | null = null;
+  /** 송출 교체를 기다리는 새 화면. 교체가 끝나지 않아도 정리할 수 있게 둔다. */
+  let replacing: MediaStream | null = null;
   /** 정리할 때마다 올린다. 정리 전에 시작한 화면 선택의 늦은 결과를 버린다. */
   let generation = 0;
 
@@ -93,10 +95,12 @@ export function createStudioSession({ client, broadcastId }: { client: ApiClient
         const [video] = stream.getVideoTracks();
         if (video === undefined) throw new Error('화면 트랙 없음');
         if (mine === generation && isPublishing(state.publish)) {
+          replacing = stream;
           await publisher.replaceVideoTrack(video).catch(() => {
             // 그사이 연결이 끊겼으면 바꿀 송출이 없다. 새 화면은 미리보기로 쓴다.
             if (isPublishing(state.publish)) failure = 'replace-failed';
           });
+          if (replacing === stream) replacing = null;
         }
         if (mine === generation && failure === null) {
           applyScreen(stream);
@@ -124,6 +128,8 @@ export function createStudioSession({ client, broadcastId }: { client: ApiClient
     release() {
       generation += 1;
       publisher.stop();
+      stopStream(replacing);
+      replacing = null;
       stopStream(state.screen?.stream ?? null);
       microphone.release();
       mixer?.close();

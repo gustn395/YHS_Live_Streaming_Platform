@@ -28,6 +28,7 @@ export const STUDIO_TEXT = {
   unmute: '마이크 음소거 해제',
   start: '방송 시작',
   stop: '송출 중단',
+  releaseCapture: '화면·마이크 끄기',
   cannotStart: '지금은 이 화면에서 송출을 시작할 수 없습니다.',
   confirmStopTitle: '송출을 중단할까요?',
   confirmLeaveTitle: '송출을 중단하고 화면을 나갈까요?',
