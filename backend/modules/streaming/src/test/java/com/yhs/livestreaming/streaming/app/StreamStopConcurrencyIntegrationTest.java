@@ -22,6 +22,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -154,9 +156,11 @@ class StreamStopConcurrencyIntegrationTest {
     private PlatformTransactionManager transactionManager;
 
     private PublishCredentials.Issued credential;
+    private ExecutorService executor;
 
     @BeforeEach
     void setUp() {
+        executor = Executors.newFixedThreadPool(3); // 행 잠금·인증·종료가 동시에 기다린다
         broadcast.ended = false;
         media.kicked.clear();
         media.duringKick = () -> { };
@@ -164,9 +168,22 @@ class StreamStopConcurrencyIntegrationTest {
     }
 
     @AfterEach
-    void cleanUp() {
-        jdbc.execute("ALTER TABLE stream_sessions DROP CONSTRAINT IF EXISTS test_no_closed");
-        jdbc.update("DELETE FROM stream_sessions");
+    void cleanUp() throws InterruptedException {
+        try {
+            stopExecutor();
+        } finally {
+            jdbc.execute("ALTER TABLE stream_sessions DROP CONSTRAINT IF EXISTS test_no_closed");
+            jdbc.update("DELETE FROM stream_sessions");
+        }
+    }
+
+    /** 테스트가 실패해도 남은 작업이 행 잠금을 잡은 채 다음 테스트로 넘어가지 않게, 끝나기를 기다리고 안 끝나면 중단시킨다. */
+    private void stopExecutor() throws InterruptedException {
+        executor.shutdown();
+        if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).as("비동기 작업 종료").isTrue();
+        }
     }
 
     @Test
@@ -176,9 +193,9 @@ class StreamStopConcurrencyIntegrationTest {
         CompletableFuture<MediaMtxAuthResult> offer;
         CompletableFuture<StoppedStream> stop;
         try (RowLock lock = lockSession()) {
-            offer = CompletableFuture.supplyAsync(() -> offer(connection));
+            offer = CompletableFuture.supplyAsync(() -> offer(connection), executor);
             awaitLockWaiters(1);
-            stop = CompletableFuture.supplyAsync(this::stop);
+            stop = CompletableFuture.supplyAsync(this::stop, executor);
             awaitLockWaiters(2);
         }
 
@@ -194,10 +211,10 @@ class StreamStopConcurrencyIntegrationTest {
         CompletableFuture<StoppedStream> stop;
         CompletableFuture<MediaMtxAuthResult> offer;
         try (RowLock lock = lockSession()) {
-            stop = CompletableFuture.supplyAsync(this::stop);
+            stop = CompletableFuture.supplyAsync(this::stop, executor);
             awaitLockWaiters(1);
             broadcast.ended = false; // 인증이 ENDED 커밋 전에 송출 허용을 확인한 상황
-            offer = CompletableFuture.supplyAsync(() -> offer(UUID.randomUUID().toString()));
+            offer = CompletableFuture.supplyAsync(() -> offer(UUID.randomUUID().toString()), executor);
             awaitLockWaiters(2);
             broadcast.ended = true;
         }
@@ -334,7 +351,7 @@ class StreamStopConcurrencyIntegrationTest {
                     jdbc.queryForObject("SELECT version FROM stream_sessions WHERE id = ? FOR UPDATE", Long.class, SESSION);
                     locked.countDown();
                     await(release);
-                }));
+                }), executor);
         await(locked);
         return () -> {
             release.countDown();
