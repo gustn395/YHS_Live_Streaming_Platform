@@ -10,6 +10,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastStartedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionResult;
+import com.yhs.livestreaming.broadcast.app.api.LiveBroadcast;
 import com.yhs.livestreaming.broadcast.app.api.PublishAllowance;
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
 import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
@@ -541,6 +542,11 @@ class BroadcastLifecycleServiceTest {
                 .containsExactlyElementsOf(Arrays.stream(BroadcastStatus.values()).map(Enum::name).toList());
     }
 
+    @Test
+    void liveBroadcastsCarryOnlyIdAndCurrentSession() { // BC-T078
+        assertThat(service(T0).findLiveBroadcasts(7, 100)).containsExactly(new LiveBroadcast(107, new UUID(0, 1)));
+    }
+
     private BroadcastLifecycleService service(Instant now) {
         return service(now, TransactionOperations.withoutTransaction());
     }
@@ -605,6 +611,11 @@ class BroadcastLifecycleServiceTest {
         @Override
         public List<ExpiryTarget> findInterruptedAmong(Collection<Long> ids) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ReconcileTarget> findLiveAfter(long afterId, int limit) {
+            return List.of(new ReconcileTarget(afterId + limit, new UUID(0, 1)));
         }
 
         @Override

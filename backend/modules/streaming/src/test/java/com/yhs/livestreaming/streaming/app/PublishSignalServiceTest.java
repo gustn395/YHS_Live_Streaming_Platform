@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,6 +28,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionOperations;
 
 /**
@@ -47,6 +49,13 @@ class PublishSignalServiceTest {
     private final FakeBroadcasts broadcasts = new FakeBroadcasts();
     private final List<String> calls = new ArrayList<>();
     private final FakeTransitions transitions = new FakeTransitions();
+    private Supplier<MediaKickResult> kickResult = () -> MediaKickResult.STOPPED;
+    private boolean inTransaction;
+    private final MediaSessionKicker media = connectionId -> {
+        assertThat(inTransaction).as("kick은 트랜잭션 밖에서").isFalse();
+        calls.add("kick:" + connectionId);
+        return kickResult.get();
+    };
     private StreamSession session;
 
     @BeforeEach
@@ -62,8 +71,22 @@ class PublishSignalServiceTest {
     }
 
     private PublishSignalResult send(String event, String type, String id, String path) {
-        return new PublishSignalService(sessions, broadcasts, transitions, Clock.fixed(NOW, ZoneOffset.UTC),
-                TransactionOperations.withoutTransaction()).handle(new PublishSignal(event, type, id, path));
+        return new PublishSignalService(sessions, broadcasts, transitions, media, Clock.fixed(NOW, ZoneOffset.UTC),
+                transactions()).handle(new PublishSignal(event, type, id, path));
+    }
+
+    private TransactionOperations transactions() {
+        return new TransactionOperations() {
+            @Override
+            public <T> T execute(TransactionCallback<T> action) {
+                inTransaction = true;
+                try {
+                    return TransactionOperations.withoutTransaction().execute(action);
+                } finally {
+                    inTransaction = false;
+                }
+            }
+        };
     }
 
     private PublishSignalResult available() {
@@ -168,12 +191,13 @@ class PublishSignalServiceTest {
     @ParameterizedTest
     @EnumSource(value = BroadcastTransitionResult.class,
             names = {"REJECTED", "STALE_IGNORED", "NOT_FOUND", "NOT_OWNER", "MEMBER_INACTIVE"})
-    void refusedPublishFailsSessionThenInterruptsIt(BroadcastTransitionResult result) { // ST-D027
+    void refusedPublishFailsSessionThenInterruptsAndKicksIt(BroadcastTransitionResult result) { // ST-D027
         transitions.confirm = result;
         transitions.statusAtInterrupt = () -> assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.FAILED);
         assertThat(available()).isEqualTo(PublishSignalResult.HANDLED);
         assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.FAILED);
-        assertThat(calls).containsExactly("confirm:10:20:" + SESSION, "interrupt:10:" + SESSION);
+        assertThat(calls).containsExactly("confirm:10:20:" + SESSION, "interrupt:10:" + SESSION,
+                "kick:" + CONNECTION);
     }
 
     @Test
@@ -224,10 +248,10 @@ class PublishSignalServiceTest {
     // ---- 역전 (ST-T010) ----
 
     @Test
-    void lateAvailableOnEndedSessionOnlyInterruptsThatSession() {
+    void lateAvailableOnEndedSessionInterruptsAndKicksThatSession() {
         session.fail(NOW);
         assertThat(available()).isEqualTo(PublishSignalResult.HANDLED);
-        assertThat(calls).containsExactly("interrupt:10:" + SESSION);
+        assertThat(calls).containsExactly("interrupt:10:" + SESSION, "kick:" + CONNECTION);
         assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.FAILED);
     }
 
@@ -237,7 +261,7 @@ class PublishSignalServiceTest {
         transitions.confirm = result;
         transitions.duringConfirm = () -> session.fail(NOW);
         assertThat(available()).isEqualTo(PublishSignalResult.HANDLED);
-        assertThat(calls).containsExactly("confirm:10:20:" + SESSION, "interrupt:10:" + SESSION);
+        assertThat(calls).containsExactly("confirm:10:20:" + SESSION, "interrupt:10:" + SESSION, "kick:" + CONNECTION);
         assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.FAILED);
     }
 
@@ -259,7 +283,47 @@ class PublishSignalServiceTest {
         healInterrupt();
         calls.clear();
         assertThat(available()).isEqualTo(PublishSignalResult.HANDLED);
-        assertThat(calls).containsExactly("interrupt:10:" + SESSION);
+        assertThat(calls).containsExactly("interrupt:10:" + SESSION, "kick:" + CONNECTION);
+    }
+
+    // ---- 거부된 송출 차단 (ST-T049, ST-D042) ----
+
+    @ParameterizedTest
+    @EnumSource(MediaKickResult.class)
+    void kickIsTriedOnceAndDoesNotChangeTheResult(MediaKickResult result) {
+        transitions.confirm = BroadcastTransitionResult.REJECTED;
+        kickResult = () -> result;
+
+        assertThat(available()).isEqualTo(PublishSignalResult.HANDLED);
+        assertThat(calls).filteredOn(call -> call.startsWith("kick:")).hasSize(1);
+    }
+
+    @Test
+    void kickExceptionDoesNotChangeTheResult() {
+        transitions.confirm = BroadcastTransitionResult.REJECTED;
+        kickResult = () -> {
+            throw new IllegalStateException("boom");
+        };
+
+        assertThat(available()).isEqualTo(PublishSignalResult.HANDLED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void refusedPublishIsNotKickedUntilCompensationIsDone(boolean exception) {
+        transitions.confirm = BroadcastTransitionResult.REJECTED;
+        failInterrupt(exception);
+
+        assertThat(available()).isEqualTo(PublishSignalResult.RETRY);
+        assertThat(calls).noneMatch(call -> call.startsWith("kick:"));
+    }
+
+    @Test
+    void confirmedOrDisconnectedPublishIsNotKicked() {
+        available();
+        unavailable();
+
+        assertThat(calls).noneMatch(call -> call.startsWith("kick:"));
     }
 
     // ---- 끊김 신호 (ST-T008) ----
@@ -372,6 +436,11 @@ class PublishSignalServiceTest {
         }
 
         @Override
+        public java.util.List<com.yhs.livestreaming.broadcast.app.api.LiveBroadcast> findLiveBroadcasts(long after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public PublishAllowance checkPublishAllowance(long broadcastId, long memberId) {
             throw new UnsupportedOperationException();
         }
@@ -410,6 +479,16 @@ class PublishSignalServiceTest {
 
         @Override
         public java.util.List<StreamSession> findByBroadcastId(long broadcastId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.List<StreamSession> findConnectedAfter(UUID after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.List<StreamSession> findExpiredPreparingAfter(java.time.Instant now, UUID after, int limit) {
             throw new UnsupportedOperationException();
         }
 

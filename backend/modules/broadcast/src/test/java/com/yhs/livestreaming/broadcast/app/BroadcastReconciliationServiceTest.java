@@ -286,6 +286,11 @@ class BroadcastReconciliationServiceTest {
         int failNextLiveTargetQueries;
 
         @Override
+        public List<ReconcileTarget> findLiveAfter(long afterId, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public List<ReconcileTarget> findLiveTargets() {
             liveTargetQueries++;
             if (failNextLiveTargetQueries > 0) {

@@ -49,6 +49,9 @@ public interface ApiV1StreamingSpec {
             @ApiResponse(responseCode = "409", description = "READY가 아닌 방송(STREAM_NOT_STARTABLE), 송출 연결이 진행 중인 세션 있음"
                     + "(STREAM_SESSION_IN_USE, 연결이 끊긴 세션은 자격증명 만료 뒤 다시 요청 가능), 동시 요청 경쟁(STREAM_SESSION_CONFLICT, "
                     + "다시 요청 가능)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "방송 서버에 연결할 수 없어 기존 송출의 상태를 확인하지 못함. 기존 송출 세션은 "
+                    + "그대로이며 잠시 뒤 다시 요청 가능. code=MEDIA_SERVER_UNAVAILABLE",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
     })
     ResponseEntity<StreamStartResponse> start(@Parameter(description = "방송 ID", example = "10") long id,
@@ -75,6 +78,9 @@ public interface ApiV1StreamingSpec {
             @ApiResponse(responseCode = "409", description = "INTERRUPTED가 아닌 방송(STREAM_NOT_RECONNECTABLE), 재연결 마감 경과"
                     + "(STREAM_RECONNECT_EXPIRED), 송출 중이거나 연결 상태를 확인할 수 없는 세션 있음(STREAM_SESSION_IN_USE), 동시 요청 "
                     + "경쟁(STREAM_SESSION_CONFLICT, 다시 요청 가능)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "방송 서버에 연결할 수 없어 기존 송출의 상태를 확인하지 못함. 기존 송출 세션은 "
+                    + "그대로이며 잠시 뒤 다시 요청 가능. code=MEDIA_SERVER_UNAVAILABLE",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
     })
     ResponseEntity<StreamStartResponse> reconnect(@Parameter(description = "방송 ID", example = "10") long id,

@@ -74,6 +74,11 @@ interface BroadcastJpaRepository extends JpaRepository<Broadcast, Long> {
             + ".LIVE and b.deletedAt is null order by b.id")
     List<Object[]> findLiveTargets();
 
+    /** 논리 삭제되지 않은 LIVE의 (id, 현재 세션)을 id 순서로 나눠 읽는다(keyset, BC-D075). */
+    @Query("select b.id, b.activeStreamSessionId from Broadcast b where b.status = " + STATUS
+            + ".LIVE and b.deletedAt is null and b.id > :afterId order by b.id")
+    List<Object[]> findLiveAfter(@Param("afterId") Long afterId, Limit limit);
+
     /** 주어진 방송 가운데 논리 삭제되지 않은 LIVE의 (id, 현재 세션). 대사 대상 정리용. */
     @Query("select b.id, b.activeStreamSessionId from Broadcast b where b.id in :ids and b.status = " + STATUS
             + ".LIVE and b.deletedAt is null")

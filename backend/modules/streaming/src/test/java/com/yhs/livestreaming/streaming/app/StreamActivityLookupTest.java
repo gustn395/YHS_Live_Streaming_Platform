@@ -93,7 +93,7 @@ class StreamActivityLookupTest {
         ActiveStreamStatus expected = switch (state) {
             case PUBLISHING -> ActiveStreamStatus.ACTIVE;
             case ABSENT -> ActiveStreamStatus.INACTIVE;
-            case UNKNOWN -> ActiveStreamStatus.UNAVAILABLE;
+            case UNKNOWN, UNAVAILABLE -> ActiveStreamStatus.UNAVAILABLE;
         };
         reader.result = state;
         List<Consumer<StreamSession>> setups = List.of(
@@ -160,6 +160,16 @@ class StreamActivityLookupTest {
         private PublishSessionState result = PublishSessionState.PUBLISHING;
 
         @Override
+        public PublishSessionState findPathPublisher(String streamPathId, UUID connectionId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<List<UUID>> findPublishingConnections() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public PublishSessionState findPublishSession(UUID connectionId) {
             calls.add(connectionId);
             return result;
@@ -207,6 +217,16 @@ class StreamActivityLookupTest {
 
         @Override
         public java.util.List<StreamSession> findByBroadcastId(long broadcastId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.List<StreamSession> findConnectedAfter(UUID after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.List<StreamSession> findExpiredPreparingAfter(java.time.Instant now, UUID after, int limit) {
             throw new UnsupportedOperationException();
         }
 

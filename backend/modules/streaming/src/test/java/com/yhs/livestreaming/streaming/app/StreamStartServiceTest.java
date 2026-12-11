@@ -169,6 +169,37 @@ class StreamStartServiceTest {
         assertThat(sessions.valid.getStatus()).isEqualTo(StreamSessionStatus.CONNECTING);
     }
 
+    @Test
+    void mediaServerOutageOnStartIs503AndKeepsSession() { // ST-T023, ST-D043
+        sessions.valid = connecting(NOW);
+        media.state = PublishSessionState.UNAVAILABLE;
+
+        assertRejected(StreamingErrorCode.MEDIA_SERVER_UNAVAILABLE);
+        assertThat(StreamingErrorCode.MEDIA_SERVER_UNAVAILABLE.status().value()).isEqualTo(503);
+        assertThat(sessions.valid.getStatus()).isEqualTo(StreamSessionStatus.CONNECTING);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StreamSessionStatus.class, names = {"CONNECTING", "ACTIVE"})
+    void mediaServerOutageOnReconnectIs503AndKeepsSession(StreamSessionStatus oldStatus) { // ST-T023, ST-D043
+        interrupted();
+        sessions.valid = old(oldStatus);
+        media.state = PublishSessionState.UNAVAILABLE;
+
+        assertReconnectRejected(StreamingErrorCode.MEDIA_SERVER_UNAVAILABLE);
+        assertThat(sessions.valid.getStatus()).isEqualTo(oldStatus);
+    }
+
+    @Test
+    void broadcastEndedDuringOutageIsReportedAsItsState() { // 조회 뒤 다시 확인한 방송 상태가 먼저다(ST-D033 (3))
+        interrupted();
+        sessions.valid = old(StreamSessionStatus.ACTIVE);
+        media.state = PublishSessionState.UNAVAILABLE;
+        media.onQuery = () -> broadcasts.allowance = PublishAllowance.ENDED;
+
+        assertReconnectRejected(StreamingErrorCode.STREAM_NOT_RECONNECTABLE);
+    }
+
     @ParameterizedTest
     @EnumSource(value = PublishSessionState.class, names = {"PUBLISHING", "UNKNOWN"})
     void expiredConnectingStillPublishingOrUnknownIsInUse(PublishSessionState state) {
@@ -482,6 +513,16 @@ class StreamStartServiceTest {
         }
 
         @Override
+        public java.util.List<StreamSession> findConnectedAfter(UUID after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.List<StreamSession> findExpiredPreparingAfter(java.time.Instant now, UUID after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<StreamSession> findByCredentialHash(String credentialHash) {
             throw new UnsupportedOperationException();
         }
@@ -502,6 +543,11 @@ class StreamStartServiceTest {
         }
 
         @Override
+        public java.util.List<com.yhs.livestreaming.broadcast.app.api.LiveBroadcast> findLiveBroadcasts(long after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public PublishAllowance checkPublishAllowance(long broadcastId, long memberId) {
             return allowance;
         }
@@ -511,6 +557,16 @@ class StreamStartServiceTest {
         PublishSessionState state = PublishSessionState.UNKNOWN;
         final List<UUID> queries = new ArrayList<>();
         Runnable onQuery = () -> { };
+
+        @Override
+        public PublishSessionState findPathPublisher(String streamPathId, UUID connectionId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<List<UUID>> findPublishingConnections() {
+            throw new UnsupportedOperationException();
+        }
 
         @Override
         public PublishSessionState findPublishSession(UUID connectionId) {

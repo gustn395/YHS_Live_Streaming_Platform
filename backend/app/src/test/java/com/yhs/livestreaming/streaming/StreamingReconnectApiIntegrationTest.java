@@ -279,7 +279,7 @@ class StreamingReconnectApiIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"CONNECTING,200", "CONNECTING,500", "ACTIVE,200", "ACTIVE,500"})
+    @CsvSource({"CONNECTING,200", "CONNECTING,401", "ACTIVE,200", "ACTIVE,401"})
     void oldSessionStillPublishingOrUnknownIsInUse(String oldState, int code) throws Exception {
         long id = insertBroadcast("INTERRUPTED");
         UUID old = insertSession(id, oldState);
@@ -290,6 +290,37 @@ class StreamingReconnectApiIntegrationTest {
 
         assertThat(sessionStatus(old)).isEqualTo(oldState);
         assertThat(validSessions(id)).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CONNECTING", "ACTIVE"})
+    void mediaServerOutageIs503AndKeepsOldSession(String oldState) throws Exception { // ST-T023, ST-D043
+        long id = insertBroadcast("INTERRUPTED");
+        UUID old = insertSession(id, oldState);
+        mediaStatus = 500;
+
+        mockMvc.perform(reconnect(id)).andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Content-Type", "application/problem+json"))
+                .andExpect(jsonPath("$.code").value("MEDIA_SERVER_UNAVAILABLE"));
+
+        assertThat(sessionStatus(old)).isEqualTo(oldState);
+        assertThat(validSessions(id)).isEqualTo(1);
+    }
+
+    @Test
+    void mediaServerOutageOnStartIs503OnlyWhenItMustBeAsked() throws Exception { // ST-T023, ST-D043
+        mediaStatus = 503;
+        long fresh = insertBroadcast("READY");
+        mockMvc.perform(request(fresh, "start").with(member(owner)).with(RealCsrf.token(csrf)))
+                .andExpect(status().isCreated());
+
+        long id = insertBroadcast("READY");
+        UUID old = insertSession(id, "CONNECTING");
+        jdbc.update("UPDATE stream_sessions SET credential_expires_at = now() - interval '1 second' WHERE id = ?", old);
+        mockMvc.perform(request(id, "start").with(member(owner)).with(RealCsrf.token(csrf)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("MEDIA_SERVER_UNAVAILABLE"));
+        assertThat(sessionStatus(old)).isEqualTo("CONNECTING");
     }
 
     @Test

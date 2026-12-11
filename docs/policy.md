@@ -57,13 +57,13 @@
 
 ### streaming
 
-구현 중인 확정 규칙이다(송출 세션 저장 구조, broadcast 대사 포트, 송출 준비·Publish 인증, 송출 신호, 시청 정보, 재연결, 명시적 종료까지 구현, 대사·시청자 수 등은 이후 작업). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
+구현 중인 확정 규칙이다(송출 세션 저장 구조, broadcast 대사 포트, 송출 준비·Publish 인증, 송출 신호, 시청 정보, 재연결, 명시적 종료, 대사까지 구현, 시청자 수 등은 이후 작업). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
 
 - 송출 세션 상태는 PREPARING·CONNECTING·ACTIVE·STOPPING·CLOSED·FAILED이고 정해진 전이만 허용한다([ST-D011](streaming/decisions.md#1-확정-결정)).
 - 방송당 유효 세션(끝나지 않은 PREPARING·CONNECTING·ACTIVE·STOPPING)은 하나다. 새 세션 요청은 기존 세션이 PREPARING이면 그 세션을 닫고(만료 전 CLOSED, 만료 FAILED) 새로 만들고, CONNECTING 이후면 거부한다. 다만 자격증명이 만료됐고 MediaMTX에 실제 연결이 없는 CONNECTING은 FAILED로 닫고 새로 만든다. 재연결에서는 MediaMTX에 실제 연결이 없는 CONNECTING(만료와 관계없이 FAILED)·ACTIVE(CLOSED)를 닫고 새로 만든다. 같은 세션을 두고 경쟁하면 한쪽만 반영되고 자동 재시도하지 않는다([ST-D012](streaming/decisions.md#1-확정-결정), [ST-D023](streaming/decisions.md#1-확정-결정), [ST-D033](streaming/decisions.md#1-확정-결정)).
 - 재연결은 INTERRUPTED 방송의 마감 전에만 허용하고, 마감은 broadcast가 자격증명 발급·Publish 인증·송출 확인에서 각각 판정한다. 끊김을 감지하기 전(LIVE)의 재연결 요청은 거부하며 옛 송출을 강제로 끊지 않는다([ST-D034](streaming/decisions.md#1-확정-결정), [ST-D035](streaming/decisions.md#1-확정-결정)).
 - 명시적 종료는 방송을 ENDED로 확정한 뒤 그 방송의 송출 연결을 끊는다. 연결 종료를 확인하지 못해도 ENDED는 유지하고 확인 여부를 응답으로 알린다. 확인 여부는 모든 시청 연결의 즉시 종료를 보장하지 않는다([ST-D036](streaming/decisions.md#1-확정-결정)~[ST-D038](streaming/decisions.md#1-확정-결정)).
-- 송출 자격증명은 `now >= 만료 시각`이면 만료이고 사용하는 시점에 판정한다. 만료는 새 세션 요청·Publish 인증에서만 쓰고 송출 중인 세션을 끝내지 않는다([ST-D013](streaming/decisions.md#1-확정-결정)).
+- 송출 자격증명은 `now >= 만료 시각`이면 만료이고 사용하는 시점에 판정한다. 만료는 새 세션 요청·Publish 인증과 쓰이지 않은 세션의 대사 정리에서만 쓰고 송출 중인 세션을 끝내지 않는다([ST-D013](streaming/decisions.md#1-확정-결정), [ST-D039](streaming/decisions.md#1-확정-결정)).
 - 송출 자격증명은 서버가 만든 256비트 난수이고, 원문은 저장·로깅하지 않고 SHA-256 해시만 저장한다([ST-D014](streaming/decisions.md#1-확정-결정)).
 - 송출 자격증명은 300초 동안 유효하고 Publish 인증을 한 번만 통과한다. 새 Publish마다 송출 허용을 다시 확인하며, 인증 거부는 송출 세션을 바꾸지 않는다([ST-D020](streaming/decisions.md#1-확정-결정)).
 - 시청(read)은 자격증명 없이 LIVE·INTERRUPTED 방송의 경로에서만 허용한다. 허용이 실제 재생 가능을 뜻하지는 않는다([ST-D021](streaming/decisions.md#1-확정-결정)).
@@ -72,6 +72,8 @@
 - 재생 정보는 공개이고, 존재하는 방송이면 상태와 관계없이 응답하되 재생 주소는 LIVE·INTERRUPTED일 때만 준다([ST-D031](streaming/decisions.md#1-확정-결정)). 송출 경로 식별자는 WHIP·WHEP 주소의 경로에만 포함하고 응답의 별도 필드로 내보내지 않는다([ST-D022](streaming/decisions.md#1-확정-결정)).
 - 송출 상태 조회의 송출 확인 여부는 DB에 기록된 송출 세션 상태만 뜻하고 실제 연결·재생 가능을 보장하지 않는다. 방송 상태와 일시적으로 달라도 정상이다([ST-D032](streaming/decisions.md#1-확정-결정)).
 - broadcast 대사 포트의 송출 활성 여부는 MediaMTX의 실제 송출 세션으로 판정하고 DB 상태만으로 정하지 않는다. 조회 장애·Timeout·응답 이상은 비활성이 아니라 조회 불가다([ST-D015](streaming/decisions.md#1-확정-결정)).
+- streaming은 10초마다 송출 세션·방송 상태와 MediaMTX의 실제 송출을 비교해 놓친 신호를 보정하고, 끝난 세션·종료되거나 삭제된 방송·DB에 없는 송출을 끊는다. 실패한 조회를 근거로 상태를 바꾸거나 끊지 않는다([ST-D039](streaming/decisions.md#1-확정-결정)~[ST-D041](streaming/decisions.md#1-확정-결정)). 송출 확인이 거부된 송출은 바로 한 번 끊고 실패하면 대사가 끊으며, 노출이 끝나는 시간은 보장하지 않는다([ST-D042](streaming/decisions.md#1-확정-결정)).
+- 송출 준비·재연결 중 MediaMTX 조회 장애(연결 실패·Timeout·5xx)는 503이고, 다른 송출이 진행 중인 409와 구분한다([ST-D043](streaming/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력
 

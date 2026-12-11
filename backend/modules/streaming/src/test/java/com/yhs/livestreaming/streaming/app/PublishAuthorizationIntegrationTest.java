@@ -91,6 +91,11 @@ class PublishAuthorizationIntegrationTest {
                 }
 
                 @Override
+                public java.util.List<com.yhs.livestreaming.broadcast.app.api.LiveBroadcast> findLiveBroadcasts(long after, int limit) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
                 public PublishAllowance checkPublishAllowance(long broadcastId, long memberId) {
                     return PublishAllowance.ALLOWED;
                 }

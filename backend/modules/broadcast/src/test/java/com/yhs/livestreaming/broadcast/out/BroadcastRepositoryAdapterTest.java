@@ -525,6 +525,22 @@ class BroadcastRepositoryAdapterTest {
         assertThat(repository.findLiveAmong(List.of())).isEmpty();
     }
 
+    @Test
+    void liveAfterReadsActiveLiveBroadcastsInIdOrderByBatch() { // BC-T078
+        Long first = live("라이브1", T0.plusSeconds(30));
+        Long second = repository.save(newBroadcast(nextPath())).getId();
+        inTransaction(() -> repository.findById(second).orElseThrow().start(SESSION_A, T0));
+        Long third = live("라이브3", T0);
+        interruptedWithDeadline(T0.plusSeconds(500));
+        ready("준비");
+
+        assertThat(repository.findLiveAfter(0, 2)).extracting(ReconcileTarget::broadcastId)
+                .containsExactly(first, second);
+        assertThat(repository.findLiveAfter(first, 1)).containsExactly(new ReconcileTarget(second, SESSION_A));
+        assertThat(repository.findLiveAfter(second, 2)).extracting(ReconcileTarget::broadcastId).containsExactly(third);
+        assertThat(repository.findLiveAfter(third, 2)).isEmpty();
+    }
+
     private void inTransaction(Runnable work) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> work.run());
     }

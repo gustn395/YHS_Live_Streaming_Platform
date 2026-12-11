@@ -5,9 +5,15 @@ import com.yhs.livestreaming.streaming.app.MediaSessionKicker;
 import com.yhs.livestreaming.streaming.app.MediaSessionReader;
 import com.yhs.livestreaming.streaming.app.PublishProperties;
 import com.yhs.livestreaming.streaming.app.PublishSessionState;
+import com.yhs.livestreaming.streaming.app.RepeatedFailureLog;
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,11 +35,17 @@ import org.springframework.web.client.RestClientException;
  *
  * <p>조회(ST-D015 (2), ST-D016): {@code GET /v3/webrtc/sessions/get/{id}}가 200이고 응답 {@code id}가
  * 같으며 {@code state=publish}·{@code peerConnectionEstablished=true}일 때만 송출 중이다. 세션 없음 JSON 404만 ABSENT이고, 잘못된
- * 경로(text/plain 404)·형식이 잘못된 Content-Type·그 밖의 상태 코드(비밀 불일치 401 포함)·필수 필드 누락·역직렬화 실패·Timeout·통신 실패는
- * UNKNOWN이다.
+ * 경로(text/plain 404)·형식이 잘못된 Content-Type·그 밖의 상태 코드(비밀 불일치 401 포함)·필수 필드 누락·역직렬화 실패는 UNKNOWN,
+ * 연결 실패·Timeout·5xx는 UNAVAILABLE이다(ST-D043).
+ *
+ * <p>목록(ST-D041 (2)): {@code GET /v3/webrtc/sessions/list}의 모든 페이지에서 같은 조건의 송출 연결만 모은다. 한 페이지라도 읽지
+ * 못하면 결과가 없다.
+ *
+ * <p>경로의 송출자(ST-D044): {@code GET /v3/paths/get/live/{경로}}가 200이고 {@code ready=true}이며 송출자가 그 WebRTC 연결일 때만
+ * PUBLISHING이다.
  *
  * <p>종료(ST-D038): {@code POST /v3/webrtc/sessions/kick/{id}}가 200이거나 세션 없음 JSON 404면 STOPPED, 연결 실패·Timeout·5xx는
- * RETRYABLE, 그 밖은 FAILED다.
+ * RETRYABLE, 그 밖은 FAILED다. 반복되는 실패 로그는 줄인다({@link RepeatedFailureLog}).
  */
 @Component
 @EnableConfigurationProperties(MediaMtxProperties.class)
@@ -41,10 +53,19 @@ public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKi
 
     private static final Logger log = LoggerFactory.getLogger(MediaMtxSessionClient.class);
     private static final String SESSION_NOT_FOUND = "session not found";
+    private static final String PATH_NOT_FOUND = "path not found";
+
+    private static final String LOOKUP = "MediaMTX 세션 조회";
+    private static final String PATH = "MediaMTX 경로 조회";
+    private static final String LIST = "MediaMTX 세션 목록 조회";
+    private static final String KICK = "MediaMTX 세션 종료";
+    private static final int PAGE_SIZE = 100;
 
     private final RestClient restClient;
+    private final RepeatedFailureLog failures;
 
-    public MediaMtxSessionClient(MediaMtxProperties properties, PublishProperties publish) {
+    public MediaMtxSessionClient(MediaMtxProperties properties, PublishProperties publish, Clock clock) {
+        this.failures = new RepeatedFailureLog(log, clock);
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout()).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(properties.readTimeout());
@@ -65,28 +86,104 @@ public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKi
                     .exchange((request, response) -> {
                         int code = response.getStatusCode().value();
                         boolean json = isJson(response.getHeaders());
-                        try {
-                            if (code == HttpStatus.OK.value() && json) {
-                                return judge(response.bodyTo(SessionResponse.class), connectionId);
-                            }
-                            if (code == HttpStatus.NOT_FOUND.value() && json) {
-                                if (isSessionNotFound(response.bodyTo(ErrorResponse.class))) {
-                                    return PublishSessionState.ABSENT;
-                                }
-                            }
-                        } catch (RestClientException ex) {
-                            // 응답 역직렬화 실패
-                            log.warn("MediaMTX 세션 조회 응답 읽기 실패: status={}, cause={}", code, mostSpecificCause(ex));
-                            return PublishSessionState.UNKNOWN;
+                        if (code == HttpStatus.OK.value() && json) {
+                            return judge(response.bodyTo(SessionResponse.class), connectionId);
                         }
-                        log.warn("MediaMTX 세션 조회 응답 판정 불가: status={}, json={}", code, json);
-                        return PublishSessionState.UNKNOWN;
+                        if (code == HttpStatus.NOT_FOUND.value() && json
+                                && isSessionNotFound(response.bodyTo(ErrorResponse.class))) {
+                            failures.recovered(LOOKUP);
+                            return PublishSessionState.ABSENT;
+                        }
+                        failures.failed(LOOKUP, "status=" + code + ", json=" + json);
+                        return code >= 500 ? PublishSessionState.UNAVAILABLE : PublishSessionState.UNKNOWN;
                     });
         } catch (RestClientException ex) {
-            // 통신 실패·Timeout(ResourceAccessException). 메시지에 요청 URL이 들어가므로 원인 클래스 이름만 남긴다
-            log.warn("MediaMTX 세션 조회 실패: cause={}", mostSpecificCause(ex));
-            return PublishSessionState.UNKNOWN;
+            failures.failed(LOOKUP, causeOf(ex));
+            return isCommunicationFailure(ex) ? PublishSessionState.UNAVAILABLE : PublishSessionState.UNKNOWN;
         }
+    }
+
+    @Override
+    public PublishSessionState findPathPublisher(String streamPathId, UUID connectionId) {
+        try {
+            return restClient.get()
+                    .uri("/v3/paths/get/live/{path}", streamPathId)
+                    .exchange((request, response) -> {
+                        int code = response.getStatusCode().value();
+                        boolean json = isJson(response.getHeaders());
+                        if (code == HttpStatus.OK.value() && json) {
+                            PathResponse body = response.bodyTo(PathResponse.class);
+                            failures.recovered(PATH);
+                            return body != null && body.isPublishedBy(connectionId)
+                                    ? PublishSessionState.PUBLISHING : PublishSessionState.UNKNOWN;
+                        }
+                        if (code == HttpStatus.NOT_FOUND.value() && json
+                                && hasError(response.bodyTo(ErrorResponse.class), PATH_NOT_FOUND)) {
+                            failures.recovered(PATH);
+                            return PublishSessionState.UNKNOWN;
+                        }
+                        failures.failed(PATH, "status=" + code + ", json=" + json);
+                        return code >= 500 ? PublishSessionState.UNAVAILABLE : PublishSessionState.UNKNOWN;
+                    });
+        } catch (RestClientException ex) {
+            failures.failed(PATH, causeOf(ex));
+            return isCommunicationFailure(ex) ? PublishSessionState.UNAVAILABLE : PublishSessionState.UNKNOWN;
+        }
+    }
+
+    @Override
+    public Optional<List<UUID>> findPublishingConnections() {
+        // 읽는 동안 세션이 사라지면 페이지 경계가 밀려 같은 세션이 두 번 나오거나 빠질 수 있다. 빠진 것은 다음 주기에 본다
+        Set<UUID> publishing = new LinkedHashSet<>();
+        for (int page = 0, pageCount = 1; page < pageCount; page++) {
+            Optional<SessionPage> read = readPage(page);
+            if (read.isEmpty() || !collectPublishing(read.get(), publishing)) {
+                return Optional.empty();
+            }
+            pageCount = read.get().pageCount();
+        }
+        failures.recovered(LIST);
+        return Optional.of(List.copyOf(publishing));
+    }
+
+    private Optional<SessionPage> readPage(int page) {
+        try {
+            return restClient.get()
+                    .uri("/v3/webrtc/sessions/list?itemsPerPage={size}&page={page}", PAGE_SIZE, page)
+                    .exchange((request, response) -> {
+                        int code = response.getStatusCode().value();
+                        boolean json = isJson(response.getHeaders());
+                        if (code == HttpStatus.OK.value() && json) {
+                            return Optional.ofNullable(response.bodyTo(SessionPage.class));
+                        }
+                        failures.failed(LIST, "status=" + code + ", json=" + json);
+                        return Optional.empty();
+                    });
+        } catch (RestClientException ex) {
+            failures.failed(LIST, causeOf(ex));
+            return Optional.empty();
+        }
+    }
+
+    /** 연결이 성립한 송출만 모은다. 필수 필드가 없거나 식별자가 UUID가 아니면 응답 이상이라 false다. */
+    private boolean collectPublishing(SessionPage page, Set<UUID> publishing) {
+        if (page.pageCount() == null || page.items() == null || page.items().stream().anyMatch(
+                item -> item == null || item.state() == null || item.peerConnectionEstablished() == null)) {
+            failures.failed(LIST, "필수 필드 없음");
+            return false;
+        }
+        for (SessionResponse item : page.items()) {
+            if (!isEstablishedPublisher(item)) {
+                continue;
+            }
+            Optional<UUID> id = canonicalUuid(item.id());
+            if (id.isEmpty()) {
+                failures.failed(LIST, "식별자 형식 오류");
+                return false;
+            }
+            publishing.add(id.get());
+        }
+        return true;
     }
 
     @Override
@@ -97,27 +194,32 @@ public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKi
                     .exchange((request, response) -> {
                         int code = response.getStatusCode().value();
                         boolean json = isJson(response.getHeaders());
-                        if (code == HttpStatus.OK.value()) {
-                            return MediaKickResult.STOPPED;
-                        }
-                        if (code == HttpStatus.NOT_FOUND.value() && json
+                        if (code == HttpStatus.OK.value() || code == HttpStatus.NOT_FOUND.value() && json
                                 && isSessionNotFound(response.bodyTo(ErrorResponse.class))) {
+                            failures.recovered(KICK);
                             return MediaKickResult.STOPPED;
                         }
-                        log.warn("MediaMTX 세션 종료 거부: status={}, json={}", code, json);
+                        failures.failed(KICK, "status=" + code + ", json=" + json);
                         return code >= 500 ? MediaKickResult.RETRYABLE : MediaKickResult.FAILED;
                     });
         } catch (RestClientException ex) {
-            // 통신 실패·Timeout(본문을 읽다 끊긴 것 포함)과 역직렬화 실패. 메시지에 요청 URL이 들어가므로 원인 클래스 이름만 남긴다
-            log.warn("MediaMTX 세션 종료 실패: cause={}", mostSpecificCause(ex));
-            return ex instanceof ResourceAccessException
-                    || NestedExceptionUtils.getMostSpecificCause(ex) instanceof IOException
-                    ? MediaKickResult.RETRYABLE : MediaKickResult.FAILED;
+            failures.failed(KICK, causeOf(ex));
+            return isCommunicationFailure(ex) ? MediaKickResult.RETRYABLE : MediaKickResult.FAILED;
         }
     }
 
+    /** 연결 실패·Timeout(본문을 읽다 끊긴 것 포함)이면 true, 역직렬화 실패면 false다. */
+    private static boolean isCommunicationFailure(RestClientException ex) {
+        return ex instanceof ResourceAccessException
+                || NestedExceptionUtils.getMostSpecificCause(ex) instanceof IOException;
+    }
+
     private static boolean isSessionNotFound(ErrorResponse error) {
-        return error != null && SESSION_NOT_FOUND.equals(error.error());
+        return hasError(error, SESSION_NOT_FOUND);
+    }
+
+    private static boolean hasError(ErrorResponse response, String error) {
+        return response != null && error.equals(response.error());
     }
 
     /** Content-Type이 JSON인지. 형식이 잘못된 Content-Type은 JSON이 아닌 것으로 보아 판정 불가 경로로 보낸다. */
@@ -129,28 +231,59 @@ public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKi
         }
     }
 
-    private static String mostSpecificCause(Throwable ex) {
-        return NestedExceptionUtils.getMostSpecificCause(ex).getClass().getName();
+    /** 예외 메시지에는 식별자가 든 요청 URL이 있어 원인 클래스 이름만 남긴다. */
+    private static String causeOf(Throwable ex) {
+        return "cause=" + NestedExceptionUtils.getMostSpecificCause(ex).getClass().getName();
     }
 
-    private static PublishSessionState judge(SessionResponse body, UUID connectionId) {
+    private PublishSessionState judge(SessionResponse body, UUID connectionId) {
         if (body == null || body.id() == null || body.state() == null || body.peerConnectionEstablished() == null) {
-            log.warn("MediaMTX 세션 조회 응답에 필수 필드가 없음: status=200");
+            failures.failed(LOOKUP, "필수 필드 없음");
             return PublishSessionState.UNKNOWN;
         }
         if (!connectionId.toString().equalsIgnoreCase(body.id())) {
-            log.warn("MediaMTX 세션 조회 응답 id 불일치: status=200");
+            failures.failed(LOOKUP, "id 불일치");
             return PublishSessionState.UNKNOWN;
         }
-        if ("publish".equals(body.state()) && body.peerConnectionEstablished()) {
+        failures.recovered(LOOKUP);
+        if (isEstablishedPublisher(body)) {
             return PublishSessionState.PUBLISHING;
         }
         // 연결 미성립 송출 세션·시청 세션은 판정할 수 없는 상태다(ST-D015 (2))
         return PublishSessionState.UNKNOWN;
     }
 
+    private static boolean isEstablishedPublisher(SessionResponse session) {
+        return "publish".equals(session.state()) && session.peerConnectionEstablished();
+    }
+
+    private static Optional<UUID> canonicalUuid(String value) {
+        try {
+            return Optional.ofNullable(value).map(UUID::fromString).filter(id -> id.toString().equalsIgnoreCase(value));
+        } catch (IllegalArgumentException ex) {
+            return Optional.empty();
+        }
+    }
+
+    /** v1.21.4 {@code APIWebRTCSessionList} 중 쓰는 필드만. */
+    record SessionPage(Integer pageCount, List<SessionResponse> items) {
+    }
+
     /** v1.21.4 {@code APIWebRTCSession} 중 판정에 쓰는 필드만. */
     record SessionResponse(String id, String state, Boolean peerConnectionEstablished) {
+    }
+
+    /** v1.21.4 {@code APIPath} 중 쓰는 필드만. */
+    record PathResponse(Boolean ready, Source source) {
+
+        /** 경로의 현재 송출자. */
+        record Source(String type, String id) {
+        }
+
+        boolean isPublishedBy(UUID connectionId) {
+            return Boolean.TRUE.equals(ready) && source != null && "webRTCSession".equals(source.type())
+                    && connectionId.toString().equalsIgnoreCase(source.id());
+        }
     }
 
     /** v1.21.4 오류 응답 {@code {"status":"error","error":"..."}} 중 판정에 쓰는 {@code error}만. */

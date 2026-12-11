@@ -83,9 +83,9 @@ public class StreamStartService {
                 || existing.getStatus() == StreamSessionStatus.ACTIVE)) {
             SessionReplacement observed = new SessionReplacement(existing.getId(), existing.getStatus(),
                     existing.getConnectionId(), true);
-            boolean absent = isAbsentOnMediaServer(existing);
+            PublishSessionState onMediaServer = findOnMediaServer(existing);
             status = requireReconnectable(broadcastId, memberId); // 조회하는 동안 마감·상태가 바뀔 수 있다(ST-D033 (3))
-            if (!absent) {
+            if (!isAbsent(onMediaServer)) {
                 throw rejected(StreamingErrorCode.STREAM_SESSION_IN_USE);
             }
             replacement = observed;
@@ -128,23 +128,29 @@ public class StreamStartService {
 
     /**
      * 만료된 CONNECTING이고 MediaMTX가 그 연결이 없다고 정상 응답(ABSENT)했을 때만 대체 대상이다. 만료 전·PUBLISHING·UNKNOWN·연결
-     * 식별자 형식 오류는 대상이 아니며, 그러면 세션 생성이 IN_USE로 거부한다. PREPARING 등 다른 상태는 세션 생성이 판정한다.
+     * 식별자 형식 오류는 대상이 아니며, 그러면 세션 생성이 IN_USE로 거부한다. MediaMTX 장애는 503이다(ST-D043). PREPARING 등 다른 상태는 세션 생성이 판정한다.
      */
     private SessionReplacement replacementIfAbsent(StreamSession existing) {
         if (existing.getStatus() != StreamSessionStatus.CONNECTING || !existing.isCredentialExpired(Instant.now(clock))) {
             return null;
         }
-        if (!isAbsentOnMediaServer(existing)) {
+        if (!isAbsent(findOnMediaServer(existing))) {
             return null;
         }
         return new SessionReplacement(existing.getId(), StreamSessionStatus.CONNECTING, existing.getConnectionId(), false);
     }
 
-    /** MediaMTX가 그 연결이 없다고 정상 응답(404)했는지. 연결 식별자 형식이 잘못됐으면 조회하지 않고 false다. */
-    private boolean isAbsentOnMediaServer(StreamSession session) {
-        return canonicalUuid(session.getConnectionId())
-                .filter(id -> media.findPublishSession(id) == PublishSessionState.ABSENT)
-                .isPresent();
+    /** 연결 식별자 형식이 잘못됐으면 조회하지 않고 판정 불가다. */
+    private PublishSessionState findOnMediaServer(StreamSession session) {
+        return canonicalUuid(session.getConnectionId()).map(media::findPublishSession).orElse(PublishSessionState.UNKNOWN);
+    }
+
+    /** MediaMTX가 그 연결이 없다고 정상 응답(404)했는지. 장애로 조회하지 못했으면 503으로 거부한다(ST-D043). */
+    private static boolean isAbsent(PublishSessionState state) {
+        if (state == PublishSessionState.UNAVAILABLE) {
+            throw rejected(StreamingErrorCode.MEDIA_SERVER_UNAVAILABLE);
+        }
+        return state == PublishSessionState.ABSENT;
     }
 
     /** 정규 UUID 문자열이면 그 값. */

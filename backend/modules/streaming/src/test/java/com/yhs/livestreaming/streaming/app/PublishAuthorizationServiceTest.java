@@ -440,6 +440,16 @@ class PublishAuthorizationServiceTest {
         }
 
         @Override
+        public java.util.List<StreamSession> findConnectedAfter(UUID after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.List<StreamSession> findExpiredPreparingAfter(java.time.Instant now, UUID after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<StreamSession> findByCredentialHash(String credentialHash) {
             lookups++;
             return byId.values().stream().filter(s -> s.getCredentialHash().equals(credentialHash)).findFirst();
@@ -461,6 +471,11 @@ class PublishAuthorizationServiceTest {
         public Optional<BroadcastStatusView> findStatusByStreamPathId(String streamPathId) {
             pathQueries.add(streamPathId);
             return Optional.ofNullable(byPath).filter(view -> view.streamPathId().equals(streamPathId));
+        }
+
+        @Override
+        public java.util.List<com.yhs.livestreaming.broadcast.app.api.LiveBroadcast> findLiveBroadcasts(long after, int limit) {
+            throw new UnsupportedOperationException();
         }
 
         @Override

@@ -430,6 +430,16 @@ class StreamStopServiceTest {
         }
 
         @Override
+        public java.util.List<StreamSession> findConnectedAfter(UUID after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.List<StreamSession> findExpiredPreparingAfter(java.time.Instant now, UUID after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<StreamSession> findByCredentialHash(String credentialHash) {
             throw new UnsupportedOperationException();
         }
