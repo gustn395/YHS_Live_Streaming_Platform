@@ -44,6 +44,7 @@ Streaming 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력
 | S-08·S-11·4.6 Streaming의 180초 판정·INTERRUPTED 마감 처리·재시작 복구 | 마감 정의·저장·판정과 자동 종료·기동 LIVE 대사는 broadcast 소유([BC-D010](../broadcast/decisions.md#1-확정-결정)·[BC-D062](../broadcast/decisions.md#1-확정-결정)~[BC-D067](../broadcast/decisions.md#1-확정-결정)). Streaming은 받은 `reconnectDeadlineAt`과 송출 허용 조회 결과만 쓴다 |
 | S-08 "이전 송출 세션과 구분" | 새 세션 판정은 broadcast 사용 세션 기록([BC-D059](../broadcast/decisions.md#1-확정-결정)) |
 | S-05·S-08 소유권·READY·마감 검증 | broadcast 송출 허용 조회([BC-D011](../broadcast/decisions.md#1-확정-결정)·[BC-D055](../broadcast/decisions.md#1-확정-결정))와 송출 확인 명령([BC-D054](../broadcast/decisions.md#1-확정-결정))의 판정을 재사용 |
+| S-05 최초 송출 준비 순서(자격증명 발급 → 미디어 트랙 획득) | 화면은 트랙을 먼저 얻고 송출 준비를 요청한다([FE-D114](../frontend/streaming/decisions.md#1-확정-결정)) |
 | 4.2 내부 API를 MediaMTX가 직접 호출 | global 체인은 비공개 경로에 인증, 모든 POST에 CSRF를 요구한다([G-D004](../policy.md#3-공통-결정-이력)·[G-D014](../policy.md#3-공통-결정-이력)). 보호 방식은 [ST-U07](decisions.md#2-미결) |
 
 ---

@@ -1,0 +1,532 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { StrictMode } from 'react';
+import { createMemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LOGOUT_TEXT } from '../../features/auth/logoutText';
+import { createMemberAuthAdapter } from '../../features/auth/memberAuthAdapter';
+import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
+import { startPublish, type MediaConnectionState, type PublishOptions, type SessionCleanup } from '../../features/streaming/mediaConnection';
+import { MICROPHONE_FAILURE_TEXT, publishText, SCREEN_FAILURE_TEXT, STUDIO_TEXT as T } from '../../features/streaming/studioText';
+import { MediaError } from '../../features/streaming/mediaFetch';
+import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
+import { createFakeLocks } from '../../test/fakeLocks';
+import { FakeAudioContext, type FakeMediaStream, installFakeMedia, micStream, screenStream } from '../../test/fakeMedia';
+import { server } from '../../test/msw/server';
+import { LAYOUT_TEXT } from '../layout/layoutText';
+import { apiClient } from '../apiClient';
+import { AppProviders } from '../AppProviders';
+import { appRoutes } from '../router';
+
+// FE-T093~FE-T095: 방송 스튜디오 화면(FE-D113~FE-D117). 실제 라우터·인증·공통 Client로 띄우고, WHIP 연결과 미디어 장치만 가짜다.
+vi.mock('../../features/streaming/mediaConnection', () => ({ startPublish: vi.fn() }));
+
+const PROBLEM = { 'Content-Type': 'application/problem+json' };
+const problem = (status: number, code: string) => HttpResponse.json({ status, code }, { status, headers: PROBLEM });
+const TIME = '2026-12-11T10:00:00Z';
+type Status = 'READY' | 'LIVE' | 'INTERRUPTED' | 'ENDED';
+const detail = (status: Status, ownerId = 7) => ({
+  id: 5,
+  ownerId,
+  ownerNickname: '테스터',
+  title: '내 방송 5',
+  description: null,
+  status,
+  startedAt: status === 'READY' ? null : TIME,
+  interruptedAt: status === 'INTERRUPTED' ? TIME : null,
+  reconnectDeadlineAt: status === 'INTERRUPTED' ? '2999-12-11T10:03:00Z' : null,
+  endedAt: status === 'ENDED' ? TIME : null,
+  createdAt: TIME,
+});
+const ME = {
+  memberId: 7,
+  accountType: 'LOCAL',
+  username: 'tester01',
+  email: 'tester@example.com',
+  emailVerified: true,
+  nickname: '테스터',
+  role: 'USER',
+  accountStatus: 'ACTIVE',
+};
+const PREPARED = {
+  broadcastId: 5,
+  streamSessionId: '3f2b8c1e-7a4d-4e5f-9b6a-1c2d3e4f5a6b',
+  publishUrl: 'http://localhost:3000/live/0123456789abcdef0123456789abcdef/whip',
+  publishCredential: 'secret',
+  credentialExpiresAt: TIME,
+};
+
+const publishMock = vi.mocked(startPublish);
+const close = vi.fn<() => Promise<SessionCleanup>>();
+let media: ReturnType<typeof installFakeMedia>;
+let respondDetail: () => Response;
+let respondStart: () => Response | Promise<Response>;
+let detailCalls = 0;
+let startCalls = 0;
+let csrf = 0;
+
+const emit = (state: MediaConnectionState) => act(() => (publishMock.mock.calls.at(-1)?.[0] as PublishOptions).onStateChange(state));
+const allEnded = (stream: FakeMediaStream) => stream.tracks.every((t) => t.readyState === 'ended');
+const button = (name: string) => screen.getByRole('button', { name });
+const dialog = () => screen.queryByRole('alertdialog');
+
+function renderApp(path = '/app/broadcasts/5/studio') {
+  const adapter = createMemberAuthAdapter({ client: apiClient, locks: createFakeLocks() as unknown as LockManager, Channel: createFakeBroadcastChannelClass().Channel });
+  const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
+  render(
+    <StrictMode>
+      <AppProviders router={router} adapter={adapter} client={apiClient} />
+    </StrictMode>,
+  );
+  return { router, user: userEvent.setup() };
+}
+
+async function ready() {
+  const app = renderApp();
+  await screen.findByRole('heading', { name: '내 방송 5' });
+  return app;
+}
+async function selected(stream = screenStream(true)) {
+  const app = await ready();
+  media.mediaDevices.getDisplayMedia.mockResolvedValueOnce(stream);
+  await app.user.click(button(T.selectScreen));
+  await screen.findByRole('button', { name: T.changeScreen });
+  return { ...app, stream };
+}
+async function publishing(stream = screenStream(true)) {
+  const app = await selected(stream);
+  await app.user.click(button(T.start));
+  await waitFor(() => expect(publishMock).toHaveBeenCalled());
+  emit({ kind: 'connected' });
+  return app;
+}
+/** 다음 상태 조회를 탭 복귀로 앞당긴다. */
+async function poll() {
+  const before = detailCalls;
+  act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  await waitFor(() => expect(detailCalls).toBeGreaterThan(before));
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  csrf += 1;
+  document.cookie = `XSRF-TOKEN=studio${csrf}; path=/`;
+  media = installFakeMedia();
+  publishMock.mockReset();
+  close.mockReset();
+  close.mockResolvedValue('deleted');
+  publishMock.mockImplementation(() => ({ close, replaceVideoTrack: () => Promise.resolve() }));
+  detailCalls = 0;
+  startCalls = 0;
+  respondDetail = () => HttpResponse.json(detail('READY'));
+  respondStart = () => HttpResponse.json(PREPARED, { status: 201 });
+  server.use(
+    http.get('*/api/v1/members/me', () => HttpResponse.json(ME)),
+    http.post('*/api/v1/auth/refresh', () => problem(401, 'AUTH_REFRESH_INVALID')),
+    http.post('*/api/v1/auth/logout', () => new HttpResponse(null, { status: 204 })),
+    http.get('*/api/v1/auth/csrf', () => {
+      csrf += 1;
+      document.cookie = `XSRF-TOKEN=studio${csrf}; path=/`;
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get('*/api/v1/broadcasts/5', () => {
+      detailCalls += 1;
+      return respondDetail();
+    }),
+    http.post('*/api/v1/broadcasts/5/start', () => {
+      startCalls += 1;
+      return respondStart();
+    }),
+  );
+});
+afterEach(() => {
+  media.uninstall();
+  vi.unstubAllGlobals();
+});
+
+describe('진입', () => {
+  it('로그인하지 않았으면 로그인 화면으로 보내고 방송을 조회하지 않는다', async () => {
+    server.use(http.get('*/api/v1/members/me', () => problem(401, 'AUTH_UNAUTHENTICATED')));
+    const { router } = renderApp();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(router.state.location.search).toBe('?from=%2Fapp%2Fbroadcasts%2F5%2Fstudio');
+    expect(detailCalls).toBe(0);
+  });
+
+  it('다른 회원의 방송이면 안내만 보인다', async () => {
+    respondDetail = () => HttpResponse.json(detail('READY', 8));
+    renderApp();
+    expect(await screen.findByText(T.notOwner)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: T.selectScreen })).toBeNull();
+  });
+
+  it.each(['LIVE', 'INTERRUPTED', 'ENDED'] as const)('%s 방송이면 시작할 수 없다고 안내한다', async (status) => {
+    respondDetail = () => HttpResponse.json(detail(status));
+    renderApp();
+    expect(await screen.findByText(T.notReady)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: T.selectScreen })).toBeNull();
+  });
+
+  it('없는 방송과 요청할 수 없는 ID를 안내한다', async () => {
+    respondDetail = () => problem(404, 'BROADCAST_NOT_FOUND');
+    const { router } = renderApp();
+    expect(await screen.findByText(BROADCAST_DETAIL_TEXT.notFound)).toBeInTheDocument();
+    const before = detailCalls;
+    await act(() => router.navigate('/app/broadcasts/abc/studio'));
+    expect(await screen.findByText(BROADCAST_DETAIL_TEXT.notFound)).toBeInTheDocument();
+    expect(detailCalls).toBe(before);
+  });
+
+  it('앞자리 0인 ID는 표준 주소로 바꾼다', async () => {
+    const { router } = renderApp('/app/broadcasts/005/studio');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/broadcasts/5/studio'));
+  });
+
+  it('조회에 실패하면 다시 시도할 수 있다', async () => {
+    respondDetail = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    const { user } = renderApp();
+    await screen.findByText(BROADCAST_DETAIL_TEXT.loadError);
+    respondDetail = () => HttpResponse.json(detail('READY'));
+    await user.click(button(BROADCAST_DETAIL_TEXT.retry));
+    expect(await screen.findByRole('button', { name: T.selectScreen })).toBeInTheDocument();
+  });
+});
+
+describe('캡처와 미리보기', () => {
+  it('화면을 고르기 전에는 시작할 수 없고, 고르면 소리 없는 미리보기를 보인다', async () => {
+    const { user } = await ready();
+    expect(button(T.start)).toBeDisabled();
+    const stream = screenStream(true);
+    media.mediaDevices.getDisplayMedia.mockResolvedValueOnce(stream);
+    await user.click(button(T.selectScreen));
+    const video = await screen.findByLabelText<HTMLVideoElement>(T.preview);
+    expect(video.srcObject).toBe(stream);
+    expect(video.muted).toBe(true);
+    expect(button(T.start)).toBeEnabled();
+    expect(startCalls).toBe(0);
+  });
+
+  it('화면 선택 취소와 마이크 거부를 안내한다', async () => {
+    const { user } = await ready();
+    const deny = () => Promise.reject(new DOMException('', 'NotAllowedError'));
+    media.mediaDevices.getDisplayMedia.mockImplementationOnce(deny);
+    media.mediaDevices.getUserMedia.mockImplementationOnce(deny);
+    await user.click(button(T.selectScreen));
+    expect(await screen.findByText(SCREEN_FAILURE_TEXT.denied)).toBeInTheDocument();
+    await user.click(button(T.openMicrophone));
+    expect(await screen.findByText(MICROPHONE_FAILURE_TEXT.denied)).toBeInTheDocument();
+  });
+
+  it('소리가 없으면 경고하되 시작할 수 있고, 마이크를 켜면 경고가 사라진다', async () => {
+    const { user } = await selected(screenStream(false));
+    expect(screen.getByText(T.noSound)).toBeInTheDocument();
+    expect(screen.getByText(T.noScreenAudio)).toBeInTheDocument();
+    expect(button(T.start)).toBeEnabled();
+    await user.click(button(T.openMicrophone));
+    await waitFor(() => expect(screen.queryByText(T.noSound)).toBeNull());
+    await user.click(button(T.mute));
+    expect(screen.getByText(T.noSound)).toBeInTheDocument();
+    await user.click(button(T.unmute));
+    expect(screen.queryByText(T.noSound)).toBeNull();
+  });
+
+  it('마이크 장치를 바꾼다', async () => {
+    const { user } = await ready();
+    await user.click(button(T.openMicrophone));
+    const select = await screen.findByLabelText(T.microphoneDevice);
+    expect(select).toHaveValue('mic-1');
+    media.mediaDevices.getUserMedia.mockResolvedValueOnce(micStream('mic-2'));
+    await user.selectOptions(select, 'mic-2');
+    await waitFor(() => expect(screen.getByLabelText(T.microphoneDevice)).toHaveValue('mic-2'));
+  });
+});
+
+describe('송출', () => {
+  it('시작을 여러 번 눌러도 송출 준비 요청은 한 번이다', async () => {
+    const { user } = await selected();
+    await user.dblClick(button(T.start));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
+    expect(startCalls).toBe(1);
+  });
+
+  it('연결돼도 방송 상태는 서버 응답대로 보이고, LIVE가 되어도 스튜디오를 유지한다', async () => {
+    await publishing();
+    expect(screen.getByText(publishText({ kind: 'connected' }))).toBeInTheDocument();
+    expect(screen.getByText(T.broadcastStatus('방송 예정'))).toBeInTheDocument();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    expect(await screen.findByText(T.broadcastStatus('방송 중'))).toBeInTheDocument();
+    expect(button(T.stop)).toBeInTheDocument();
+  });
+
+  it('송출 준비가 거부되면 이유를 안내하고 다시 시작할 수 있다', async () => {
+    respondStart = () => problem(409, 'STREAM_SESSION_IN_USE');
+    const { user } = await selected();
+    await user.click(button(T.start));
+    expect(await screen.findByText(/다른 송출이 진행 중/)).toBeInTheDocument();
+    expect(button(T.start)).toBeEnabled();
+  });
+
+  it('연결이 끊겨도 방송 종료로 단정하지 않고, 서버가 READY가 아니면 다시 시작을 막는다', async () => {
+    await publishing();
+    const failure = { kind: 'connection-failed' } as const;
+    emit({ kind: 'failed', failure });
+    expect(screen.getByText(publishText({ kind: 'failed', error: new MediaError(failure) }))).toBeInTheDocument();
+    expect(screen.getByText(T.broadcastStatus('방송 예정'))).toBeInTheDocument();
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    expect(await screen.findByText(T.cannotStart)).toBeInTheDocument();
+    expect(button(T.start)).toBeDisabled();
+    expect(screen.queryByText(T.ended)).toBeNull();
+  });
+
+  it('연결이 끊긴 뒤 남은 화면과 마이크를 끌 수 있다', async () => {
+    const { stream, user } = await publishing();
+    const mic = micStream();
+    media.mediaDevices.getUserMedia.mockResolvedValueOnce(mic);
+    await user.click(button(T.openMicrophone));
+    await screen.findByLabelText(T.microphoneDevice);
+    expect(screen.queryByRole('button', { name: T.releaseCapture })).toBeNull();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    expect(allEnded(stream) || allEnded(mic)).toBe(false);
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    await waitFor(() => expect(button(T.start)).toBeDisabled());
+    await user.click(button(T.releaseCapture));
+    expect(allEnded(stream) && allEnded(mic)).toBe(true);
+    expect(FakeAudioContext.all.every((c) => c.state === 'closed')).toBe(true);
+    expect(screen.queryByRole('button', { name: T.releaseCapture })).toBeNull();
+    expect(screen.queryByText(T.ended)).toBeNull();
+  });
+
+  it('송출 중 화면 공유가 끝나면 다시 고르게 안내하고 연결을 유지한다', async () => {
+    const { stream } = await publishing();
+    act(() => stream.tracks.forEach((t) => t.endByUser()));
+    expect(screen.getByText(T.screenEndedPublishing)).toBeInTheDocument();
+    expect(button(T.stop)).toBeInTheDocument();
+    expect(close).not.toHaveBeenCalled();
+  });
+});
+
+describe('서버 상태', () => {
+  it('ENDED가 확인되면 미디어를 모두 정리한다', async () => {
+    const { stream } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('ENDED'));
+    await poll();
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(allEnded(stream)).toBe(true);
+    expect(FakeAudioContext.all.every((c) => c.state === 'closed')).toBe(true);
+    expect(screen.queryByRole('button', { name: T.start })).toBeNull();
+  });
+
+  it('상태 조회가 실패해도 송출을 유지하고 다시 확인할 수 있다', async () => {
+    const { stream, user } = await publishing();
+    respondDetail = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    await poll();
+    expect(await screen.findByText(BROADCAST_DETAIL_TEXT.staleWarning)).toBeInTheDocument();
+    expect(close).not.toHaveBeenCalled();
+    expect(allEnded(stream)).toBe(false);
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await user.click(button(BROADCAST_DETAIL_TEXT.retry));
+    expect(await screen.findByText(T.broadcastStatus('방송 중'))).toBeInTheDocument();
+  });
+});
+
+describe('캡처하는 동안의 상태 조회(FE-D118)', () => {
+  const setHidden = (hidden: boolean) =>
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: hidden ? 'hidden' : 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  /** 조회 간격(5초)보다 길게 흘려보낸다. */
+  const passInterval = () => act(() => vi.advanceTimersByTimeAsync(6_000));
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(document, 'visibilityState');
+    vi.useRealTimers();
+  });
+
+  it('조회가 실패해도 다음 주기에 다시 조회해 ENDED를 알아내고 정리한다', async () => {
+    const { stream } = await publishing();
+    respondDetail = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    await passInterval();
+    expect(await screen.findByText(BROADCAST_DETAIL_TEXT.staleWarning)).toBeInTheDocument();
+    expect(allEnded(stream)).toBe(false);
+    respondDetail = () => HttpResponse.json(detail('ENDED'));
+    await passInterval();
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(allEnded(stream)).toBe(true);
+  });
+
+  it('탭이 가려져 있어도 ENDED를 알아내고 정리한 뒤 조회를 멈춘다', async () => {
+    const { stream } = await publishing();
+    setHidden(true);
+    respondDetail = () => HttpResponse.json(detail('ENDED'));
+    await passInterval();
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(allEnded(stream)).toBe(true);
+    const before = detailCalls;
+    await passInterval();
+    expect(detailCalls).toBe(before);
+  });
+
+  it('조회가 실패한 뒤에 캡처를 시작해도 조회를 다시 시작한다', async () => {
+    const { user } = await ready();
+    respondDetail = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    await passInterval();
+    await screen.findByText(BROADCAST_DETAIL_TEXT.staleWarning);
+    respondDetail = () => HttpResponse.json(detail('READY'));
+    await user.click(button(T.selectScreen));
+    await passInterval();
+    await waitFor(() => expect(screen.queryByText(BROADCAST_DETAIL_TEXT.staleWarning)).toBeNull());
+  });
+
+  it('캡처하지 않으면 기존대로 실패·탭 숨김에서 멈춘다', async () => {
+    await ready();
+    setHidden(true);
+    let before = detailCalls;
+    await passInterval();
+    expect(detailCalls).toBe(before);
+    respondDetail = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    setHidden(false);
+    await screen.findByText(BROADCAST_DETAIL_TEXT.staleWarning);
+    before = detailCalls;
+    await passInterval();
+    expect(detailCalls).toBe(before);
+  });
+
+  it('중단해 캡처를 끝내면 가려진 탭에서 더 조회하지 않는다', async () => {
+    const { user } = await publishing();
+    await user.click(button(T.stop));
+    setHidden(true);
+    await user.click(button(T.confirmStop));
+    const before = detailCalls;
+    await passInterval();
+    expect(detailCalls).toBe(before);
+  });
+});
+
+describe('중단과 이탈', () => {
+  it('중단을 취소하면 송출을 유지한다', async () => {
+    const { user, stream } = await publishing();
+    await user.click(button(T.stop));
+    expect(dialog()).toBeInTheDocument();
+    expect(button(T.keep)).toHaveFocus();
+    await user.click(button(T.keep));
+    expect(dialog()).toBeNull();
+    expect(button(T.stop)).toHaveFocus();
+    expect(close).not.toHaveBeenCalled();
+    expect(allEnded(stream)).toBe(false);
+  });
+
+  it('중단을 확인하면 연결과 캡처를 정리하고 서버 정리 실패를 알린다', async () => {
+    close.mockResolvedValue('delete-failed');
+    const { user, stream } = await publishing();
+    await user.click(button(T.stop));
+    await user.click(button(T.confirmStop));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(allEnded(stream)).toBe(true);
+    expect(await screen.findByText(publishText({ kind: 'stopped', cleanup: 'delete-failed' }))).toBeInTheDocument();
+    expect(screen.getByText(T.broadcastStatus('방송 예정'))).toBeInTheDocument();
+  });
+
+  it('송출 중 화면 이동은 확인하고, 취소하면 남는다', async () => {
+    const { user, router, stream } = await publishing();
+    await user.click(screen.getByRole('link', { name: LAYOUT_TEXT.myInfo }));
+    expect(dialog()).toBeInTheDocument();
+    await user.click(button(T.keep));
+    expect(dialog()).toBeNull();
+    expect(router.state.location.pathname).toBe('/app/broadcasts/5/studio');
+    expect(allEnded(stream)).toBe(false);
+  });
+
+  it('이동을 확인하면 정리하고 나간다', async () => {
+    const { user, router, stream } = await publishing();
+    await user.click(screen.getByRole('link', { name: LAYOUT_TEXT.myInfo }));
+    await user.click(button(T.confirmLeave));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/me'));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(allEnded(stream)).toBe(true);
+  });
+
+  it('송출 준비 중에도 이동을 확인한다', async () => {
+    respondStart = () => new Promise<Response>(() => undefined);
+    const { user } = await selected();
+    await user.click(button(T.start));
+    await user.click(screen.getByRole('link', { name: LAYOUT_TEXT.myInfo }));
+    expect(dialog()).toBeInTheDocument();
+  });
+
+  it('이동을 확인하는 동안 연결이 끊기면 멋대로 이동하지 않고 화면에 남아 안내한다', async () => {
+    const { user, router, stream } = await publishing();
+    await user.click(screen.getByRole('link', { name: LAYOUT_TEXT.myInfo }));
+    const failure = { kind: 'connection-failed' } as const;
+    emit({ kind: 'failed', failure });
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(router.state.location.pathname).toBe('/app/broadcasts/5/studio');
+    expect(screen.getByText(publishText({ kind: 'failed', error: new MediaError(failure) }))).toBeInTheDocument();
+    expect(allEnded(stream)).toBe(false);
+  });
+
+  it('로그인한 채 로그인 화면으로 가는 이동(뒤로 가기)도 확인한다', async () => {
+    const { router, stream } = await publishing();
+    await act(() => router.navigate('/login'));
+    expect(dialog()).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/app/broadcasts/5/studio');
+    expect(allEnded(stream)).toBe(false);
+  });
+
+  it('중단을 확인하는 동안 시작이 실패하면, 다시 시작할 때 확인이 저절로 뜨지 않는다', async () => {
+    let fail!: () => void;
+    respondStart = () => new Promise<Response>((resolve) => (fail = () => resolve(problem(409, 'STREAM_SESSION_CONFLICT'))));
+    const { user } = await selected();
+    await user.click(button(T.start));
+    await user.click(button(T.stop));
+    expect(dialog()).toBeInTheDocument();
+    await waitFor(() => expect(startCalls).toBe(1));
+    fail();
+    await screen.findByText(/송출 요청이 겹쳤습니다/);
+    respondStart = () => HttpResponse.json(PREPARED, { status: 201 });
+    await user.click(button(T.start));
+    await waitFor(() => expect(publishMock).toHaveBeenCalled());
+    expect(dialog()).toBeNull();
+  });
+
+  it('송출 전에는 확인 없이 이동하고 캡처를 정리한다', async () => {
+    const { user, router, stream } = await selected();
+    await user.click(screen.getByRole('link', { name: LAYOUT_TEXT.myInfo }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/me'));
+    expect(allEnded(stream)).toBe(true);
+  });
+
+  it('브라우저 이탈은 송출 중일 때만 막는다', async () => {
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const { user } = await selected();
+    expect(leave()).toBe(false);
+    await user.click(button(T.start));
+    await waitFor(() => expect(publishMock).toHaveBeenCalled());
+    expect(leave()).toBe(true);
+    await user.click(button(T.stop));
+    await user.click(button(T.confirmStop));
+    expect(leave()).toBe(false);
+  });
+
+  it('로그아웃하면 확인 없이 정리하고 로그인 화면으로 간다', async () => {
+    const { user, router, stream } = await publishing();
+    await user.click(button(LOGOUT_TEXT.button));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(allEnded(stream)).toBe(true);
+    expect(dialog()).toBeNull();
+  });
+});

@@ -4,6 +4,29 @@ FE streaming 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 
 ## 1. 실행 기록
 
+### 2026-12-11 ST-FE-02(Issue #115) PC 방송 스튜디오 — 브랜치 `feature/115-frontend-streaming-pc-studio`, 기준 26f7223 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED(로직) | `npx vitest run src/features/streaming/{audioMixer,publisher,pcStudio,mediaConnection}.test.ts` | 71건 중 49건 실패(미구현 스텁 46, `replaceVideoTrack` 없음 3). 통과 22건은 기존 테스트 |
+| RED(화면) | `npx vitest run src/app/pages/StudioPage.test.tsx` | 28건 모두 실패(경로 없음) |
+| 중간 실패 | 같은 명령 | 22건 실패. Windows에서 `pcStudio.ts`와 `PcStudio.tsx`의 이름이 겹친 것이 원인이라 `studioSession.ts`로 바꿨다. 1건은 테스트의 인증 오류 코드가 계약과 달랐다 |
+| GREEN | 같은 명령들 | 모두 통과 |
+| JSP 링크 | Backend 기록은 [broadcast regression-log](../../broadcast/regression-log.md) | RED → GREEN |
+| 실측 환경 | 일회성 Playwright 스크립트(저장소 밖), Chrome headless, 실행 WAR + Vite + 새 Compose 프로젝트 `yhs-stfe02-e2e`·`yhs-stfe02-media` | 서브넷 10.253.0.0/24, Caddy 18443. 탭 캡처와 Chrome 가짜 마이크를 썼다 |
+| 실측 정리([FE-D039](../decisions.md#1-확정-결정) 예외) | `docker compose up -d --wait -V`(E2E 묶음)·`up -d`(미디어) → 끝나면 `stop` | 프로젝트 이름과 `down -v` 정리를 따르지 않는 것은 2026-12-11 사용자 승인이며 Issue #115 실측에만 적용한다. 승인이 컨테이너·볼륨 삭제를 빼고 실행·중지만 허용해 `down -v`는 하지 않았다. 대신 E2E 묶음을 새 익명 볼륨(`-V`)으로 시작해 이전 데이터가 섞이지 않게 했다. 최종 코드 재실측은 다른 작업이 `yhs-e2e`를 쓰고 있어 `yhs-stfe02b-e2e`·`yhs-stfe02b-media`로 했다. 네 프로젝트의 컨테이너·볼륨·네트워크는 중지 상태로 남아 있다 |
+| 실측 1차 | 같은 스크립트 | 실패. 송출·LIVE·영상은 정상이나 시청 소리가 무음. 원인은 Playwright 기본 플래그 `--mute-audio`(빼면 캡처 원본에 소리가 잡힘) |
+| 원인 분석에서 찾은 결함 | 화면 소리의 원본·믹서·수신 음량 동시 측정 | Chrome이 화면 소리에 음성 통화용 처리를 켜 440Hz 지속음이 약 0.11에서 0.006으로 줄었다. `screenCapture.ts`에서 끈 뒤 세 지점 모두 0.05로 일정(원음 0.05). 회귀 테스트 1건 추가(RED → GREEN) |
+| 실측 2차 | 같은 스크립트 | 통과(1건 44초). **진입·송출**: JSP 링크 → 스튜디오 → 탭 선택 → "방송 시작" 두 번 클릭에 `/start` 1회, LIVE. **비로그인 시청**: 화면 색과 440Hz 확인. **공유 종료**(캡처 탭 닫기): 안내 표시, 같은 서버 세션. **재선택 2회**: 영상 색·소리가 새 화면 것으로 바뀌고 이전 화면 소리는 빠짐, 서버 세션·PeerConnection 1개 유지, 옛 트랙 정지. **마이크**: 켜면 들리고 음소거하면 무음, 해제·장치 변경 뒤 다시 들림. **이탈 취소**: 송출 유지. **중단**: 트랙·AudioContext·PeerConnection 정리, 서버 세션 0, 화면은 서버의 `재연결 대기`를 표시하고 JSP 링크가 사라짐 |
+| Vitest 전체·정적 검사·빌드(실측 뒤) | `npx vitest run` / `npm run lint` / `npm run build` | 87파일 1528건 통과 / 0 / 0 |
+| 리뷰 지적 반영 | `npx vitest run src/app/pages/StudioPage.test.tsx src/features/streaming/studioSession.test.ts` (RED → GREEN) | 4건 실패(의도: 로그인 화면 이동 확인 누락, 중단 확인 재등장, 동의 없는 이동, 교체 실패 문구) → 통과. 보안 리뷰 지적 0건 |
+| FE-D118(캡처 중 조회 유지) | `npx vitest run src/app/pages/StudioPage.test.tsx` (RED → GREEN) | 추가 5건 중 3건 실패(의도. 2건은 기존 동작 유지 확인) → 통과 |
+| 반영 뒤 전체 | `npx vitest run` / `npm run lint` / `npm run build` | 87파일 1536건 통과 / 0 / 0 |
+| 최종 코드 재실측(Commit 직전) | 위 실측과 같은 자동화. 다른 작업의 로컬 환경과 겹치지 않게 Compose 이름·포트·네트워크를 분리 | 1건 통과(55.5초): `/start` 1회로 LIVE, 시청 영상·소리, 공유 종료와 재선택 2회에도 같은 서버 세션, 마이크 음소거·장치 변경, 이탈 취소, 중단 뒤 정리. 탭 숨김(모의)과 조회 500(주입) 중에도 조회·송출이 이어짐(FE-D118). 쓴 컨테이너는 중지 |
+| CodeRabbit 리뷰 반영(커밋 5ccd70e 뒤) | `npx vitest run src/features/streaming/studioSession.test.ts src/app/pages/StudioPage.test.tsx` (RED → GREEN) | 추가·보강한 테스트 중 3건 실패(의도: 교체 대기 화면이 정리되지 않음, 새 마이크를 얻어도 오류가 남음, 연결 실패 뒤 캡처를 끌 수 없음) → 통과. 방어 코드 제거 변이 4건 모두 검출 |
+| 반영 뒤 전체 | `npx vitest run` / `npm run lint` / `npm run build` | 첫 실행은 1건 실패(`eslintBoundaries.test.ts`가 5초 제한을 넘김. 변경과 무관하며 다시 실행하니 통과) → 87파일 1541건 통과 / 0 / 0. 실측은 하지 않았다 |
+| 미실행 | — | 모니터·창 캡처와 시스템 소리, 실제 마이크, 브라우저 이탈 확인 창(`beforeunload`)의 실제 표시, 서버 ENDED 전환(Vitest로만 확인) |
+
 ### 2026-12-11 ST-FE-01(Issue #112) Streaming API·WebRTC 공통 기반 — 브랜치 `feature/112-frontend-streaming-webrtc-base`, 기준 fa760cf + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

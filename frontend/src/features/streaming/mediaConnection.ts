@@ -24,6 +24,11 @@ export interface MediaConnection {
   close(): Promise<SessionCleanup>;
 }
 
+export interface PublishConnection extends MediaConnection {
+  /** 같은 연결에서 보내는 영상만 바꾼다(FE-D115). 재협상하지 않는다. 연결이 없거나 바꾸지 못하면 거부하고 연결은 그대로 둔다. */
+  replaceVideoTrack(track: MediaStreamTrack): Promise<void>;
+}
+
 export interface PlaybackConnection extends MediaConnection {
   /** 받은 트랙이 들어오는 스트림. */
   readonly stream: MediaStream;
@@ -146,11 +151,22 @@ export interface PublishOptions extends ConnectionOptions {
 }
 
 /** WHIP 송출을 시작한다. 실패도 onStateChange로 알린다. */
-export function startPublish({ publishUrl, credential, stream, onStateChange }: PublishOptions): MediaConnection {
+export function startPublish({ publishUrl, credential, stream, onStateChange }: PublishOptions): PublishConnection {
+  let videoSender: RTCRtpSender | null = null;
   const configure = (pc: RTCPeerConnection) => {
-    for (const track of stream.getTracks()) pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
+    for (const track of stream.getTracks()) {
+      const { sender } = pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
+      if (track.kind === 'video') videoSender = sender;
+    }
   };
-  return openConnection('whip', publishUrl, credential, configure, onStateChange);
+  const connection = openConnection('whip', publishUrl, credential, configure, onStateChange);
+  return {
+    ...connection,
+    async replaceVideoTrack(track) {
+      if (videoSender === null) throw new Error('송출 영상 없음');
+      await videoSender.replaceTrack(track);
+    },
+  };
 }
 
 export interface PlaybackOptions extends ConnectionOptions {

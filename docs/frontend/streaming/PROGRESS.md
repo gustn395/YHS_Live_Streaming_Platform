@@ -7,7 +7,8 @@ FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계�
 
 | ID | 작업 | Issue | 상태 |
 | --- | --- | --- | --- |
-| FE-W16 | ST-FE-01 Streaming API·WebRTC 공통 기반(확정 API 3개와 WHIP/WHEP 연결 기반, FE-D110~FE-D112) | #112 | 진행 중 |
+| FE-W16 | ST-FE-01 Streaming API·WebRTC 공통 기반(확정 API 3개와 WHIP/WHEP 연결 기반, FE-D110~FE-D112) | #112 | 완료(#113) |
+| FE-W17 | ST-FE-02 PC 방송 스튜디오·화면 오디오 믹싱(FE-D113~FE-D118, JSP 링크 BC-D074) | #115 | 진행 중 |
 
 ## 2. 차단 요소
 

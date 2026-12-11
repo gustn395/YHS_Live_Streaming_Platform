@@ -10,7 +10,7 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 | 구성 요소 | 범위 요지 | 근거 |
 | --- | --- | --- |
 | 공통 기반 (ST-FE-01) | 공통 API Client·인증 기반 재사용, Streaming API(송출 준비·재생 정보·송출 상태) 호출·타입, WHIP·WHEP 연결과 PeerConnection 생명주기, 공통 오류 처리. 미디어 요청 출처는 [FE-D110](decisions.md#1-확정-결정), 전송 방식은 [FE-D111](decisions.md#1-확정-결정), 연결·캡처 책임과 세션 정리는 [FE-D112](decisions.md#1-확정-결정). 재연결·종료 API는 ST-FE-05 | 원문 원안 ST-FE-02, [FE-D090](../decisions.md#1-확정-결정) (2) |
-| PC 스튜디오 (ST-FE-02) | getDisplayMedia(모니터·창·탭), getUserMedia 마이크, 음소거·입력 장치 변경, 권한 거부·화면 공유 종료 감지, Web Audio로 화면 오디오와 마이크를 단일 오디오 트랙으로 합성, 미지원 안내. 초기 검증 Windows Chrome | 원문 S-01~S-03, 11.7 |
+| PC 스튜디오 (ST-FE-02) | getDisplayMedia(모니터·창·탭), getUserMedia 마이크, 음소거·입력 장치 변경, 권한 거부·화면 공유 종료 감지, Web Audio로 화면 오디오와 마이크를 단일 오디오 트랙으로 합성, 미지원 안내. 초기 검증 Windows Chrome. 범위·진입은 [FE-D113](decisions.md#1-확정-결정), 시작 순서는 [FE-D114](decisions.md#1-확정-결정), 화면 공유 종료는 [FE-D115](decisions.md#1-확정-결정), 소리는 [FE-D116](decisions.md#1-확정-결정), 중단·이탈은 [FE-D117](decisions.md#1-확정-결정) | 원문 S-01~S-03, 11.7 |
 | 모바일 스튜디오 (ST-FE-03) | getUserMedia 카메라·마이크, 전면·후면 선택, 화면 회전, 권한 거부 | 원문 S-04 |
 | 시청 플레이어 (ST-FE-04) | 공개 방송 상세의 시청 영역([BC-D013](../../broadcast/decisions.md#1-확정-결정), 상세 화면 [FE-D101](../broadcast/decisions.md#1-확정-결정)), 비로그인 WHEP 재생, 자동재생 정책, 연결 오류, 실제 미디어 연결 상태와 방송 상태의 구분([BC-U07](../../broadcast/decisions.md#2-미결) 남은 몫). 기본 상태 표시·재생 생명주기: 상태 문구는 [FE-D095](../broadcast/decisions.md#1-확정-결정)·[FE-D101](../broadcast/decisions.md#1-확정-결정) 재사용, INTERRUPTED는 재연결 대기 표시(read 허용과 실제 재생 가능 구분, [ST-D021](../../streaming/decisions.md#1-확정-결정)), ENDED에서 재생·재연결 중단 | 원문 S-06 |
 | 재연결·종료 UI (ST-FE-05) | 비정상 단절 감지, INTERRUPTED 안내, 서버 `reconnectDeadlineAt` 기준 남은 시간(0초에 ENDED로 확정하지 않음, [FE-D103](../broadcast/decisions.md#1-확정-결정)), 새 WHIP 연결, 시청자 재연결 대기 화면과 송출 재개 시 재생 자동 복구, ENDED 시 재연결 중단, 종료 API·트랙 종료, 방송자·시청자 종료 표시 | 원문 S-07~S-09, 5.3 |
@@ -21,19 +21,41 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 
 ## 2. As-Is
 
-공통 기반(ST-FE-01, FE-W16, Issue #112). 화면은 아직 없고 기존 화면은 이 코드를 쓰지 않는다. 위치는 `frontend/src/features/streaming/`이다.
+### 2.1 공통 기반(ST-FE-01, FE-W16, Issue #112)
+
+위치는 `frontend/src/features/streaming/`이다.
 
 | 파일 | 역할 |
 | --- | --- |
 | `streamingApi.ts` | 송출 준비·재생 정보·송출 상태 호출과 응답 검사, 업무 오류 코드 구분(`streamErrorCode`) |
 | `mediaUrl.ts` | 미디어 URL(`isMediaUrl`)·`Location`(`toSessionUrl`) 검증([FE-D110](decisions.md#1-확정-결정)). `Location`은 요청한 URL 바로 아래의 세션만 받는다 |
 | `mediaFetch.ts` | 미디어 전용 `fetch`([FE-D111](decisions.md#1-확정-결정)): offer POST, 세션 DELETE, 실패 구분(`MediaFailure`) |
-| `mediaConnection.ts` | WHIP 송출(`startPublish`)·WHEP 시청(`startPlayback`) 연결 하나의 생명주기([FE-D112](decisions.md#1-확정-결정)) |
+| `mediaConnection.ts` | WHIP 송출(`startPublish`)·WHEP 시청(`startPlayback`) 연결 하나의 생명주기([FE-D112](decisions.md#1-확정-결정)). 송출은 같은 연결의 영상 트랙 교체(`replaceVideoTrack`, 재협상 없음)를 더 준다([FE-D115](decisions.md#1-확정-결정)) |
 
 - 상태 알림: `connected`·`disconnected`(저절로 복구될 수 있어 정리하지 않음)와 끝난 상태 `failed`·`closed`(둘 중 하나만 한 번). 끝난 뒤의 응답·이벤트·타이머는 무시한다.
 - 정리: `close()`는 로컬 연결을 바로 닫고 서버 세션 정리 결과(`deleted`·`delete-failed`·`not-acquired`)를 돌려준다. 여러 번 불러도 DELETE는 한 번이고 결과가 같으며,
   `failed` 뒤에 부르면 그때의 정리 결과를 준다. DELETE 실패는 다시 보내지 않는다. 연결된 뒤의 DELETE는 404가 정상이다(로컬 연결이 닫히면 MediaMTX가 먼저 세션을 끝낸다). 그래서 404는 `deleted`로 본다. POST 중에 닫으면 요청을 끊지 않고 응답을 기다려 `Location`을 확보하면 DELETE한다.
 - 시간 제한: ICE 후보 수집 3초(넘으면 모은 것까지로 진행), POST·DELETE 각 10초, 응답 뒤 연결 15초. 후보는 모은 뒤 한 번에 보낸다(trickle ICE 없음).
+
+### 2.2 PC 스튜디오(ST-FE-02, FE-W17, Issue #115)
+
+경로는 `/app/broadcasts/:id/studio`(`src/app/pages/StudioPage.tsx`, `RequireAuth` 아래)다. 나머지는 `frontend/src/features/streaming/`에 있다.
+
+| 파일 | 역할 | 모바일 재사용 |
+| --- | --- | --- |
+| `capture.ts` | 캡처 실패 구분, 미지원 확인, 스트림 정지 | 가능 |
+| `screenCapture.ts` | PC 화면 선택(`getDisplayMedia`) | PC 전용 |
+| `microphone.ts` | 마이크 획득·장치 변경·정리. 마지막 요청만 반영한다 | 가능 |
+| `audioMixer.ts` | 화면 소리와 마이크를 출력 트랙 하나로 합침 | 가능 |
+| `publisher.ts` | 송출 준비 → WHIP → 중단. 중복 시작을 막는다 | 가능 |
+| `studioSession.ts` | 위를 묶은 스튜디오 상태(화면 교체·전체 정리) | PC 전용 |
+| `PcStudio.tsx`·`studioText.ts` | 화면·문구, 중단·이탈 확인 | PC 전용 |
+
+- 진입 확인: 소유자는 방송 상세 `ownerId`와 로그인 회원 ID를 비교하고, READY는 들어올 때만 확인한다. 최종 판정은 Backend다.
+- 화면 소리에는 브라우저의 음성 통화용 처리(에코 제거·잡음 억제·자동 음량)를 끈다. 켜 두면 음악·게임 소리가 줄어든다. 마이크에는 기본값을 쓴다.
+- 정리(`release`): 송출 중단, 화면 이탈, 서버 ENDED 확인 때 연결·캡처 트랙·믹서를 모두 정리한다. 교체를 기다리던 새 화면도 바로 멈추고, 정리 뒤에 늦게 얻은 트랙도 멈춘다. 연결 실패 때는 캡처를 유지하고, 재선택 도중이었다면 고른 화면을 미리보기로 쓴다. 남은 캡처는 "화면·마이크 끄기"로 정리한다.
+- 로그아웃·세션 만료로 `/login`에 갈 때는 확인 없이 정리한다.
+- 방송 상태는 [FE-D102](../broadcast/decisions.md#1-확정-결정) 조회를 쓰되, 캡처하는 동안에는 탭이 가려지거나 조회가 실패해도 계속한다([FE-D118](decisions.md#1-확정-결정), `useBroadcastDetail`의 `keepPolling`). 브라우저가 가려진 탭의 타이머를 늦추면 간격이 길어질 수 있다.
 
 ## 3. 공개 API
 
@@ -41,7 +63,7 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 
 ## 4. 다른 모듈 의존
 
-- FE 공통: API Client(`shared/api`), 시각 검사(`shared/time`). FE broadcast: 방송 상태 타입.
+- FE 공통: API Client(`shared/api`), 시각 검사(`shared/time`). FE broadcast: 방송 상태 타입·상태 문구·배지, 방송 상세 조회(`useBroadcastDetail`). FE member: 로그인 회원 ID(`principalMemberId`).
 - 개발 서버의 `/live` 프록시([FE-D110](decisions.md#1-확정-결정) (2)): [공통 module.md](../module.md) 2장 "개발 서버".
 
 ## 5. 데이터 모델
