@@ -2,6 +2,7 @@ package com.yhs.livestreaming.streaming.in;
 
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.CurrentMember;
+import com.yhs.livestreaming.streaming.app.StartedStream;
 import com.yhs.livestreaming.streaming.app.StreamPlaybackService;
 import com.yhs.livestreaming.streaming.app.StreamStartService;
 import com.yhs.livestreaming.streaming.in.dto.StreamPlaybackResponse;
@@ -17,8 +18,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 송출 제어(ST-W09)와 공개 시청 정보(ST-W11) REST. global 보안 체인이 인증·CSRF를 먼저 검사한다(G-D004, G-D014). 송출자는
- * 인증 주체에서만 꺼낸다. 오류는 ProblemDetail이다(ST-D023 (1)).
+ * 송출 제어(ST-W09·ST-W12)와 공개 시청 정보(ST-W11) REST. global 보안 체인이 인증·CSRF를 먼저 검사한다(G-D004, G-D014). 송출자는
+ * 인증 주체에서만 꺼낸다. 오류는 ProblemDetail이다(ST-D023 (1)·ST-D035).
  */
 @RestController
 @RequestMapping("/api/v1/broadcasts")
@@ -35,9 +36,13 @@ public class ApiV1StreamingController implements ApiV1StreamingSpec {
     @Override
     @PostMapping("/{id:\\d+}/start")
     public ResponseEntity<StreamStartResponse> start(@PathVariable long id, @CurrentMember AuthenticatedMember me) {
-        StreamStartResponse body = StreamStartResponse.from(streams.start(id, me.memberId()));
-        // 자격증명 원문이 들어 있어 캐시에 남기지 않는다(ST-D020 (1))
-        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(body);
+        return issued(streams.start(id, me.memberId()));
+    }
+
+    @Override
+    @PostMapping("/{id:\\d+}/reconnect")
+    public ResponseEntity<StreamStartResponse> reconnect(@PathVariable long id, @CurrentMember AuthenticatedMember me) {
+        return issued(streams.reconnect(id, me.memberId()));
     }
 
     @Override
@@ -50,5 +55,11 @@ public class ApiV1StreamingController implements ApiV1StreamingSpec {
     @GetMapping("/{id:\\d+}/stream/status")
     public ResponseEntity<StreamStatusResponse> getStreamStatus(@PathVariable long id) {
         return ResponseEntity.ok(StreamStatusResponse.from(playbacks.status(id)));
+    }
+
+    private static ResponseEntity<StreamStartResponse> issued(StartedStream stream) {
+        // 자격증명 원문이 들어 있어 캐시에 남기지 않는다(ST-D020 (1))
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+                .body(StreamStartResponse.from(stream));
     }
 }

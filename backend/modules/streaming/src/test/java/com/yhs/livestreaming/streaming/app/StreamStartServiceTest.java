@@ -22,12 +22,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * 송출 준비 흐름(ST-D020 (1)·ST-D023). ST-T001(발급·응답), ST-T002(거부 응답 매핑), ST-T038(CONNECTING 고착 분기: 만료 전·PUBLISHING·
- * UNKNOWN·ABSENT). 트랜잭션 안 재확인과 경쟁은 StreamSessionServiceIntegrationTest(PostgreSQL)가 본다.
+ * UNKNOWN·ABSENT). 재연결은 ST-T017·ST-T018(거부 코드), ST-T043(옛 세션 대체). 트랜잭션 안 재확인과 경쟁은 StreamSessionServiceIntegrationTest(PostgreSQL)가 본다.
  */
 class StreamStartServiceTest {
 
@@ -124,7 +125,7 @@ class StreamStartServiceTest {
     }
 
     @Test
-    void allowedButInterruptedIsNotStartable() { // 재송출은 ST-W12
+    void allowedButInterruptedIsNotStartable() { // 재연결 API만 받는다(ST-D035)
         broadcasts.status = new BroadcastStatusView(BROADCAST, OWNER, BroadcastState.INTERRUPTED, NOW.plusSeconds(60),
                 PATH_ID);
         assertRejected(StreamingErrorCode.STREAM_NOT_STARTABLE);
@@ -207,7 +208,196 @@ class StreamStartServiceTest {
         media.state = PublishSessionState.ABSENT;
         List<String> order = new ArrayList<>();
         media.onQuery = () -> order.add("media");
-        TransactionOperations recording = new TransactionOperations() {
+        StreamSessionService sessionService = new StreamSessionService(sessions, clock, recording(order));
+
+        new StreamStartService(broadcasts, sessions, sessionService, media, PROPERTIES, clock).start(BROADCAST, OWNER);
+
+        assertThat(order).containsExactly("media", "tx-begin", "tx-end");
+    }
+
+    // ---- 재연결 (ST-D033~ST-D035) ----
+
+    private void interrupted() {
+        broadcasts.status = new BroadcastStatusView(BROADCAST, OWNER, BroadcastState.INTERRUPTED, NOW.plusSeconds(60),
+                PATH_ID);
+    }
+
+    @Test
+    void reconnectIssuesNewPreparingSessionForInterruptedBroadcast() {
+        interrupted();
+
+        StartedStream started = service().reconnect(BROADCAST, OWNER);
+
+        StreamSession stored = sessions.saved.get(sessions.saved.size() - 1);
+        assertThat(stored.getId()).isEqualTo(started.streamSessionId());
+        assertThat(stored.getStatus()).isEqualTo(StreamSessionStatus.PREPARING);
+        assertThat(PublishCredentials.hashOf(started.publishCredential())).contains(stored.getCredentialHash());
+        assertThat(started.publishUrl()).isEqualTo("https://localhost:8443/live/" + PATH_ID + "/whip");
+        assertThat(started.credentialExpiresAt()).isEqualTo(NOW.plusSeconds(300)); // 마감으로 줄이지 않는다(ST-D034)
+        assertThat(media.queries).isEmpty();
+    }
+
+    @Test
+    void reconnectReplacesPreparingWithoutMediaQuery() {
+        interrupted();
+        sessions.valid = StreamSession.prepare(OLD, BROADCAST, OWNER, "1".repeat(64), NOW.plusSeconds(10));
+
+        service().reconnect(BROADCAST, OWNER);
+
+        assertThat(sessions.valid.getStatus()).isEqualTo(StreamSessionStatus.CLOSED);
+        assertThat(media.queries).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"NOT_FOUND,BROADCAST_NOT_FOUND", "ALREADY_LIVE,STREAM_NOT_RECONNECTABLE",
+            "ENDED,STREAM_NOT_RECONNECTABLE", "RECONNECT_DEADLINE_PASSED,STREAM_RECONNECT_EXPIRED"})
+    void reconnectRefusalFollowsBroadcastAllowance(PublishAllowance allowance, StreamingErrorCode expected) {
+        interrupted();
+        sessions.valid = connecting(NOW.plusSeconds(200));
+        broadcasts.allowance = allowance;
+
+        assertReconnectRejected(expected);
+        assertThat(media.queries).isEmpty(); // 권한·마감 확인 전에 MediaMTX를 부르지 않는다
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PublishAllowance.class, names = {"NOT_OWNER", "MEMBER_INACTIVE"})
+    void reconnectByNotOwnerOrInactiveMemberIs403(PublishAllowance allowance) {
+        interrupted();
+        sessions.valid = connecting(NOW.plusSeconds(200));
+        broadcasts.allowance = allowance;
+
+        assertReconnectRejected(CommonErrorCode.ACCESS_DENIED);
+        assertThat(media.queries).isEmpty();
+    }
+
+    @Test
+    void reconnectOfReadyBroadcastIsNotReconnectable() {
+        assertReconnectRejected(StreamingErrorCode.STREAM_NOT_RECONNECTABLE);
+    }
+
+    @Test
+    void reconnectOfBroadcastDeletedBetweenChecksIs404() {
+        broadcasts.status = null;
+        assertReconnectRejected(StreamingErrorCode.BROADCAST_NOT_FOUND);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CONNECTING,FAILED", "ACTIVE,CLOSED"})
+    void reconnectReplacesSessionAbsentOnMediaServerAtOnce(StreamSessionStatus oldStatus, StreamSessionStatus ended) {
+        interrupted();
+        sessions.valid = old(oldStatus); // 자격증명 만료 전
+        media.state = PublishSessionState.ABSENT;
+
+        StartedStream started = service().reconnect(BROADCAST, OWNER);
+
+        assertThat(media.queries).containsExactly(UUID.fromString(CONNECTION));
+        assertThat(sessions.valid.getStatus()).isEqualTo(ended);
+        assertThat(sessions.saved.get(sessions.saved.size() - 1).getId()).isEqualTo(started.streamSessionId());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CONNECTING,PUBLISHING", "CONNECTING,UNKNOWN", "ACTIVE,PUBLISHING", "ACTIVE,UNKNOWN"})
+    void reconnectKeepsSessionStillPublishingOrUnknown(StreamSessionStatus oldStatus, PublishSessionState state) {
+        interrupted();
+        sessions.valid = old(oldStatus);
+        media.state = state;
+
+        assertReconnectRejected(StreamingErrorCode.STREAM_SESSION_IN_USE);
+        assertThat(media.queries).containsExactly(UUID.fromString(CONNECTION));
+        assertThat(sessions.valid.getStatus()).isEqualTo(oldStatus);
+    }
+
+    @Test
+    void reconnectKeepsStoppingSession() {
+        interrupted();
+        sessions.valid = old(StreamSessionStatus.STOPPING);
+        media.state = PublishSessionState.ABSENT;
+
+        assertReconnectRejected(StreamingErrorCode.STREAM_SESSION_IN_USE);
+        assertThat(media.queries).isEmpty();
+        assertThat(sessions.valid.getStatus()).isEqualTo(StreamSessionStatus.STOPPING);
+    }
+
+    @Test
+    void reconnectWithMalformedConnectionIdIsInUseWithoutMediaQuery() {
+        interrupted();
+        StreamSession old = StreamSession.prepare(OLD, BROADCAST, OWNER, "1".repeat(64), NOW.minusSeconds(60));
+        old.markConnecting("mtx-1");
+        sessions.valid = old;
+        media.state = PublishSessionState.ABSENT;
+
+        assertReconnectRejected(StreamingErrorCode.STREAM_SESSION_IN_USE);
+        assertThat(media.queries).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"RECONNECT_DEADLINE_PASSED,STREAM_RECONNECT_EXPIRED", "ALREADY_LIVE,STREAM_NOT_RECONNECTABLE",
+            "ENDED,STREAM_NOT_RECONNECTABLE", "NOT_FOUND,BROADCAST_NOT_FOUND"})
+    void reconnectRechecksAllowanceAfterMediaQuery(PublishAllowance changed, StreamingErrorCode expected) {
+        interrupted();
+        sessions.valid = old(StreamSessionStatus.ACTIVE);
+        media.state = PublishSessionState.ABSENT;
+        media.onQuery = () -> broadcasts.allowance = changed;
+
+        assertReconnectRejected(expected);
+        assertThat(sessions.valid.getStatus()).isEqualTo(StreamSessionStatus.ACTIVE);
+    }
+
+    @Test
+    void reconnectKeepsSessionThatChangedDuringMediaQuery() {
+        interrupted();
+        sessions.valid = old(StreamSessionStatus.CONNECTING);
+        media.state = PublishSessionState.ABSENT;
+        media.onQuery = () -> sessions.valid.markActive(NOW);
+
+        assertReconnectRejected(StreamingErrorCode.STREAM_SESSION_IN_USE);
+        assertThat(sessions.valid.getStatus()).isEqualTo(StreamSessionStatus.ACTIVE);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ABSENT,STREAM_SESSION_CONFLICT", "UNKNOWN,STREAM_SESSION_IN_USE"})
+    void reconnectDoesNotReplaceSessionAnotherReconnectJustCreated(PublishSessionState state,
+                                                                   StreamingErrorCode expected) { // ST-T044
+        interrupted();
+        sessions.valid = old(StreamSessionStatus.ACTIVE);
+        media.state = state;
+        StreamSession winner = StreamSession.prepare(UUID.randomUUID(), BROADCAST, OWNER, "2".repeat(64),
+                NOW.plusSeconds(300));
+        media.onQuery = () -> sessions.valid = winner;
+
+        assertReconnectRejected(expected);
+        assertThat(winner.getStatus()).isEqualTo(StreamSessionStatus.PREPARING);
+    }
+
+    @Test
+    void reconnectProceedsWhenOldSessionEndedDuringMediaQuery() {
+        interrupted();
+        sessions.valid = old(StreamSessionStatus.ACTIVE);
+        media.state = PublishSessionState.ABSENT;
+        media.onQuery = () -> sessions.valid.close(NOW);
+
+        assertThat(service().reconnect(BROADCAST, OWNER).streamSessionId()).isNotNull();
+        assertThat(sessions.saved).hasSize(1);
+    }
+
+    @Test
+    void reconnectMediaQueryHappensOutsideWriteTransaction() {
+        interrupted();
+        sessions.valid = old(StreamSessionStatus.ACTIVE);
+        media.state = PublishSessionState.ABSENT;
+        List<String> order = new ArrayList<>();
+        media.onQuery = () -> order.add("media");
+        StreamSessionService sessionService = new StreamSessionService(sessions, clock, recording(order));
+
+        new StreamStartService(broadcasts, sessions, sessionService, media, PROPERTIES, clock)
+                .reconnect(BROADCAST, OWNER);
+
+        assertThat(order).containsExactly("media", "tx-begin", "tx-end");
+    }
+
+    private static TransactionOperations recording(List<String> order) {
+        return new TransactionOperations() {
             @Override
             public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> action) {
                 order.add("tx-begin");
@@ -216,11 +406,24 @@ class StreamStartServiceTest {
                 return result;
             }
         };
-        StreamSessionService sessionService = new StreamSessionService(sessions, clock, recording);
+    }
 
-        new StreamStartService(broadcasts, sessions, sessionService, media, PROPERTIES, clock).start(BROADCAST, OWNER);
+    private StreamSession old(StreamSessionStatus status) {
+        StreamSession old = connecting(NOW.plusSeconds(200));
+        if (status != StreamSessionStatus.CONNECTING) {
+            old.markActive(NOW.minusSeconds(30));
+        }
+        if (status == StreamSessionStatus.STOPPING) {
+            old.requestStop();
+        }
+        return old;
+    }
 
-        assertThat(order).containsExactly("media", "tx-begin", "tx-end");
+    private void assertReconnectRejected(ErrorCode expected) {
+        assertThatThrownBy(() -> service().reconnect(BROADCAST, OWNER))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(expected));
+        assertThat(sessions.saved).isEmpty();
     }
 
     private StreamSession connecting(Instant credentialExpiresAt) {

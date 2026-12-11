@@ -12,6 +12,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -27,28 +28,41 @@ import testsupport.AppIntegrationTest;
 @AppIntegrationTest
 class StreamingOpenApiIntegrationTest {
 
-    private static final String START = "$.paths['/api/v1/broadcasts/{id}/start'].post";
     private static final String PROBLEM = ".content['application/problem+json'].schema['$ref']";
     private static final String PROBLEM_REF = "#/components/schemas/ProblemDetail";
 
     @Autowired
     private MockMvc mockMvc;
 
-    @Test
-    void startSpecRequiresCookieAndCsrfAndDocumentsResponses() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"start", "reconnect"})
+    void publishSpecRequiresCookieAndCsrfAndDocumentsResponses(String path) throws Exception {
+        String operation = "$.paths['/api/v1/broadcasts/{id}/" + path + "'].post";
+
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath(START + ".tags[0]").value("Streaming"))
-                .andExpect(jsonPath(START + ".security.length()").value(1))
-                .andExpect(jsonPath(START + ".security[0].accessTokenCookie").exists())
-                .andExpect(jsonPath(START + ".security[0].csrfHeader").exists())
-                .andExpect(jsonPath(START + ".responses['201'].content['application/json'].schema['$ref']")
+                .andExpect(jsonPath(operation + ".tags[0]").value("Streaming"))
+                .andExpect(jsonPath(operation + ".security.length()").value(1))
+                .andExpect(jsonPath(operation + ".security[0].accessTokenCookie").exists())
+                .andExpect(jsonPath(operation + ".security[0].csrfHeader").exists())
+                .andExpect(jsonPath(operation + ".responses['201'].content['application/json'].schema['$ref']")
                         .value("#/components/schemas/StreamStartResponse"))
-                .andExpect(jsonPath(START + ".responses['201'].headers['Cache-Control']").exists())
-                .andExpect(jsonPath(START + ".responses['401']" + PROBLEM).value(PROBLEM_REF))
-                .andExpect(jsonPath(START + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
-                .andExpect(jsonPath(START + ".responses['404']" + PROBLEM).value(PROBLEM_REF))
-                .andExpect(jsonPath(START + ".responses['409']" + PROBLEM).value(PROBLEM_REF));
+                .andExpect(jsonPath(operation + ".responses['201'].headers['Cache-Control']").exists())
+                .andExpect(jsonPath(operation + ".responses['401']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(operation + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(operation + ".responses['404']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(operation + ".responses['409']" + PROBLEM).value(PROBLEM_REF));
+    }
+
+    @Test
+    void reconnectSpecDistinguishesRefusals() throws Exception { // ST-D035
+        String docs = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((String) JsonPath.read(docs,
+                "$.paths['/api/v1/broadcasts/{id}/reconnect'].post.responses['409'].description"))
+                .contains("STREAM_NOT_RECONNECTABLE", "STREAM_RECONNECT_EXPIRED", "STREAM_SESSION_IN_USE",
+                        "STREAM_SESSION_CONFLICT");
     }
 
     @ParameterizedTest

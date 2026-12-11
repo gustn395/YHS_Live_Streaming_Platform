@@ -28,7 +28,7 @@ import org.springframework.transaction.support.TransactionOperations;
  *
  * <ul>
  *   <li>publish: 자격증명({@code token}) 해시로 세션 조회 → PREPARING·만료 전 → 경로가 그 방송의 {@code live/<streamPathId>} →
- *       송출 허용 ALLOWED·상태 READY. 세션 {@code id}가 없으면(페이지·OPTIONS) 여기까지만 하고 상태를 바꾸지 않는다. {@code id}가
+ *       송출 허용 ALLOWED·상태 READY 또는 INTERRUPTED(재연결, ST-D034). 세션 {@code id}가 없으면(페이지·OPTIONS) 여기까지만 하고 상태를 바꾸지 않는다. {@code id}가
  *       있으면(WHIP offer) 짧은 쓰기 트랜잭션에서 세션을 다시 읽어 상태·만료를 재검증하고 CONNECTING 전이와 연결 식별자 기록을 한다.
  *       허용은 그 트랜잭션이 커밋된 뒤에만 돌려준다. 낙관적 잠금 충돌은 거부다. 분산 락은 쓰지 않는다.</li>
  *   <li>read: 경로로 broadcast 조회(BC-D073), LIVE·INTERRUPTED만 허용. 자격증명은 보지 않는다.</li>
@@ -108,7 +108,9 @@ public class PublishAuthorizationService {
             return MediaMtxAuthResult.DENIED_PATH;
         }
         PublishAllowance allowance = broadcasts.checkPublishAllowance(session.getBroadcastId(), session.getPublisherId());
-        if (allowance != PublishAllowance.ALLOWED || status.get().status() != BroadcastState.READY) {
+        BroadcastState state = status.get().status();
+        if (allowance != PublishAllowance.ALLOWED
+                || (state != BroadcastState.READY && state != BroadcastState.INTERRUPTED)) {
             return MediaMtxAuthResult.DENIED_BROADCAST;
         }
         if (connectionId == null) {

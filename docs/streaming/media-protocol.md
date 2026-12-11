@@ -49,7 +49,7 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
 - Caddy의 Location 경로 정규식은 MediaMTX 1.21.4가 주는 세션 secret이 UUID(36자)라는 점에 기댄다. MediaMTX 버전을 올리면 smoke 7절로 다시 확인한다.
 - Location의 마지막 값(세션 secret)은 그 세션을 끝낼 수 있는 자격증명이다. Caddy 접근 로그·오류 로그는 요청 URI의 이 값을 `<redacted>`로 가리고
   접근 로그의 응답 `Location` 헤더는 지운다(실제 요청·응답은 바꾸지 않는다). smoke 출력도 가린다. MediaMTX 로그에는 이 값이 남지 않는다(2026-12-07 확인).
-- 송출은 송출 준비(`POST /api/v1/broadcasts/{id}/start`)가 준 1회용 자격증명을 WHIP `Authorization: Bearer`로 보내야 한다. MediaMTX는 Bearer 값을
+- 송출은 송출 준비(`POST /api/v1/broadcasts/{id}/start`)나 재연결(`/reconnect`)이 준 1회용 자격증명을 WHIP `Authorization: Bearer`로 보내야 한다. MediaMTX는 Bearer 값을
   인증 요청 `token`으로 넘긴다(ffmpeg `-authorization`으로 2026-12-10 실측). 시청은 LIVE·INTERRUPTED 방송 경로만 허용한다([ST-D020](decisions.md#1-확정-결정)·[ST-D021](decisions.md#1-확정-결정)).
   POC 테스트 페이지(`poc/mediamtx-webrtc/web`)는 `Authorization`을 보내지 않으므로 인증 전환 뒤에는 송출에 쓸 수 없다. 실기기 송출은 ST-FE-07 화면 또는
   자격증명을 넣을 수 있는 클라이언트로 한다.
