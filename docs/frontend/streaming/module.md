@@ -87,9 +87,9 @@ PC 스튜디오와 같은 경로·진입 확인·상태 조회를 쓴다. 위치
 | `autoplay.ts` | 소리 → 음소거 → 직접 재생([FE-D125](decisions.md#1-확정-결정)) |
 
 - 책임: 방송 상태 조회는 FE broadcast `useBroadcastDetail`, 연결·재생은 이 모듈이 맡고 상세 화면이 둘을 잇는다([FE-D124](decisions.md#1-확정-결정)).
-- 상태 확인: 연결이 실패하면 `useBroadcastDetail`의 `checkStatus`로 1회 조회한다. 조회 중이면 그 응답 뒤에, 탭이 숨어 있으면 다시 보일 때 한다. 탭이 보이는데 기다리던 조회가 실패하면 더 조회하지 않는다. 앞선 조회 실패로 멈춘 자동 조회는 확인이 성공하면 재개한다([FE-D126](decisions.md#1-확정-결정)).
-- WebRTC `disconnected`는 안내만 하고 `failed`를 연결 실패로 본다. 숨은 탭에서 처음 열리면 자동 연결을 탭이 보일 때까지 미룬다([FE-D128](decisions.md#1-확정-결정)).
-- 송출이 끝났을 때 실측에서는 시청 연결의 상태 알림보다 5초 조회가 먼저 INTERRUPTED를 알았다.
+- 상태 확인: 연결이 실패하면 `useBroadcastDetail`의 `checkStatus`로 1회 조회한다. 조회 중이면 그 응답 뒤에, 탭이 숨어 있으면 다시 보일 때 한다. 탭이 보일 때 접수했는데 기다리던 조회가 실패하면 더 조회하지 않고, 숨은 동안 접수했으면 그 실패와 관계없이 탭이 보일 때 1회 한다. 앞선 조회 실패로 멈춘 자동 조회는 확인이 성공하면 재개한다([FE-D126](decisions.md#1-확정-결정)).
+- WebRTC `disconnected`는 안내만 하고 `failed`를 연결 실패로 본다. 음소거로 재생하는 동안에는 불안정 안내가 음소거 안내보다 먼저 보이고 `소리 켜기`는 남는다. 재생이 막힌 동안에는 `재생` 안내를 유지한다. 숨은 탭에서 처음 열리면 자동 연결을 탭이 보일 때까지 미룬다([FE-D128](decisions.md#1-확정-결정)).
+- 실측 결과는 [regression-log](regression-log.md#2026-12-12-st-fe-04issue-122-시청-플레이어--브랜치-feature122-frontend-streaming-player-기준-faab56f--작업-트리커밋-전)에 있다.
 
 ## 3. 공개 API
 

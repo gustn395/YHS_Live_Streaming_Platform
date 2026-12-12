@@ -959,6 +959,39 @@ describe('시청 영역 (FE-T097)', () => {
     expect(screen.getByText(W.failed)).toBeInTheDocument();
   });
 
+  it('숨은 탭에서 접수한 확인은 탭이 보인 뒤 진행 중이던 조회가 실패해도 1회 한다', async () => {
+    const poll = deferred();
+    onDetail((n) => (n === 2 ? poll.promise : HttpResponse.json(body(1, live))));
+    await watch();
+    await advance(5_000);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    setVisibility('hidden');
+    await lost();
+    setVisibility('visible');
+    expect(calls).toHaveLength(2); // 진행 중인 조회가 끝나기를 기다린다
+    poll.resolve(serverError());
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(await screen.findByText(W.failed)).toBeInTheDocument();
+    await advance(5_000);
+    await waitFor(() => expect(calls).toHaveLength(4)); // 확인이 성공해 멈췄던 자동 조회를 재개한다
+  });
+
+  it('보이는 탭에서 접수한 확인은 탭이 숨은 동안 진행 중이던 조회가 실패하면 끝내고, 돌아와도 조회하지 않는다', async () => {
+    const poll = deferred();
+    onDetail((n) => (n === 2 ? poll.promise : HttpResponse.json(body(1, live))));
+    await watch();
+    await advance(5_000);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await lost();
+    setVisibility('hidden');
+    poll.resolve(serverError());
+    await screen.findByText(T.staleWarning);
+    setVisibility('visible');
+    await advance(20_000);
+    expect(calls).toHaveLength(2);
+    expect(screen.getByText(W.failed)).toBeInTheDocument();
+  });
+
   it('앞선 조회가 실패해 멈춘 상태에서 연결이 실패해도 1회 확인하고, 성공하면 조회를 재개한다', async () => {
     onDetail((n) => (n === 2 ? serverError() : HttpResponse.json(body(1, live))));
     await watch();
@@ -1007,6 +1040,31 @@ describe('시청 영역 (FE-T097)', () => {
     await waitFor(() => expect(calls).toHaveLength(3));
     expect(await screen.findByText(W.failed)).toBeInTheDocument();
     expect(calls).toHaveLength(3);
+  });
+
+  it('음소거 재생 중 연결이 불안정하면 불안정 안내와 소리 켜기를 함께 보이고, 복구되면 불안정 안내만 지운다', async () => {
+    play.mockImplementationOnce(denied);
+    onDetail(() => HttpResponse.json(body(1, live)));
+    await watch();
+    await screen.findByText(W.muted);
+    await emit({ kind: 'disconnected' });
+    expect(screen.getByText(W.unstable)).toBeInTheDocument();
+    expect(button(W.unmute)).not.toBeNull();
+    await emit({ kind: 'connected' });
+    expect(screen.queryByText(W.unstable)).toBeNull();
+    expect(screen.getByText(W.muted)).toBeInTheDocument();
+    expect(button(W.unmute)).not.toBeNull();
+  });
+
+  it('재생이 막힌 동안에는 연결이 불안정해도 직접 재생 안내를 유지한다', async () => {
+    play.mockImplementationOnce(denied).mockImplementationOnce(denied);
+    onDetail(() => HttpResponse.json(body(1, live)));
+    await watch();
+    await screen.findByText(W.blocked);
+    await emit({ kind: 'disconnected' });
+    expect(screen.getByText(W.blocked)).toBeInTheDocument();
+    expect(screen.queryByText(W.unstable)).toBeNull();
+    expect(button(W.play)).not.toBeNull();
   });
 
   it('안내 영역은 연결·재생·실패 동안 같은 요소다', async () => {

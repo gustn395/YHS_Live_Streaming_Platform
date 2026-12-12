@@ -28,9 +28,11 @@ function describe(
       return checking ? { message: WATCH_TEXT.checking, action: null } : { message: WATCH_TEXT.failed, action: 'reconnect' };
     case 'connected':
     case 'unstable':
+      // 영상이 멈춘 동안에는 직접 재생 안내가 먼저다(FE-D125 (2)). 재생 중이면 불안정 안내가 음소거 안내보다 먼저이고 버튼은 남긴다
       if (autoplay === 'blocked') return { message: WATCH_TEXT.blocked, action: 'play' };
+      if (connection === 'unstable') return { message: WATCH_TEXT.unstable, action: autoplay === 'muted' ? 'unmute' : null };
       if (autoplay === 'muted') return { message: WATCH_TEXT.muted, action: 'unmute' };
-      return { message: connection === 'unstable' ? WATCH_TEXT.unstable : '', action: null };
+      return { message: '', action: null };
   }
 }
 
