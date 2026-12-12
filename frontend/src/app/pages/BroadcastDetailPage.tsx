@@ -4,6 +4,7 @@ import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
 import { readBroadcastId } from '../../features/broadcast/detailId';
 import { listPathFromState } from '../../features/broadcast/listQuery';
 import { useBroadcastDetail } from '../../features/broadcast/useBroadcastDetail';
+import { WatchPlayer } from '../../features/streaming/WatchPlayer';
 import formStyles from '../../shared/ui/AuthForm.module.css';
 import { apiClient } from '../apiClient';
 import styles from './BroadcastListPage.module.css';
@@ -39,7 +40,7 @@ function RequestButton({ busy, onClick, children }: { busy: boolean; onClick: ()
 }
 
 function DetailSection({ id }: { id: number }) {
-  const { view, busy, changedStatus, refresh } = useBroadcastDetail(apiClient, id);
+  const { view, busy, changedStatus, refresh, checking, checkStatus } = useBroadcastDetail(apiClient, id);
   const statusText =
     view.kind === 'loading'
       ? BROADCAST_DETAIL_TEXT.loading
@@ -75,6 +76,7 @@ function DetailSection({ id }: { id: number }) {
               </RequestButton>
             </div>
           )}
+          <WatchPlayer client={apiClient} broadcastId={id} status={view.broadcast.status} checking={checking} onConnectionLost={checkStatus} />
           <BroadcastDetailBody broadcast={view.broadcast} autoRefresh={!view.stale} />
         </article>
       )}

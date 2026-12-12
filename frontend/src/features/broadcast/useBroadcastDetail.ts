@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { remainingUntil, waitUntil } from '../../shared/time/deadline';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
@@ -24,17 +24,30 @@ export type DetailView =
  *   실패·404·ENDED·다시 숨김·화면 이탈이면 하지 않는다.
  * - keepPolling: 켜져 있는 동안 탭이 숨거나 조회가 실패해도 5초 간격 조회를 계속한다(FE-D118, 스튜디오 전용). ENDED·404면 똑같이 멈춘다.
  * - changedStatus: 이전 응답과 상태가 달라진 성공 응답의 새 상태(첫 조회·같은 상태는 그대로 둠, 404면 지움). 화면이 상주 status 영역에 안내한다.
+ * - checkStatus: 시청 연결이 실패했을 때 방송 상태를 1회 새로 조회한다(FE-D126). 실패한 조회의 재시도가 아니라서 앞선 조회가 실패해 멈춘 상태에서도 하고,
+ *   성공하면 자동 조회를 재개한다. 조회 중이면 그 응답 뒤에, 탭이 숨어 있으면 다시 보일 때 한다. 탭이 보일 때 접수했는데 기다리던 조회가 실패하면 확인도 끝낸다.
+ *   숨은 동안 접수한 확인은 기다리던 조회가 실패해도 탭이 보일 때 1회 한다.
+ *   checking은 확인을 기다리거나 하는 중인지다.
  * - 화면을 떠나면 요청을 abort하고 타이머를 지우며, 그 뒤 도착한 응답은 반영하지 않는다.
  */
 export function useBroadcastDetail(
   client: ApiClient,
   id: number,
   { keepPolling = false }: { keepPolling?: boolean } = {},
-): { view: DetailView; busy: boolean; changedStatus: BroadcastStatus | null; refresh: () => void } {
+): {
+  view: DetailView;
+  busy: boolean;
+  changedStatus: BroadcastStatus | null;
+  refresh: () => void;
+  checking: boolean;
+  checkStatus: () => void;
+} {
   const [view, setView] = useState<DetailView>({ kind: 'loading' });
   const [busy, setBusy] = useState(true);
   const [changedStatus, setChangedStatus] = useState<BroadcastStatus | null>(null);
+  const [checking, setChecking] = useState(false);
   const refreshRef = useRef<() => void>(() => undefined);
+  const checkRef = useRef<() => void>(() => undefined);
   const keepPollingRef = useRef(false);
   const onKeepPollingRef = useRef<() => void>(() => undefined);
 
@@ -50,6 +63,10 @@ export function useBroadcastDetail(
     let checkedDeadline: string | null = null;
     /** 요청 중에 탭이 다시 보였다: 그 응답 뒤 1회 조회한다. */
     let refetchAfterLoad = false;
+    /** 방송 상태 확인을 요청받았고 아직 그 조회를 시작하지 않았다. */
+    let checkPending = false;
+    /** 기다리는 확인 중 하나라도 탭이 숨은 동안 접수했다(FE-D128 (3)). 확인 조회를 시작하거나 확인을 끝내면 지운다. */
+    let checkWhileHidden = false;
 
     const hidden = () => document.visibilityState === 'hidden';
     /** 탭 숨김으로 조회를 멈췄는가. */
@@ -69,6 +86,8 @@ export function useBroadcastDetail(
     const load = () => {
       if (disposed || controller !== null) return;
       clearTimers();
+      checkPending = false;
+      checkWhileHidden = false;
       const deadline = uncheckedDeadline();
       if (deadline !== null && deadlinePassed(deadline)) checkedDeadline = deadline;
       const mine = new AbortController();
@@ -77,6 +96,13 @@ export function useBroadcastDetail(
       const finish = () => {
         controller = null;
         setBusy(false);
+        if (!checkPending) setChecking(false);
+      };
+      /** 확인을 더 하지 않는다(실패·404·ENDED). */
+      const dropCheck = () => {
+        checkPending = false;
+        checkWhileHidden = false;
+        setChecking(false);
       };
       fetchBroadcastDetail(client, id, mine.signal).then(
         (broadcast) => {
@@ -86,6 +112,7 @@ export function useBroadcastDetail(
           current = broadcast;
           failed = false;
           setView({ kind: 'loaded', broadcast, stale: false });
+          if (broadcast.status === 'ENDED') dropCheck();
           schedule();
         },
         (error: unknown) => {
@@ -93,21 +120,25 @@ export function useBroadcastDetail(
           finish();
           refetchAfterLoad = false;
           if (isBroadcastNotFound(error)) {
+            dropCheck();
             current = null;
             stopped = true;
             setChangedStatus(null);
             setView({ kind: 'notFound' });
             return;
           }
+          // 숨은 동안 접수한 확인은 이 실패와 관계없이 탭이 보일 때 1회 한다(FE-D128 (3)). 보일 때 접수했으면 끝낸다(FE-D126 (3))
+          if (!checkWhileHidden) dropCheck();
           failed = true;
           setView(current === null ? { kind: 'error' } : { kind: 'loaded', broadcast: current, stale: true });
           if (current !== null) schedule();
+          if (checkPending && !hidden()) load();
         },
       );
     };
 
     const schedule = () => {
-      const refetch = refetchAfterLoad;
+      const refetch = refetchAfterLoad || checkPending;
       refetchAfterLoad = false;
       if (!autoRefreshing() || paused()) return;
       const deadline = uncheckedDeadline();
@@ -132,7 +163,7 @@ export function useBroadcastDetail(
         refetchAfterLoad = false;
       } else if (controller !== null) {
         if (autoRefreshing()) refetchAfterLoad = true;
-      } else if (current !== null && autoRefreshing()) {
+      } else if (checkPending || (current !== null && autoRefreshing())) {
         load();
       }
     };
@@ -141,6 +172,14 @@ export function useBroadcastDetail(
       if (stopped || controller !== null) return;
       failed = false;
       load();
+    };
+
+    checkRef.current = () => {
+      if (stopped || current === null || current.status === 'ENDED') return;
+      checkPending = true;
+      checkWhileHidden ||= hidden();
+      setChecking(true);
+      if (!hidden()) load();
     };
 
     onKeepPollingRef.current = () => {
@@ -163,5 +202,7 @@ export function useBroadcastDetail(
     onKeepPollingRef.current();
   }, [keepPolling]);
 
-  return { view, busy, changedStatus, refresh: () => refreshRef.current() };
+  const checkStatus = useCallback(() => checkRef.current(), []);
+
+  return { view, busy, changedStatus, refresh: () => refreshRef.current(), checking, checkStatus };
 }
