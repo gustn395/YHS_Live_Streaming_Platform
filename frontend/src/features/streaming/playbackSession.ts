@@ -5,18 +5,21 @@ import { fetchStreamPlayback } from './streamingApi';
 
 /** 이 화면의 시청 연결 상태. 방송 상태(LIVE·ENDED 등)가 아니다(FE-D127). */
 export type PlaybackState =
-  /** 첫 자동 연결 전. */
+  /** 자동 연결 전(처음 LIVE, INTERRUPTED→LIVE 전이). */
   | { kind: 'waiting' }
   | { kind: 'connecting' }
   | { kind: 'connected'; stream: MediaStream }
   /** 끊겼지만 저절로 복구될 수 있다. */
   | { kind: 'unstable'; stream: MediaStream }
   | { kind: 'failed' }
-  /** 방송이 LIVE를 벗어나 닫았다. LIVE로 돌아와도 사용자가 눌러야 연결한다. */
+  /** 방송이 LIVE를 벗어나 닫았다. INTERRUPTED→LIVE 전이에서만 자동으로 다시 연결한다(FE-D131). */
   | { kind: 'manual' };
 
 export interface PlaybackSession {
-  /** 서버가 준 방송 상태를 알린다. LIVE면 처음 한 번 자동 연결하고(FE-D125), INTERRUPTED·ENDED면 닫는다(FE-D127). */
+  /**
+   * 서버가 준 방송 상태를 알린다. LIVE면 처음 한 번 자동 연결하고(FE-D125), INTERRUPTED·ENDED면 닫는다(FE-D127).
+   * INTERRUPTED에서 LIVE로 바뀔 때마다 한 번 자동으로 다시 연결한다(FE-D131).
+   */
   update(status: BroadcastStatus): void;
   /** 수동 연결(FE-D126 (4)). 방송이 LIVE이고 연결 중이거나 연결돼 있지 않을 때만 한다. */
   connect(): void;
@@ -94,6 +97,7 @@ export function createPlaybackSession({ client, broadcastId, onChange }: Playbac
   return {
     update(next) {
       if (disposed) return;
+      const previous = status;
       status = next;
       if (next === 'INTERRUPTED' || next === 'ENDED') {
         if (state.kind === 'manual') return;
@@ -101,6 +105,8 @@ export function createPlaybackSession({ client, broadcastId, onChange }: Playbac
         change({ kind: 'manual' });
         return;
       }
+      // 송출이 재개됐다: 전이마다 한 번 자동 연결 대기로 돌린다. 숨은 탭이면 보일 때 연결한다(FE-D128)
+      if (previous === 'INTERRUPTED' && next === 'LIVE' && state.kind === 'manual') change({ kind: 'waiting' });
       autoConnect();
     },
     connect() {

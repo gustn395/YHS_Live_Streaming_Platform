@@ -26,6 +26,10 @@ export interface StudioSession {
   setMicrophoneMuted(muted: boolean): void;
   /** 고른 화면으로 송출을 시작한다(FE-D114). */
   start(): void;
+  /** 고른 화면과 같은 믹서 출력 트랙으로 재연결한다(FE-D130). 방송 상태·마감은 화면이 확인한다. */
+  reconnect(): void;
+  /** 재연결로 연결을 맺는 중이면 그 시도만 취소한다. 캡처는 유지한다(FE-D132 (5)). */
+  cancelReconnect(): void;
   /** 송출을 중단하고 캡처·믹서를 모두 정리한다(FE-D117). 다시 화면을 고를 수 있다. */
   release(): void;
 }
@@ -78,6 +82,16 @@ export function createStudioSession({ client, broadcastId }: { client: ApiClient
     syncEnded(stream);
   };
 
+  /** 고른 화면과 믹서 출력 트랙으로 송출 연결을 연다. */
+  const send = (open: (stream: MediaStream) => Promise<void>) => {
+    const { screen, selecting } = state;
+    const video = screen?.stream.getVideoTracks()[0];
+    if (video === undefined || screen?.ended !== false || selecting) return;
+    const { outputTrack, resume } = ensureMixer();
+    resume();
+    void open(new MediaStream([video, outputTrack]));
+  };
+
   return {
     getState: () => state,
     subscribe(listener) {
@@ -117,14 +131,9 @@ export function createStudioSession({ client, broadcastId }: { client: ApiClient
       mixer?.setMicrophoneMuted(muted);
       update({ microphoneMuted: muted });
     },
-    start() {
-      const { screen, selecting } = state;
-      const video = screen?.stream.getVideoTracks()[0];
-      if (video === undefined || screen?.ended !== false || selecting) return;
-      const { outputTrack, resume } = ensureMixer();
-      resume();
-      void publisher.start(new MediaStream([video, outputTrack]));
-    },
+    start: () => send(publisher.start),
+    reconnect: () => send(publisher.reconnect),
+    cancelReconnect: () => publisher.cancelReconnect(),
     release() {
       generation += 1;
       publisher.stop();

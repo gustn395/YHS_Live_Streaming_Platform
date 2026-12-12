@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createApiClient, type AuthBridge } from '../../shared/api/apiClient';
 import { ApiError, isApiError } from '../../shared/api/apiError';
 import { server } from '../../test/msw/server';
-import { fetchStreamPlayback, fetchStreamStatus, prepareStream, streamErrorCode } from './streamingApi';
+import { fetchStreamPlayback, fetchStreamStatus, prepareStream, reconnectStream, stopBroadcast, streamErrorCode } from './streamingApi';
 
 // FE-T099 (1): 송출 준비(ST-D020·ST-D023)·재생 정보(ST-D031)·송출 상태(ST-D032) 계약.
 const PREPARED = {
@@ -74,6 +74,7 @@ describe('prepareStream', () => {
     [409, 'STREAM_SESSION_IN_USE'],
     [409, 'STREAM_SESSION_CONFLICT'],
     [404, 'BROADCAST_NOT_FOUND'],
+    [503, 'MEDIA_SERVER_UNAVAILABLE'],
   ])('%i %s를 구분한다', async (status, code) => {
     server.use(
       http.post(START, () => HttpResponse.json({ status, code }, { status, headers: { 'Content-Type': 'application/problem+json' } })),
@@ -133,5 +134,84 @@ describe('fetchStreamStatus', () => {
   it('publishConfirmed가 boolean이 아니면 형식 오류다', async () => {
     const error = await failureOf(status({ broadcastId: 10, status: 'LIVE', publishConfirmed: 'true' }));
     expect(error.failure).toEqual({ kind: 'invalid-response', status: 200 });
+  });
+});
+
+// FE-T100 (2): 재연결(ST-D035). 성공 응답은 송출 준비와 같다.
+describe('reconnectStream', () => {
+  const RECONNECT = '*/api/v1/broadcasts/10/reconnect';
+
+  it('재연결을 CSRF와 함께 요청하고 새 자격증명을 돌려준다', async () => {
+    let csrf: string | null = null;
+    server.use(
+      http.post(RECONNECT, ({ request }) => {
+        csrf = request.headers.get('X-XSRF-TOKEN');
+        return HttpResponse.json(PREPARED, { status: 201 });
+      }),
+    );
+    await expect(reconnectStream(sessionClient(), 10)).resolves.toEqual(PREPARED);
+    expect(csrf).toBe('csrf');
+  });
+
+  it('인증이 필요한 요청이라 인증 연결이 없으면 보내지 않는다', async () => {
+    await expect(reconnectStream(createApiClient(), 10)).rejects.toThrow('session 요청');
+  });
+
+  it('응답 형식이 어긋나면 형식 오류다', async () => {
+    server.use(http.post(RECONNECT, () => HttpResponse.json({ ...PREPARED, publishCredential: '' }, { status: 201 })));
+    expect((await failureOf(reconnectStream(sessionClient(), 10))).failure).toEqual({ kind: 'invalid-response', status: 201 });
+  });
+
+  it.each([
+    [409, 'STREAM_NOT_RECONNECTABLE'],
+    [409, 'STREAM_RECONNECT_EXPIRED'],
+    [409, 'STREAM_SESSION_IN_USE'],
+    [503, 'MEDIA_SERVER_UNAVAILABLE'],
+  ])('%i %s를 구분한다', async (status, code) => {
+    server.use(
+      http.post(RECONNECT, () => HttpResponse.json({ status, code }, { status, headers: { 'Content-Type': 'application/problem+json' } })),
+    );
+    expect(streamErrorCode(await failureOf(reconnectStream(sessionClient(), 10)))).toBe(code);
+  });
+});
+
+// FE-T101: 방송 종료(ST-D036).
+describe('stopBroadcast', () => {
+  const STOP = '*/api/v1/broadcasts/10/stop';
+
+  it.each([true, false])('종료를 CSRF와 함께 요청하고 mediaStopped=%s를 돌려준다', async (mediaStopped) => {
+    let csrf: string | null = null;
+    server.use(
+      http.post(STOP, ({ request }) => {
+        csrf = request.headers.get('X-XSRF-TOKEN');
+        return HttpResponse.json({ broadcastId: 10, status: 'ENDED', mediaStopped });
+      }),
+    );
+    await expect(stopBroadcast(sessionClient(), 10)).resolves.toEqual({ broadcastId: 10, status: 'ENDED', mediaStopped });
+    expect(csrf).toBe('csrf');
+  });
+
+  it('인증이 필요한 요청이라 인증 연결이 없으면 보내지 않는다', async () => {
+    await expect(stopBroadcast(createApiClient(), 10)).rejects.toThrow('session 요청');
+  });
+
+  it.each([
+    ['ENDED가 아님', { broadcastId: 10, status: 'LIVE', mediaStopped: true }],
+    ['다른 방송', { broadcastId: 11, status: 'ENDED', mediaStopped: true }],
+    ['mediaStopped 형식', { broadcastId: 10, status: 'ENDED', mediaStopped: 'true' }],
+  ])('%s이면 형식 오류다', async (_, body) => {
+    server.use(http.post(STOP, () => HttpResponse.json(body)));
+    expect((await failureOf(stopBroadcast(sessionClient(), 10))).failure).toEqual({ kind: 'invalid-response', status: 200 });
+  });
+
+  it.each([
+    [409, 'STREAM_NOT_STOPPABLE'],
+    [409, 'STREAM_SESSION_CONFLICT'],
+    [404, 'BROADCAST_NOT_FOUND'],
+  ])('%i %s를 구분한다', async (status, code) => {
+    server.use(
+      http.post(STOP, () => HttpResponse.json({ status, code }, { status, headers: { 'Content-Type': 'application/problem+json' } })),
+    );
+    expect(streamErrorCode(await failureOf(stopBroadcast(sessionClient(), 10)))).toBe(code);
   });
 });

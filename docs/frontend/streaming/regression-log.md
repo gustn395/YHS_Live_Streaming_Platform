@@ -4,6 +4,27 @@ FE streaming 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 
 ## 1. 실행 기록
 
+### 2026-12-12 ST-FE-05(Issue #126) 재연결·종료 UI — 브랜치 `feature/126-frontend-streaming-reconnect`, 기준 8eef033 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 준비 | `npm ci` | 296개 설치 |
+| RED(API) | `npx vitest run src/features/streaming/streamingApi.test.ts` | 44건 중 17건 실패(`reconnectStream`·`stopBroadcast` 없음, 503 코드 구분 없음) |
+| RED(송출) | `npx vitest run src/features/streaming/publisher.test.ts` | 18건 중 8건 실패(`reconnect`·`cancelReconnect` 없음) |
+| RED(종료) | `npx vitest run src/features/streaming/broadcastEnding.test.ts` | 모듈 없음으로 실행 실패 |
+| RED(스튜디오 세션) | `npx vitest run src/features/streaming/studioSession.test.ts` / `cameraStudioSession.test.ts` | 40건 중 3건 / 35건 중 3건 실패(`reconnect` 없음). PC 1건은 이후 테스트의 공유 종료 흉내(`stop`→`endByUser`)를 고쳤다 |
+| RED(재생 복구) | `npx vitest run src/features/streaming/playbackSession.test.ts` | 31건 중 4건 실패(INTERRUPTED→LIVE 자동 연결 없음). FE-D127 (2) 기대 테스트 2건은 FE-D131 기대로 바꿨다 |
+| RED(스튜디오 화면) | `npx vitest run src/app/pages/StudioPage.test.tsx` | 78건 중 18건 실패(진입·다시 연결·방송 종료 없음). 처음부터 통과한 503 구분 1건은 컴파일 때문에 문구를 먼저 넣었기 때문이고, 이탈 때 `/stop` 미호출 1건은 기존 동작 회귀 확인이다 |
+| 상세 화면 | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | FE-D127 (2) 기대 테스트 2건을 FE-D131 기대로 바꾸고 1건을 더했다. `playbackSession` 구현 뒤에 바꿔 화면 단위 RED는 관찰하지 않았다. 1건은 실패 뒤 상태 확인 조회로 응답 순번이 밀리는 테스트 가정 오류를 고쳤다. 81건 통과 |
+| 최종 | `npx vitest run` / `npm run lint` / `npm run build` | 92파일 1732건 통과 / 0 / 성공(build에서 테스트 타입 오류 1건을 고친 뒤 재실행) |
+| RED(S6 리뷰 반영) | `npx vitest run src/app/pages/StudioPage.test.tsx` | 82건 중 2건 실패(종료 실패 안내가 송출 유지로 단정하고 거부 이유를 안 보임, 이탈 확인 취소 때 포커스가 방송 종료 버튼으로 감). 함께 더한 2건(캡처를 모두 끈 뒤 재연결, 종료 실패 뒤 확인 조회 실패)은 기존 동작의 누락 테스트라 처음부터 통과 |
+| 최종(S6 리뷰 반영 뒤) | `npx vitest run` / `npm run lint` / `npm run build` | 92파일 1736건 통과 / 0 / 성공 |
+| 실측 환경 | 일회성 Playwright 스크립트(저장소 밖), Windows Chrome headless, `:app:bootWar` WAR + Vite + 새 Compose 프로젝트 `yhs-stfe05-e2e`·`yhs-stfe05-media` | ST-FE-02·ST-FE-04 실측 도구를 재사용했다. 서브넷 10.246.0.0/24, Caddy 28443, 탭 캡처(빨간 화면·440Hz), 시청 탭은 자동재생 허용 플래그를 썼다(자동재생 제한 대응은 ST-FE-04 실측). 끊김은 MediaMTX Control API로 송출 세션을 끊어 흉내 냈다. 실행 전 컨테이너·포트·서브넷 충돌이 없음을 확인했고, #125 컨테이너(`yhs-stbe10-*`)는 건드리지 않았다 |
+| 실측 정리([FE-D039](../decisions.md#1-확정-결정) 예외) | `docker compose up -d --wait -V`(E2E 묶음)·`up -d`(미디어) → 끝나면 `stop` | 프로젝트 이름과 `down -v` 정리를 따르지 않는 것은 2026-12-12 사용자 승인이며 Issue #126 실측에만 적용한다. 컨테이너 5개는 중지 상태로 남아 있다 |
+| 실측 1차·2차 | 같은 스크립트 | 실패(측정 환경 문제). 1차: Vite 포트 5273이 Windows 예약 포트 범위(5187~5286)에 들어가 개발 서버가 뜨지 않음 → 실측 포트만 5300으로 바꿈. 2차: 1~4단계 통과 뒤 종료 확인 문구를 정확한 문자열("다시 연결할 수 없")로 찾아 실패. 화면 문구는 "다시 연결하거나 이어서 송출할 수 없습니다"로 요구에 맞아 판정만 고쳤다 |
+| 실측 3차 | 같은 스크립트 | 통과(3.4분). **LIVE 진입**: 다른 탭의 스튜디오는 안내만, 캡처 0. 끊김 뒤 그 탭은 INTERRUPTED를 확인하고 스튜디오를 열며 캡처가 없어 `다시 연결`이 꺼짐. **끊김**: 송출 세션을 끊은 뒤 약 18초에 재연결 대기·`다시 연결` 켜짐·남은 시간 표시, 캡처 유지. **재연결**: 두 번 클릭에 `/reconnect` 1회·새 WHIP 1회, LIVE, 세션 publish·read. **시청자 복구**: 클릭 없이 새 WHEP 1회, 2초에 약 60프레임·음성 101패킷·소리 에너지 증가(음소거 아님). 두 번째 끊김 뒤에도 같음. **재진입**: JSP 목록의 INTERRUPTED 행에 `다시 연결` 링크만 있음(`방송하기` 없음) → 캡처 없이 진입, `다시 연결` 꺼짐·안내 → 화면 선택 뒤 재연결 → LIVE. **종료**: 확인 문구 "…다시 연결하거나 이어서 송출할 수 없습니다", `/stop` 1회, 방송 종료 표시, 캡처 트랙 모두 정지, WHIP DELETE 1회(404, 서버가 먼저 끊음), MediaMTX 세션 0, 시청자 "방송이 끝났습니다."·영상 없음, 이후 `/stop`·`/reconnect` 추가 없음. **마감**(B 방송): 마감 전 `다시 연결` 켜짐, 마감 0.1초 뒤 꺼짐·상태는 재연결 대기 그대로, 5.1초 뒤 서버 자동 종료로 방송 종료 표시·캡처 정지. 미디어 요청 14건 중 쿠키 0. 페이지 오류 0 |
+| 실측하지 않은 것 | — | 경쟁 조건(재연결 중 종료, 늦은 WHIP 응답의 Location 정리, 종료 실패·응답 유실, 이전 조회 응답의 ENDED 덮어쓰기)은 강제 실측하지 않고 Vitest로 확인했다(2026-12-12 사용자 조건). 실제 네트워크 단절·숨은 탭·모바일 카메라 재연결·외부망은 ST-FE-07 |
+
 ### 2026-12-12 ST-FE-04(Issue #122) CodeRabbit 리뷰 반영 — 기준 323ca3f + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

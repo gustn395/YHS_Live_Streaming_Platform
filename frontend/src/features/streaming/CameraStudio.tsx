@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
 import type { BroadcastDetail } from '../broadcast/broadcastApi';
+import type { EndingState } from './broadcastEnding';
 import { STATUS_BADGE } from '../broadcast/broadcastDisplay';
 import { BROADCAST_DETAIL_TEXT } from '../broadcast/broadcastText';
 import { createCameraStudioSession } from './cameraStudioSession';
@@ -14,11 +15,13 @@ interface CameraStudioProps {
   broadcast: BroadcastDetail;
   /** 카메라·마이크를 쓰거나 송출 중인지 알린다(FE-D118). 같은 함수를 계속 넘겨야 한다. */
   onActiveChange: (active: boolean) => void;
+  ending: EndingState;
+  onEnd: () => void;
 }
 
 /** 카메라 방송 스튜디오(FE-D119~FE-D123). 방송 상태(broadcast)는 서버 응답이고, 이 화면은 그 상태를 추정하지 않는다. */
-export function CameraStudio({ client, broadcast, onActiveChange }: CameraStudioProps) {
-  const { id, status } = broadcast;
+export function CameraStudio({ client, broadcast, onActiveChange, ending, onEnd }: CameraStudioProps) {
+  const { id, status, reconnectDeadlineAt } = broadcast;
   const [studio] = useState(() => createCameraStudioSession({ client, broadcastId: id }));
   const state = useSyncExternalStore(studio.subscribe, studio.getState);
 
@@ -31,6 +34,10 @@ export function CameraStudio({ client, broadcast, onActiveChange }: CameraStudio
 
   useEffect(() => onActiveChange(active), [active, onActiveChange]);
   useEffect(() => () => studio.release(), [studio]);
+  // 종료 요청 중에는 진행 중인 재연결만 취소하고 정상 송출은 유지한다(FE-D132 (5))
+  useEffect(() => {
+    if (ending.kind === 'ending') studio.cancelReconnect();
+  }, [ending, studio]);
   // 서버가 종료를 확정했을 때만 정리한다. 조회 실패는 상태가 바뀌지 않아 여기에 오지 않는다.
   useEffect(() => {
     if (ended) studio.release();
@@ -79,10 +86,14 @@ export function CameraStudio({ client, broadcast, onActiveChange }: CameraStudio
           <PublishControls
             publish={publish}
             status={status}
+            deadline={reconnectDeadlineAt}
+            ending={ending}
             ready={camera !== null && camera.status !== 'ended' && !cameraPending}
             capturing={capturing}
             releaseText={CAMERA_TEXT.release}
             onStart={studio.start}
+            onReconnect={studio.reconnect}
+            onEnd={onEnd}
             onRelease={studio.release}
           />
         </>

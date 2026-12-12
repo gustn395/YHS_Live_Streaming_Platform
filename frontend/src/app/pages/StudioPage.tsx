@@ -11,7 +11,7 @@ import { apiClient } from '../apiClient';
 import styles from './BroadcastListPage.module.css';
 
 /**
- * 방송 스튜디오 `/app/broadcasts/:id/studio`(FE-D113). RequireAuth 아래에 둔다. 소유자·READY 확인은 안내용이고 최종 판정은
+ * 방송 스튜디오 `/app/broadcasts/:id/studio`(FE-D113, FE-D129). RequireAuth 아래에 둔다. 소유자·상태 확인은 안내용이고 최종 판정은
  * Backend의 송출 준비 API가 한다. 방송이 바뀌면 key로 새로 마운트해 이전 방송의 캡처와 연결을 남기지 않는다.
  */
 export function StudioPage() {
@@ -34,8 +34,8 @@ function StudioSection({ id }: { id: number }) {
   const { state } = useAuth();
   // 캡처하는 동안에는 탭이 가려지거나 조회가 실패해도 방송 종료를 알아야 한다(FE-D118).
   const [active, setActive] = useState(false);
-  const { view, busy, refresh } = useBroadcastDetail(apiClient, id, { keepPolling: active });
-  // READY는 들어올 때만 확인한다. 송출을 시작해 LIVE가 되어도 화면을 닫지 않는다.
+  const { view, busy, refresh, checkStatus } = useBroadcastDetail(apiClient, id, { keepPolling: active });
+  // READY·INTERRUPTED는 들어올 때만 확인한다(FE-D129). 송출을 시작해 LIVE가 되어도 화면을 닫지 않는다.
   const [entered, setEntered] = useState(false);
   const memberId = state.status === 'authenticated' ? principalMemberId(state.principal) : null;
 
@@ -61,7 +61,9 @@ function StudioSection({ id }: { id: number }) {
       const { broadcast, stale } = view;
       if (memberId === null || broadcast.ownerId !== memberId) return <p role="alert">{STUDIO_TEXT.notOwner}</p>;
       if (!entered) {
-        if (broadcast.status !== 'READY') return <p role="alert">{STUDIO_TEXT.notReady}</p>;
+        // LIVE는 다른 화면의 송출이 끊겨 INTERRUPTED가 될 때까지 안내와 상태 조회만 한다
+        if (broadcast.status === 'LIVE') return <p role="status">{STUDIO_TEXT.liveWaiting}</p>;
+        if (broadcast.status !== 'READY' && broadcast.status !== 'INTERRUPTED') return <p role="alert">{STUDIO_TEXT.notReady}</p>;
         setEntered(true);
       }
       return (
@@ -73,7 +75,7 @@ function StudioSection({ id }: { id: number }) {
               {retry}
             </div>
           )}
-          <Studio client={apiClient} broadcast={broadcast} onActiveChange={setActive} />
+          <Studio client={apiClient} broadcast={broadcast} onActiveChange={setActive} onCheckStatus={checkStatus} />
         </>
       );
     }
