@@ -19,7 +19,7 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 | 시청자 수 (ST-FE-06) | `GET /api/v1/broadcasts/{id}/viewers` polling으로 조회·표시. 계약·응답은 [ST-D047](../../streaming/decisions.md#1-확정-결정) | 원문 S-12 |
 | 실기기 E2E (ST-FE-07) | PC↔모바일, 비로그인, 오디오 믹싱, 권한 거부, 단절·재연결·종료, 시청자 INTERRUPTED 대기·자동 복구·ENDED 재연결 중단(FE-T100·FE-T101), 외부망. 일반 PR CI와 분리해 필요 시 실행 | 원문 10장·11.8 |
 
-- MediaMTX 장애 응답: 송출 준비·재연결은 503 `MEDIA_SERVER_UNAVAILABLE`을 줄 수 있다([ST-D043](../../streaming/decisions.md#1-확정-결정), Issue #120). 409 `STREAM_SESSION_IN_USE`(다른 송출 진행 중)와 다른 뜻이다. 현재 FE 코드는 이 코드를 따로 구분하지 않는다. 구분과 안내 문구는 ST-FE-05(Issue #126, FE-T100)에서 한다.
+- MediaMTX 장애 응답: 송출 준비·재연결은 503 `MEDIA_SERVER_UNAVAILABLE`을 줄 수 있다([ST-D043](../../streaming/decisions.md#1-확정-결정), Issue #120). 409 `STREAM_SESSION_IN_USE`(다른 송출 진행 중)와 다른 뜻이다. FE는 `streamErrorCode`로 이 코드를 구분하고 송출 시작·재연결 실패 때 전용 안내를 보인다(ST-FE-05, Issue #126, FE-T100, 2.1·2.5).
 - 방송 비즈니스 상태 갱신은 기존 5초 조건부 REST polling([FE-D102](../broadcast/decisions.md#1-확정-결정))이 있다. Streaming 화면에 그대로 쓸지는 해당 ST-FE 작업에서 정한다.
 
 ## 2. As-Is
@@ -99,9 +99,10 @@ PC 스튜디오와 같은 경로·진입 확인·상태 조회를 쓴다. 위치
 
 PC·카메라 스튜디오(2.2·2.3)와 시청 플레이어(2.4)에 더했다.
 
-- 방송자 재연결([FE-D130](decisions.md#1-확정-결정)): 서버 상태가 INTERRUPTED이고 마감 전이며 캡처가 있을 때만 `다시 연결`이 켜진다. 서버가 아직 LIVE면 끊김 확인 중이라고 안내한다. 마감은 `shared/time/deadline`의 `waitUntil`·`remainingUntil`로 보고 누를 때도 다시 확인하며, 남은 시간은 FE broadcast `ReconnectCountdown`을 쓴다. 0초가 지나도 상태는 서버 응답대로다. `/reconnect` 응답의 새 자격증명으로 같은 캡처 트랙·믹서 출력 트랙을 보낸다.
-- 방송 종료([FE-D132](decisions.md#1-확정-결정)): `Studio.tsx`가 `broadcastEnding`을 두고, 종료 API가 ENDED를 확정하면 그 뒤의 상세 조회 응답보다 이 결과를 우선해 ENDED로 보인다. 종료 요청 중에는 정상 송출을 유지하고 진행 중인 재연결만 취소한다(`cancelReconnect`, WHIP 응답 대기 중이면 `close()`가 응답 뒤 DELETE한다). 실패하면 `checkStatus`로 1회 확인하고, ENDED·404면 기존 상세 조회 결과대로 정리한다. 화면 이탈은 송출 중단 그대로이고 `/stop`을 보내지 않는다.
+- 방송자 재연결([FE-D130](decisions.md#1-확정-결정)): 서버 상태가 INTERRUPTED이고 마감 전이며 캡처가 있을 때만 `다시 연결`이 켜진다. 서버가 아직 LIVE면 끊김 확인 중이라고 안내한다. 연결이 `disconnected`로 남아 있어도 서버가 INTERRUPTED면 `다시 연결`이 켜지고, 재연결이 그 연결을 닫고 교체한다(`isPublishing`의 뜻은 바꾸지 않아 이탈 확인·화면 꺼짐 방지는 그대로다). 남은 시간의 마감 뒤 안내는 실제 자동 조회 상태(조회 실패로 멈췄는지)를 따른다. 마감은 `shared/time/deadline`의 `waitUntil`·`remainingUntil`로 보고 누를 때도 다시 확인하며, 남은 시간은 FE broadcast `ReconnectCountdown`을 쓴다. 0초가 지나도 상태는 서버 응답대로다. `/reconnect` 응답의 새 자격증명으로 같은 캡처 트랙·믹서 출력 트랙을 보낸다.
+- 방송 종료([FE-D132](decisions.md#1-확정-결정)): `Studio.tsx`가 `broadcastEnding`을 두고, 종료 API가 ENDED를 확정하면 그 뒤의 상세 조회 응답보다 이 결과를 우선해 ENDED로 보인다. 종료 요청 중에는 정상 송출을 유지하고 진행 중인 재연결만 취소한다(`cancelReconnect`, WHIP 응답 대기 중이면 `close()`가 응답 뒤 DELETE한다). 실패하면 `checkStatus`(`keepOnFailure`)로 1회 확인한다. 이 확인은 그 전에 시작한 조회가 실패해도 끝내지 않는다. ENDED·404면 기존 상세 조회 결과대로 정리하고, ENDED가 확인되면 종료 실패 안내를 지운다. 화면 이탈은 송출 중단 그대로이고 `/stop`을 보내지 않는다.
 - 시청자 재생 복구([FE-D131](decisions.md#1-확정-결정)): `playbackSession`이 직전 방송 상태를 기억해 INTERRUPTED→LIVE 전이마다 `waiting`으로 돌리고, 기존 자동 연결(숨은 탭이면 보일 때)을 다시 쓴다.
+- LIVE 대기(FE-D129): 상태 조회가 실패하면 기존 실패 안내와 다시 시도 버튼을 함께 보인다.
 - JSP 내 방송 목록: INTERRUPTED 방송에 `다시 연결` 링크를 둔다([BC-D076](../../broadcast/decisions.md#1-확정-결정)).
 
 ## 3. 공개 API

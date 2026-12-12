@@ -6,7 +6,7 @@ import { ReconnectCountdown } from '../broadcast/ReconnectCountdown';
 import type { EndingState } from './broadcastEnding';
 import type { MicrophoneState } from './microphone';
 import styles from './PcStudio.module.css';
-import { isPublishing, type PublishState } from './publisher';
+import { canReplaceByReconnect, isPublishing, type PublishState } from './publisher';
 import { STUDIO_TEXT } from './studioText';
 import { useLeaveGuard } from './useLeaveGuard';
 
@@ -87,6 +87,8 @@ interface PublishControlsProps {
   status: BroadcastStatus;
   /** 서버가 준 재연결 마감(INTERRUPTED일 때). */
   deadline: string | null;
+  /** 상태 자동 조회가 살아 있는가(조회 실패로 멈췄으면 false). 마감 뒤 안내 문구를 고른다(FE-D103 (3)). */
+  autoRefresh: boolean;
   ending: EndingState;
   /** 시작할 캡처가 준비됐다. */
   ready: boolean;
@@ -116,7 +118,7 @@ type Confirming = 'stop' | 'end' | null;
 
 /** 방송 시작·재연결·송출 중단·방송 종료와 그 확인(FE-D117, FE-D130, FE-D132). */
 export function PublishControls(props: PublishControlsProps) {
-  const { publish, status, deadline, ending, ready, capturing, releaseText, onStart, onReconnect, onRelease, onEnd } = props;
+  const { publish, status, deadline, autoRefresh, ending, ready, capturing, releaseText, onStart, onReconnect, onRelease, onEnd } = props;
   const [confirming, setConfirming] = useState<Confirming>(null);
   const stopRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLButtonElement>(null);
@@ -126,7 +128,9 @@ export function PublishControls(props: PublishControlsProps) {
   const beforeDeadline = useBeforeDeadline(status === 'INTERRUPTED' ? deadline : null);
   const endingBusy = ending.kind === 'ending';
   const canEnd = status === 'LIVE' || status === 'INTERRUPTED';
-  const canReconnect = status === 'INTERRUPTED' && !publishing && ready && beforeDeadline && !endingBusy;
+  // 끊긴 채 남은 연결은 서버가 INTERRUPTED로 확인하면 재연결로 교체할 수 있다(isPublishing의 뜻은 그대로다)
+  const replaceable = status === 'INTERRUPTED' && canReplaceByReconnect(publish);
+  const canReconnect = replaceable && ready && beforeDeadline && !endingBusy;
 
   const keep = () => {
     // 이탈 확인은 송출 중단 확인이므로 송출 중단 버튼으로 돌아간다.
@@ -143,7 +147,10 @@ export function PublishControls(props: PublishControlsProps) {
   const reconnect = () => {
     setConfirming(null);
     // 누른 순간에도 마감을 다시 확인한다. 판정은 서버가 한다(FE-D130 (2))
-    if (canReconnect && deadline !== null && remainingUntil(parseIsoInstant(deadline, 'reconnectDeadlineAt')) > 0) onReconnect();
+    if (!canReconnect || deadline === null || remainingUntil(parseIsoInstant(deadline, 'reconnectDeadlineAt')) <= 0) return;
+    onReconnect();
+    // 끊긴 연결을 바꾸는 중이면 누른 버튼이 사라지므로 남아 있는 송출 중단 버튼으로 포커스를 옮긴다
+    if (publishing) stopRef.current?.focus();
   };
   const stop = () => {
     setConfirming(null);
@@ -153,18 +160,22 @@ export function PublishControls(props: PublishControlsProps) {
     setConfirming(null);
     onEnd();
   };
+  const reconnectButton = (
+    <button type="button" disabled={!canReconnect} onClick={reconnect}>
+      {STUDIO_TEXT.reconnect}
+    </button>
+  );
 
   return (
     <>
       <div className={styles.actions}>
+        {publishing && replaceable && reconnectButton}
         {publishing ? (
           <button type="button" ref={stopRef} onClick={() => setConfirming('stop')}>
             {STUDIO_TEXT.stop}
           </button>
         ) : status === 'INTERRUPTED' ? (
-          <button type="button" disabled={!canReconnect} onClick={reconnect}>
-            {STUDIO_TEXT.reconnect}
-          </button>
+          reconnectButton
         ) : (
           status === 'READY' && (
             <button type="button" disabled={!ready} onClick={start}>
@@ -184,8 +195,8 @@ export function PublishControls(props: PublishControlsProps) {
         )}
       </div>
       {!publishing && status === 'LIVE' && <p>{STUDIO_TEXT.checkingDisconnect}</p>}
-      {status === 'INTERRUPTED' && deadline !== null && <ReconnectCountdown key={deadline} deadline={deadline} autoRefresh />}
-      {status === 'INTERRUPTED' && !publishing && !ready && beforeDeadline && <p>{STUDIO_TEXT.reconnectNeedsCapture}</p>}
+      {status === 'INTERRUPTED' && deadline !== null && <ReconnectCountdown key={deadline} deadline={deadline} autoRefresh={autoRefresh} />}
+      {replaceable && !ready && beforeDeadline && <p>{STUDIO_TEXT.reconnectNeedsCapture}</p>}
       {publishing && leaving && (
         <ConfirmPanel
           key="leave"

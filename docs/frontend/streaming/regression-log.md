@@ -4,6 +4,21 @@ FE streaming 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 
 ## 1. 실행 기록
 
+### 2026-12-13 ST-FE-05(Issue #126) CodeRabbit 리뷰 반영 — 기준 b0d33c2(main 병합) + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run src/features/streaming/publisher.test.ts src/app/pages/StudioPage.test.tsx` | 105건 중 6건 실패: 끊긴 채 남은 연결(`disconnected`)을 재연결이 교체하지 못함(송출 1·화면 1), LIVE 대기 중 조회 실패 안내 없음, 조회가 멈춰도 마감 뒤 "확인 중" 안내, 상태 확인 ENDED 뒤 종료 실패 안내가 남음, 종료 전 시작한 조회가 실패하면 종료 확인 조회를 하지 않음 |
+| GREEN | 같은 명령 | 105건 통과 |
+| 최종 1회차 | `npx vitest run` / `npm run lint` / `npm run build` | 92파일 1741건 중 2건 실패(`eslintBoundaries` "shared → features" 9.9초, `StudioPage` "종료가 실패했지만 상태 확인이 ENDED면 모두 정리한다"), 실패 원문은 남기지 못했다 / 0 / 실패(테스트 응답 함수 타입 오류 1건) → 타입을 고치고 두 파일만 다시 돌려 111건 통과 |
+| 최종 2·3회차 | `npx vitest run` 2회 / `npm run build` / `npm run lint` | 두 번 모두 92파일 1741건 통과 / 성공 / 0. 1회차 실패 2건은 재현되지 않았다(원인 미확인) |
+| RED(S6 리뷰 반영) | `npx vitest run src/features/streaming/cameraStudioSession.test.ts src/app/pages/StudioPage.test.tsx` | 124건 중 2건 실패(끊긴 연결을 바꾸려고 누른 `다시 연결`이 사라질 때 포커스가 빠짐, 끊긴 연결이 남은 채 캡처가 없을 때 다시 켜라는 안내 없음). 함께 더한 2건(카메라 재연결 동안 화면 꺼짐 방지 유지, 종료 전 시작한 조회가 성공해도 종료 확인 조회를 한 번 더 함)은 기존 동작의 누락 테스트라 처음부터 통과 |
+| 최종(S6 리뷰 반영 뒤) | `npx vitest run` / `npm run lint` / `npm run build` | 92파일 1744건 통과 / 0 / 성공 |
+| Backend | — | 변경 없어 다시 실행하지 않음 |
+| 간헐 실패 재현(S4) | `npx vitest run src/app/pages/StudioPage.test.tsx` 5회 / `npx vitest run src/test/eslintBoundaries.test.ts` 3회(2026-12-13 사용자 조건: 전체 반복 금지, 횟수 제한, 추측에 의한 시간 제한 증가·코드 수정 금지) | StudioPage 5회 중 1회 실패: 1회차 전체 실행과 다른 테스트 "종료가 실패했지만 상태 확인이 404면 모두 정리한다"에서 404 안내가 보인 직후 캡처 트랙 정지 확인(`allEnded`)이 `false`. 두 실패 모두 화면 문구를 찾은 바로 다음 줄에서 트랙 정지를 확인하는데, 정리는 React passive effect(`PcStudio.tsx` 언마운트 정리와 ENDED 정리)에서 일어난다. 그래서 문구가 그려진 뒤 effect가 돌기 전에 확인하는 테스트 타이밍 문제로 추정한다(횟수 제한으로 실험 검증은 못 함, 원인 미확정). eslintBoundaries는 3회 모두 통과(각 약 1.6초). 1회차 9.9초 실패는 전체 실행 부하 중 첫 ESLint 초기화가 기본 시간 제한을 넘은 것으로 추정한다(재현 안 됨, 미확정). 코드는 바꾸지 않았다 |
+| 실측 환경(교체 경로) | 일회성 Playwright 스크립트 `measure2.spec.ts`(저장소 밖, 기존 도구 재사용), `:app:bootWar` WAR(b0d33c2 기준 다시 빌드) + Vite + 기존 Compose 프로젝트 `yhs-stfe05-e2e`·`yhs-stfe05-media` | 실행 전 다른 `yhs-stfe05` 컨테이너·포트 사용 없음 확인. 끝나면 `stop`(Volume 유지, [FE-D039](../decisions.md#1-확정-결정) 예외는 #126 한정 승인 그대로). 성공 판정은 누른 순간 이전 PeerConnection이 `disconnected`이고 서버가 INTERRUPTED인 경우만(2026-12-13 사용자 조건) |
+| 실측 1회차(교체 경로) | `python -I run2.py <WAR>` | 통과(36.2초), 1회로 종료. MediaMTX Control API로 송출 세션을 끊은 뒤 이전 연결이 7.7초에 `disconnected`, 8.5초에 `다시 연결`이 켜져 누름. 그 순간 이전 연결 `disconnected`(ICE도 `disconnected`), 화면은 재연결 대기·불안정 안내·송출 중단 버튼. 결과: `/reconnect` 1회, 새 WHIP 1회. **DELETE 수행**: 이전 세션 DELETE 1회를 새 WHIP POST보다 먼저 보냄, 응답 404(서버가 먼저 끊은 세션). **세션 잔존**: MediaMTX 세션 `publish`·`read` 각 1개로 이전 송출 세션 남지 않음, 이전 연결 최종 `closed`. 시청자는 클릭 없이 복구(2초에 60프레임·음성 101패킷·소리 에너지 증가). 종료 뒤 세션 0, 미디어 요청 7건 중 쿠키 0, 페이지 오류 0 |
+
 ### 2026-12-12 ST-FE-05(Issue #126) 재연결·종료 UI — 브랜치 `feature/126-frontend-streaming-reconnect`, 기준 8eef033 + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

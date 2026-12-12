@@ -15,12 +15,14 @@ interface CameraStudioProps {
   broadcast: BroadcastDetail;
   /** 카메라·마이크를 쓰거나 송출 중인지 알린다(FE-D118). 같은 함수를 계속 넘겨야 한다. */
   onActiveChange: (active: boolean) => void;
+  /** 상태 자동 조회가 살아 있는가(FE-D103 (3)). */
+  autoRefresh: boolean;
   ending: EndingState;
   onEnd: () => void;
 }
 
 /** 카메라 방송 스튜디오(FE-D119~FE-D123). 방송 상태(broadcast)는 서버 응답이고, 이 화면은 그 상태를 추정하지 않는다. */
-export function CameraStudio({ client, broadcast, onActiveChange, ending, onEnd }: CameraStudioProps) {
+export function CameraStudio({ client, broadcast, onActiveChange, autoRefresh, ending, onEnd }: CameraStudioProps) {
   const { id, status, reconnectDeadlineAt } = broadcast;
   const [studio] = useState(() => createCameraStudioSession({ client, broadcastId: id }));
   const state = useSyncExternalStore(studio.subscribe, studio.getState);
@@ -87,6 +89,7 @@ export function CameraStudio({ client, broadcast, onActiveChange, ending, onEnd 
             publish={publish}
             status={status}
             deadline={reconnectDeadlineAt}
+            autoRefresh={autoRefresh}
             ending={ending}
             ready={camera !== null && camera.status !== 'ended' && !cameraPending}
             capturing={capturing}

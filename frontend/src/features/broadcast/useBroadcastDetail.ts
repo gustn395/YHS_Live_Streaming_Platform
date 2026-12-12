@@ -24,9 +24,9 @@ export type DetailView =
  *   실패·404·ENDED·다시 숨김·화면 이탈이면 하지 않는다.
  * - keepPolling: 켜져 있는 동안 탭이 숨거나 조회가 실패해도 5초 간격 조회를 계속한다(FE-D118, 스튜디오 전용). ENDED·404면 똑같이 멈춘다.
  * - changedStatus: 이전 응답과 상태가 달라진 성공 응답의 새 상태(첫 조회·같은 상태는 그대로 둠, 404면 지움). 화면이 상주 status 영역에 안내한다.
- * - checkStatus: 시청 연결이 실패했을 때(FE-D126)나 방송 종료 요청이 실패했을 때(FE-D132) 방송 상태를 1회 새로 조회한다. 실패한 조회의 재시도가 아니라서 앞선 조회가 실패해 멈춘 상태에서도 하고,
+ * - checkStatus: 시청 연결이 실패했을 때(FE-D126)나 방송 종료 요청이 실패했을 때(FE-D132, keepOnFailure) 방송 상태를 1회 새로 조회한다. 실패한 조회의 재시도가 아니라서 앞선 조회가 실패해 멈춘 상태에서도 하고,
  *   성공하면 자동 조회를 재개한다. 조회 중이면 그 응답 뒤에, 탭이 숨어 있으면 다시 보일 때 한다. 탭이 보일 때 접수했는데 기다리던 조회가 실패하면 확인도 끝낸다.
- *   숨은 동안 접수한 확인은 기다리던 조회가 실패해도 탭이 보일 때 1회 한다.
+ *   숨은 동안 접수한 확인과 keepOnFailure 확인은 기다리던 조회(확인 접수 전에 시작한 것)가 실패해도 1회 한다(탭이 숨어 있으면 보일 때).
  *   checking은 확인을 기다리거나 하는 중인지다.
  * - 화면을 떠나면 요청을 abort하고 타이머를 지우며, 그 뒤 도착한 응답은 반영하지 않는다.
  */
@@ -40,14 +40,14 @@ export function useBroadcastDetail(
   changedStatus: BroadcastStatus | null;
   refresh: () => void;
   checking: boolean;
-  checkStatus: () => void;
+  checkStatus: (options?: { keepOnFailure?: boolean }) => void;
 } {
   const [view, setView] = useState<DetailView>({ kind: 'loading' });
   const [busy, setBusy] = useState(true);
   const [changedStatus, setChangedStatus] = useState<BroadcastStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const refreshRef = useRef<() => void>(() => undefined);
-  const checkRef = useRef<() => void>(() => undefined);
+  const checkRef = useRef<(keepOnFailure: boolean) => void>(() => undefined);
   const keepPollingRef = useRef(false);
   const onKeepPollingRef = useRef<() => void>(() => undefined);
 
@@ -65,8 +65,8 @@ export function useBroadcastDetail(
     let refetchAfterLoad = false;
     /** 방송 상태 확인을 요청받았고 아직 그 조회를 시작하지 않았다. */
     let checkPending = false;
-    /** 기다리는 확인 중 하나라도 탭이 숨은 동안 접수했다(FE-D128 (3)). 확인 조회를 시작하거나 확인을 끝내면 지운다. */
-    let checkWhileHidden = false;
+    /** 기다리는 확인 중 하나라도 탭이 숨은 동안 접수했거나(FE-D128 (3)) keepOnFailure로 접수했다(FE-D132 (4)): 기다리던 조회가 실패해도 확인을 끝내지 않는다. 확인 조회를 시작하거나 확인을 끝내면 지운다. */
+    let checkKeepsOnFailure = false;
 
     const hidden = () => document.visibilityState === 'hidden';
     /** 탭 숨김으로 조회를 멈췄는가. */
@@ -87,7 +87,7 @@ export function useBroadcastDetail(
       if (disposed || controller !== null) return;
       clearTimers();
       checkPending = false;
-      checkWhileHidden = false;
+      checkKeepsOnFailure = false;
       const deadline = uncheckedDeadline();
       if (deadline !== null && deadlinePassed(deadline)) checkedDeadline = deadline;
       const mine = new AbortController();
@@ -101,7 +101,7 @@ export function useBroadcastDetail(
       /** 확인을 더 하지 않는다(실패·404·ENDED). */
       const dropCheck = () => {
         checkPending = false;
-        checkWhileHidden = false;
+        checkKeepsOnFailure = false;
         setChecking(false);
       };
       fetchBroadcastDetail(client, id, mine.signal).then(
@@ -127,8 +127,8 @@ export function useBroadcastDetail(
             setView({ kind: 'notFound' });
             return;
           }
-          // 숨은 동안 접수한 확인은 이 실패와 관계없이 탭이 보일 때 1회 한다(FE-D128 (3)). 보일 때 접수했으면 끝낸다(FE-D126 (3))
-          if (!checkWhileHidden) dropCheck();
+          // 숨은 동안 접수한 확인과 종료 확인은 이 실패와 관계없이 1회 한다(FE-D128 (3), FE-D132 (4)). 보일 때 접수한 시청 확인은 끝낸다(FE-D126 (3))
+          if (!checkKeepsOnFailure) dropCheck();
           failed = true;
           setView(current === null ? { kind: 'error' } : { kind: 'loaded', broadcast: current, stale: true });
           if (current !== null) schedule();
@@ -174,10 +174,10 @@ export function useBroadcastDetail(
       load();
     };
 
-    checkRef.current = () => {
+    checkRef.current = (keepOnFailure) => {
       if (stopped || current === null || current.status === 'ENDED') return;
       checkPending = true;
-      checkWhileHidden ||= hidden();
+      checkKeepsOnFailure ||= hidden() || keepOnFailure;
       setChecking(true);
       if (!hidden()) load();
     };
@@ -202,7 +202,7 @@ export function useBroadcastDetail(
     onKeepPollingRef.current();
   }, [keepPolling]);
 
-  const checkStatus = useCallback(() => checkRef.current(), []);
+  const checkStatus = useCallback((options?: { keepOnFailure?: boolean }) => checkRef.current(options?.keepOnFailure === true), []);
 
   return { view, busy, changedStatus, refresh: () => refreshRef.current(), checking, checkStatus };
 }

@@ -444,6 +444,21 @@ describe('재연결', () => {
     expect(ended(stream)).toBe(false);
   });
 
+  it('끊긴 채 남은 연결을 재연결로 바꾸는 동안 화면 꺼짐 방지를 풀지 않는다', async () => {
+    const lock = new FakeWakeLock();
+    wake.request.mockResolvedValueOnce(lock);
+    const { studio, stream } = await publishing();
+    emit({ kind: 'disconnected' });
+    studio.reconnect();
+    await flush();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(paths()).toEqual(['/v1/broadcasts/5/start', '/v1/broadcasts/5/reconnect']);
+    emit({ kind: 'connected' });
+    expect(lock.release).not.toHaveBeenCalled();
+    expect(sent().getVideoTracks()[0]).toBe(video(stream));
+    expect(ended(stream)).toBe(false);
+  });
+
   it('카메라가 없으면 재연결하지 않는다', async () => {
     create().reconnect();
     await flush();

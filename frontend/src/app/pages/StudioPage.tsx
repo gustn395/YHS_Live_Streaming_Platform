@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Navigate, useParams } from 'react-router';
 import { principalMemberId } from '../../features/auth/memberAuthApi';
 import { useAuth } from '../../features/auth/useAuth';
@@ -35,6 +35,8 @@ function StudioSection({ id }: { id: number }) {
   // 캡처하는 동안에는 탭이 가려지거나 조회가 실패해도 방송 종료를 알아야 한다(FE-D118).
   const [active, setActive] = useState(false);
   const { view, busy, refresh, checkStatus } = useBroadcastDetail(apiClient, id, { keepPolling: active });
+  // 종료 실패 뒤 확인은 진행 중이던 조회가 실패해도 1회 한다(FE-D132 (4))
+  const checkAfterEndFailure = useCallback(() => checkStatus({ keepOnFailure: true }), [checkStatus]);
   // READY·INTERRUPTED는 들어올 때만 확인한다(FE-D129). 송출을 시작해 LIVE가 되어도 화면을 닫지 않는다.
   const [entered, setEntered] = useState(false);
   const memberId = state.status === 'authenticated' ? principalMemberId(state.principal) : null;
@@ -59,23 +61,31 @@ function StudioSection({ id }: { id: number }) {
       );
     case 'loaded': {
       const { broadcast, stale } = view;
+      const staleAlert = stale && (
+        <div role="alert">
+          <p>{BROADCAST_DETAIL_TEXT.staleWarning}</p>
+          {retry}
+        </div>
+      );
       if (memberId === null || broadcast.ownerId !== memberId) return <p role="alert">{STUDIO_TEXT.notOwner}</p>;
       if (!entered) {
         // LIVE는 다른 화면의 송출이 끊겨 INTERRUPTED가 될 때까지 안내와 상태 조회만 한다
-        if (broadcast.status === 'LIVE') return <p role="status">{STUDIO_TEXT.liveWaiting}</p>;
+        if (broadcast.status === 'LIVE') {
+          return (
+            <>
+              <p role="status">{STUDIO_TEXT.liveWaiting}</p>
+              {staleAlert}
+            </>
+          );
+        }
         if (broadcast.status !== 'READY' && broadcast.status !== 'INTERRUPTED') return <p role="alert">{STUDIO_TEXT.notReady}</p>;
         setEntered(true);
       }
       return (
         <>
           <h1>{broadcast.title}</h1>
-          {stale && (
-            <div role="alert">
-              <p>{BROADCAST_DETAIL_TEXT.staleWarning}</p>
-              {retry}
-            </div>
-          )}
-          <Studio client={apiClient} broadcast={broadcast} onActiveChange={setActive} onCheckStatus={checkStatus} />
+          {staleAlert}
+          <Studio client={apiClient} broadcast={broadcast} onActiveChange={setActive} autoRefresh={!stale || active} onCheckStatus={checkAfterEndFailure} />
         </>
       );
     }

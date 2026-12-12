@@ -183,6 +183,21 @@ describe('재연결', () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
+  it('끊긴 채 남은 연결은 재연결이 닫고 교체한다. 처음 시작은 여전히 막는다', async () => {
+    const { publisher, last } = setup();
+    await publisher.start(STREAM);
+    emit({ kind: 'disconnected' });
+    await publisher.start(STREAM);
+    expect(request).toHaveBeenCalledTimes(1);
+    await publisher.reconnect(STREAM);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(close.mock.invocationCallOrder[0]).toBeLessThan(start.mock.invocationCallOrder[1] ?? 0);
+    expect(request.mock.calls[1]?.[0].path).toBe('/v1/broadcasts/5/reconnect');
+    emit({ kind: 'failed', failure: { kind: 'timeout' } }, 0);
+    emit({ kind: 'connected' });
+    expect(last()).toEqual({ kind: 'connected' });
+  });
+
   it('재연결 API가 실패하면 오류를 알리고 다시 시도할 수 있다', async () => {
     const error = new Error('만료');
     request.mockRejectedValueOnce(error);
