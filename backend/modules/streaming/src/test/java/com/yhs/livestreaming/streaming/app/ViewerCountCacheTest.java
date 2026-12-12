@@ -20,7 +20,10 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-/** 시청자 수 캐시(ST-T051, ST-D046). 시간은 고정 시계로 움직이고, 동시성은 집계를 래치로 붙잡아 만든다. */
+/**
+ * 시청자 수 캐시(ST-T051, ST-D046). 시간은 고정 시계로 움직이고, 동시성은 집계를 래치로 붙잡아 만든다. 대기자가 집계 중인 항목을 본 것은
+ * 그 대기자가 만료 여부를 보려고 읽는 시계 호출로 확인한다(집계 스레드는 래치에 묶여 있고 테스트 스레드는 시계를 읽지 않는다).
+ */
 class ViewerCountCacheTest {
 
     private static final Instant T0 = Instant.parse("2026-12-12T12:00:00Z");
@@ -103,8 +106,9 @@ class ViewerCountCacheTest {
             throw new IllegalStateException("boom");
         }));
         assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+        clock.expectReads(1);
         Future<OptionalInt> waiter = pool.submit(() -> cache.get(A, counting(calls, OptionalInt.of(1))));
-        Thread.sleep(100);
+        assertThat(clock.awaitReads()).isTrue();
         release.countDown();
 
         assertThat(owner.get(5, TimeUnit.SECONDS)).isEmpty();
@@ -131,10 +135,11 @@ class ViewerCountCacheTest {
         results.add(pool.submit(() -> cache.get(A, slow)));
         assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
         clock.advance(Duration.ofMinutes(1)); // 집계 중인 항목은 시간이 지나도 만료로 보지 않는다
+        clock.expectReads(8);
         for (int i = 0; i < 8; i++) {
             results.add(pool.submit(() -> cache.get(A, slow)));
         }
-        Thread.sleep(100);
+        assertThat(clock.awaitReads()).isTrue();
         release.countDown();
 
         for (Future<OptionalInt> result : results) {
@@ -161,6 +166,36 @@ class ViewerCountCacheTest {
         assertThat(slow.isDone()).isFalse();
         release.countDown();
         assertThat(slow.get(5, TimeUnit.SECONDS)).hasValue(1);
+    }
+
+    /** 만료 시각 계산이 실패해도(TTL이 시각 범위를 넘음) 기다리던 요청까지 결과를 받고, 항목은 지워져 다음 요청이 다시 집계한다. */
+    @Test
+    void expiryCalculationFailureStillCompletesAndLeavesNoEntry() throws Exception {
+        Duration overflowing = Duration.ofSeconds(Long.MAX_VALUE);
+        ViewerCountCache cache = new ViewerCountCache(new ViewerCountProperties(overflowing, overflowing, 1), clock);
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        Future<OptionalInt> owner = pool.submit(() -> cache.get(A, () -> {
+            calls.incrementAndGet();
+            entered.countDown();
+            await(release);
+            return OptionalInt.of(3);
+        }));
+        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+        clock.expectReads(1);
+        Future<OptionalInt> waiter = pool.submit(() -> cache.get(A, counting(calls, OptionalInt.of(9))));
+        assertThat(clock.awaitReads()).isTrue();
+        release.countDown();
+
+        assertThat(owner.get(5, TimeUnit.SECONDS)).hasValue(3);
+        assertThat(waiter.get(5, TimeUnit.SECONDS)).hasValue(3);
+        assertThat(cache.size()).isZero();
+        assertThat(pool.submit(() -> cache.get(B, counting(calls, OptionalInt.empty()))).get(5, TimeUnit.SECONDS)).isEmpty();
+        assertThat(cache.size()).isZero();
+        assertThat(pool.submit(() -> cache.get(A, counting(calls, OptionalInt.of(4)))).get(5, TimeUnit.SECONDS)).hasValue(4);
+        assertThat(calls).hasValue(3);
     }
 
     @Test
@@ -220,6 +255,7 @@ class ViewerCountCacheTest {
     private static final class MutableClock extends Clock {
 
         private volatile Instant now;
+        private volatile CountDownLatch reads = new CountDownLatch(0);
 
         MutableClock(Instant now) {
             this.now = now;
@@ -227,6 +263,15 @@ class ViewerCountCacheTest {
 
         void advance(Duration duration) {
             now = now.plus(duration);
+        }
+
+        /** 지금부터 시계를 읽는 호출 {@code count}번을 기다릴 준비를 한다. */
+        void expectReads(int count) {
+            reads = new CountDownLatch(count);
+        }
+
+        boolean awaitReads() throws InterruptedException {
+            return reads.await(5, TimeUnit.SECONDS);
         }
 
         @Override
@@ -241,6 +286,7 @@ class ViewerCountCacheTest {
 
         @Override
         public Instant instant() {
+            reads.countDown();
             return now;
         }
     }

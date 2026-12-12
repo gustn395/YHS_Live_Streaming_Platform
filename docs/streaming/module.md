@@ -165,7 +165,7 @@ stateDiagram-v2
   - `stopOnce(sessionId, connectionId)`(대사 전용): 재시도 없이 ACTIVE면 STOPPING으로 바꾸고 kick 1번, STOPPED면 유효했던 세션만 CLOSED로 닫는다.
 - 대사(ST-W14, [ST-D039](decisions.md#1-확정-결정)~[ST-D042](decisions.md#1-확정-결정)):
   - `in/StreamReconciliationRunner`: 기동 완료(`ApplicationReadyEvent`) 뒤 전용 단일 스레드(`stream-reconcile-`)에서 10초 fixed delay로 `reconcile()`을 부른다.
-    `streaming.reconciliation.enabled=false`면 만들지 않는다(기본 true, 자동 테스트 프로필은 false). 앱 종료 때 스레드를 중단하고 최대 5초 기다린다.
+    `streaming.reconciliation.enabled=false`면 만들지 않는다(기본 true, 자동 테스트 프로필은 false). 앱 종료 때 도는 주기를 중단하고 그 주기가 끝나기를 최대 5초 기다린다(실행기 종료까지, 스레드 객체 소멸 시점은 보장하지 않음).
   - `app/StreamReconciliationService.reconcile()`(한 스레드에서만 부름): ① 만료 PREPARING → FAILED ② 연결 식별자가 있는 유효 세션을 MediaMTX 단건 조회와 비교해 `PublishSignalService`의
     시작·끊김 처리를 그대로 부름(시작은 `findPathPublisher`로 경로의 현재 송출자가 그 연결일 때만, [ST-D044](decisions.md#1-확정-결정). 부르기 직전에 연결 식별자로 세션을 다시 읽고, 둘 이상이면 바꾸지 않음) ③ `BroadcastQueryApi.findLiveBroadcasts`의 방송에서 현재 세션이 없거나 끝났으면 `interrupt`(세션 조회가 예외면 건드리지 않음) ④ MediaMTX 송출 목록을 먼저,
     DB 세션·방송 상태를 나중에 읽어 남은 송출을 `stopOnce` 또는 `kick`으로 끊음. ①~③은 대상 100건, ④는 종료 시도 100건이 상한이고 단계·대상마다 예외를 격리한다.
@@ -210,7 +210,8 @@ stateDiagram-v2
     집계와 대기는 DB 트랜잭션 밖이다.
   - `app/ViewerCountCache`(package-private `@Component`): 방송 ID별 `ConcurrentHashMap` 항목(`CompletableFuture`와 완료 뒤 정해지는 만료 시각). Miss면 등록 잠금 안에서 항목 등록·
     자리 확보만 하고, 등록한 요청 하나가 잠금 밖에서 집계해 성공 `cache-ttl`·집계 불가 `failure-ttl`로 완료한다(예외도 집계 불가로 완료). 같은 방송의 다른 요청은 그 future를
-    기다린다. 상한에서는 만료 항목 → 집계가 끝난 항목 하나 순으로 지우고, 집계 중 항목만 남으면 집계 없이 비어 있는 결과다.
+    기다린다. 만료 시각을 정하지 못하면(시각 범위를 넘는 TTL 등) 그 결과는 이번 요청들에만 주고 항목을 지워 다음 요청이 다시 집계한다. 상한에서는 만료
+    항목 → 집계가 끝난 항목 하나 순으로 지우고, 집계 중 항목만 남으면 집계 없이 비어 있는 결과다.
   - `app/ViewerCountProperties`(`streaming.viewers.cache-ttl`·`failure-ttl`·`max-entries`, 기본 5초·1초·1024, 0 이하면 기동 실패).
   - `out/MediaMtxSessionClient.countViewers`: 세션 목록 모든 페이지에서 `state=read`·연결 성립·`path=live/<streamPathId>` 항목의 서로 다른 ID 수. 시청 세션에 `path`가 없거나
     한 페이지라도 읽지 못하면 비어 있다(로그 작업 이름 `MediaMTX 시청 세션 집계`).

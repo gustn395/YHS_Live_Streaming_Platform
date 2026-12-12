@@ -21,7 +21,8 @@ import org.springframework.stereotype.Component;
  *   <li>항목은 집계가 끝난 시각부터 성공 {@code cacheTtl}, 집계 불가 {@code failureTtl} 동안 쓴다. 집계 중인 항목은 만료되지 않는다.</li>
  *   <li>같은 방송의 동시 Miss는 먼저 항목을 등록한 요청 하나만 집계하고 나머지는 그 결과를 기다린다. 등록 잠금은 항목 등록·자리 확보에만
  *       쓰고 집계는 잠금 밖에서 하므로 다른 방송의 조회는 기다리지 않는다.</li>
- *   <li>집계가 예외로 끝나도 집계 불가로 완료하므로 기다리는 요청이 남지 않는다.</li>
+ *   <li>집계가 예외로 끝나도 집계 불가로 완료하므로 기다리는 요청이 남지 않는다. 만료 시각을 정하지 못하면(시각 범위를 넘는 TTL 등)
+ *       그 결과는 이번 집계를 기다린 요청(집계한 요청 포함)에만 주고 항목은 지워 다음 요청이 다시 집계한다.</li>
  *   <li>상한에 닿으면 만료 항목을 지우고, 그래도 자리가 없으면 집계가 끝난 항목 하나를 지운다. 집계 중인 항목은 지우지 않으며 자리를 만들 수
  *       없으면 집계하지 않고 집계 불가다. 정교한 LRU는 두지 않는다.</li>
  * </ul>
@@ -63,7 +64,7 @@ class ViewerCountCache {
                 }
             }
             if (entry == created) {
-                count(created, counter);
+                count(broadcastId, created, counter);
             }
         }
         return entry.result.join();
@@ -74,7 +75,7 @@ class ViewerCountCache {
         return entries.size();
     }
 
-    private void count(Entry entry, Supplier<OptionalInt> counter) {
+    private void count(long broadcastId, Entry entry, Supplier<OptionalInt> counter) {
         OptionalInt result = OptionalInt.empty();
         try {
             OptionalInt counted = counter.get();
@@ -82,8 +83,17 @@ class ViewerCountCache {
         } catch (RuntimeException ex) {
             log.warn("시청자 수 집계 실패: cause={}", ex.getClass().getName());
         } finally {
-            entry.expiresAt = clock.instant().plus(result.isPresent() ? cacheTtl : failureTtl);
-            entry.result.complete(result);
+            try {
+                entry.expiresAt = clock.instant().plus(result.isPresent() ? cacheTtl : failureTtl);
+            } catch (RuntimeException ex) {
+                // 만료 시각이 없으면 이 항목은 집계 중으로 남아 만료·제거되지 않으므로 캐시에서 뺀다
+                log.warn("시청자 수 캐시 만료 계산 실패: cause={}", ex.getClass().getName());
+                synchronized (admission) {
+                    entries.remove(broadcastId, entry);
+                }
+            } finally {
+                entry.result.complete(result);
+            }
         }
     }
 
