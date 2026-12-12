@@ -59,7 +59,7 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
   WebRTC 세션 조회 응답의 `peerConnectionEstablished`는 ICE·DTLS 연결 성립 뒤에만 true이고(실패하면 세션 삭제, 핸드셰이크 기본 10초), 송출 세션은 성립 뒤 경로 송출자로
   등록되며 송출자에서 빠지면 끝난다. 없는 세션은 404, UUID가 아닌 `id`는 400이다. 대사 포트는 이 세션 조회로 판정한다([ST-D015](decisions.md#1-확정-결정)).
 - `overridePublisher` 기본값은 true(새 송출이 기존 송출을 교체)다. 이 프로젝트는 false로 둔다([ST-D008](decisions.md#1-확정-결정)).
-- 시청자 수 후보 자료: paths의 `readers` 배열(WHEP 세션 포함)([ST-U12](decisions.md#2-미결)).
+- paths의 `readers`는 핸드셰이크 중인 연결과 다른 프로토콜 리더를 포함하고 수 필드가 없다. 시청자 수는 WebRTC 세션 목록으로 센다([ST-D045](decisions.md#1-확정-결정)).
 
 ### 1.5 REST API (원문 4.1, 경로는 정정표 1 기준)
 
@@ -70,6 +70,7 @@ POC 기준 버전 `bluenviron/mediamtx:1.21.4`의 원본 소스·공식 문서�
 | POST | `/api/v1/broadcasts/{id}/stop` | 소유자 | ST-W13 | 명시적 종료. 응답·거부는 [ST-D036](decisions.md#1-확정-결정) |
 | GET | `/api/v1/broadcasts/{id}/stream` | 공개 | ST-W11 | 재생 정보. 응답 필드·상태별 응답은 [ST-D031](decisions.md#1-확정-결정) |
 | GET | `/api/v1/broadcasts/{id}/stream/status` | 공개 | ST-W11 | 방송 상태와 송출 확인 여부. 응답 필드와 의미는 [ST-D032](decisions.md#1-확정-결정) |
+| GET | `/api/v1/broadcasts/{id}/viewers` | 공개 | ST-W15 | 시청자 수. 집계 단위 [ST-D045](decisions.md#1-확정-결정), 캐시 [ST-D046](decisions.md#1-확정-결정), 응답 [ST-D047](decisions.md#1-확정-결정) |
 
 - Controller·Spec·Tag 이름은 원문 4.5(`ApiV1StreamingController`·`ApiV1StreamingSpec`·`Streaming`). Spec 방식은 [G-D008](../policy.md#3-공통-결정-이력)·[G-D012](../policy.md#3-공통-결정-이력), 오류 형식은 [G-D003](../policy.md#3-공통-결정-이력).
 - 쿠키 인증 POST는 CSRF 대상이다([G-D014](../policy.md#3-공통-결정-이력)). 공개 GET은 모듈이 공개 경로로 등록한다([G-D004](../policy.md#3-공통-결정-이력)).
@@ -115,7 +116,7 @@ stateDiagram-v2
 
 ## 2. As-Is
 
-2026-12-11 저장소 기준(ST-W10~ST-W14 반영).
+2026-12-12 저장소 기준(ST-W10~ST-W15 반영).
 
 - 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock·인증 주체·오류·OpenAPI), `:modules:broadcast`(공개 계약 `broadcast.app.api`만), springdoc(API 문서 주석, ST-W09), 테스트용
   Testcontainers PostgreSQL·Flyway(broadcast와 같은 묶음).
@@ -164,7 +165,7 @@ stateDiagram-v2
   - `stopOnce(sessionId, connectionId)`(대사 전용): 재시도 없이 ACTIVE면 STOPPING으로 바꾸고 kick 1번, STOPPED면 유효했던 세션만 CLOSED로 닫는다.
 - 대사(ST-W14, [ST-D039](decisions.md#1-확정-결정)~[ST-D042](decisions.md#1-확정-결정)):
   - `in/StreamReconciliationRunner`: 기동 완료(`ApplicationReadyEvent`) 뒤 전용 단일 스레드(`stream-reconcile-`)에서 10초 fixed delay로 `reconcile()`을 부른다.
-    `streaming.reconciliation.enabled=false`면 만들지 않는다(기본 true, 자동 테스트 프로필은 false). 앱 종료 때 스레드를 중단하고 최대 5초 기다린다.
+    `streaming.reconciliation.enabled=false`면 만들지 않는다(기본 true, 자동 테스트 프로필은 false). 앱 종료 때 도는 주기를 중단하고 그 주기가 끝나기를 최대 5초 기다린다(실행기 종료까지, 스레드 객체 소멸 시점은 보장하지 않음).
   - `app/StreamReconciliationService.reconcile()`(한 스레드에서만 부름): ① 만료 PREPARING → FAILED ② 연결 식별자가 있는 유효 세션을 MediaMTX 단건 조회와 비교해 `PublishSignalService`의
     시작·끊김 처리를 그대로 부름(시작은 `findPathPublisher`로 경로의 현재 송출자가 그 연결일 때만, [ST-D044](decisions.md#1-확정-결정). 부르기 직전에 연결 식별자로 세션을 다시 읽고, 둘 이상이면 바꾸지 않음) ③ `BroadcastQueryApi.findLiveBroadcasts`의 방송에서 현재 세션이 없거나 끝났으면 `interrupt`(세션 조회가 예외면 건드리지 않음) ④ MediaMTX 송출 목록을 먼저,
     DB 세션·방송 상태를 나중에 읽어 남은 송출을 `stopOnce` 또는 `kick`으로 끊음. ①~③은 대상 100건, ④는 종료 시도 100건이 상한이고 단계·대상마다 예외를 격리한다.
@@ -202,6 +203,18 @@ stateDiagram-v2
   - `app/StreamPlaybackService`: `playback`은 `findStatus`만, `status`는 `findStatus`와 `findValidByBroadcastId`를 읽는다(락·바깥 트랜잭션·MediaMTX 조회 없음,
     조회 예외는 그대로 전파). 없거나 삭제된 방송은 404 `BROADCAST_NOT_FOUND`.
   - `app/PlaybackPolicy`(package-private): 시청 가능 상태 판정. 재생 주소 제공과 MediaMTX read 허용이 함께 쓴다. 주소는 `PublishProperties.playbackUrl`(`{base}/live/{streamPathId}/whep`).
+- 시청자 수(ST-W15, [ST-D045](decisions.md#1-확정-결정)~[ST-D047](decisions.md#1-확정-결정)):
+  - `in/ApiV1StreamingController`의 `GET /{id}/viewers` → `in/dto/ViewerCountResponse`(broadcastId·viewerCount, null 허용). `in/StreamingPublicEndpoints`가 GET·숫자 ID로만 공개한다.
+  - `app/ViewerCountService.count`(트랜잭션 없음): `findStatus`를 요청마다 한 번 읽어(다시 읽거나 잠그지 않음) 없으면 404 `BROADCAST_NOT_FOUND`, `PlaybackPolicy`로
+    LIVE·INTERRUPTED가 아니면 캐시·MediaMTX 없이 0, 맞으면 캐시를 거쳐 포트 `app/MediaViewerCounter.countViewers(streamPathId)`(`OptionalInt`, 비면 null)로 센다.
+    집계와 대기는 DB 트랜잭션 밖이다.
+  - `app/ViewerCountCache`(package-private `@Component`): 방송 ID별 `ConcurrentHashMap` 항목(`CompletableFuture`와 완료 뒤 정해지는 만료 시각). Miss면 등록 잠금 안에서 항목 등록·
+    자리 확보만 하고, 등록한 요청 하나가 잠금 밖에서 집계해 성공 `cache-ttl`·집계 불가 `failure-ttl`로 완료한다(예외도 집계 불가로 완료). 같은 방송의 다른 요청은 그 future를
+    기다린다. 만료 시각을 정하지 못하면(시각 범위를 넘는 TTL 등) 그 결과는 이번 요청들에만 주고 항목을 지워 다음 요청이 다시 집계한다. 상한에서는 만료
+    항목 → 집계가 끝난 항목 하나 순으로 지우고, 집계 중 항목만 남으면 집계 없이 비어 있는 결과다.
+  - `app/ViewerCountProperties`(`streaming.viewers.cache-ttl`·`failure-ttl`·`max-entries`, 기본 5초·1초·1024, 0 이하면 기동 실패).
+  - `out/MediaMtxSessionClient.countViewers`: 세션 목록 모든 페이지에서 `state=read`·연결 성립·`path=live/<streamPathId>` 항목의 서로 다른 ID 수. 시청 세션에 `path`가 없거나
+    한 페이지라도 읽지 못하면 비어 있다(로그 작업 이름 `MediaMTX 시청 세션 집계`).
 - 스키마: `V20261207_1__streaming_create_stream_sessions.sql` — `stream_sessions`(id UUID PK, broadcast_id·publisher_id BIGINT(FK 없음), status VARCHAR(20),
   connection_id VARCHAR(150), credential_hash VARCHAR(64), credential_expires_at·started_at·ended_at·created_at·updated_at TIMESTAMPTZ, version BIGINT).
   제약: `uk_stream_sessions_credential_hash`, 해시 형식 CHECK(`^[0-9a-f]{64}$`), 상태 CHECK, 상태별 불변식 CHECK(PREPARING: 연결·시작·종료 없음 / CONNECTING: 연결만 /
@@ -214,17 +227,17 @@ stateDiagram-v2
   - `out/MediaMtxSessionClient`(조회 포트 구현, 종료 포트는 위 명시적 종료): `RestClient` + `JdkClientHttpRequestFactory`로 `GET /v3/webrtc/sessions/get/{id}`를 부르고 응답 필드(`id`·`state`·
     `peerConnectionEstablished`, 404의 `error`)만 record로 읽는다(전역 Jackson 설정 변경 없음). `RestClientException`(통신 실패·Timeout·역직렬화 실패)만 잡고 재시도하지 않는다. 연결 실패·Timeout·5xx는 UNAVAILABLE, 그 밖은 UNKNOWN이다.
     `findPathPublisher(streamPathId, connectionId)`는 `GET /v3/paths/get/live/{streamPathId}`의 `ready=true`·송출자(`source`)가 그 `webRTCSession`일 때만 PUBLISHING이고, 장애는 UNAVAILABLE, 그 밖은 UNKNOWN이다.
-    `findPublishingConnections()`는 `GET /v3/webrtc/sessions/list`의 모든 페이지(100건씩)를 읽어 `state=publish`·연결 성립 항목의 ID만 돌려주고, 한 페이지라도 읽지 못하면 비어 있는 `Optional`이다. 형식이 잘못된 Content-Type(`InvalidMediaTypeException`)은 JSON이 아닌 응답으로 보고, 단건 조회에서는 5xx가 아니면 UNKNOWN이다. 로그에는 가장 구체적인 원인 클래스 이름과 HTTP 상태 코드만 남긴다(예외 메시지·응답 본문·식별자 없음).
+    `findPublishingConnections()`는 `GET /v3/webrtc/sessions/list`의 모든 페이지(100건씩)를 읽어 `state=publish`·연결 성립 항목의 ID만 돌려주고, 한 페이지라도 읽지 못하면 비어 있는 `Optional`이다. 목록 순회는 시청자 수 집계와 공유하며 `pageCount`가 없거나 음수면 응답 이상이고, 1,000페이지(`MAX_PAGES`, [ST-D048](decisions.md#1-확정-결정))를 넘으면 더 읽지 않고 비어 있다(ST-W15). 형식이 잘못된 Content-Type(`InvalidMediaTypeException`)은 JSON이 아닌 응답으로 보고, 단건 조회에서는 5xx가 아니면 UNKNOWN이다. 로그에는 가장 구체적인 원인 클래스 이름과 HTTP 상태 코드만 남긴다(예외 메시지·응답 본문·식별자 없음).
   - `out/MediaMtxProperties`(`streaming.mediamtx.api-base-url`·`connect-timeout`·`read-timeout`, 기본값과 기동 실패 조건은 ST-D016). 기동 중 MediaMTX를 부르지 않는다.
   - broadcast의 `ObjectProvider` 조회·구현체 누락 WARN은 그대로이고, 이제 운영 앱에서는 구현체가 있어 기동 LIVE 대사가 실행된다([broadcast module.md 2장](../broadcast/module.md#2-as-is)).
 - 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionServiceIntegrationTest`·
   `StreamActivityLookupTest`·`MediaMtxSessionClientTest`(JDK HttpServer 스텁)·`MediaMtxPropertiesTest`·`PublishCredentialsTest`·`PublishPropertiesTest`·
-  `PublishAuthorizationServiceTest`·`PublishAuthorizationIntegrationTest`·`StreamStartServiceTest`·`StreamPlaybackServiceTest`·`PublishSignalServiceTest`·`StreamStopServiceTest`·`StreamStopConcurrencyIntegrationTest`·`MediaMtxAuthBodyTest`·`StreamReconciliationServiceTest`·`StreamReconciliationRunnerTest`·`RepeatedFailureLogTest`, app `StreamReconciliationCycleIntegrationTest`(주기 대사, 실제 PostgreSQL + MediaMTX 스텁)·`StreamingReconciliationIntegrationTest`(실제 구현체로 기동 LIVE 대사, 스텁은 Control API Basic 비밀이 없으면 401)·
-  `StreamingStartApiIntegrationTest`·`StreamingPlaybackApiIntegrationTest`·`StreamingStopApiIntegrationTest`·`MediaMtxAuthEndpointIntegrationTest`·`MediaMtxSignalEndpointIntegrationTest`·`StreamingOpenApiIntegrationTest`(영속성·통합 클래스는 실제 PostgreSQL). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh). 실행 결과는 [regression-log.md](regression-log.md).
+  `PublishAuthorizationServiceTest`·`PublishAuthorizationIntegrationTest`·`StreamStartServiceTest`·`StreamPlaybackServiceTest`·`PublishSignalServiceTest`·`StreamStopServiceTest`·`StreamStopConcurrencyIntegrationTest`·`MediaMtxAuthBodyTest`·`ViewerCountCacheTest`·`ViewerCountServiceTest`·`ViewerCountPropertiesTest`·`StreamReconciliationServiceTest`·`StreamReconciliationRunnerTest`·`RepeatedFailureLogTest`, app `StreamReconciliationCycleIntegrationTest`(주기 대사, 실제 PostgreSQL + MediaMTX 스텁)·`StreamingReconciliationIntegrationTest`(실제 구현체로 기동 LIVE 대사, 스텁은 Control API Basic 비밀이 없으면 401)·
+  `StreamingStartApiIntegrationTest`·`StreamingPlaybackApiIntegrationTest`·`StreamingStopApiIntegrationTest`·`MediaMtxAuthEndpointIntegrationTest`·`MediaMtxSignalEndpointIntegrationTest`·`StreamingViewerCountApiIntegrationTest`(MediaMTX 스텁)·`StreamingOpenApiIntegrationTest`(영속성·통합 클래스는 실제 PostgreSQL). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh). 실행 결과는 [regression-log.md](regression-log.md).
 
 ## 3. 공개 API
 
-- REST API: `POST /api/v1/broadcasts/{id}/start`(송출 준비, 1.5·[ST-D023](decisions.md#1-확정-결정)), `/reconnect`(재연결, [ST-D035](decisions.md#1-확정-결정)), `/stop`(명시적 종료, [ST-D036](decisions.md#1-확정-결정)), 공개 조회 `GET /api/v1/broadcasts/{id}/stream`·`/stream/status`([ST-D031](decisions.md#1-확정-결정)·[ST-D032](decisions.md#1-확정-결정)). 내부 엔드포인트 `POST /internal/streaming/mediamtx/auth`·`/internal/streaming/mediamtx/signals`는 MediaMTX 전용이고
+- REST API: `POST /api/v1/broadcasts/{id}/start`(송출 준비, 1.5·[ST-D023](decisions.md#1-확정-결정)), `/reconnect`(재연결, [ST-D035](decisions.md#1-확정-결정)), `/stop`(명시적 종료, [ST-D036](decisions.md#1-확정-결정)), 공개 조회 `GET /api/v1/broadcasts/{id}/stream`·`/stream/status`([ST-D031](decisions.md#1-확정-결정)·[ST-D032](decisions.md#1-확정-결정))·`/viewers`([ST-D047](decisions.md#1-확정-결정)). 내부 엔드포인트 `POST /internal/streaming/mediamtx/auth`·`/internal/streaming/mediamtx/signals`는 MediaMTX 전용이고
   API 문서에 싣지 않는다(Caddy가 외부 전달을 막는다).
 - 다른 모듈에 내보내는 것은 broadcast 대사 포트 `ActiveStreamLookup`의 구현체 `StreamActivityLookup` Bean뿐이다(계약은 broadcast 소유).
 

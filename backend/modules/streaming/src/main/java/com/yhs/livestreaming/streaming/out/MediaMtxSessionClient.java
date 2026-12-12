@@ -3,6 +3,7 @@ package com.yhs.livestreaming.streaming.out;
 import com.yhs.livestreaming.streaming.app.MediaKickResult;
 import com.yhs.livestreaming.streaming.app.MediaSessionKicker;
 import com.yhs.livestreaming.streaming.app.MediaSessionReader;
+import com.yhs.livestreaming.streaming.app.MediaViewerCounter;
 import com.yhs.livestreaming.streaming.app.PublishProperties;
 import com.yhs.livestreaming.streaming.app.PublishSessionState;
 import com.yhs.livestreaming.streaming.app.RepeatedFailureLog;
@@ -10,11 +11,14 @@ import java.io.IOException;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -39,7 +43,10 @@ import org.springframework.web.client.RestClientException;
  * 연결 실패·Timeout·5xx는 UNAVAILABLE이다(ST-D043).
  *
  * <p>목록(ST-D041 (2)): {@code GET /v3/webrtc/sessions/list}의 모든 페이지에서 같은 조건의 송출 연결만 모은다. 한 페이지라도 읽지
- * 못하면 결과가 없다.
+ * 못하거나 페이지 수가 상한을 넘으면 결과가 없다.
+ *
+ * <p>시청자 수(ST-D045): 같은 목록에서 {@code state=read}·{@code peerConnectionEstablished=true}·같은 경로인 세션의 서로 다른
+ * 식별자 수다. 목록을 끝까지 읽지 못하면 값이 없다(부분 집계 없음, ST-D047 (4)).
  *
  * <p>경로의 송출자(ST-D044): {@code GET /v3/paths/get/live/{경로}}가 200이고 {@code ready=true}이며 송출자가 그 WebRTC 연결일 때만
  * PUBLISHING이다.
@@ -49,7 +56,7 @@ import org.springframework.web.client.RestClientException;
  */
 @Component
 @EnableConfigurationProperties(MediaMtxProperties.class)
-public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKicker {
+public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKicker, MediaViewerCounter {
 
     private static final Logger log = LoggerFactory.getLogger(MediaMtxSessionClient.class);
     private static final String SESSION_NOT_FOUND = "session not found";
@@ -58,8 +65,11 @@ public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKi
     private static final String LOOKUP = "MediaMTX 세션 조회";
     private static final String PATH = "MediaMTX 경로 조회";
     private static final String LIST = "MediaMTX 세션 목록 조회";
+    private static final String VIEWERS = "MediaMTX 시청 세션 집계";
     private static final String KICK = "MediaMTX 세션 종료";
     private static final int PAGE_SIZE = 100;
+    /** 목록을 읽는 페이지 수 상한(10만 세션). 페이지 수가 계속 늘어나는 이상 응답으로 끝없이 읽지 않는다. */
+    static final int MAX_PAGES = 1000;
 
     private final RestClient restClient;
     private final RepeatedFailureLog failures;
@@ -135,18 +145,43 @@ public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKi
     public Optional<List<UUID>> findPublishingConnections() {
         // 읽는 동안 세션이 사라지면 페이지 경계가 밀려 같은 세션이 두 번 나오거나 빠질 수 있다. 빠진 것은 다음 주기에 본다
         Set<UUID> publishing = new LinkedHashSet<>();
+        return collectAll(LIST, session -> true, MediaMtxSessionClient::isEstablishedPublisher, publishing)
+                ? Optional.of(List.copyOf(publishing)) : Optional.empty();
+    }
+
+    @Override
+    public OptionalInt countViewers(String streamPathId) {
+        // 같은 세션이 페이지 경계 밀림으로 두 번 나와도 한 번만 센다(ST-D045)
+        String path = "live/" + streamPathId;
+        Set<UUID> viewers = new HashSet<>();
+        // 시청 세션에 path가 없으면 어느 경로인지 알 수 없어 응답 이상이다
+        return collectAll(VIEWERS, session -> !"read".equals(session.state()) || session.path() != null,
+                session -> isEstablishedViewer(session) && path.equals(session.path()), viewers)
+                ? OptionalInt.of(viewers.size()) : OptionalInt.empty();
+    }
+
+    /**
+     * 세션 목록의 모든 페이지에서 조건에 맞는 연결 식별자를 모은다. 한 페이지라도 읽지 못하거나, 응답이 이상하거나, 페이지 수가
+     * {@link #MAX_PAGES}를 넘으면 false다(부분 결과를 쓰지 않는다).
+     */
+    private boolean collectAll(String operation, Predicate<SessionResponse> wellFormed, Predicate<SessionResponse> wanted,
+                               Set<UUID> ids) {
         for (int page = 0, pageCount = 1; page < pageCount; page++) {
-            Optional<SessionPage> read = readPage(page);
-            if (read.isEmpty() || !collectPublishing(read.get(), publishing)) {
-                return Optional.empty();
+            if (page >= MAX_PAGES) {
+                failures.failed(operation, "페이지 수 상한 초과");
+                return false;
+            }
+            Optional<SessionPage> read = readPage(operation, page);
+            if (read.isEmpty() || !collect(operation, read.get(), wellFormed, wanted, ids)) {
+                return false;
             }
             pageCount = read.get().pageCount();
         }
-        failures.recovered(LIST);
-        return Optional.of(List.copyOf(publishing));
+        failures.recovered(operation);
+        return true;
     }
 
-    private Optional<SessionPage> readPage(int page) {
+    private Optional<SessionPage> readPage(String operation, int page) {
         try {
             return restClient.get()
                     .uri("/v3/webrtc/sessions/list?itemsPerPage={size}&page={page}", PAGE_SIZE, page)
@@ -156,32 +191,37 @@ public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKi
                         if (code == HttpStatus.OK.value() && json) {
                             return Optional.ofNullable(response.bodyTo(SessionPage.class));
                         }
-                        failures.failed(LIST, "status=" + code + ", json=" + json);
+                        failures.failed(operation, "status=" + code + ", json=" + json);
                         return Optional.empty();
                     });
         } catch (RestClientException ex) {
-            failures.failed(LIST, causeOf(ex));
+            failures.failed(operation, causeOf(ex));
             return Optional.empty();
         }
     }
 
-    /** 연결이 성립한 송출만 모은다. 필수 필드가 없거나 식별자가 UUID가 아니면 응답 이상이라 false다. */
-    private boolean collectPublishing(SessionPage page, Set<UUID> publishing) {
-        if (page.pageCount() == null || page.items() == null || page.items().stream().anyMatch(
-                item -> item == null || item.state() == null || item.peerConnectionEstablished() == null)) {
-            failures.failed(LIST, "필수 필드 없음");
+    /**
+     * 조건에 맞는 연결만 모은다. 공통 필수 필드나 {@code wellFormed}가 요구하는 필드가 없거나, 페이지 수가 음수거나, 식별자가 UUID가 아니면
+     * 응답 이상이라 false다.
+     */
+    private boolean collect(String operation, SessionPage page, Predicate<SessionResponse> wellFormed,
+                            Predicate<SessionResponse> wanted, Set<UUID> ids) {
+        if (page.pageCount() == null || page.pageCount() < 0 || page.items() == null || page.items().stream().anyMatch(
+                item -> item == null || item.state() == null || item.peerConnectionEstablished() == null
+                        || !wellFormed.test(item))) {
+            failures.failed(operation, "필수 필드 없음");
             return false;
         }
         for (SessionResponse item : page.items()) {
-            if (!isEstablishedPublisher(item)) {
+            if (!wanted.test(item)) {
                 continue;
             }
             Optional<UUID> id = canonicalUuid(item.id());
             if (id.isEmpty()) {
-                failures.failed(LIST, "식별자 형식 오류");
+                failures.failed(operation, "식별자 형식 오류");
                 return false;
             }
-            publishing.add(id.get());
+            ids.add(id.get());
         }
         return true;
     }
@@ -257,6 +297,10 @@ public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKi
         return "publish".equals(session.state()) && session.peerConnectionEstablished();
     }
 
+    private static boolean isEstablishedViewer(SessionResponse session) {
+        return "read".equals(session.state()) && session.peerConnectionEstablished();
+    }
+
     private static Optional<UUID> canonicalUuid(String value) {
         try {
             return Optional.ofNullable(value).map(UUID::fromString).filter(id -> id.toString().equalsIgnoreCase(value));
@@ -270,7 +314,7 @@ public class MediaMtxSessionClient implements MediaSessionReader, MediaSessionKi
     }
 
     /** v1.21.4 {@code APIWebRTCSession} 중 판정에 쓰는 필드만. */
-    record SessionResponse(String id, String state, Boolean peerConnectionEstablished) {
+    record SessionResponse(String id, String state, Boolean peerConnectionEstablished, String path) {
     }
 
     /** v1.21.4 {@code APIPath} 중 쓰는 필드만. */

@@ -6,10 +6,12 @@ import com.yhs.livestreaming.streaming.app.StartedStream;
 import com.yhs.livestreaming.streaming.app.StreamPlaybackService;
 import com.yhs.livestreaming.streaming.app.StreamStartService;
 import com.yhs.livestreaming.streaming.app.StreamStopService;
+import com.yhs.livestreaming.streaming.app.ViewerCountService;
 import com.yhs.livestreaming.streaming.in.dto.StreamPlaybackResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStartResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStatusResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStopResponse;
+import com.yhs.livestreaming.streaming.in.dto.ViewerCountResponse;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -30,11 +32,14 @@ public class ApiV1StreamingController implements ApiV1StreamingSpec {
     private final StreamStartService streams;
     private final StreamStopService stops;
     private final StreamPlaybackService playbacks;
+    private final ViewerCountService viewers;
 
-    ApiV1StreamingController(StreamStartService streams, StreamStopService stops, StreamPlaybackService playbacks) {
+    ApiV1StreamingController(StreamStartService streams, StreamStopService stops, StreamPlaybackService playbacks,
+                             ViewerCountService viewers) {
         this.streams = streams;
         this.stops = stops;
         this.playbacks = playbacks;
+        this.viewers = viewers;
     }
 
     @Override
@@ -65,6 +70,12 @@ public class ApiV1StreamingController implements ApiV1StreamingSpec {
     @GetMapping("/{id:\\d+}/stream/status")
     public ResponseEntity<StreamStatusResponse> getStreamStatus(@PathVariable long id) {
         return ResponseEntity.ok(StreamStatusResponse.from(playbacks.status(id)));
+    }
+
+    @Override
+    @GetMapping("/{id:\\d+}/viewers")
+    public ResponseEntity<ViewerCountResponse> getViewerCount(@PathVariable long id) {
+        return ResponseEntity.ok(ViewerCountResponse.from(viewers.count(id)));
     }
 
     private static ResponseEntity<StreamStartResponse> issued(StartedStream stream) {

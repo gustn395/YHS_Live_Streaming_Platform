@@ -57,7 +57,7 @@
 
 ### streaming
 
-구현 중인 확정 규칙이다(송출 세션 저장 구조, broadcast 대사 포트, 송출 준비·Publish 인증, 송출 신호, 시청 정보, 재연결, 명시적 종료, 대사까지 구현, 시청자 수 등은 이후 작업). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
+구현 중인 확정 규칙이다(송출 세션 저장 구조, broadcast 대사 포트, 송출 준비·Publish 인증, 송출 신호, 시청 정보, 재연결, 명시적 종료, 대사까지 구현, 시청자 수는 구현 중). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
 
 - 송출 세션 상태는 PREPARING·CONNECTING·ACTIVE·STOPPING·CLOSED·FAILED이고 정해진 전이만 허용한다([ST-D011](streaming/decisions.md#1-확정-결정)).
 - 방송당 유효 세션(끝나지 않은 PREPARING·CONNECTING·ACTIVE·STOPPING)은 하나다. 새 세션 요청은 기존 세션이 PREPARING이면 그 세션을 닫고(만료 전 CLOSED, 만료 FAILED) 새로 만들고, CONNECTING 이후면 거부한다. 다만 자격증명이 만료됐고 MediaMTX에 실제 연결이 없는 CONNECTING은 FAILED로 닫고 새로 만든다. 재연결에서는 MediaMTX에 실제 연결이 없는 CONNECTING(만료와 관계없이 FAILED)·ACTIVE(CLOSED)를 닫고 새로 만든다. 같은 세션을 두고 경쟁하면 한쪽만 반영되고 자동 재시도하지 않는다([ST-D012](streaming/decisions.md#1-확정-결정), [ST-D023](streaming/decisions.md#1-확정-결정), [ST-D033](streaming/decisions.md#1-확정-결정)).
@@ -74,6 +74,7 @@
 - broadcast 대사 포트의 송출 활성 여부는 MediaMTX의 실제 송출 세션으로 판정하고 DB 상태만으로 정하지 않는다. 조회 장애·Timeout·응답 이상은 비활성이 아니라 조회 불가다([ST-D015](streaming/decisions.md#1-확정-결정)).
 - streaming은 이전 주기가 끝나고 10초 뒤마다(실제 간격은 10초에 주기 실행 시간을 더한 값) 송출 세션·방송 상태와 MediaMTX의 실제 송출을 비교해 놓친 신호를 보정하고, 끝난 세션·종료되거나 삭제된 방송·DB에 없는 송출을 끊는다. 실패한 조회를 근거로 상태를 바꾸거나 끊지 않는다([ST-D039](streaming/decisions.md#1-확정-결정)~[ST-D041](streaming/decisions.md#1-확정-결정)). 송출 확인이 거부된 송출은 바로 한 번 끊고 실패하면 대사가 차단을 다시 시도하며, 노출이 끝나는 시간은 보장하지 않는다([ST-D042](streaming/decisions.md#1-확정-결정)).
 - 송출 준비·재연결 중 MediaMTX 조회 장애(연결 실패·Timeout·5xx)는 503이고, 다른 송출이 진행 중인 409와 구분한다([ST-D043](streaming/decisions.md#1-확정-결정)).
+- 시청자 수는 공개로 조회하며 연결이 성립한 시청 연결 수이고 사람 수가 아니다. 짧은 캐시로 갱신이 늦을 수 있다. LIVE·INTERRUPTED가 아닌 방송은 0이고 이 0은 남은 연결의 종료를 보장하지 않는다. 집계할 수 없으면 값 없음(null)이며 부분 값을 내지 않는다. 채팅 접속자 수와 분리한다([ST-D045](streaming/decisions.md#1-확정-결정)~[ST-D047](streaming/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력
 

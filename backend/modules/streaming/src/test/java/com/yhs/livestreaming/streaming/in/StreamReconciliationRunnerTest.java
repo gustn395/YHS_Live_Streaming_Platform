@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
@@ -83,15 +84,27 @@ class StreamReconciliationRunnerTest {
         assertThat(maxRunning).hasValue(1);
     }
 
-    /** 컨텍스트가 준비되면 시작하고, 닫히면 도는 중이던 주기를 중단시키고 스레드가 끝난 뒤 돌아온다. */
+    /**
+     * 컨텍스트가 준비되면 시작하고, 닫히면 도는 중이던 주기를 중단시키고 그 주기가 끝난 뒤 돌아온다. 종료가 돌아온 순간 주기는 이미 끝나 있어야
+     * 하므로 기다리지 않고 확인한다. 실행기 종료 대기는 스레드 객체가 사라진 시점까지는 보장하지 않으므로 {@code isAlive}는 보지 않는다.
+     */
     @Test
     void contextStartsTheThreadAndEndsItOnClose() {
         CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch exited = new CountDownLatch(1);
+        AtomicBoolean interrupted = new AtomicBoolean();
         AtomicReference<Thread> thread = new AtomicReference<>();
         BlockingConfig.cycle = () -> {
             thread.set(Thread.currentThread());
             entered.countDown();
-            sleep(60_000);
+            try {
+                Thread.sleep(60_000);
+            } catch (InterruptedException ex) {
+                interrupted.set(true);
+                Thread.currentThread().interrupt();
+            } finally {
+                exited.countDown();
+            }
         };
 
         new ApplicationContextRunner().withUserConfiguration(BlockingConfig.class, StreamReconciliationRunner.class)
@@ -102,7 +115,8 @@ class StreamReconciliationRunnerTest {
                     assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
                 });
 
-        assertThat(thread.get().isAlive()).isFalse();
+        assertThat(exited.getCount()).isZero();
+        assertThat(interrupted).isTrue();
     }
 
     private static void sleep(long millis) {
