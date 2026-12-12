@@ -134,6 +134,24 @@ public class StreamStopService {
         return result == MediaKickResult.STOPPED;
     }
 
+    /**
+     * 대사가 세션 하나의 연결을 끊는다(ST-D041). {@link #stop}과 달리 한 번만 시도하고 예외·결과를 그대로 돌려준다. 다시 하는 것은 다음
+     * 주기의 대사다.
+     */
+    MediaKickResult stopOnce(UUID sessionId, UUID connectionId) {
+        transactions.executeWithoutResult(status -> sessions.findById(sessionId)
+                .filter(session -> session.getStatus() == StreamSessionStatus.ACTIVE)
+                .ifPresent(session -> {
+                    session.requestStop();
+                    sessions.saveAndFlush(session);
+                }));
+        MediaKickResult result = media.kick(connectionId);
+        if (result == MediaKickResult.STOPPED) {
+            transactions.executeWithoutResult(status -> closeStopped(sessionId));
+        }
+        return result;
+    }
+
     /** 끊는 동안 송출 신호가 먼저 끝낸 세션은 그대로 둔다(ST-D037). */
     private void closeStopped(UUID sessionId) {
         sessions.findById(sessionId).filter(StreamSession::isValid).ifPresent(session -> {

@@ -55,7 +55,7 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
   자격증명을 넣을 수 있는 클라이언트로 한다.
 - 송출 시작·끊김은 Hook(`runOnAvailable`·`runOnUnavailable`)이 [publish-signal.sh](../../infrastructure/mediamtx/publish-signal.sh)로 Spring에 알린다
   ([ST-D026](decisions.md#1-확정-결정)). 주소와 비밀은 컨테이너 환경변수 `STREAMING_SIGNAL_URL`이다(`MTX_AUTHHTTPADDRESS`와 같은 비밀, 화면·로그에 남기지 않음).
-  시도마다 시간 제한을 두고(값은 스크립트) 횟수를 다 쓰면 포기한다. Backend가 그보다 늦게 돌아오면 신호를 잃고 세션이 유효한 상태로 남는다(보완 [ST-U11](decisions.md#2-미결), ST-W14). BusyBox wget은 HTTP 오류도 종료 코드 1이라 오류 메시지의 상태 코드로 4xx를 가린다.
+  시도마다 시간 제한을 두고(값은 스크립트) 횟수를 다 쓰면 포기한다. Backend가 그보다 늦게 돌아오면 신호를 잃고 세션이 유효한 상태로 남는다(보완 [ST-D040](decisions.md#1-확정-결정), ST-W14). BusyBox wget은 HTTP 오류도 종료 코드 1이라 오류 메시지의 상태 코드로 4xx를 가린다.
   포기까지 걸리는 시간과 끊김을 감지하는 데 걸리는 시간의 실측값은 [regression-log.md](regression-log.md) 2026-12-11이다.
 - Docker Desktop 4.34 이상은 Host Networking을 지원하지만 쓰지 않고 Bridge를 유지한다([ST-D009](decisions.md#1-확정-결정)).
 - POC Compose(`poc/mediamtx-webrtc`)와 같은 호스트 포트를 쓰므로 동시에 띄우지 않는다.
@@ -92,6 +92,7 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
   Backend 시작 **전**에는 Compose 설정만 확인하고(비밀 두 개가 Backend와 같은 값: 인증 요청 비밀이 다르면 모든 요청 거부이고 기동 LIVE 대사도 UNKNOWN으로 재시도만 반복, Control API 비밀이 다르면 smoke 확인만 실패(대사는 Backend 값끼리 비교해 영향 없음), `BACKEND_PORT` 일치, `api-base-url`이 이 Compose의 `127.0.0.1:9997`),
   시작 **뒤**에 smoke로 인증 왕복(Control API 비밀 200)과 실제 송출 경로를 확인한다([ST-D024](decisions.md#1-확정-결정) (2)). 기동 대사가 시작 직후 대상을 조회하므로
   같은 포트에 다른 MediaMTX(POC Compose 등)가 떠 있지 않은지 시작 전에 `docker ps`로 확인한다.
+  Streaming 대사([ST-D041](decisions.md#1-확정-결정))는 이전 주기가 끝나고 10초 뒤마다 같은 URL의 MediaMTX를 보고 DB에 없는 송출을 끊는다. 다른 Backend·DB가 쓰는 MediaMTX를 가리키면 그쪽의 정상 송출이 끊긴다.
 - 화면 공유 선택창은 사용자 동작으로만 뜬다. 자동화 플래그(`--auto-select-desktop-capture-source`)로 고른 화면은 프레임이 오지 않고 화면 오디오가
   가짜 오디오로 바뀌었으므로 실제 검증에 쓰지 않는다([regression-log.md](regression-log.md) 2026-12-07).
 

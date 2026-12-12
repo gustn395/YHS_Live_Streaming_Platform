@@ -17,6 +17,7 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 | 시청자 수 (ST-FE-06) | Backend 집계 계약에 따른 조회·표시 | 원문 S-12 |
 | 실기기 E2E (ST-FE-07) | PC↔모바일, 비로그인, 오디오 믹싱, 권한 거부, 단절·재연결·종료, 시청자 INTERRUPTED 대기·자동 복구·ENDED 재연결 중단(FE-T100·FE-T101), 외부망. 일반 PR CI와 분리해 필요 시 실행 | 원문 10장·11.8 |
 
+- MediaMTX 장애 응답: 송출 준비·재연결은 503 `MEDIA_SERVER_UNAVAILABLE`을 줄 수 있다([ST-D043](../../streaming/decisions.md#1-확정-결정), Issue #120). 409 `STREAM_SESSION_IN_USE`(다른 송출 진행 중)와 다른 뜻이다. 현재 FE 코드는 이 코드를 따로 구분하지 않으며, 구분과 안내 문구는 FE 후속이다.
 - 방송 비즈니스 상태 갱신은 기존 5초 조건부 REST polling([FE-D102](../broadcast/decisions.md#1-확정-결정))이 있다. Streaming 화면에 그대로 쓸지는 해당 ST-FE 작업에서 정한다.
 
 ## 2. As-Is

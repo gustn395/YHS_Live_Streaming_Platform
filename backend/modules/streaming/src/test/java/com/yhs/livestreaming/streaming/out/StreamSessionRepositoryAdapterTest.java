@@ -59,6 +59,52 @@ class StreamSessionRepositoryAdapterTest {
     }
 
     @Test
+    void connectedSessionsAreReadInIdOrderByBatch() { // ST-D040
+        UUID connecting = insert(1, "CONNECTING", true, 300);
+        UUID active = insert(2, "ACTIVE", true, -300);
+        insert(4, "PREPARING", false, 300);
+        insert(5, "CLOSED", true, 300);
+        insert(6, "FAILED", true, 300);
+        UUID stopping = insert(0xff, "STOPPING", true, 300); // Java의 부호 있는 UUID 비교라면 순서가 달라진다
+
+        UUID start = new UUID(0, 0);
+        assertThat(repository.findConnectedAfter(start, 2)).extracting(StreamSession::getId)
+                .containsExactly(connecting, active);
+        assertThat(repository.findConnectedAfter(active, 2)).extracting(StreamSession::getId).containsExactly(stopping);
+        assertThat(repository.findConnectedAfter(stopping, 2)).isEmpty();
+    }
+
+    @Test
+    void expiredPreparingSessionsAreReadInIdOrderByBatch() { // ST-D039 (4)
+        UUID first = insert(1, "PREPARING", false, -1);
+        insert(2, "PREPARING", false, 1);
+        insert(3, "CONNECTING", true, -1);
+        insert(4, "FAILED", false, -1);
+        UUID boundary = insert(5, "PREPARING", false, 0);
+
+        Instant now = T0.truncatedTo(ChronoUnit.MICROS);
+        UUID start = new UUID(0, 0);
+        assertThat(repository.findExpiredPreparingAfter(now, start, 10)).extracting(StreamSession::getId)
+                .containsExactly(first, boundary);
+        assertThat(repository.findExpiredPreparingAfter(now, start, 1)).extracting(StreamSession::getId)
+                .containsExactly(first);
+        assertThat(repository.findExpiredPreparingAfter(now, first, 1)).extracting(StreamSession::getId)
+                .containsExactly(boundary);
+    }
+
+    /** 첫 바이트가 {@code order}인 ID로 세션을 넣는다. 방송마다 유효 세션이 하나라 방송 ID도 다르게 한다. */
+    private UUID insert(int order, String status, boolean connected, long expiresInSeconds) {
+        UUID id = new UUID((long) order << 56 | 0x4000L, 0x8000000000000000L);
+        jdbc.update("INSERT INTO stream_sessions (id, broadcast_id, publisher_id, status, connection_id, credential_hash, "
+                + "credential_expires_at, started_at, ended_at, version, created_at, updated_at) "
+                + "VALUES (?, ?, 20, ?, ?, ?, ?, CASE WHEN ? THEN now() END, CASE WHEN ? THEN now() END, 0, now(), now())", id, 100L + order, status,
+                connected ? UUID.randomUUID().toString() : null, String.format("%064x", order),
+                java.sql.Timestamp.from(T0.truncatedTo(ChronoUnit.MICROS).plusSeconds(expiresInSeconds)),
+                status.equals("ACTIVE") || status.equals("STOPPING"), status.equals("CLOSED") || status.equals("FAILED"));
+        return id;
+    }
+
+    @Test
     void savesAndReloadsWithMicrosecondPrecision() {
         StreamSession session = StreamSession.prepare(A, 10L, 20L, HASH_A, T0.plusSeconds(300));
         session.markConnecting("mtx-conn-1");

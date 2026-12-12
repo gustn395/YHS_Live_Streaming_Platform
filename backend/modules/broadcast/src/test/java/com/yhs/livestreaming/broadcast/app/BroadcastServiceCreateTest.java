@@ -181,6 +181,11 @@ class BroadcastServiceCreateTest {
         }
 
         @Override
+        public List<ReconcileTarget> findLiveAfter(long afterId, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public List<ReconcileTarget> findLiveTargets() {
             throw new UnsupportedOperationException();
         }

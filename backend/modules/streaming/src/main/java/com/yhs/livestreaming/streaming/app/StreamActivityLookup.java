@@ -57,7 +57,7 @@ public class StreamActivityLookup implements ActiveStreamLookup {
         return switch (mediaSessions.findPublishSession(connectionId)) {
             case PUBLISHING -> ActiveStreamStatus.ACTIVE;
             case ABSENT -> ActiveStreamStatus.INACTIVE;
-            case UNKNOWN -> ActiveStreamStatus.UNAVAILABLE;
+            case UNKNOWN, UNAVAILABLE -> ActiveStreamStatus.UNAVAILABLE;
         };
     }
 
