@@ -345,6 +345,100 @@ class MediaMtxSessionClientTest {
         assertThat(output.getAll()).doesNotContain(CONNECTION_ID.toString());
     }
 
+    @Test
+    void pageCountThatKeepsGrowingStopsAtPageLimit() { // 비정상 페이지 정보로 끝없이 읽지 않는다
+        List<String> requested = new CopyOnWriteArrayList<>();
+        responder = exchange -> {
+            requested.add(exchange.getRequestURI().toString());
+            int current = Integer.parseInt(exchange.getRequestURI().getQuery().replaceAll(".*page=(\\d+).*", "$1"));
+            if (requested.size() > MediaMtxSessionClient.MAX_PAGES + 5) { // 방어가 없을 때도 테스트가 끝나도록
+                write(exchange, 500, "application/json", "{}");
+                return;
+            }
+            write(exchange, 200, "application/json", page(current + 2));
+        };
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishingConnections()).isEmpty();
+        assertThat(requested).hasSize(MediaMtxSessionClient.MAX_PAGES);
+    }
+
+    @Test
+    void publisherListDoesNotNeedPathField() { // 시청자 수 집계에 필요한 path를 송출 목록(ST-D041)에 요구하지 않는다
+        respondJson(200, page(1, "{\"id\":\"" + CONNECTION_ID + "\",\"state\":\"publish\",\"peerConnectionEstablished\":true}"));
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishingConnections()).hasValue(List.of(CONNECTION_ID));
+    }
+
+    @Test
+    void negativePageCountIsMalformed() {
+        respondJson(200, page(-1, sessionJson(CONNECTION_ID.toString(), "publish", true)));
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishingConnections()).isEmpty();
+    }
+
+    // ---- 시청자 수 (ST-T050, ST-D045) ----
+
+    private static final String OTHER_PATH = "fedcba9876543210fedcba9876543210";
+
+    private static String viewerJson(Object id, String path, boolean established) {
+        return "{\"id\":\"" + id + "\",\"peerConnectionEstablished\":" + established + ",\"state\":\"read\","
+                + "\"path\":\"live/" + path + "\",\"query\":\"\"}";
+    }
+
+    @Test
+    void countsOnlyEstablishedReadSessionsOfThatPathAcrossPages() {
+        UUID viewer = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        responder = exchange -> write(exchange, 200, "application/json",
+                exchange.getRequestURI().getQuery().contains("page=0")
+                        ? page(2, viewerJson(viewer, PATH_ID, true),
+                                viewerJson(UUID.randomUUID(), PATH_ID, false), // 연결 미성립
+                                viewerJson(UUID.randomUUID(), OTHER_PATH, true), // 다른 경로
+                                sessionJson(CONNECTION_ID.toString(), "publish", true)) // 송출
+                        : page(2, viewerJson(viewer, PATH_ID, true), // 페이지 경계가 밀려 다시 나온 같은 세션
+                                viewerJson(second, PATH_ID, true)));
+
+        assertThat(client(Duration.ofSeconds(2)).countViewers(PATH_ID)).hasValue(2);
+    }
+
+    @Test
+    void noViewerIsZero() {
+        respondJson(200, "{\"itemCount\":0,\"pageCount\":0,\"items\":[]}");
+
+        assertThat(client(Duration.ofSeconds(2)).countViewers(PATH_ID)).hasValue(0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 404, 500, 503})
+    void viewerCountIsUnknownWhenAnyPageFails(int status) {
+        responder = exchange -> {
+            if (exchange.getRequestURI().getQuery().contains("page=0")) {
+                write(exchange, 200, "application/json", page(2, viewerJson(UUID.randomUUID(), PATH_ID, true)));
+            } else {
+                write(exchange, status, "application/json", "{\"status\":\"error\",\"error\":\"boom\"}");
+            }
+        };
+
+        assertThat(client(Duration.ofSeconds(2)).countViewers(PATH_ID)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{", "{}", "{\"pageCount\":1,\"items\":[null]}",
+            "{\"pageCount\":1,\"items\":[{\"id\":\"x\",\"state\":\"read\",\"peerConnectionEstablished\":true,"
+                    + "\"path\":\"live/0123456789abcdef0123456789abcdef\"}]}",
+            "{\"pageCount\":1,\"items\":[{\"id\":\"6b1f2a3c-4d5e-4f60-8a7b-9c0d1e2f3a4b\",\"state\":\"read\","
+                    + "\"peerConnectionEstablished\":true}]}"})
+    void malformedListGivesNoViewerCount(String body) {
+        respondJson(200, body);
+
+        assertThat(client(Duration.ofSeconds(2)).countViewers(PATH_ID)).isEmpty();
+    }
+
+    @Test
+    void viewerCountIsUnknownWhenUnreachable() throws IOException {
+        assertThat(refusedClient().countViewers(PATH_ID)).isEmpty();
+    }
+
     private static String page(int pageCount, String... items) {
         return "{\"itemCount\":" + items.length + ",\"pageCount\":" + pageCount + ",\"items\":["
                 + String.join(",", items) + "]}";

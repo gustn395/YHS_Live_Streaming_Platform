@@ -104,7 +104,7 @@ class StreamingOpenApiIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"/stream, StreamPlaybackResponse", "/stream/status, StreamStatusResponse"})
+    @CsvSource({"/stream, StreamPlaybackResponse", "/stream/status, StreamStatusResponse", "/viewers, ViewerCountResponse"})
     void publicReadSpecNeedsNoAuthentication(String path, String schema) throws Exception { // ST-W11 몫
         String operation = "$.paths['/api/v1/broadcasts/{id}" + path + "'].get";
 
@@ -134,6 +134,18 @@ class StreamingOpenApiIntegrationTest {
         assertThat((String) JsonPath.read(docs,
                 "$.components.schemas.StreamStatusResponse.properties.publishConfirmed.description"))
                 .contains("보장하지 않는다");
+    }
+
+    @Test
+    void viewerCountSchemaHasOnlyContractFieldsAndStatesItsMeaning() throws Exception { // ST-D045·ST-D047
+        String docs = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        Map<String, Object> fields = JsonPath.read(docs, "$.components.schemas.ViewerCountResponse.properties");
+        assertThat(fields).containsOnlyKeys("broadcastId", "viewerCount");
+        Map<String, Object> count = JsonPath.read(docs, "$.components.schemas.ViewerCountResponse.properties.viewerCount");
+        assertThat(count.get("type")).isEqualTo(List.of("integer", "null")); // 집계 불가는 null(OpenAPI 3.1)
+        assertThat((String) count.get("description")).contains("사람 수가 아니다").contains("보장하지 않는다");
     }
 
     @Test

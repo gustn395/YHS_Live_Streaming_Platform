@@ -6,6 +6,7 @@ import com.yhs.livestreaming.streaming.in.dto.StreamPlaybackResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStartResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStatusResponse;
 import com.yhs.livestreaming.streaming.in.dto.StreamStopResponse;
+import com.yhs.livestreaming.streaming.in.dto.ViewerCountResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -135,4 +136,19 @@ public interface ApiV1StreamingSpec {
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
     })
     ResponseEntity<StreamStatusResponse> getStreamStatus(@Parameter(description = "방송 ID", example = "10") long id);
+
+    @Operation(summary = "시청자 수",
+            description = "누구나 조회할 수 있다. 연결이 성립한 시청(WHEP) 연결 수이고 사람 수가 아니다. 채팅 접속자 수와 별개다. 서버가 짧게 "
+                    + "캐시하므로 연결·종료가 늦게 반영될 수 있다. LIVE·INTERRUPTED가 아닌 방송은 0이고, 미디어 서버에서 집계할 수 없으면 "
+                    + "viewerCount가 null이다(오류 응답이 아니다).")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "시청자 수",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ViewerCountResponse.class))),
+            @ApiResponse(responseCode = "400", description = "방송 ID가 처리할 수 있는 숫자 범위를 넘음. code=COMMON_BAD_REQUEST",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<ViewerCountResponse> getViewerCount(@Parameter(description = "방송 ID", example = "10") long id);
 }
