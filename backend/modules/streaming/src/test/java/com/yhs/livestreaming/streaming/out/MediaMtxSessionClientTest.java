@@ -13,7 +13,9 @@ import com.yhs.livestreaming.streaming.app.PublishProperties;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,6 +77,61 @@ class MediaMtxSessionClientTest {
 
         assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.PUBLISHING);
         assertThat(requestedPath.get()).isEqualTo("/v3/webrtc/sessions/get/" + CONNECTION_ID);
+    }
+
+    // ---- 경로의 송출자 (ST-D044) ----
+
+    private static final String PATH_ID = "0123456789abcdef0123456789abcdef";
+
+    private static String pathJson(boolean ready, String source) {
+        return "{\"name\":\"live/" + PATH_ID + "\",\"ready\":" + ready + ",\"source\":" + source + "}";
+    }
+
+    private static String source(String type, Object id) {
+        return "{\"type\":\"" + type + "\",\"id\":\"" + id + "\"}";
+    }
+
+    private PublishSessionState pathPublisher() {
+        return client(Duration.ofSeconds(2)).findPathPublisher(PATH_ID, CONNECTION_ID);
+    }
+
+    @Test
+    void readyPathWithSameWebRtcSourceIsPublishing() {
+        respondJson(200, pathJson(true, source("webRTCSession", CONNECTION_ID)));
+
+        assertThat(pathPublisher()).isEqualTo(PublishSessionState.PUBLISHING);
+        assertThat(requestedPath.get()).isEqualTo("/v3/paths/get/live/" + PATH_ID);
+    }
+
+    @Test
+    void pathThatIsNotPublishedByThatConnectionIsUnknown() {
+        for (String body : new String[] {
+                pathJson(false, source("webRTCSession", CONNECTION_ID)),
+                pathJson(true, source("webRTCSession", UUID.randomUUID())),
+                pathJson(true, source("rtspSession", CONNECTION_ID)),
+                pathJson(true, "null"), "{}", "{\"name\":"}) {
+            respondJson(200, body);
+            assertThat(pathPublisher()).as(body).isEqualTo(PublishSessionState.UNKNOWN);
+        }
+        respondJson(404, "{\"status\":\"error\",\"error\":\"path not found\"}");
+        assertThat(pathPublisher()).isEqualTo(PublishSessionState.UNKNOWN);
+        respondJson(401, "{\"status\":\"error\",\"error\":\"authentication error\"}");
+        assertThat(pathPublisher()).isEqualTo(PublishSessionState.UNKNOWN);
+    }
+
+    @Test
+    void pathLookupOutageIsUnavailable() throws IOException {
+        respondJson(500, "{\"status\":\"error\",\"error\":\"boom\"}");
+        assertThat(pathPublisher()).isEqualTo(PublishSessionState.UNAVAILABLE);
+
+        assertThat(refusedClient().findPathPublisher(PATH_ID, CONNECTION_ID)).isEqualTo(PublishSessionState.UNAVAILABLE);
+    }
+
+    @Test
+    void missingPathIsNotLoggedAsAFailure(CapturedOutput output) {
+        respondJson(404, "{\"status\":\"error\",\"error\":\"path not found\"}");
+        pathPublisher();
+        assertThat(output).doesNotContain("실패");
     }
 
     @Test
@@ -173,14 +230,14 @@ class MediaMtxSessionClientTest {
     }
 
     @Test
-    void serverErrorIsUnknown() {
+    void serverErrorIsUnavailable() {
         respondJson(500, "{\"status\":\"error\",\"error\":\"boom\"}");
 
-        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNAVAILABLE);
     }
 
     @Test
-    void readTimeoutIsUnknown() {
+    void readTimeoutIsUnavailable() {
         responder = exchange -> {
             try {
                 Thread.sleep(1_500);
@@ -190,12 +247,107 @@ class MediaMtxSessionClientTest {
             write(exchange, 200, "application/json", sessionJson(CONNECTION_ID.toString(), "publish", true));
         };
 
-        assertThat(client(Duration.ofMillis(200)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+        assertThat(client(Duration.ofMillis(200)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNAVAILABLE);
     }
 
     @Test
-    void connectionRefusedIsUnknown() throws IOException {
-        assertThat(refusedClient().findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNKNOWN);
+    void connectionRefusedIsUnavailable() throws IOException {
+        assertThat(refusedClient().findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNAVAILABLE);
+    }
+
+    @Test
+    void brokenBodyIsUnavailable() {
+        responder = exchange -> {
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, 100);
+            exchange.getResponseBody().write('{');
+            exchange.getResponseBody().flush();
+            exchange.close();
+        };
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishSession(CONNECTION_ID)).isEqualTo(PublishSessionState.UNAVAILABLE);
+    }
+
+    // ---- 송출 목록 (ST-T024, ST-D041) ----
+
+    @Test
+    void listReadsEveryPageAndKeepsOnlyEstablishedPublishers() {
+        UUID second = UUID.randomUUID();
+        List<String> requested = new CopyOnWriteArrayList<>();
+        responder = exchange -> {
+            requested.add(exchange.getRequestURI().toString());
+            boolean first = exchange.getRequestURI().getQuery().contains("page=0");
+            write(exchange, 200, "application/json", first
+                    ? page(2, sessionJson(CONNECTION_ID.toString(), "publish", true),
+                            sessionJson(UUID.randomUUID().toString(), "read", true),
+                            sessionJson(UUID.randomUUID().toString(), "publish", false))
+                    : page(2, sessionJson(second.toString(), "publish", true)));
+        };
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishingConnections()).hasValueSatisfying(
+                ids -> assertThat(ids).containsExactly(CONNECTION_ID, second));
+        assertThat(requested).containsExactly("/v3/webrtc/sessions/list?itemsPerPage=100&page=0",
+                "/v3/webrtc/sessions/list?itemsPerPage=100&page=1");
+    }
+
+    @Test
+    void emptyListIsKnownToHaveNoPublisher() {
+        respondJson(200, "{\"itemCount\":0,\"pageCount\":0,\"items\":[]}");
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishingConnections()).hasValue(List.of());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {400, 401, 404, 500, 503})
+    void listIsUnknownWhenAnyPageFails(int status) {
+        responder = exchange -> {
+            if (exchange.getRequestURI().getQuery().contains("page=0")) {
+                write(exchange, 200, "application/json",
+                        page(2, sessionJson(CONNECTION_ID.toString(), "publish", true)));
+            } else {
+                write(exchange, status, "application/json", "{\"status\":\"error\",\"error\":\"boom\"}");
+            }
+        };
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishingConnections()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{", "{}", "{\"pageCount\":1}", "{\"items\":[]}", "{\"pageCount\":1,\"items\":[null]}",
+            "{\"pageCount\":1,\"items\":[{\"id\":\"x\",\"state\":\"publish\",\"peerConnectionEstablished\":true}]}",
+            "{\"pageCount\":1,\"items\":[{\"state\":\"publish\",\"peerConnectionEstablished\":true}]}",
+            "{\"pageCount\":1,\"items\":[{\"id\":\"6b1f2a3c-4d5e-4f60-8a7b-9c0d1e2f3a4b\",\"state\":\"publish\"}]}"})
+    void malformedListIsUnknown(String body) {
+        respondJson(200, body);
+
+        assertThat(client(Duration.ofSeconds(2)).findPublishingConnections()).isEmpty();
+    }
+
+    @Test
+    void listIsUnknownWhenUnreachable(CapturedOutput output) throws IOException {
+        MediaMtxSessionClient client = refusedClient();
+
+        assertThat(client.findPublishingConnections()).isEmpty();
+        assertThat(client.findPublishingConnections()).isEmpty();
+        assertThat(output.getAll().split("MediaMTX 세션 목록 조회 실패", -1)).hasSize(2); // 반복 로그는 한 번(ST-D039 (5))
+    }
+
+    @Test
+    void recoveryIsLoggedOnceAfterFailure(CapturedOutput output) {
+        MediaMtxSessionClient client = client(Duration.ofSeconds(2));
+        respondJson(500, "{}");
+        client.findPublishSession(CONNECTION_ID);
+        respondJson(404, "{\"status\":\"error\",\"error\":\"session not found\"}");
+        client.findPublishSession(CONNECTION_ID);
+        client.findPublishSession(CONNECTION_ID);
+
+        assertThat(output.getAll().split("MediaMTX 세션 조회 복구", -1)).hasSize(2);
+        assertThat(output.getAll()).doesNotContain(CONNECTION_ID.toString());
+    }
+
+    private static String page(int pageCount, String... items) {
+        return "{\"itemCount\":" + items.length + ",\"pageCount\":" + pageCount + ",\"items\":["
+                + String.join(",", items) + "]}";
     }
 
     // ---- 연결 종료 (ST-T045, ST-D038) ----
@@ -283,13 +435,14 @@ class MediaMtxSessionClientTest {
         try (ServerSocket socket = new ServerSocket(0)) {
             return new MediaMtxSessionClient(new MediaMtxProperties(
                     URI.create("http://127.0.0.1:" + socket.getLocalPort()), Duration.ofSeconds(1),
-                    Duration.ofSeconds(1)), PUBLISH);
+                    Duration.ofSeconds(1)), PUBLISH, java.time.Clock.systemUTC());
         }
     }
 
     private MediaMtxSessionClient client(Duration readTimeout) {
         URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
-        return new MediaMtxSessionClient(new MediaMtxProperties(base, Duration.ofSeconds(1), readTimeout), PUBLISH);
+        return new MediaMtxSessionClient(new MediaMtxProperties(base, Duration.ofSeconds(1), readTimeout), PUBLISH,
+                java.time.Clock.systemUTC());
     }
 
     private static String sessionJson(String id, String state, boolean established) {

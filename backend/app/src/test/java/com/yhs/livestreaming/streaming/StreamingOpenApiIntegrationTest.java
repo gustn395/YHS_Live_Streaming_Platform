@@ -54,6 +54,18 @@ class StreamingOpenApiIntegrationTest {
                 .andExpect(jsonPath(operation + ".responses['409']" + PROBLEM).value(PROBLEM_REF));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"start", "reconnect"})
+    void publishSpecDocumentsMediaServerOutage(String path) throws Exception { // ST-T023, ST-D043
+        String outage = "$.paths['/api/v1/broadcasts/{id}/" + path + "'].post.responses['503']";
+        String docs = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(outage + PROBLEM).value(PROBLEM_REF))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((String) JsonPath.read(docs, outage + ".description")).contains("MEDIA_SERVER_UNAVAILABLE");
+    }
+
     @Test
     void reconnectSpecDistinguishesRefusals() throws Exception { // ST-D035
         String docs = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())

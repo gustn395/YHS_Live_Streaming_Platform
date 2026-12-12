@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.streaming.app;
 
 import com.yhs.livestreaming.streaming.domain.StreamSession;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,4 +34,10 @@ public interface StreamSessionRepository {
 
     /** MediaMTX 연결 식별자(소문자 정규 UUID)로 찾는다. DB 유일 제약이 없으므로 모두 돌려주고 유일성은 호출자가 확인한다. */
     List<StreamSession> findByConnectionId(String connectionId);
+
+    /** 연결 식별자가 있는 CONNECTING·ACTIVE·STOPPING을 ID 순서로, {@code after}보다 뒤부터 최대 {@code limit}개(ST-D040). */
+    List<StreamSession> findConnectedAfter(UUID after, int limit);
+
+    /** 자격증명이 {@code now}에 만료된 PREPARING을 ID 순서로, {@code after}보다 뒤부터 최대 {@code limit}개(ST-D039 (4)). */
+    List<StreamSession> findExpiredPreparingAfter(Instant now, UUID after, int limit);
 }

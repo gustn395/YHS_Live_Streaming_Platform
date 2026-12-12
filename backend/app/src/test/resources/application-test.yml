@@ -50,6 +50,9 @@ broadcast:
   reconciliation:
     enabled: false
 streaming:
+  # 테스트에서는 대사를 자동으로 돌리지 않는다(ST-D039 (1)). 서비스는 테스트가 직접 호출한다.
+  reconciliation:
+    enabled: false
   publish:
     # 테스트 전용 MediaMTX 인증 비밀 두 개(ST-D019 (2)). 비밀 값이 아니며 운영 값으로 쓰면 안 된다.
     auth-secret: test-auth-secret-0123456789abcdefghij

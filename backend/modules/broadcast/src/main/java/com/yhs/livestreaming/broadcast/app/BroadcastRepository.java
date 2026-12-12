@@ -46,5 +46,8 @@ public interface BroadcastRepository {
 
     List<ReconcileTarget> findLiveTargets();
 
+    /** 논리 삭제되지 않은 LIVE를 방송 ID 순서로, {@code afterId}보다 큰 것부터 최대 {@code limit}개(BC-D075). */
+    List<ReconcileTarget> findLiveAfter(long afterId, int limit);
+
     List<ReconcileTarget> findLiveAmong(Collection<Long> ids);
 }

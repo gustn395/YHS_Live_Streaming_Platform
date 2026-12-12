@@ -36,7 +36,7 @@
   - 순서 역전 예방: 송출 허용 조회([BC-D011](decisions.md#1-확정-결정))는 LIVE 방송에 새 송출을 허용하지 않는다. 그래서 현재 세션 A가 LIVE인 동안
     새 세션 B는 송출할 수 없고, A의 중단이 반영돼 INTERRUPTED가 된 뒤 B가 다시 시도해 재연결된다. 예방을 거치지 않은 불일치(방송은 INTERRUPTED인데
     다른 세션의 활성 송출이 있음)는 Streaming이 그 세션의 송출 확인을 다시 요청해 위 재연결 규칙으로 복구하고, 마감이 지나 ENDED면 그 송출을
-    차단한다([ST-U02](../streaming/decisions.md#2-미결)·[ST-U04](../streaming/decisions.md#2-미결)).
+    차단한다([ST-D040](../streaming/decisions.md#1-확정-결정)·[ST-D041](../streaming/decisions.md#1-확정-결정)).
   - 명시적 종료: 세션이 아니라 소유자와 상태로 판정하고 회원 ACTIVE는 보지 않는다([BC-D060](decisions.md#1-확정-결정)).
     Resumed·Ended 이벤트 필드는 [BC-D061](decisions.md#1-확정-결정).
 - 수정·삭제: [BC-D028~BC-D030](decisions.md#1-확정-결정)에 따라 app 서비스에서 삭제 제외 조회·소유권·상태를 판정한다. 수정 DTO의 제목 필수·설명 삭제 의미를 Spec에 명시하고 성공 본문은 없다. 경쟁은 기존 `@Version`으로 판정한다.
@@ -155,7 +155,7 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 | 계약 | 메서드·타입 | 결과·조건 원본 |
 | --- | --- | --- |
 | `BroadcastTransitionApi` | `confirmPublish(broadcastId, memberId, streamSessionId)`(INTERRUPTED면 재연결), `interrupt(broadcastId, streamSessionId)`, `end(broadcastId, memberId)` → `BroadcastTransitionResult`(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·CONFLICT). 호출자 트랜잭션 밖에서만 호출 | BC-D050·D052~D054, BC-D059·D060 |
-| `BroadcastQueryApi` | `findStatus(broadcastId)` → `Optional<BroadcastStatusView>`(broadcastId·ownerId·status·reconnectDeadlineAt·streamPathId), `findStatusByStreamPathId(streamPathId)` → 같은 결과(논리 삭제 제외, 형식이 소문자 hex 32자가 아니면 조회 없이 비어 있음), `checkPublishAllowance(broadcastId, memberId)` → `PublishAllowance`(ALLOWED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·ALREADY_LIVE·ENDED·RECONNECT_DEADLINE_PASSED). `streamPathId`는 REST 응답에 내보내지 않는다 | BC-D055·D056, BC-D073 |
+| `BroadcastQueryApi` | `findStatus(broadcastId)` → `Optional<BroadcastStatusView>`(broadcastId·ownerId·status·reconnectDeadlineAt·streamPathId), `findStatusByStreamPathId(streamPathId)` → 같은 결과(논리 삭제 제외, 형식이 소문자 hex 32자가 아니면 조회 없이 비어 있음), `checkPublishAllowance(broadcastId, memberId)` → `PublishAllowance`(ALLOWED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·ALREADY_LIVE·ENDED·RECONNECT_DEADLINE_PASSED). `streamPathId`는 REST 응답에 내보내지 않는다. `findLiveBroadcasts(afterBroadcastId, limit)` → `List<LiveBroadcast>`(broadcastId·activeStreamSessionId, 논리 삭제 제외, 방송 ID 순서로 시작 위치 다음부터 준 개수까지) | BC-D055·D056, BC-D073, BC-D075 |
 | `ActiveStreamLookup`(포트, streaming 구현) | `findActiveStream(broadcastId, streamSessionId)` → `ActiveStreamStatus`(ACTIVE·INACTIVE·UNAVAILABLE), 그 세션의 활성 여부(BC-W10에서 세션 단위로 변경) | BC-D057, BC-D063 |
 | 이벤트 | `BroadcastStartedEvent`·`BroadcastInterruptedEvent`·`BroadcastResumedEvent`·`BroadcastEndedEvent`(eventId·broadcastId·ownerId·streamSessionId·occurredAt) | BC-D058·D061 |
 

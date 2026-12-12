@@ -9,6 +9,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionResult;
+import com.yhs.livestreaming.broadcast.app.api.LiveBroadcast;
 import com.yhs.livestreaming.broadcast.app.api.PublishAllowance;
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
 import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
@@ -17,6 +18,7 @@ import com.yhs.livestreaming.member.app.api.MemberQueryApi;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -198,6 +200,14 @@ public class BroadcastLifecycleService implements BroadcastTransitionApi, Broadc
                 BroadcastState.valueOf(broadcast.getStatus().name()),
                 broadcast.getStatus() == BroadcastStatus.INTERRUPTED ? broadcast.getReconnectDeadlineAt() : null,
                 broadcast.getStreamPathId());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<LiveBroadcast> findLiveBroadcasts(long afterBroadcastId, int limit) {
+        return broadcasts.findLiveAfter(afterBroadcastId, limit).stream()
+                .map(target -> new LiveBroadcast(target.broadcastId(), target.streamSessionId()))
+                .toList();
     }
 
     /** 존재 → 소유자 → 회원 ACTIVE → 상태 순서(BC-D055). 결과는 전이를 보장하지 않는다. */

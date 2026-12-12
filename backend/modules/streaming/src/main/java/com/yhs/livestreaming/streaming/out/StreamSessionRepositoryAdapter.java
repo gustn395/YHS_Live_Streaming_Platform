@@ -4,12 +4,16 @@ import com.yhs.livestreaming.streaming.app.StreamSessionConflictException;
 import com.yhs.livestreaming.streaming.app.StreamSessionRepository;
 import com.yhs.livestreaming.streaming.domain.StreamSession;
 import com.yhs.livestreaming.streaming.domain.StreamSessionStatus;
+import java.time.Instant;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -21,6 +25,10 @@ import org.springframework.stereotype.Repository;
 public class StreamSessionRepositoryAdapter implements StreamSessionRepository {
 
     static final String VALID_SESSION_INDEX = "ux_stream_sessions_valid_broadcast";
+
+    /** 연결 식별자가 있는 유효 상태. 식별자가 있다는 것은 DB 제약(ck_stream_sessions_status_columns)이 보장한다. */
+    private static final Set<StreamSessionStatus> CONNECTED = EnumSet.of(StreamSessionStatus.CONNECTING,
+            StreamSessionStatus.ACTIVE, StreamSessionStatus.STOPPING);
 
     private final StreamSessionJpaRepository jpa;
 
@@ -70,6 +78,17 @@ public class StreamSessionRepositoryAdapter implements StreamSessionRepository {
     @Override
     public List<StreamSession> findByConnectionId(String connectionId) {
         return jpa.findByConnectionId(connectionId);
+    }
+
+    @Override
+    public List<StreamSession> findConnectedAfter(UUID after, int limit) {
+        return jpa.findByStatusInAndIdGreaterThanOrderById(CONNECTED, after, Limit.of(limit));
+    }
+
+    @Override
+    public List<StreamSession> findExpiredPreparingAfter(Instant now, UUID after, int limit) {
+        return jpa.findByStatusAndCredentialExpiresAtLessThanEqualAndIdGreaterThanOrderById(
+                StreamSessionStatus.PREPARING, now, after, Limit.of(limit));
     }
 
     private static String constraintName(Throwable error) {

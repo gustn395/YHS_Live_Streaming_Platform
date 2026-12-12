@@ -86,6 +86,11 @@ class StreamStopConcurrencyIntegrationTest {
         }
 
         @Override
+        public java.util.List<com.yhs.livestreaming.broadcast.app.api.LiveBroadcast> findLiveBroadcasts(long after, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public PublishAllowance checkPublishAllowance(long broadcastId, long memberId) {
             return ended ? PublishAllowance.ENDED : PublishAllowance.ALLOWED;
         }
@@ -253,7 +258,10 @@ class StreamStopConcurrencyIntegrationTest {
     @Test
     void sessionRejectedByStartSignalDuringKickStaysFailed() {
         String connection = saveConnected(false);
-        media.duringKick = () -> assertThat(signal("available", connection)).isEqualTo(PublishSignalResult.HANDLED);
+        media.duringKick = () -> {
+            media.duringKick = () -> { }; // 거부된 신호도 같은 연결을 끊는다(ST-D042)
+            assertThat(signal("available", connection)).isEqualTo(PublishSignalResult.HANDLED);
+        };
 
         assertThat(stop().mediaStopped()).isTrue();
 

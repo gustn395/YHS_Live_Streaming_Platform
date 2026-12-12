@@ -73,6 +73,8 @@ jobs:
       # 비밀번호 재설정 링크의 Frontend 출처(MB-D034, 기본값 없는 필수 값). E2E는 vite preview 출처를 쓴다
       MEMBER_PASSWORD_RESET_LINK_BASE_URL: http://localhost:4173
       BACKEND_PORT: '18080'
+      # E2E에는 MediaMTX가 없고 E2E-18은 송출 세션 없이 DB에 LIVE 방송을 만든다. 대사(ST-D040)가 그 방송을 중단하지 않게 끈다
+      STREAMING_RECONCILIATION_ENABLED: 'false'
       SERVER_ADDRESS: 127.0.0.1
       AUTH_JWT_KEY_ID: e2e-ci
       MEMBER_OTP_HMAC_KEY_ID: e2e-ci
