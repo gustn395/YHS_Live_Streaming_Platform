@@ -34,7 +34,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -93,9 +97,12 @@ class StreamReconciliationCycleIntegrationTest {
 
     private long owner;
     private long broadcast;
+    /** 동시에 돌리는 작업. 정리 전에 모두 끝났는지 확인한다. */
+    private ExecutorService workers;
 
     @BeforeEach
     void setUp() {
+        workers = Executors.newFixedThreadPool(2);
         owner = jdbc.queryForObject("INSERT INTO members (username, password_hash, email, email_verified, nickname, role, "
                 + "account_type, account_status, created_at, updated_at) VALUES ('owner01', 'x', 'owner@example.com', "
                 + "true, '방송자', 'USER', 'LOCAL', 'ACTIVE', now(), now()) RETURNING id", Long.class);
@@ -105,7 +112,10 @@ class StreamReconciliationCycleIntegrationTest {
     }
 
     @AfterEach
-    void cleanUp() {
+    void cleanUp() throws InterruptedException {
+        // 시간 초과로 테스트가 끝나도 대사·신호 작업이 공유 스파이·DB를 쓰는 동안에는 정리하지 않는다
+        workers.shutdownNow();
+        assertThat(workers.awaitTermination(60, TimeUnit.SECONDS)).as("동시 작업 종료").isTrue();
         reset(transitions);
         PUBLISHING.clear();
         PATH_PUBLISHERS.clear();
@@ -195,7 +205,7 @@ class StreamReconciliationCycleIntegrationTest {
 
     // ---- 송출 확인과 끊김의 경쟁 (ST-T010·ST-T022, ST-D025) ----
 
-    /** 대사가 세션을 읽은 뒤, 송출 확인 전에 끊김이 커밋됐다. 송출 확인을 부르지 않는다. */
+    /** 경로의 송출자를 조회하는 동안 끊김이 커밋됐다. 그 뒤 다시 읽은 세션이 끝났으므로 송출 확인을 부르지 않는다. */
     @Test
     void disconnectCommittedAfterSessionWasReadDoesNotStartTheBroadcast() {
         Publish publish = connecting();
@@ -235,12 +245,19 @@ class StreamReconciliationCycleIntegrationTest {
     void reconciliationAndDisconnectTogetherNeverLeaveLive() throws Exception {
         Publish publish = connecting();
         CyclicBarrier barrier = new CyclicBarrier(2);
+        AtomicReference<PublishSignalResult> last = new AtomicReference<>();
         CompletableFuture.allOf(race(barrier, reconciliation::reconcile), race(barrier, () -> {
-            while (signal("unavailable", publish) != PublishSignalResult.HANDLED) { // Hook의 재전송(ST-D026)
-                Thread.onSpinWait();
+            // Hook처럼 RETRY일 때만 최대 10번 보낸다(ST-D026). 간격만 줄였다
+            for (int sent = 0; sent < 10 && !Thread.currentThread().isInterrupted(); sent++) {
+                last.set(signal("unavailable", publish));
+                if (last.get() != PublishSignalResult.RETRY) {
+                    return;
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
             }
         })).get(30, TimeUnit.SECONDS);
 
+        assertThat(last.get()).isEqualTo(PublishSignalResult.HANDLED);
         assertThat(status(publish)).isIn("FAILED", "CLOSED");
         assertThat(broadcastStatus()).isIn("READY", "INTERRUPTED");
     }
@@ -437,7 +454,7 @@ class StreamReconciliationCycleIntegrationTest {
         reconcile.run();
     }
 
-    private static CompletableFuture<Void> race(CyclicBarrier barrier, Runnable work) {
+    private CompletableFuture<Void> race(CyclicBarrier barrier, Runnable work) {
         return CompletableFuture.runAsync(() -> {
             try {
                 barrier.await(10, TimeUnit.SECONDS);
@@ -445,7 +462,7 @@ class StreamReconciliationCycleIntegrationTest {
                 throw new IllegalStateException(ex);
             }
             work.run();
-        });
+        }, workers);
     }
 
     private String status(Publish publish) {

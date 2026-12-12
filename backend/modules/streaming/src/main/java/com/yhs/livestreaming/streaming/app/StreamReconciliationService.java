@@ -10,6 +10,7 @@ import com.yhs.livestreaming.streaming.domain.StreamSessionStatus;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -48,6 +49,7 @@ public class StreamReconciliationService {
     private static final String LIVE = "끝난 송출의 LIVE 방송 중단";
     private static final String KICK = "남은 송출 차단";
     private static final String DUPLICATE = "송출 세션 식별";
+    private static final String DUPLICATE_CHECK = "송출 세션 식별 재확인";
 
     private final StreamSessionRepository sessions;
     private final BroadcastQueryApi broadcasts;
@@ -65,6 +67,7 @@ public class StreamReconciliationService {
     private UUID lastCorrected = FIRST;
     private long lastLive;
     private String lastKicked = "";
+    private String lastDuplicate = "";
     /** 둘 이상의 세션이 쓰던 연결. 풀린 것을 다시 조회해 확인한 뒤에만 지운다. */
     private final Set<UUID> duplicated = new HashSet<>();
 
@@ -182,16 +185,25 @@ public class StreamReconciliationService {
         failures.failed(DUPLICATE, "연결 식별자 중복");
     }
 
-    /** 다시 조회해 겹치지 않거나, 송출이 끝나고 유효한 세션도 남지 않은 중복을 지운다. 모두 풀리면 복구를 남긴다. */
+    /**
+     * 다시 조회해 겹치지 않거나, 송출이 끝나고 유효한 세션도 남지 않은 중복을 지운다. 다른 작업처럼 한 주기 {@value #BATCH}건, 지난번
+     * 다음 연결부터 보고, 조회에 실패한 연결은 남긴다. 모두 풀리면 복구를 남긴다.
+     */
     private void checkDuplicates(List<UUID> publishing) {
         if (duplicated.isEmpty()) {
             return;
         }
-        duplicated.removeIf(connectionId -> {
-            List<StreamSession> found = readByConnection(connectionId);
-            return found.size() <= 1
-                    || !publishing.contains(connectionId) && found.stream().noneMatch(StreamSession::isValid);
-        });
+        Set<UUID> listed = new HashSet<>(publishing);
+        List<UUID> batch = afterLast(duplicated, lastDuplicate).stream().limit(BATCH).toList();
+        forEach(DUPLICATE_CHECK, batch, () -> false, connectionId -> lastDuplicate = connectionId.toString(),
+                connectionId -> {
+                    List<StreamSession> found = readByConnection(connectionId);
+                    if (found.size() <= 1
+                            || !listed.contains(connectionId) && found.stream().noneMatch(StreamSession::isValid)) {
+                        duplicated.remove(connectionId);
+                    }
+                    return true;
+                });
         if (duplicated.isEmpty()) {
             failures.recovered(DUPLICATE);
         }
@@ -215,7 +227,8 @@ public class StreamReconciliationService {
 
     /**
      * 허용 근거가 없는 송출을 끊는다(ST-D041). 목록을 먼저, DB를 나중에 읽는다. 연결 성립은 인증 커밋 뒤라 목록에 있는 정상 송출은 DB에
-     * 있다. 목록은 전부 훑고 종료 시도만 {@value #BATCH}번으로 제한한다(DB 조회 수·걸리는 시간의 상한은 아니다).
+     * 있다. 목록은 전부 훑고 종료 시도만 {@value #BATCH}번으로 제한한다(DB 조회 수·걸리는 시간의 상한은 아니다). 목록을 읽은 주기에는
+     * 차단이 상한·장애로 멈췄어도 기억한 중복 연결을 다시 확인한다.
      */
     private void kickLeftPublishers() {
         Optional<List<UUID>> publishing = reader.findPublishingConnections();
@@ -223,18 +236,16 @@ public class StreamReconciliationService {
             return;
         }
         Attempts attempts = new Attempts();
-        boolean all = forEach(KICK, afterLastKicked(publishing.get()), () -> attempts.count >= BATCH,
+        forEach(KICK, afterLast(publishing.get(), lastKicked), () -> attempts.count >= BATCH,
                 connectionId -> lastKicked = connectionId.toString(), connectionId -> kickIfLeft(connectionId, attempts));
-        if (all) {
-            run(DUPLICATE, () -> checkDuplicates(publishing.get()));
-        }
+        run(DUPLICATE_CHECK, () -> checkDuplicates(publishing.get()));
     }
 
     /** 지난 주기에 마지막으로 본 연결 다음부터 한 바퀴. */
-    private List<UUID> afterLastKicked(List<UUID> publishing) {
-        List<UUID> sorted = publishing.stream().sorted(Comparator.comparing(UUID::toString)).toList();
-        List<UUID> rotated = new ArrayList<>(sorted.stream().filter(id -> id.toString().compareTo(lastKicked) > 0).toList());
-        rotated.addAll(sorted.stream().filter(id -> id.toString().compareTo(lastKicked) <= 0).toList());
+    private static List<UUID> afterLast(Collection<UUID> connections, String last) {
+        List<UUID> sorted = connections.stream().sorted(Comparator.comparing(UUID::toString)).toList();
+        List<UUID> rotated = new ArrayList<>(sorted.stream().filter(id -> id.toString().compareTo(last) > 0).toList());
+        rotated.addAll(sorted.stream().filter(id -> id.toString().compareTo(last) <= 0).toList());
         return rotated;
     }
 

@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -480,7 +481,7 @@ class StreamReconciliationServiceTest {
         sessions.failingConnections.add(first.getConnectionId()); // 송출 목록에는 없어 차단 단계는 조회하지 않는다
         service.reconcile();
 
-        assertThat(output).contains("송출 세션 식별 실패: cause=").doesNotContain("남은 송출 차단 실패");
+        assertThat(output).contains("송출 세션 식별 재확인 실패: cause=").doesNotContain("남은 송출 차단 실패");
     }
 
     /** 장애(3번 연속)와 처리량 상한(100건)으로 멈춘 경우. */
@@ -517,6 +518,70 @@ class StreamReconciliationServiceTest {
 
         assertThat(output).containsOnlyOnce("송출 세션 식별 복구");
         assertThat(media.kicked).containsExactly(UUID.fromString(duplicated.getConnectionId()));
+    }
+
+    /** 차단이 매 주기 상한에 닿아 끝까지 돌지 못해도, 목록을 읽은 주기에는 중복을 다시 확인한다. */
+    @Test
+    void duplicatedConnectionIsRecoveredEvenWhenKicksHitTheLimitEveryCycle(CapturedOutput output) {
+        duplicatedPublisher();
+        media.kick = MediaKickResult.FAILED;
+        IntStream.rangeClosed(3, 152).forEach(n -> publishing(media.unknown(n)));
+        service.reconcile();
+
+        sessions.byId.remove(sessionId(2).toString());
+        IntStream.range(0, 2).forEach(i -> service.reconcile());
+
+        assertThat(output).containsOnlyOnce("송출 세션 식별 복구");
+    }
+
+    /** 중복 재확인도 대상마다 실패를 격리하고, 연속 3번이면 멈췄다가 다음 주기에 그다음 연결부터 이어 간다. */
+    @Test
+    void duplicateChecksIsolateFailuresAndContinueFromTheNextConnection(CapturedOutput output) {
+        IntStream.rangeClosed(1, 4).forEach(n -> {
+            StreamSession first = session(n, StreamSessionStatus.CLOSED);
+            sessions.add(10 + n, 10L + n, StreamSessionStatus.CLOSED, first.getConnectionId());
+            publishing(first);
+        });
+        service.reconcile();
+        media.listed.clear();
+        IntStream.rangeClosed(1, 4).forEach(n -> sessions.failingConnections.add(connection(n).toString()));
+
+        sessions.connectionLookups.clear();
+        service.reconcile();
+        assertThat(sessions.connectionLookups).containsExactlyElementsOf(names(1, 2, 3));
+
+        sessions.connectionLookups.clear();
+        service.reconcile();
+        assertThat(sessions.connectionLookups).containsExactlyElementsOf(names(4, 1, 2));
+
+        sessions.failingConnections.remove(connection(4).toString()); // 실패한 연결은 남고 풀린 연결만 지운다
+        IntStream.rangeClosed(2, 4).forEach(n -> sessions.byId.remove(sessionId(10 + n).toString()));
+        service.reconcile();
+        assertThat(output).doesNotContain("송출 세션 식별 복구");
+
+        sessions.failingConnections.clear();
+        sessions.byId.remove(sessionId(11).toString());
+        service.reconcile();
+        assertThat(output).containsOnlyOnce("송출 세션 식별 복구");
+    }
+
+    private static List<String> names(int... n) {
+        return Arrays.stream(n).mapToObj(i -> connection(i).toString()).toList();
+    }
+
+    /** 송출 목록을 읽지 못한 주기에는 중복이 풀렸는지 판단하지 않는다. */
+    @Test
+    void duplicatedConnectionIsNotCheckedWithoutACompleteList(CapturedOutput output) {
+        duplicatedPublisher();
+        service.reconcile();
+
+        sessions.byId.remove(sessionId(2).toString());
+        media.listed = null;
+        sessions.connectionLookups.clear();
+        service.reconcile();
+
+        assertThat(sessions.connectionLookups).isEmpty();
+        assertThat(output).doesNotContain("송출 세션 식별 복구");
     }
 
     /** 끝난 세션 둘이 같은 연결 식별자를 가진 송출. */
@@ -757,6 +822,7 @@ class StreamReconciliationServiceTest {
         final Map<String, StreamSession> byId = new TreeMap<>(); // PostgreSQL uuid와 같은 순서
         final Set<UUID> failingFindById = new HashSet<>();
         final Set<String> failingConnections = new HashSet<>();
+        final List<String> connectionLookups = new ArrayList<>();
         boolean failConnectedQuery;
 
         StreamSession add(int n, long broadcastId, StreamSessionStatus status, String connectionId) {
@@ -806,6 +872,7 @@ class StreamReconciliationServiceTest {
 
         @Override
         public List<StreamSession> findByConnectionId(String connectionId) {
+            connectionLookups.add(connectionId);
             if (failingConnections.contains(connectionId)) {
                 throw new DataAccessResourceFailureException("down " + connectionId);
             }
