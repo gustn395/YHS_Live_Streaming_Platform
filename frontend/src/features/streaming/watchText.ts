@@ -15,3 +15,10 @@ export const WATCH_TEXT = {
   blocked: '영상을 자동으로 재생하지 못했습니다. 재생을 눌러 주세요.',
   play: '재생',
 } as const;
+
+/** 시청자 수 문구(FE-D136). 값은 사람 수가 아니라 시청 연결 수다(ST-D045). */
+export const VIEWER_TEXT = {
+  count: (count: number) => `시청 ${count}`,
+  basis: '시청 연결 기준',
+  unknown: '시청자 수 확인 불가',
+} as const;

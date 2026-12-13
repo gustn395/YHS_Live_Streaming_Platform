@@ -41,3 +41,17 @@
   min-height: 44px;
   padding: 0 var(--space-4);
 }
+
+/* 시청자 수(FE-D136). 보조 설명은 작게 둔다 */
+.viewers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+
+.viewersBasis {
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}

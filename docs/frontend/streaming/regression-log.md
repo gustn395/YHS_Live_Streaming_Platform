@@ -4,6 +4,26 @@ FE streaming 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 
 ## 1. 실행 기록
 
+### 2026-12-13 ST-FE-06(Issue #130) 시청자 수 표시 — 기준 c63bfa7 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 준비 | `npm ci` | 성공 |
+| RED(API) | `npx vitest run src/features/streaming/streamingApi.test.ts` | 52건 중 8건 실패(`fetchViewerCount` 없음) |
+| GREEN(API) | 같은 명령 | 52건 통과 |
+| RED(Hook) | `npx vitest run src/features/streaming/useViewerCount.test.ts` | 파일 실패(`./useViewerCount` 모듈 없음) |
+| GREEN(Hook) | 같은 명령 | 20건 중 3건 실패 → 요청이 MSW에 도착하기 전에 단언한 테스트 타이밍을 고친 뒤 20건 통과 |
+| 변이 확인(Hook) | 같은 명령, 변이 3종을 하나씩 넣고 원복 | 상태를 의존성에 넣음 → 전이 테스트 1건 실패, 숨김 때 취소 안 함 → 늦은 응답 테스트 1건 실패, 404에서 계속 조회 → 404 테스트 1건 실패. 원복 뒤 20건 통과 |
+| RED(화면) | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 87건 중 6건 실패(`VIEWER_TEXT`·시청자 수 조회 없음) |
+| GREEN(화면) | 같은 명령 | 87건 통과 |
+| 전체 1회차 | `npx vitest run` | 93파일 1778건 중 2건 실패(`useViewerCount` "앞 요청이 끝난 뒤 5초마다…", "5xx면…") |
+| 원인 분석(S4) | `npx vitest run src/features/streaming/useViewerCount.test.ts src/app/pages` 3회 | 3회 모두 1건 실패(4,999ms 시점에 요청 2건). 가짜 타이머 `shouldAdvanceTime: true`가 부하 때 실제 경과 시간을 더해 5초 타이머가 앞당겨짐. 이 파일만 `vi.useFakeTimers()`로 바꾼 뒤 같은 명령 3회 모두 362건 통과. 제품 코드 변경 없음 |
+| 최종 | `npx vitest run` 2회 / `npm run lint` / `npm run build` | 두 번 모두 93파일 1778건 통과 / 0 / 성공(청크 500kB 경고는 기존 경고, 이번 변경과 무관한지는 미확인) |
+| S6 리뷰 반영 | `npx vitest run src/features/streaming src/app/pages/BroadcastDetailPage.test.tsx` / 변이(상세에 `status="LIVE"` 고정) / 변이(늦은 응답 `aborted` 확인 제거) | 389건 통과 / 새 페이지 테스트 중 READY·ENDED 2건 실패 후 원복 / 숨은 탭 늦은 응답 테스트 1건 실패 후 원복 |
+| 최종(S6 리뷰 반영 뒤) | `npx vitest run` / `npm run lint` / `npm run build` / `git diff --check` | 93파일 1780건 통과 / 0 / 성공 / 0 |
+| Backend | — | 변경 없어 실행하지 않음(`:app:build` 제외, ② 사용자 지시) |
+| 실제 MediaMTX | — | 미실행(ST-FE-07 몫) |
+
 ### 2026-12-13 ST-FE-05(Issue #126) CodeRabbit 리뷰 반영 — 기준 b0d33c2(main 병합) + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

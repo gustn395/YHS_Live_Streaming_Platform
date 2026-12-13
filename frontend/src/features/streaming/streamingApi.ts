@@ -34,6 +34,12 @@ export interface StoppedBroadcast {
   mediaStopped: boolean;
 }
 
+/** 시청자 수(ViewerCountResponse, ST-D047). 사람 수가 아니라 시청 연결 수이고(ST-D045), null은 집계 불가다(0과 다름). */
+export interface ViewerCountResponse {
+  broadcastId: number;
+  viewerCount: number | null;
+}
+
 /** 상태가 빠지면 컴파일되지 않는다. */
 const STATUSES: Record<BroadcastStatus, true> = { READY: true, LIVE: true, INTERRUPTED: true, ENDED: true };
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -84,6 +90,12 @@ function parseStopped(data: unknown, status: number, broadcastId: number): Stopp
   return { broadcastId, status: 'ENDED', mediaStopped };
 }
 
+function parseViewerCount(data: unknown, status: number, broadcastId: number): ViewerCountResponse {
+  const { viewerCount } = fieldsOf(data, status, 200, broadcastId);
+  if (viewerCount !== null && !(Number.isSafeInteger(viewerCount) && (viewerCount as number) >= 0)) throw new Error('viewerCount 형식 오류');
+  return { broadcastId, viewerCount: viewerCount as number | null };
+}
+
 const withSignal = (signal: AbortSignal | undefined) => (signal === undefined ? {} : { signal });
 
 /** 송출 준비(ST-D020). 소유자만 쓰는 session 범위 요청이고, 상태를 바꾸므로 자동으로 다시 보내지 않는다(FE-D047). */
@@ -122,6 +134,14 @@ export function fetchStreamStatus(client: ApiClient, broadcastId: number, signal
   return client.request(
     { method: 'get', path: `/v1/broadcasts/${broadcastId}/stream/status`, authScope: 'none', ...withSignal(signal) },
     (data, status) => parseStatus(data, status, broadcastId),
+  );
+}
+
+/** 시청자 수(ST-D047). 공개 API라 none 범위다. 형식 검증은 FE-D135 (4). */
+export function fetchViewerCount(client: ApiClient, broadcastId: number, signal?: AbortSignal): Promise<ViewerCountResponse> {
+  return client.request(
+    { method: 'get', path: `/v1/broadcasts/${broadcastId}/viewers`, authScope: 'none', ...withSignal(signal) },
+    (data, status) => parseViewerCount(data, status, broadcastId),
   );
 }
 
