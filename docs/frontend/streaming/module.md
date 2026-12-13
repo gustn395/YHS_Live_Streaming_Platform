@@ -14,9 +14,7 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 | 모바일 스튜디오 (ST-FE-03) | getUserMedia 카메라·마이크, 전면·후면 선택, 화면 회전, 권한 거부. 방송 방식 선택은 [FE-D119](decisions.md#1-확정-결정), 카메라 전환은 [FE-D120](decisions.md#1-확정-결정), 회전은 [FE-D121](decisions.md#1-확정-결정), 카메라 중단은 [FE-D122](decisions.md#1-확정-결정), 화면 꺼짐 방지는 [FE-D123](decisions.md#1-확정-결정) | 원문 S-04 |
 | 시청 플레이어 (ST-FE-04) | 공개 방송 상세의 시청 영역([BC-D013](../../broadcast/decisions.md#1-확정-결정), 상세 화면 [FE-D101](../broadcast/decisions.md#1-확정-결정)), 비로그인 WHEP 재생, 자동재생 정책, 연결 오류, 실제 미디어 연결 상태와 방송 상태의 구분. 기본 상태 표시·재생 생명주기: 상태 문구는 [FE-D095](../broadcast/decisions.md#1-확정-결정)·[FE-D101](../broadcast/decisions.md#1-확정-결정) 재사용, INTERRUPTED는 재연결 대기 표시(read 허용과 실제 재생 가능 구분, [ST-D021](../../streaming/decisions.md#1-확정-결정)), ENDED에서 재생·재연결 중단. 범위·책임은 [FE-D124](decisions.md#1-확정-결정), 시작·자동재생은 [FE-D125](decisions.md#1-확정-결정), 연결 실패는 [FE-D126](decisions.md#1-확정-결정), 방송 상태와의 관계는 [FE-D127](decisions.md#1-확정-결정), 숨은 탭은 [FE-D128](decisions.md#1-확정-결정) | 원문 S-06 |
 | 재연결·종료 UI (ST-FE-05) | 비정상 단절 감지, INTERRUPTED 안내, 서버 `reconnectDeadlineAt` 기준 남은 시간(0초에 ENDED로 확정하지 않음, [FE-D103](../broadcast/decisions.md#1-확정-결정)), 새 WHIP 연결, 시청자 재연결 대기 화면과 송출 재개 시 재생 자동 복구, ENDED 시 재연결 중단, 종료 API·트랙 종료, 방송자·시청자 종료 표시. 진입은 [FE-D129](decisions.md#1-확정-결정), 방송자 재연결은 [FE-D130](decisions.md#1-확정-결정), 시청자 재생 복구는 [FE-D131](decisions.md#1-확정-결정), 송출 중단·방송 종료는 [FE-D132](decisions.md#1-확정-결정) | 원문 S-07~S-09, 5.3 |
-| 시청자 수 (ST-FE-06) | Backend 집계 계약에 따른 조회·표시 | 원문 S-12 |
-| 재연결·종료 UI (ST-FE-05) | 비정상 단절 감지, INTERRUPTED 안내, 서버 `reconnectDeadlineAt` 기준 남은 시간(0초에 ENDED로 확정하지 않음, [FE-D103](../broadcast/decisions.md#1-확정-결정)), 새 WHIP 연결, 시청자 재연결 대기 화면과 송출 재개 시 재생 자동 복구, ENDED 시 재연결 중단, 종료 API·트랙 종료, 방송자·시청자 종료 표시 | 원문 S-07~S-09, 5.3 |
-| 시청자 수 (ST-FE-06) | `GET /api/v1/broadcasts/{id}/viewers` polling으로 조회·표시. 계약·응답은 [ST-D047](../../streaming/decisions.md#1-확정-결정) | 원문 S-12 |
+| 시청자 수 (ST-FE-06) | `GET /api/v1/broadcasts/{id}/viewers` polling으로 조회·표시. 계약·응답은 [ST-D047](../../streaming/decisions.md#1-확정-결정). 위치는 [FE-D133](decisions.md#1-확정-결정), 조회는 [FE-D134](decisions.md#1-확정-결정), 실패·검증은 [FE-D135](decisions.md#1-확정-결정), 문구·접근성은 [FE-D136](decisions.md#1-확정-결정) | 원문 S-12 |
 | 실기기 E2E (ST-FE-07) | PC↔모바일, 비로그인, 오디오 믹싱, 권한 거부, 단절·재연결·종료, 시청자 INTERRUPTED 대기·자동 복구·ENDED 재연결 중단(FE-T100·FE-T101), 외부망. 일반 PR CI와 분리해 필요 시 실행 | 원문 10장·11.8 |
 
 - MediaMTX 장애 응답: 송출 준비·재연결은 503 `MEDIA_SERVER_UNAVAILABLE`을 줄 수 있다([ST-D043](../../streaming/decisions.md#1-확정-결정), Issue #120). 409 `STREAM_SESSION_IN_USE`(다른 송출 진행 중)와 다른 뜻이다. FE는 `streamErrorCode`로 이 코드를 구분하고 송출 시작·재연결 실패 때 전용 안내를 보인다(ST-FE-05, Issue #126, FE-T100, 2.1·2.5).
@@ -104,6 +102,15 @@ PC·카메라 스튜디오(2.2·2.3)와 시청 플레이어(2.4)에 더했다.
 - 시청자 재생 복구([FE-D131](decisions.md#1-확정-결정)): `playbackSession`이 직전 방송 상태를 기억해 INTERRUPTED→LIVE 전이마다 `waiting`으로 돌리고, 기존 자동 연결(숨은 탭이면 보일 때)을 다시 쓴다.
 - LIVE 대기(FE-D129): 상태 조회가 실패하면 기존 실패 안내와 다시 시도 버튼을 함께 보인다.
 - JSP 내 방송 목록: INTERRUPTED 방송에 `다시 연결` 링크를 둔다([BC-D076](../../broadcast/decisions.md#1-확정-결정)).
+
+### 2.6 시청자 수(ST-FE-06, FE-W21, Issue #130)
+
+공개 방송 상세(2.4)의 시청 플레이어 아래에 더했다. 상세 상태 갱신(`useBroadcastDetail`)과 시청 연결은 바꾸지 않았다.
+
+- API: `streamingApi.fetchViewerCount`가 `GET /api/v1/broadcasts/{id}/viewers`를 none 범위(공통 Client)로 부른다. 200·`broadcastId` 일치·`viewerCount`가 null 또는 0 이상 안전 정수일 때만 받고, 어긋나면 형식 오류다([FE-D135](decisions.md#1-확정-결정) (4)).
+- 조회([FE-D134](decisions.md#1-확정-결정)): `useViewerCount(client, broadcastId, status)`는 LIVE·INTERRUPTED 여부만 effect 의존성으로 써서 전이로는 다시 시작하지 않는다. 시작하면 바로 조회하고 응답 뒤 `setTimeout` 5초(`VIEWER_POLL_MS`)로 다음 조회를 예약한다. 탭이 숨으면 진행 중 요청을 abort하고 타이머를 지우며, 보이면 바로 조회한다(숨은 채 열리면 보일 때까지 조회하지 않음). 상세 화면은 `view.broadcast.status`를 넘기므로 상세가 stale이어도 마지막 상태로 계속한다.
+- 실패([FE-D135](decisions.md#1-확정-결정)): null·실패는 `unknown`, 404(`isBroadcastNotFound`, 404와 `BROADCAST_NOT_FOUND` 코드가 함께 있을 때만. 코드 없는 404는 일반 실패)는 그 방송 ID를 기억해 숨기고 더 조회하지 않는다. 마지막 응답은 방송 ID와 함께 두어 다른 방송의 값을 보이지 않는다.
+- 표시([FE-D136](decisions.md#1-확정-결정)): `ViewerCount.tsx`가 `시청 N`과 `시청 연결 기준`(작은 글씨), 또는 `시청자 수 확인 불가`를 일반 문단으로 그린다. 첫 응답 전·READY·ENDED·404에는 그리지 않는다. 문구는 `watchText.VIEWER_TEXT`, 스타일은 `WatchPlayer.module.css`.
 
 ## 3. 공개 API
 

@@ -11,7 +11,7 @@ import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
 import { ReconnectCountdown } from '../../features/broadcast/ReconnectCountdown';
 import { DETAIL_POLL_MS } from '../../features/broadcast/useBroadcastDetail';
 import { startPlayback, type MediaConnectionState, type PlaybackOptions, type SessionCleanup } from '../../features/streaming/mediaConnection';
-import { WATCH_TEXT } from '../../features/streaming/watchText';
+import { VIEWER_TEXT, WATCH_TEXT } from '../../features/streaming/watchText';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createFakeLocks } from '../../test/fakeLocks';
 import { server } from '../../test/msw/server';
@@ -62,6 +62,8 @@ let active = 0;
 let maxActive = 0;
 /** 재생 정보 요청(방송 ID)과 시청 연결의 close. */
 let playbackCalls: string[] = [];
+/** 시청자 수 요청(방송 ID). */
+let viewerCalls: string[] = [];
 let closes: ReturnType<typeof vi.fn<() => Promise<SessionCleanup>>>[] = [];
 const play = vi.fn<() => Promise<void>>();
 
@@ -127,6 +129,7 @@ beforeEach(() => {
   active = 0;
   maxActive = 0;
   playbackCalls = [];
+  viewerCalls = [];
   closes = [];
   play.mockReset().mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(play);
@@ -139,6 +142,11 @@ beforeEach(() => {
     http.get('*/api/v1/broadcasts/:id/stream', ({ params }) => {
       playbackCalls.push(String(params.id));
       return HttpResponse.json({ broadcastId: Number(params.id), status: 'LIVE', playbackUrl: 'http://localhost/live/x/whep' });
+    }),
+    // 시청자 수(FE-T102)는 기본으로 3을 준다. 시청자 수를 다루는 테스트는 onViewers로 바꾼다
+    http.get('*/api/v1/broadcasts/:id/viewers', ({ params }) => {
+      viewerCalls.push(String(params.id));
+      return HttpResponse.json({ broadcastId: Number(params.id), viewerCount: 3 });
     }),
   );
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -1192,5 +1200,107 @@ describe('시청 영역 (FE-T097)', () => {
     const { router } = await watch();
     await act(() => router.navigate('/broadcasts'));
     expect(closes[0]).toHaveBeenCalledTimes(1);
+  });
+});
+
+// FE-T102: 시청자 수 표시(FE-D133~FE-D136). 조회 시점·실패 세부는 useViewerCount.test.ts가 검증한다.
+describe('시청자 수 (FE-T102)', () => {
+  const V = VIEWER_TEXT;
+  function onViewers(resolver: (n: number, id: string) => Response | Promise<Response>) {
+    server.use(
+      http.get('*/api/v1/broadcasts/:id/viewers', ({ params }) => {
+        viewerCalls.push(String(params.id));
+        return resolver(viewerCalls.length, String(params.id));
+      }),
+    );
+  }
+  const viewers = (id: string, viewerCount: number | null) => HttpResponse.json({ broadcastId: Number(id), viewerCount });
+
+  it('비로그인 사용자도 시청 플레이어 근처에서 시청 연결 기준 시청자 수를 보고, 값은 live region 밖에 있다', async () => {
+    onDetail(() => HttpResponse.json(body(1, live)));
+    renderApp('/broadcasts/1');
+    const shown = await screen.findByText(V.count(3));
+    expect(screen.getByText(V.basis)).toBeInTheDocument();
+    expect(shown.closest('[role="status"], [aria-live]')).toBeNull();
+    expect(viewerCalls).toEqual(['1']);
+  });
+
+  it('정상 집계 0은 시청 0으로, null은 확인 불가로 보인다', async () => {
+    onViewers((n, id) => viewers(id, n === 1 ? 0 : null));
+    onDetail(() => HttpResponse.json(body(1, live)));
+    renderApp('/broadcasts/1');
+    expect(await screen.findByText(V.count(0))).toBeInTheDocument();
+    await advance(5_000);
+    expect(await screen.findByText(V.unknown)).toBeInTheDocument();
+    expect(screen.queryByText(V.count(0))).toBeNull();
+  });
+
+  it('첫 응답 전에는 숫자를 보이지 않는다', async () => {
+    onViewers(() => new Promise<Response>(() => undefined));
+    onDetail(() => HttpResponse.json(body(1, live)));
+    renderApp('/broadcasts/1');
+    await screen.findByRole('heading', { name: '방송 1' });
+    await settle();
+    expect(viewerCalls).toEqual(['1']);
+    expect(screen.queryByText(/^시청 \d+$/)).toBeNull();
+    expect(screen.queryByText(V.unknown)).toBeNull();
+  });
+
+  it('READY면 조회하지 않고 보이지 않는다', async () => {
+    onDetail(() => HttpResponse.json(body(1)));
+    renderApp('/broadcasts/1');
+    await screen.findByRole('heading', { name: '방송 1' });
+    await advance(10_000);
+    expect(viewerCalls).toEqual([]);
+    expect(screen.queryByText(V.basis)).toBeNull();
+  });
+
+  it('상세 갱신이 실패해 멈춰도 마지막 상태가 LIVE면 시청자 수는 계속 조회한다', async () => {
+    onDetail((n) => (n === 2 ? serverError() : HttpResponse.json(body(1, live))));
+    renderApp('/broadcasts/1');
+    await screen.findByText(V.count(3));
+    await advance(5_000);
+    expect(await screen.findByText(T.staleWarning)).toBeInTheDocument();
+    await advance(10_000);
+    await settle();
+    expect(calls).toHaveLength(2);
+    // 0·5·10·15초 조회. 겹치거나 앞당겨진 조회가 있으면 4건을 넘는다
+    expect(viewerCalls.length).toBeGreaterThanOrEqual(3);
+    expect(viewerCalls.length).toBeLessThanOrEqual(4);
+    expect(screen.getByText(V.count(3))).toBeInTheDocument();
+  });
+
+  it('상세가 404면 시청자 수를 조회하지 않는다', async () => {
+    onDetail(() => notFound());
+    renderApp('/broadcasts/1');
+    expect(await screen.findByText(T.notFound)).toBeInTheDocument();
+    await advance(10_000);
+    expect(viewerCalls).toEqual([]);
+  });
+
+  it('ENDED가 되면 시청자 수를 숨기고 더 조회하지 않는다', async () => {
+    onDetail((n) => HttpResponse.json(body(1, n === 1 ? live : ended)));
+    renderApp('/broadcasts/1');
+    await screen.findByText(V.count(3));
+    await advance(5_000);
+    await waitFor(() => expect(screen.queryByText(V.basis)).toBeNull());
+    const before = viewerCalls.length;
+    await advance(15_000);
+    expect(viewerCalls).toHaveLength(before);
+  });
+
+  it('시청자 수 404면 영역을 숨기고, 방송 상태와 시청 연결은 그대로다', async () => {
+    onViewers(() => notFound());
+    onDetail(() => HttpResponse.json(body(1, live)));
+    renderApp('/broadcasts/1');
+    await screen.findByRole('heading', { name: '방송 1' });
+    await settle();
+    await advance(10_000);
+    expect(viewerCalls).toEqual(['1']);
+    expect(screen.queryByText(V.basis)).toBeNull();
+    expect(screen.queryByText(V.unknown)).toBeNull();
+    expect(screen.queryByText(T.notFound)).toBeNull();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(closes[0]).not.toHaveBeenCalled();
   });
 });

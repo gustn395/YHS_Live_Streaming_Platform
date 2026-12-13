@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createApiClient, type AuthBridge } from '../../shared/api/apiClient';
 import { ApiError, isApiError } from '../../shared/api/apiError';
 import { server } from '../../test/msw/server';
-import { fetchStreamPlayback, fetchStreamStatus, prepareStream, reconnectStream, stopBroadcast, streamErrorCode } from './streamingApi';
+import { fetchStreamPlayback, fetchStreamStatus, fetchViewerCount, prepareStream, reconnectStream, stopBroadcast, streamErrorCode } from './streamingApi';
 
 // FE-T099 (1): 송출 준비(ST-D020·ST-D023)·재생 정보(ST-D031)·송출 상태(ST-D032) 계약.
 const PREPARED = {
@@ -134,6 +134,28 @@ describe('fetchStreamStatus', () => {
   it('publishConfirmed가 boolean이 아니면 형식 오류다', async () => {
     const error = await failureOf(status({ broadcastId: 10, status: 'LIVE', publishConfirmed: 'true' }));
     expect(error.failure).toEqual({ kind: 'invalid-response', status: 200 });
+  });
+});
+
+// FE-T102 (3): 시청자 수(ST-D047). null은 집계 불가, 0은 정상 집계다(FE-D135 (4)).
+describe('fetchViewerCount', () => {
+  const viewers = (body: unknown, status = 200) => {
+    server.use(http.get('*/api/v1/broadcasts/10/viewers', () => HttpResponse.json(body as object, { status })));
+    return fetchViewerCount(createApiClient(), 10);
+  };
+
+  it.each([[7], [0], [null]])('viewerCount %s를 인증 없이 받는다', async (viewerCount) => {
+    await expect(viewers({ broadcastId: 10, viewerCount })).resolves.toEqual({ broadcastId: 10, viewerCount });
+  });
+
+  it.each([
+    ['다른 방송', { broadcastId: 11, viewerCount: 1 }],
+    ['음수', { broadcastId: 10, viewerCount: -1 }],
+    ['소수', { broadcastId: 10, viewerCount: 1.5 }],
+    ['문자열', { broadcastId: 10, viewerCount: '3' }],
+    ['누락', { broadcastId: 10 }],
+  ])('%s이면 형식 오류다', async (_, body) => {
+    expect((await failureOf(viewers(body))).failure).toEqual({ kind: 'invalid-response', status: 200 });
   });
 });
 
