@@ -119,7 +119,7 @@ stateDiagram-v2
 
 ## 2. As-Is
 
-2026-12-12 저장소 기준(ST-W10~ST-W15, ST-W17 반영).
+2026-12-13 저장소 기준(ST-W10~ST-W15, ST-W17 반영, ST-W16 통합 검증 반영).
 
 - 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock·인증 주체·오류·OpenAPI), `:modules:broadcast`(공개 계약 `broadcast.app.api`만), springdoc(API 문서 주석, ST-W09), 테스트용
   Testcontainers PostgreSQL·Flyway(broadcast와 같은 묶음).
@@ -142,6 +142,8 @@ stateDiagram-v2
   - `in/ApiV1StreamingController`(`@RequestMapping("/api/v1/broadcasts")`, `POST /{id}/start`, 계약은 `ApiV1StreamingSpec`, `@CurrentMember`) → 201,
     `Cache-Control: no-store`, `in/dto/StreamStartResponse`(broadcastId·streamSessionId·publishUrl·publishCredential·credentialExpiresAt, `toString`은 자격증명을 가림).
     `in/StreamingOpenApiConfig`는 이 operation에 global 보안 요구를 붙인다.
+    송출 제어 POST 3종(`/start`·`/reconnect`·`/stop`)의 경로 변수는 `{id:\d+}`라 long 범위를 넘는 숫자도 매칭되고, 인증·CSRF 뒤 변환 실패는 global 처리기의
+    400 `COMMON_BAD_REQUEST`다. 공개 조회 3종과 같이 Spec에 400을 적는다(ST-W16에서 누락을 찾아 추가, 동작 변경 없음).
   - `app/StreamStartService.start(broadcastId, memberId)`(`NEVER`): `checkPublishAllowance` → `findStatus`가 READY인지 → 기존 유효 세션이 자격증명 만료 CONNECTING이고
     연결 식별자가 정규 UUID이면 트랜잭션 밖에서 `MediaSessionReader`로 조회해 정상 404(ABSENT)일 때만 대체 대상으로 넘긴다 → `PublishCredentials.issue()` →
     `StreamSessionService.open`. 오류는 `app/StreamingErrorCode`(404 `BROADCAST_NOT_FOUND`, 409 `STREAM_NOT_STARTABLE`·`STREAM_SESSION_IN_USE`·`STREAM_SESSION_CONFLICT`, 503 `MEDIA_SERVER_UNAVAILABLE`(조회 장애, [ST-D043](decisions.md#1-확정-결정)))와
@@ -239,7 +241,7 @@ stateDiagram-v2
 - 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionServiceIntegrationTest`·
   `StreamActivityLookupTest`·`MediaMtxSessionClientTest`(JDK HttpServer 스텁)·`MediaMtxPropertiesTest`·`PublishCredentialsTest`·`PublishPropertiesTest`·
   `PublishAuthorizationServiceTest`·`PublishAuthorizationIntegrationTest`·`StreamStartServiceTest`·`StreamPlaybackServiceTest`·`PublishSignalServiceTest`·`StreamStopServiceTest`·`StreamStopConcurrencyIntegrationTest`·`MediaMtxAuthBodyTest`·`ViewerCountCacheTest`·`ViewerCountServiceTest`·`ViewerCountPropertiesTest`·`StreamReconciliationServiceTest`·`StreamReconciliationRunnerTest`·`RepeatedFailureLogTest`, app `StreamReconciliationCycleIntegrationTest`(주기 대사, 실제 PostgreSQL + MediaMTX 스텁)·`StreamingReconciliationIntegrationTest`(실제 구현체로 기동 LIVE 대사, 스텁은 Control API Basic 비밀이 없으면 401)·
-  `StreamingStartApiIntegrationTest`·`StreamingPlaybackApiIntegrationTest`·`StreamingStopApiIntegrationTest`·`MediaMtxAuthEndpointIntegrationTest`·`MediaMtxSignalEndpointIntegrationTest`·`StreamingViewerCountApiIntegrationTest`(MediaMTX 스텁)·`StreamingOpenApiIntegrationTest`(영속성·통합 클래스는 실제 PostgreSQL). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh), 실기기 HTTPS 실행 환경(ST-W18)은 [smoke-device.sh](../../infrastructure/docker/streaming/smoke-device.sh). 실행 결과는 [regression-log.md](regression-log.md).
+  `StreamingStartApiIntegrationTest`·`StreamingPlaybackApiIntegrationTest`·`StreamingStopApiIntegrationTest`·`MediaMtxAuthEndpointIntegrationTest`·`MediaMtxSignalEndpointIntegrationTest`·`StreamingViewerCountApiIntegrationTest`(MediaMTX 스텁)·`StreamingOpenApiIntegrationTest`·`StreamingApiContractIntegrationTest`(공개 API 6개 응답 계약과 OpenAPI 문서 양방향 대조, ST-W16)·`StreamingCompositeRaceIntegrationTest`(진입점 사이 복합 경쟁, MediaMTX 스텁, ST-W16)(영속성·통합 클래스는 실제 PostgreSQL). 모듈 경계·순환 의존은 app `ModuleBoundaryTest`(G-D015). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh), 실기기 HTTPS 실행 환경(ST-W18)은 [smoke-device.sh](../../infrastructure/docker/streaming/smoke-device.sh). 실행 결과는 [regression-log.md](regression-log.md).
 
 ## 3. 공개 API
 

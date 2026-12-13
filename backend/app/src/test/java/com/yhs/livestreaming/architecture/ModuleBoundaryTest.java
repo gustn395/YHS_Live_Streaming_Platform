@@ -4,6 +4,7 @@ import static com.tngtech.archunit.base.DescribedPredicate.not;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -21,6 +22,7 @@ import com.yhs.livestreaming.broadcast.app.BroadcastRepository;
 import com.yhs.livestreaming.broadcast.app.BroadcastService;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastDeletedEvent;
 import com.yhs.livestreaming.broadcast.app.api.archfixture.LeakyBroadcastContract;
+import com.yhs.livestreaming.broadcast.archfixture.CyclicBroadcastSide;
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
 import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
 import com.yhs.livestreaming.broadcast.in.archfixture.ReadingEntry;
@@ -33,6 +35,8 @@ import com.yhs.livestreaming.member.app.api.MemberSummary;
 import com.yhs.livestreaming.member.app.api.archfixture.LeakyPublicContract;
 import com.yhs.livestreaming.member.domain.AccountStatus;
 import com.yhs.livestreaming.member.domain.Member;
+import com.yhs.livestreaming.streaming.app.StreamStopService;
+import com.yhs.livestreaming.streaming.archfixture.CyclicStreamingSide;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -104,6 +108,16 @@ class ModuleBoundaryTest {
                     .and(not(resideInAPackage(BASE + ".member.app.api.."))))
             .as("member.app.api는 member 내부·다른 모듈 타입을 드러내지 않는다(G-D015, MB-D029)");
 
+    /**
+     * ST-T029: 모듈 사이 순환 의존이 없다. 조각은 G-D015의 실제 모듈 단위(`com.yhs.livestreaming.<모듈>`, global 포함)이고
+     * 모듈 안 패키지 사이의 순환은 보지 않는다. 기본 패키지의 기동 클래스는 어느 모듈에도 속하지 않아 제외된다.
+     */
+    static final ArchRule MODULES_ARE_FREE_OF_CYCLES = slices()
+            .matching(BASE + ".(*)..")
+            .namingSlices("$1 모듈")
+            .should().beFreeOfCycles()
+            .as("모듈(global·member·broadcast·streaming 등) 사이에 순환 의존이 없다(G-D015, ST-T029)");
+
     private static final JavaClasses PRODUCTION = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
             .importPackages(BASE);
@@ -128,6 +142,10 @@ class ModuleBoundaryTest {
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(StateChangingEntry.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(RepositoryAccessingEntry.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ReadingEntry.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(CyclicStreamingSide.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(CyclicBroadcastSide.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain( // ST-T029 순환 규칙 대상(streaming 운영 코드)
+                StreamStopService.class)).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain( // BC-D072 규칙 대상(패키지 전용 클래스라 이름으로 확인)
                 BASE + ".broadcast.in.ManageBroadcastViewController")).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(BASE + ".broadcast.in.ApiV1BroadcastController")).isTrue();
@@ -216,6 +234,22 @@ class ModuleBoundaryTest {
         assertThatThrownBy(() -> PUBLIC_API_IS_SELF_CONTAINED.check(leaky)).isInstanceOf(AssertionError.class)
                 .hasMessageContaining(LeakyPublicContract.class.getName());
         assertThatCode(() -> PUBLIC_API_IS_SELF_CONTAINED.check(clean)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void modulesHaveNoCyclicDependencies() { // ST-T029
+        MODULES_ARE_FREE_OF_CYCLES.check(PRODUCTION);
+    }
+
+    @Test
+    void ruleCatchesACycleBetweenModules() { // 규칙이 비어 있지 않고 모듈 사이 순환을 실제로 잡는지
+        JavaClasses cyclic = new ClassFileImporter().importClasses(CyclicStreamingSide.class, CyclicBroadcastSide.class);
+        JavaClasses oneWay = new ClassFileImporter().importClasses(AllowedBroadcastConsumer.class, BroadcastDeletedEvent.class);
+
+        assertThatThrownBy(() -> MODULES_ARE_FREE_OF_CYCLES.check(cyclic)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(CyclicStreamingSide.class.getName())
+                .hasMessageContaining(CyclicBroadcastSide.class.getName());
+        assertThatCode(() -> MODULES_ARE_FREE_OF_CYCLES.check(oneWay)).doesNotThrowAnyException();
     }
 
     @Test
