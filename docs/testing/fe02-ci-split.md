@@ -37,7 +37,7 @@
 | Job | `backend-changes`(5분) → `backend-build`(20분, `backend == 'run'`일 때) → `backend-ci`(Gate, 5분, `if: always()`) | `frontend-changes`(5분) → `frontend-build`(15분, `frontend == 'run'`일 때) → `frontend-ci`(Gate, 5분, `if: always()`) |
 | 동시 실행 | 그룹 `backend-ci-<PR 번호 또는 ref>`. PR은 새 커밋이 오면 이전 실행 취소, main push는 취소하지 않음 | 그룹 `frontend-ci-…`, 같은 규칙 |
 | build | Step 4 그대로: `./gradlew clean build --stacktrace`, `test-reports`(14일, 취소 때만 생략)·`backend-war`(성공 때만, 7일) | `npm ci` → lint → typecheck → test → build → 차단 audit → 전체 audit(비차단). Artifact 없음(FE-D018) |
-| 캐시 | setup-gradle `cache-provider: basic`(Step 4 그대로) | setup-node `cache: npm`, `cache-dependency-path: frontend/package-lock.json`, `package-manager-cache: false`. npm 전역 캐시만 쓰고 `node_modules`는 캐시하지 않는다. `npm ci`는 매번 실행 |
+| 캐시 | Gradle 캐시는 [ci-gradle-cache.md](ci-gradle-cache.md) 1장(처음에는 setup-gradle `cache-provider: basic`, Step 4 그대로) | setup-node `cache: npm`, `cache-dependency-path: frontend/package-lock.json`, `package-manager-cache: false`. npm 전역 캐시만 쓰고 `node_modules`는 캐시하지 않는다. `npm ci`는 매번 실행 |
 
 - `backend-build` Job 이름은 Step 4 그대로 둔다. Ruleset 전환 전의 보호와 복구 절차(5장)가 이 이름을 쓴다. Backend 변경이
   없어 build를 건너뛴 실행에서는 Artifact가 생기지 않는다(실행하지 않은 build이므로 Step 4 Q2의 변경이 아니다).

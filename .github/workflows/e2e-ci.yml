@@ -7,6 +7,7 @@
 #   값·환경변수 전체를 출력하지 않고 set -x를 쓰지 않는다.
 # - Artifact를 올리지 않는다(FE-D044 (5)). 실패 진단은 log_filter.py로 거른 제한 로그와 Step Summary만 남긴다.
 # - Action은 커밋 SHA로 고정한다(기존 Backend·Frontend CI와 같은 SHA). PR에서 온 값은 action 입력·env로만 넘긴다.
+# - Gradle 캐시는 복원만 한다. 저장은 Backend CI가 맡는다(docs/testing/ci-gradle-cache.md Q5).
 name: E2E CI
 
 on:
@@ -149,8 +150,28 @@ jobs:
         timeout-minutes: 3
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-provider: basic
+          # Gradle 사용자 홈 캐시는 아래 복원 단계가 맡는다(ci-gradle-cache.md Q2)
+          cache-provider: external
           validate-wrappers: true
+
+      - name: Gradle cache key
+        id: gradle-key
+        # 키 계산에 실패해도 캐시 없이 빌드를 진행한다(복원·저장은 건너뛴다)
+        continue-on-error: true
+        timeout-minutes: 1
+        run: python3 -B -I "$GITHUB_WORKSPACE/.github/ci/gradle_cache.py" key
+
+      - name: Restore Gradle cache (read-only)
+        id: gradle-restore
+        # 458MB 안팎. 중간에 끊겨 일부만 풀린 캐시가 남지 않게 여유를 둔다(Job 25분 안)
+        timeout-minutes: 6
+        # 복원 실패·미스여도 bootWar가 새로 내려받아 진행한다(Q6)
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gradle-key.outputs.paths }}
+          key: ${{ steps.gradle-key.outputs.key }}
+          restore-keys: ${{ steps.gradle-key.outputs.restore-keys }}
 
       - name: Set up Node (.nvmrc)
         id: node
