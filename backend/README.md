@@ -164,7 +164,10 @@ backend/
    }
    ```
 2. 코드는 `modules/<domain>/src/main/java/com/yhs/livestreaming/<domain>/{in,app,domain,out}`에 둔다. `app` 모듈의 `@SpringBootApplication`이 `com.yhs.livestreaming` 아래를 스캔하므로 추가 설정이 필요 없다.
-3. 테스트는 `modules/<domain>/src/test/java`에 둔다. Spring 컨텍스트가 필요한 통합 테스트는 `app` 모듈에 둔다(도메인 모듈에는 `@SpringBootApplication`이 없다).
+3. 테스트는 `modules/<domain>/src/test/java`에 둔다. 그 모듈의 영속성 슬라이스 테스트(`@DataJpaTest`·`@DataRedisTest` 등. 그 모듈의 클래스와
+   global 공통 설정만 `@Import`하고 다른 도메인 모듈은 올리지 않는다)도 그 모듈에 두고, 테스트 전용 설정 클래스(`<Domain>PersistenceTestApplication`)를
+   쓴다(도메인 모듈에는 `@SpringBootApplication`이 없다).
+   여러 모듈을 함께 올리거나 전체 애플리케이션 컨텍스트가 필요한 통합 테스트(`@SpringBootTest`, API·모듈 경계 검사 등)는 `app` 모듈에 둔다.
 
 ### 새 모듈 추가 절차 (예: `global`)
 
@@ -176,7 +179,7 @@ backend/
 
 ## 6. 의존성 도입 계획 (Q3)
 
-지금은 `spring-boot-starter-webmvc`, `spring-boot-starter-actuator`, `spring-boot-starter-tomcat-runtime`(providedRuntime), `spring-boot-starter-test`와 global 모듈의 `spring-boot-starter-security`·`-validation`·`-data-jpa`·springdoc·`spring-security-oauth2-jose`, member 모듈의 `spring-boot-starter-data-redis`·`-mail`·`-security-oauth2-client`, app의 `tomcat-embed-jasper`(providedRuntime)·JSTL API·구현체(BC-W05)·`spring-boot-starter-flyway`·PostgreSQL 드라이버·`flyway-database-postgresql`, 테스트용 `spring-boot-starter-webmvc-test`(app)·`spring-boot-starter-security-test`(app, global)·`spring-boot-starter-data-jpa-test`(member, broadcast)·`spring-boot-testcontainers`와 Testcontainers PostgreSQL(app, member, broadcast)·영속성 테스트용 `spring-boot-starter-flyway`(member, broadcast)·`spring-boot-starter-data-redis-test`(member)·Redis 테스트용 `spring-boot-starter-data-redis`(app)·가짜 OIDC 공급자 서명용 `spring-security-oauth2-jose`(app 테스트)·모듈 경계 검사용 ArchUnit(app 테스트)이 있다. 나머지는 아래 시점에 추가한다. 실행·테스트 클래스패스를 해석할 때 Boot·Framework 모듈 버전이 섞이면 실패한다([G-D012](../docs/policy.md#3-공통-결정-이력)). 이 검사는 IDE의 Gradle 동기화에도 똑같이 걸리므로, 동기화가 "Spring 버전 불일치"로 실패하면 메시지에 나온 의존성을 확인한다. 버전은 Spring Boot 4.1.3 BOM 기준이며, BOM이 관리하지 않는 것만 `gradle/libs.versions.toml`에 고정한다.
+지금은 `spring-boot-starter-webmvc`, `spring-boot-starter-actuator`, `spring-boot-starter-tomcat-runtime`(providedRuntime), `spring-boot-starter-test`와 global 모듈의 `spring-boot-starter-security`·`-validation`·`-data-jpa`·springdoc·`spring-security-oauth2-jose`, member 모듈의 `spring-boot-starter-data-redis`·`-mail`·`-security-oauth2-client`, app의 `tomcat-embed-jasper`(providedRuntime)·JSTL API·구현체(BC-W05)·`spring-boot-starter-flyway`·PostgreSQL 드라이버·`flyway-database-postgresql`, 테스트용 `spring-boot-starter-webmvc-test`(app)·`spring-boot-starter-security-test`(app, global)·`spring-boot-starter-data-jpa-test`(member, broadcast, streaming, chat)·`spring-boot-testcontainers`와 Testcontainers PostgreSQL(app, member, broadcast, streaming, chat)·영속성 테스트용 `spring-boot-starter-flyway`(member, broadcast, streaming, chat)·`spring-boot-starter-data-redis-test`(member)·Redis 테스트용 `spring-boot-starter-data-redis`(app)·가짜 OIDC 공급자 서명용 `spring-security-oauth2-jose`(app 테스트)·모듈 경계 검사용 ArchUnit(app 테스트)이 있다. 나머지는 아래 시점에 추가한다. 실행·테스트 클래스패스를 해석할 때 Boot·Framework 모듈 버전이 섞이면 실패한다([G-D012](../docs/policy.md#3-공통-결정-이력)). 이 검사는 IDE의 Gradle 동기화에도 똑같이 걸리므로, 동기화가 "Spring 버전 불일치"로 실패하면 메시지에 나온 의존성을 확인한다. 버전은 Spring Boot 4.1.3 BOM 기준이며, BOM이 관리하지 않는 것만 `gradle/libs.versions.toml`에 고정한다.
 
 | 기술 | 도입 시점 | 버전 (4.1.3 기준) | 주의 |
 | --- | --- | --- | --- |

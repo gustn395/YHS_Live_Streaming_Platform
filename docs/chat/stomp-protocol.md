@@ -35,7 +35,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 ## 3. 메시지 형식
 
 원안은 [source-plan.md](source-plan.md) 4.3(전송 요청)·4.4(수신)·4.5(삭제 이벤트)다. 같은 구독 Destination에 오는 형식의 구분은
-[CH-U16](decisions.md#2-미결)(CH-BE-03), 필드별 세부는 해당 Issue([CH-U05](decisions.md#2-미결)·[CH-U06](decisions.md#2-미결)·[CH-U12](decisions.md#2-미결)·[CH-U14](decisions.md#2-미결))에서 정한다.
+[CH-U16](decisions.md#2-미결)(CH-BE-03), 필드별 세부는 해당 Issue에서 정한다. 이미 정한 것: 본문 입력 규칙 [CH-D006](decisions.md#1-확정-결정), clientMessageId 멱등 판정 [CH-D007](decisions.md#1-확정-결정), 닉네임은 표시할 때 조회 [CH-D009](decisions.md#1-확정-결정), messageId 순서는 DB 커밋 순서이며 전파 순서가 아님 [CH-D008](decisions.md#1-확정-결정). 후원 필드는 [CH-U14](decisions.md#2-미결).
 
 ### 3.1 확정 형식
 
