@@ -4,12 +4,51 @@
 
 ## 1. 작업 상태
 
-broadcast 계획에서 넘어온 작업이다([broadcast PROGRESS](../broadcast/PROGRESS.md)). Issue 단위는 이 모듈 계획 때 정한다.
+작업 ID 구성은 [CH-D003](decisions.md#1-확정-결정), Issue 구성은 [CH-D004](decisions.md#1-확정-결정)(문서 1·BE 12·FE 6, 합계 19개, 아래 기존 작업 CH-W01 제외),
+경계 보정은 [CH-D005](decisions.md#1-확정-결정)다. "선행"은 그 Issue를 Merge하기 전에 main에 있어야 하는 작업이다. "원안"은
+[source-plan.md](source-plan.md) "구현 우선순위 및 순서" 표의 별칭이고, 완료 기준의 "원안 기준"은 그 표의 같은 별칭 행 완료 기준이다. 합격 기준은
+[test-spec.md](test-spec.md)의 CH-T(FE 화면은 [FE chat test-spec](../frontend/chat/test-spec.md)의 FE-T)이고, 각 작업의 미결은 [decisions.md](decisions.md) 2장의
+결정 시점을 따른다. Chat 독립 완료는 CH-W12와 CH-FE-05가 끝난 시점이다([CH-D004](decisions.md#1-확정-결정)).
+
+### Backend·문서
+
+| ID | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| CH-W00 | — | CH-W00 | 초기 기획·설계 문서 구성 | Member·Broadcast·Streaming 계약 확인 | 원문 보관·정정표·대조표([CH-D001](decisions.md#1-확정-결정)), CH-D001~D005·CH-U01~U19, C-01~C-12·CHAT-01~22·10장 완료 기준 전부 CH-T·FE-T 추적, 19개 계획, FE 최소 문서([FE-D137](../frontend/decisions.md#1-확정-결정)), 정합성 검증 | #136 | 진행 중 |
+| CH-W02 | CH-BE-01 | CH-BE-01 | 도메인·DB 기반 | CH-W00 | 원안 기준. 후원 전용 컬럼은 만들지 않는 방향 확인([CH-D002](decisions.md#1-확정-결정) (4)). 결정: CH-U05·CH-U06·CH-U07·CH-U12 | — | 대기 |
+| CH-W03 | CH-BE-02 | CH-BE-02 | 기록 조회 REST·커서 페이지네이션 | CH-W02 | 원안 기준. 커서는 CH-U07 결과를 따르고 누락 복구 조회(CH-W09)로 넓힐 수 있게 둔다. 결정: CH-U01·CH-U02(조회·접근) | — | 대기 |
+| CH-W04 | CH-BE-03 | CH-BE-03 | WebSocket/STOMP 기반·인증·인가 | CH-W00, Member(구현됨) | 원안 기준. "CONNECT 인증"은 CH-U03에서 정한 방식으로 바꿔 읽는다([source-plan.md](source-plan.md) 정정표 1). 실제 Access 쿠키 연결로 인증·구독·전송 확인(STOMP 연결 POC 몫, [CH-D005](decisions.md#1-확정-결정) (2)), 실기기 Caddy의 기존 접속 경로에 WebSocket 라우팅 추가(streaming Issue #134 병합 뒤, Chat 전용 인프라 없음, [CH-D005](decisions.md#1-확정-결정) (3)), [stomp-protocol.md](stomp-protocol.md) 1장·2.2·3.1·4·5장 작성. 결정: CH-U03·CH-U16·CH-U17(Caddy) | — | 대기 |
+| CH-W05 | CH-BE-04 | CH-BE-04 | 메시지 작성·저장·실시간 전파 | CH-W02, CH-W04, Broadcast(구현됨) | 원안 기준 + READY·INTERRUPTED·ENDED 전송 차단(CHAT-09~11, [CH-D005](decisions.md#1-확정-결정) (1)). 결정: CH-U04 | — | 대기 |
+| CH-W06 | CH-BE-05 | CH-BE-05 | Redis 전송 제한·도배 방지 | CH-W05 | 원안 기준. 결정: CH-U08 | — | 대기 |
+| CH-W07 | CH-BE-06 | CH-BE-06 | 방송 상태 이벤트 연동 | CH-W04, CH-W05 | 원안 기준 중 이벤트 소비·상태 알림 전파·이벤트 지연·누락·상태 전환 경쟁 검증(상태별 전송 차단 구현은 CH-W05, [CH-D005](decisions.md#1-확정-결정) (1)). CH-W01의 방송 연계 몫([BC-D015](../broadcast/decisions.md#1-확정-결정)·[BC-U06](../broadcast/decisions.md#2-미결)) 포함. 결정: CH-U18·CH-U19, CH-U02(이벤트 몫) | — | 대기 |
+| CH-W08 | CH-BE-07 | CH-BE-07 | 메시지 삭제·관리 권한 | CH-W03, CH-W04, CH-W05 | 원안 기준. 결정: CH-U10 | — | 대기 |
+| CH-W09 | CH-BE-08 | CH-BE-08 | 재연결·누락 복구 계약 | CH-W03, CH-W04, CH-W05, CH-W07, CH-W08 | 원안 기준. CH-U07 결과를 복구 계약에 반영([CH-D002](decisions.md#1-확정-결정) (2)). 결정: CH-U09 | — | 대기 |
+| CH-W10 | CH-BE-09 | CH-BE-09 | Redis 채팅 접속 상태·접속자 수 | CH-W04, CH-W07 | 원안 기준. 결정: CH-U11 | — | 대기 |
+| CH-W11 | CH-BE-10 | CH-BE-10 | 30일 보관·만료 삭제 작업 | CH-W02, CH-W03, CH-W08 | 원안 기준. 결정: CH-U13 | — | 대기 |
+| CH-W12 | CH-BE-11 | CH-BE-11 | 통합·동시성·보안·부하 검증 | CH-W02~CH-W11 | 원안 기준. 결정: CH-U15 | — | 대기 |
+| CH-W13 | CH-BE-12 | CH-BE-12 | Donation 완료 이벤트·후원 알림(후속 연동) | CH-W05, CH-W11, Donation `DonationCompletedEvent` 계약 | 원안 기준. 후원 전용 스키마는 Flyway로 추가([CH-D002](decisions.md#1-확정-결정) (4)). 결정: CH-U14 | — | 대기(차단) |
+
+기존 작업(broadcast 계획에서 넘어온 행, [broadcast PROGRESS](../broadcast/PROGRESS.md), [CH-D003](decisions.md#1-확정-결정)):
 
 | ID | 작업 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- |
-| CH-W01 | 방송 연계: 중단 중 채팅 일시 정지·종료, 방송 상세의 채팅 영역 | broadcast 이벤트 소비만으로 충분한지 검토하고 필요하면 공개 상태 조회를 씀([BC-D015](../broadcast/decisions.md#1-확정-결정)), 이벤트 유실 허용 범위 재검토([BC-U06](../broadcast/decisions.md#2-미결)), 상세 채팅 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정)) | — | 대기 |
+| CH-W01 | 방송 연계: 중단 중 채팅 일시 정지·종료, 방송 상세의 채팅 영역 | broadcast 이벤트 소비만으로 충분한지 검토하고 필요하면 공개 상태 조회를 씀([BC-D015](../broadcast/decisions.md#1-확정-결정)), 이벤트 유실 허용 범위 재검토([BC-U06](../broadcast/decisions.md#2-미결)), 상세 채팅 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정)) | — | 대체(→CH-W07·CH-FE-02·CH-FE-04) |
+
+### Frontend (React)
+
+React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W##`을 받는다([FE-D091](../frontend/decisions.md#1-확정-결정) (2)). 상태 원본은
+[FE chat PROGRESS](../frontend/chat/PROGRESS.md)이고, 이 표는 계획(선행·완료 기준)과 FE-W 링크만 둔다. FE 문서 위치는 [FE-D137](../frontend/decisions.md#1-확정-결정).
+
+| 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
+| --- | --- | --- | --- | --- | --- | --- |
+| CH-FE-01 | CH-FE-01 | 채팅 REST·WebSocket/STOMP 기반 | CH-W03, CH-W04 | 원안 기준 + Vite 개발 프록시 WebSocket 연결([CH-D005](decisions.md#1-확정-결정) (3)). 메시지 타입은 CH-U16 결과. 결정: CH-U17(Vite) | — | 대기 |
+| CH-FE-02 | CH-FE-02 | 실시간 채팅 UI·이전 기록 | CH-FE-01, CH-W05 | 원안 기준. 방송 상세 채팅 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정), CH-W01 대체 몫) | — | 대기 |
+| CH-FE-03 | CH-FE-03 | 메시지 작성·삭제·오류 처리 | CH-FE-02, CH-W06, CH-W08 | 원안 기준 | — | 대기 |
+| CH-FE-04 | CH-FE-04 | 방송 상태 연동·자동 재연결·누락 복구 | CH-FE-01~CH-FE-03, CH-W07, CH-W09 | 원안 기준. CH-W01 대체 몫(중단 중 채팅 정지). 결정: CH-U18(FE 몫, frontend 협의) | — | 대기 |
+| CH-FE-05 | CH-FE-05 | 채팅 접속자 수·Chat 통합 E2E | CH-FE-01~CH-FE-04, CH-W10~CH-W12 | 원안 기준. 끝나면 Chat 독립 완료([CH-D004](decisions.md#1-확정-결정)) | — | 대기 |
+| CH-FE-06 | CH-FE-06 | 후원 메시지 UI(후속 연동) | CH-FE-02, CH-W13 | 원안 기준 | — | 대기(차단) |
 
 ## 2. 차단 요소
 
-- 미정 (결정 전)
+- CH-W13(CH-BE-12)·CH-FE-06: Donation의 `DonationCompletedEvent` 공개 계약이 없다(Donation 미구현, [CH-D004](decisions.md#1-확정-결정)).
+- CH-W04(CH-BE-03)의 실기기 Caddy 연결 완료 기준: 실기기 HTTPS 환경(streaming Issue #134, 2026-12-13 기준 main 미병합)이 main에 병합돼야 한다. 착수는 막지 않는다.
