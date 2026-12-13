@@ -85,7 +85,7 @@ class StreamingOpenApiIntegrationTest {
                 .andExpect(jsonPath(operation + ".security.length()").value(1))
                 .andExpect(jsonPath(operation + ".security[0].accessTokenCookie").exists())
                 .andExpect(jsonPath(operation + ".security[0].csrfHeader").exists())
-                .andExpect(jsonPath(operation + ".responses.length()").value(5))
+                .andExpect(jsonPath(operation + ".responses.length()").value(6)) // 400(ID 범위 초과)은 ST-W16에서 추가
                 .andExpect(jsonPath(operation + ".responses['200'].content['application/json'].schema['$ref']")
                         .value("#/components/schemas/StreamStopResponse"))
                 .andExpect(jsonPath(operation + ".responses['401']" + PROBLEM).value(PROBLEM_REF))
