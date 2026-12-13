@@ -651,6 +651,179 @@ class StreamReconciliationServiceTest {
         assertThat(media.kicked.subList(3, 6)).containsExactly(connection(4), connection(5), connection(1));
     }
 
+    // ---- 회원 비ACTIVE 송출 차단 (ST-T053, ST-D050) ----
+
+    @ParameterizedTest
+    @CsvSource({"ACTIVE,CLOSED", "CONNECTING,FAILED"})
+    void inactiveMembersPublisherIsKickedAndEndedLikeDisconnect(StreamSessionStatus before, StreamSessionStatus after) {
+        StreamSession session = session(1, before);
+        media.lookup = id -> PublishSessionState.UNKNOWN; // 신호 보정이 먼저 처리하지 않게 한다
+        broadcasts.allowance = id -> PublishAllowance.MEMBER_INACTIVE;
+        publishing(session);
+
+        service.reconcile();
+
+        assertThat(broadcasts.allowanceChecks).containsExactly("1:" + OWNER);
+        assertThat(media.kicked).containsExactly(connection(1));
+        assertThat(session.getStatus()).isEqualTo(after);
+        assertThat(broadcasts.calls).containsExactly("interrupt:1");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PublishAllowance.class, names = "MEMBER_INACTIVE", mode = EnumSource.Mode.EXCLUDE)
+    void publisherIsNotKickedForOtherAllowanceResults(PublishAllowance allowance) {
+        StreamSession session = session(1, StreamSessionStatus.ACTIVE);
+        broadcasts.allowance = id -> allowance;
+        publishing(session);
+
+        service.reconcile();
+
+        assertThat(media.kicked).isEmpty();
+        assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.ACTIVE);
+        assertThat(broadcasts.calls).isEmpty();
+    }
+
+    /** 종료를 확인하지 못하면 끊김으로 처리하지 않고 다음 주기에 다시 끊는다. */
+    @ParameterizedTest
+    @EnumSource(value = MediaKickResult.class, names = {"RETRYABLE", "FAILED"})
+    void unconfirmedKickChangesNothingAndIsRetriedNextCycle(MediaKickResult result) {
+        StreamSession session = session(1, StreamSessionStatus.ACTIVE);
+        broadcasts.allowance = id -> PublishAllowance.MEMBER_INACTIVE;
+        media.kick = result;
+        publishing(session);
+
+        service.reconcile();
+        assertThat(media.kicked).containsExactly(connection(1));
+        assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.ACTIVE);
+        assertThat(broadcasts.calls).isEmpty();
+
+        media.kick = MediaKickResult.STOPPED;
+        service.reconcile();
+        assertThat(media.kicked).containsExactly(connection(1), connection(1));
+        assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.CLOSED);
+        assertThat(broadcasts.calls).containsExactly("interrupt:1");
+    }
+
+    /** 끊김 처리의 중단 전이가 경쟁으로 실패해도 세션은 끝났으므로, 다음 주기의 남은 LIVE 처리가 다시 중단한다(ST-D040 (2)). */
+    @Test
+    void interruptRefusedAfterInactiveKickIsRetriedByLeftLiveStepNextCycle() {
+        StreamSession session = session(1, StreamSessionStatus.ACTIVE);
+        live(1, session.getId());
+        broadcasts.allowance = id -> PublishAllowance.MEMBER_INACTIVE;
+        broadcasts.interrupt = BroadcastTransitionResult.CONFLICT;
+        publishing(session);
+
+        service.reconcile();
+        assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.CLOSED);
+        assertThat(broadcasts.calls).containsExactly("interrupt:1");
+
+        broadcasts.interrupt = BroadcastTransitionResult.CHANGED;
+        media.listed.clear(); // 끊긴 연결은 목록에 없다
+        service.reconcile();
+        assertThat(broadcasts.calls).containsExactly("interrupt:1", "interrupt:1");
+    }
+
+    @Test
+    void kickErrorChangesNothing() {
+        StreamSession session = session(1, StreamSessionStatus.ACTIVE);
+        broadcasts.allowance = id -> PublishAllowance.MEMBER_INACTIVE;
+        media.kickError = new IllegalStateException("boom");
+        publishing(session);
+
+        service.reconcile();
+
+        assertThat(media.kicked).containsExactly(connection(1));
+        assertThat(session.getStatus()).isEqualTo(StreamSessionStatus.ACTIVE);
+        assertThat(broadcasts.calls).isEmpty();
+    }
+
+    @Test
+    void allowanceLookupFailureOfOnePublisherDoesNotStopOthers() {
+        StreamSession unreadable = session(1, StreamSessionStatus.ACTIVE);
+        StreamSession inactive = session(2, StreamSessionStatus.ACTIVE);
+        broadcasts.failingAllowance.add(1L);
+        broadcasts.allowance = id -> PublishAllowance.MEMBER_INACTIVE;
+        publishing(unreadable, inactive);
+
+        service.reconcile();
+
+        assertThat(media.kicked).containsExactly(connection(2));
+        assertThat(unreadable.getStatus()).isEqualTo(StreamSessionStatus.ACTIVE);
+        assertThat(inactive.getStatus()).isEqualTo(StreamSessionStatus.CLOSED);
+    }
+
+    @Test
+    void allowanceLookupOutageStopsTheStepAfterThreeInARowAndContinuesNextCycle() {
+        IntStream.rangeClosed(1, 5).forEach(n -> publishing(session(n, StreamSessionStatus.ACTIVE)));
+        broadcasts.failingAllowance.addAll(List.of(1L, 2L, 3L, 4L, 5L));
+
+        service.reconcile();
+        assertThat(broadcasts.allowanceChecks).hasSize(3);
+        assertThat(media.kicked).isEmpty();
+
+        broadcasts.failingAllowance.clear();
+        broadcasts.allowance = id -> PublishAllowance.MEMBER_INACTIVE;
+        service.reconcile();
+        assertThat(media.kicked).containsExactly(connection(4), connection(5), connection(1), connection(2),
+                connection(3));
+    }
+
+    @Test
+    void inactivePublisherKicksShareTheLimitPerCycle() {
+        IntStream.rangeClosed(1, 150).forEach(n -> publishing(session(n, StreamSessionStatus.ACTIVE)));
+        broadcasts.allowance = id -> PublishAllowance.MEMBER_INACTIVE;
+        media.kick = MediaKickResult.FAILED; // 상태가 그대로라 다음 주기에도 대상이다
+
+        service.reconcile();
+        assertThat(media.kicked).containsExactlyElementsOf(connections(1, 100));
+        service.reconcile();
+        assertThat(media.kicked.subList(100, 150)).containsExactlyElementsOf(connections(101, 150));
+    }
+
+    /** 송출 허용을 조회하는 동안 옛 세션이 끝나고 새 세션이 송출을 시작해도 새 세션은 건드리지 않는다. */
+    @Test
+    void newSessionStartedWhileTheOldOneIsJudgedIsNotTouched() {
+        StreamSession old = session(1, 7L, StreamSessionStatus.ACTIVE);
+        publishing(old);
+        List<StreamSession> replaced = new ArrayList<>();
+        broadcasts.allowance = id -> {
+            old.close(NOW); // 끊김 신호가 먼저 처리됐다
+            replaced.add(session(2, 7L, StreamSessionStatus.ACTIVE)); // 재연결한 새 세션
+            return PublishAllowance.MEMBER_INACTIVE;
+        };
+
+        service.reconcile();
+
+        assertThat(media.kicked).containsExactly(connection(1));
+        assertThat(replaced).singleElement().extracting(StreamSession::getStatus).isEqualTo(StreamSessionStatus.ACTIVE);
+    }
+
+    @Test
+    void inactivePublisherKickIsLoggedWithoutIdentifiers(CapturedOutput output) {
+        StreamSession session = session(1, StreamSessionStatus.ACTIVE);
+        broadcasts.allowance = id -> PublishAllowance.MEMBER_INACTIVE;
+        publishing(session);
+
+        service.reconcile();
+
+        assertThat(output.getAll().lines().filter(line -> line.contains("회원 비활성 송출 차단")))
+                .singleElement().asString().contains("INFO");
+        assertThat(output.getAll()).doesNotContain(session.getId().toString())
+                .doesNotContain(session.getConnectionId()).doesNotContain(session.getCredentialHash());
+    }
+
+    @Test
+    void unconfirmedKickIsNotLoggedAsBlocked(CapturedOutput output) {
+        broadcasts.allowance = id -> PublishAllowance.MEMBER_INACTIVE;
+        media.kick = MediaKickResult.FAILED;
+        publishing(session(1, StreamSessionStatus.ACTIVE));
+
+        service.reconcile();
+
+        assertThat(media.kicked).containsExactly(connection(1));
+        assertThat(output.getAll()).doesNotContain("회원 비활성 송출 차단");
+    }
+
     // ---- 로그 (ST-T047, ST-D039 (5)) ----
 
     @Test
@@ -774,6 +947,11 @@ class StreamReconciliationServiceTest {
         final List<LiveBroadcast> live = new ArrayList<>();
         BroadcastTransitionResult confirm = BroadcastTransitionResult.CHANGED;
         BroadcastTransitionResult interrupt = BroadcastTransitionResult.CHANGED;
+        /** 송출 허용 조회 결과(방송 ID별). 기본은 허용이다. */
+        Function<Long, PublishAllowance> allowance = id -> PublishAllowance.ALLOWED;
+        final Set<Long> failingAllowance = new HashSet<>();
+        /** "방송 ID:회원 ID". */
+        final List<String> allowanceChecks = new ArrayList<>();
 
         @Override
         public Optional<BroadcastStatusView> findStatus(long broadcastId) {
@@ -814,7 +992,11 @@ class StreamReconciliationServiceTest {
 
         @Override
         public PublishAllowance checkPublishAllowance(long broadcastId, long memberId) {
-            throw new UnsupportedOperationException();
+            allowanceChecks.add(broadcastId + ":" + memberId);
+            if (failingAllowance.contains(broadcastId)) {
+                throw new DataAccessResourceFailureException("down");
+            }
+            return allowance.apply(broadcastId);
         }
     }
 

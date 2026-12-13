@@ -43,7 +43,7 @@ broadcast가 구현한 판정을 streaming에서 다시 만들지 않는다([ST-
 - 비정상 중단(ST-W10): 실제 송출 끊김 감지 → 세션 종료 커밋 → 같은 세션의 비정상 중단 명령 → INTERRUPTED(현재 세션 판정과 마감 저장은 broadcast, [ST-D025](decisions.md#1-확정-결정)).
 - 재연결(ST-W12): 재연결 요청 → 송출 허용 조회(INTERRUPTED·마감 전) → (기존 유효 세션이 CONNECTING·ACTIVE면 트랜잭션 밖에서 MediaMTX 조회, 정상 404만 대체 대상 → 송출 허용·마감 재확인, [ST-D033](decisions.md#1-확정-결정)) → 새 송출 세션·새 자격증명 → Publish 인증([ST-D034](decisions.md#1-확정-결정)) → 새 WHIP → 실제 송출 확인 → 송출 확인 명령(재연결 판정) → LIVE.
 - 명시적 종료(ST-W13): 종료 요청 → 종료 명령(ENDED 커밋) → 세션 정리(PREPARING 폐기, ACTIVE→STOPPING) → 트랜잭션 밖에서 MediaMTX 연결 종료 → 확인된 세션 CLOSED([ST-D037](decisions.md#1-확정-결정)·[ST-D038](decisions.md#1-확정-결정)). 확인하지 못하면 세션 상태를 유지하고 `mediaStopped: false`로 응답한다([ST-D036](decisions.md#1-확정-결정)). 남은 것은 대사가 정리한다.
-- 대사(ST-W14): 기동 뒤 주기 실행([ST-D039](decisions.md#1-확정-결정)) → 만료 PREPARING 정리 → 유효 세션과 MediaMTX를 비교해 놓친 신호 보정, broadcast LIVE 목록과 세션 비교([ST-D040](decisions.md#1-확정-결정)) → MediaMTX 목록에서 남은 송출 차단([ST-D041](decisions.md#1-확정-결정)).
+- 대사(ST-W14): 기동 뒤 주기 실행([ST-D039](decisions.md#1-확정-결정)) → 만료 PREPARING 정리 → 유효 세션과 MediaMTX를 비교해 놓친 신호 보정, broadcast LIVE 목록과 세션 비교([ST-D040](decisions.md#1-확정-결정)) → MediaMTX 목록에서 남은 송출 차단([ST-D041](decisions.md#1-확정-결정)). 차단은 연결이 남은 정지·탈퇴 회원의 송출도 끊는다(ST-W17, [ST-D050](decisions.md#1-확정-결정)).
 - 순서 역전은 [ST-D025](decisions.md#1-확정-결정), 재시도는 [ST-D026](decisions.md#1-확정-결정)이다. 유실 보완은 [ST-D040](decisions.md#1-확정-결정).
 
 ### 1.4 MediaMTX 연동 전제 (v1.21.4 기술 사실)
@@ -116,7 +116,7 @@ stateDiagram-v2
 
 ## 2. As-Is
 
-2026-12-12 저장소 기준(ST-W10~ST-W15 반영).
+2026-12-12 저장소 기준(ST-W10~ST-W15, ST-W17 반영).
 
 - 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock·인증 주체·오류·OpenAPI), `:modules:broadcast`(공개 계약 `broadcast.app.api`만), springdoc(API 문서 주석, ST-W09), 테스트용
   Testcontainers PostgreSQL·Flyway(broadcast와 같은 묶음).
@@ -163,13 +163,16 @@ stateDiagram-v2
   - 포트 `app/MediaSessionKicker`(결과 `MediaKickResult`: STOPPED·RETRYABLE·FAILED) ← `out/MediaMtxSessionClient`(`POST /v3/webrtc/sessions/kick/{id}`). RETRYABLE의 1번 재시도는
     서비스가 한다. 오류 코드 409 `STREAM_NOT_STOPPABLE`을 더한다.
   - `stopOnce(sessionId, connectionId)`(대사 전용): 재시도 없이 ACTIVE면 STOPPING으로 바꾸고 kick 1번, STOPPED면 유효했던 세션만 CLOSED로 닫는다.
-- 대사(ST-W14, [ST-D039](decisions.md#1-확정-결정)~[ST-D042](decisions.md#1-확정-결정)):
+- 대사(ST-W14·ST-W17, [ST-D039](decisions.md#1-확정-결정)~[ST-D042](decisions.md#1-확정-결정), [ST-D050](decisions.md#1-확정-결정)):
   - `in/StreamReconciliationRunner`: 기동 완료(`ApplicationReadyEvent`) 뒤 전용 단일 스레드(`stream-reconcile-`)에서 10초 fixed delay로 `reconcile()`을 부른다.
     `streaming.reconciliation.enabled=false`면 만들지 않는다(기본 true, 자동 테스트 프로필은 false). 앱 종료 때 도는 주기를 중단하고 그 주기가 끝나기를 최대 5초 기다린다(실행기 종료까지, 스레드 객체 소멸 시점은 보장하지 않음).
   - `app/StreamReconciliationService.reconcile()`(한 스레드에서만 부름): ① 만료 PREPARING → FAILED ② 연결 식별자가 있는 유효 세션을 MediaMTX 단건 조회와 비교해 `PublishSignalService`의
     시작·끊김 처리를 그대로 부름(시작은 `findPathPublisher`로 경로의 현재 송출자가 그 연결일 때만, [ST-D044](decisions.md#1-확정-결정). 부르기 직전에 연결 식별자로 세션을 다시 읽고, 둘 이상이면 바꾸지 않음) ③ `BroadcastQueryApi.findLiveBroadcasts`의 방송에서 현재 세션이 없거나 끝났으면 `interrupt`(세션 조회가 예외면 건드리지 않음) ④ MediaMTX 송출 목록을 먼저,
     DB 세션·방송 상태를 나중에 읽어 남은 송출을 `stopOnce` 또는 `kick`으로 끊음. ①~③은 대상 100건, ④는 종료 시도 100건이 상한이고 단계·대상마다 예외를 격리한다.
     처리 위치는 필드에만 두고 끝에 닿으면 처음부터다. 연속 장애 3번이면 그 단계만 멈추고 다음 주기에 이어 간다.
+    ④에서 유효 세션(STOPPING 아님)이고 방송이 열려 있으면 `checkPublishAllowance(방송, 송출자)`를 조회해 `MEMBER_INACTIVE`일 때만 `kick`하고(종료 시도 상한에 포함),
+    `STOPPED`일 때만 `PublishSignalService.onUnavailable`(세션을 다시 읽어 CONNECTING은 FAILED, 그 밖은 CLOSED, 그 뒤 `interrupt`)을 부르고 INFO 로그 `회원 비활성 송출 차단`(식별자 없음)을 남긴다.
+    조회 예외는 장애로 세고(기존 세션 조회 장애처럼 연속 3번이면 그 주기의 ④ 전체가 멈추고 다음 주기에 그다음 연결부터 이어 간다), `RETRYABLE`은 장애, `FAILED`는 상태를 바꾸지 않고 둘 다 다음 주기에 다시 한다. 끊김 처리의 `interrupt`가 경쟁으로 실패하면 ③이 다음 주기에 다시 중단한다. 조회와 kick은 트랜잭션 밖이다.
     연결 식별자 조회는 새 트랜잭션에서 한다(`NEVER`도 동기화는 켜서 자기 트랜잭션이 없는 조회들이 한 주기 동안 영속성 컨텍스트 하나를 쓰고, 그대로 읽으면 앞에서 읽은 낡은 엔티티가 나온다).
     중복 연결은 필드에 기억했다가, 송출 목록을 읽은 주기마다(④가 상한·장애로 멈춰도) 다른 단계처럼 100건·이어 가기·연속 장애 3번으로 다시 조회하고,
     풀린 것을 확인한 연결만 지운다(조회 실패한 연결은 남김). 모두 풀리면 복구를 기록한다.

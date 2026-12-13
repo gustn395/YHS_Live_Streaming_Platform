@@ -11,7 +11,9 @@ import static org.mockito.Mockito.verify;
 
 import com.sun.net.httpserver.HttpServer;
 import com.yhs.livestreaming.broadcast.app.BroadcastAutoEndService;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
+import com.yhs.livestreaming.broadcast.app.api.PublishAllowance;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionResult;
 import com.yhs.livestreaming.streaming.app.PublishSignal;
 import com.yhs.livestreaming.streaming.app.PublishSignalResult;
@@ -25,6 +27,8 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -58,7 +62,7 @@ import testsupport.AppIntegrationTest;
 
 /**
  * Streaming 대사를 실제 broadcast·PostgreSQL로 확인한다: ST-T021·ST-T022(신호 보정), ST-T023(장애·복구), ST-T024(남은 송출 차단과
- * 경쟁), ST-T048(남은 LIVE). MediaMTX Control API는 송출 중인 연결 집합을 가진 스텁 HTTP 서버다.
+ * 경쟁), ST-T048(남은 LIVE), ST-T053(정지·탈퇴 회원의 송출 차단). MediaMTX Control API는 송출 중인 연결 집합을 가진 스텁 HTTP 서버다.
  */
 @SpringBootTest
 @AppIntegrationTest
@@ -70,6 +74,8 @@ class StreamReconciliationCycleIntegrationTest {
     /** 경로 식별자 → 그 경로의 송출자로 등록된 연결. */
     private static final Map<String, UUID> PATH_PUBLISHERS = new ConcurrentHashMap<>();
     private static volatile boolean down;
+    /** kick만 확인할 수 없는 응답(5xx)을 준다. 연결은 그대로 남는다. */
+    private static volatile boolean kickDown;
     private static volatile Runnable duringList;
     private static volatile Runnable duringKick;
     private static volatile Runnable duringPathLookup;
@@ -86,6 +92,8 @@ class StreamReconciliationCycleIntegrationTest {
     private PublishSignalService signals;
     @Autowired
     private BroadcastAutoEndService autoEnd;
+    @Autowired
+    private BroadcastQueryApi broadcastQueries;
     @MockitoSpyBean
     private BroadcastTransitionApi transitions;
     @Autowired
@@ -121,6 +129,7 @@ class StreamReconciliationCycleIntegrationTest {
         PATH_PUBLISHERS.clear();
         KICKED.clear();
         down = false;
+        kickDown = false;
         duringList = () -> { };
         duringKick = () -> { };
         duringPathLookup = () -> { };
@@ -410,6 +419,196 @@ class StreamReconciliationCycleIntegrationTest {
         assertThat(broadcastStatus()).isEqualTo("LIVE");
     }
 
+    // ---- 정지·탈퇴 회원의 송출 차단 (ST-T053, ST-D050) ----
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DISABLED", "WITHDRAWN"})
+    void liveOfInactiveMemberIsKickedAndInterrupted(String accountStatus) {
+        Publish publish = live();
+        deactivate(accountStatus);
+
+        Instant before = Instant.now();
+        reconciliation.reconcile();
+
+        assertThat(KICKED).containsExactly(publish.connection());
+        assertThat(status(publish)).isEqualTo("CLOSED");
+        assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+        Instant interruptedAt = time("interrupted_at");
+        assertThat(interruptedAt).isAfterOrEqualTo(before.truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
+        assertThat(Duration.between(interruptedAt, time("reconnect_deadline_at"))).isEqualTo(Duration.ofSeconds(180));
+    }
+
+    @Test
+    void connectingPublisherOfInactiveMemberFailsAndBroadcastStaysReady() {
+        Publish publish = connecting();
+        PATH_PUBLISHERS.clear(); // 신호 보정이 먼저 송출 확인하지 않게 한다
+        deactivate("DISABLED");
+
+        reconciliation.reconcile();
+
+        assertThat(KICKED).containsExactly(publish.connection());
+        assertThat(status(publish)).isEqualTo("FAILED");
+        assertThat(broadcastStatus()).isEqualTo("READY");
+    }
+
+    @Test
+    void reconnectingPublisherOfInactiveMemberFailsAndDeadlineIsKept() {
+        Publish old = live();
+        PUBLISHING.remove(old.connection()); // 끊긴 연결은 MediaMTX에 없다
+        signal("unavailable", old);
+        Instant deadline = time("reconnect_deadline_at");
+        Publish reconnecting = connecting();
+        PATH_PUBLISHERS.clear();
+        deactivate("DISABLED");
+
+        reconciliation.reconcile();
+
+        assertThat(KICKED).containsExactly(reconnecting.connection());
+        assertThat(status(reconnecting)).isEqualTo("FAILED");
+        assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+        assertThat(time("reconnect_deadline_at")).isEqualTo(deadline);
+    }
+
+    @Test
+    void publisherOfActiveMemberIsNotKicked() {
+        Publish publish = live();
+
+        reconciliation.reconcile();
+
+        assertThat(KICKED).isEmpty();
+        assertThat(status(publish)).isEqualTo("ACTIVE");
+        assertThat(broadcastStatus()).isEqualTo("LIVE");
+    }
+
+    @Test
+    void unconfirmedKickChangesNothingAndIsRetriedNextCycle() {
+        Publish publish = live();
+        deactivate("DISABLED");
+        kickDown = true;
+
+        reconciliation.reconcile();
+        assertThat(KICKED).containsExactly(publish.connection());
+        assertThat(status(publish)).isEqualTo("ACTIVE");
+        assertThat(broadcastStatus()).isEqualTo("LIVE");
+
+        kickDown = false;
+        reconciliation.reconcile();
+        assertThat(status(publish)).isEqualTo("CLOSED");
+        assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+    }
+
+    @Test
+    void mediaServerOutageChangesNothingAndInactivePublisherIsKickedAfterRecovery() {
+        Publish publish = live();
+        deactivate("DISABLED");
+        down = true;
+
+        reconciliation.reconcile();
+        assertThat(status(publish)).isEqualTo("ACTIVE");
+        assertThat(broadcastStatus()).isEqualTo("LIVE");
+
+        down = false;
+        reconciliation.reconcile();
+        assertThat(KICKED).containsExactly(publish.connection());
+        assertThat(status(publish)).isEqualTo("CLOSED");
+        assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+    }
+
+    /** 직접 처리 뒤 늦게 온 끊김 Hook은 마감을 늘리지 않는다. */
+    @Test
+    void lateDisconnectHookAfterTheKickDoesNotExtendTheDeadline() {
+        Publish publish = live();
+        deactivate("DISABLED");
+        reconciliation.reconcile();
+        Instant deadline = time("reconnect_deadline_at");
+
+        assertThat(signal("unavailable", publish)).isEqualTo(PublishSignalResult.HANDLED);
+
+        assertThat(status(publish)).isEqualTo("CLOSED");
+        assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+        assertThat(time("reconnect_deadline_at")).isEqualTo(deadline);
+    }
+
+    /** kick 응답 전에 끊김 Hook이 먼저 처리됐다. 직접 처리는 마감을 늘리지 않는다. */
+    @Test
+    void disconnectHookBeforeTheKickAnswerDoesNotExtendTheDeadline() {
+        Publish publish = live();
+        deactivate("DISABLED");
+        Instant[] deadline = new Instant[1];
+        duringKick = () -> {
+            signal("unavailable", publish);
+            deadline[0] = time("reconnect_deadline_at");
+        };
+
+        reconciliation.reconcile();
+
+        assertThat(status(publish)).isEqualTo("CLOSED");
+        assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+        assertThat(deadline[0]).isNotNull();
+        assertThat(time("reconnect_deadline_at")).isEqualTo(deadline[0]);
+    }
+
+    /**
+     * 송출 허용을 조회한 뒤 kick 전에 정지가 풀리고 송출이 새 세션으로 바뀌었다. kick은 옛 연결만 끊고 직접 처리는 새 세션의
+     * LIVE를 건드리지 않는다.
+     */
+    @Test
+    void newSessionStartedBeforeTheKickIsNotTouched() {
+        Publish old = live();
+        deactivate("DISABLED");
+        Publish[] current = new Publish[1];
+        duringKick = () -> {
+            jdbc.update("UPDATE members SET account_status = 'ACTIVE' WHERE id = ?", owner);
+            signal("unavailable", old);
+            current[0] = connecting();
+            signal("available", current[0]);
+            duringKick = () -> { };
+        };
+
+        reconciliation.reconcile();
+
+        assertThat(KICKED).containsExactly(old.connection());
+        assertThat(status(current[0])).isEqualTo("ACTIVE");
+        assertThat(broadcastStatus()).isEqualTo("LIVE");
+        assertThat(jdbc.queryForObject("SELECT active_stream_session_id FROM broadcasts WHERE id = ?", UUID.class,
+                broadcast)).isEqualTo(current[0].session());
+    }
+
+    /** 비ACTIVE가 이어지면 재연결은 허용되지 않고, 마감이 지나면 자동 종료가 방송을 끝낸다. */
+    @Test
+    void broadcastOfStillInactiveMemberIsNotReconnectedAndEndsAfterTheDeadline() {
+        live();
+        deactivate("DISABLED");
+        reconciliation.reconcile();
+        assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+        assertThat(broadcastQueries.checkPublishAllowance(broadcast, owner)).isEqualTo(PublishAllowance.MEMBER_INACTIVE);
+
+        jdbc.update("UPDATE broadcasts SET started_at = now() - interval '1 hour', interrupted_at = now() - interval "
+                + "'200 seconds', reconnect_deadline_at = now() - interval '20 seconds' WHERE id = ?", broadcast);
+        jdbc.update("UPDATE broadcast_stream_sessions SET used_at = now() - interval '1 hour'");
+        autoEnd.runOnce();
+
+        assertThat(broadcastStatus()).isEqualTo("ENDED");
+    }
+
+    /**
+     * 한계(ST-D050 (5)): 조회 뒤 kick 전에 정지가 풀려도 송출은 끊긴다. 방송은 INTERRUPTED이고, 재연결 조건을 충족하면 마감 전에
+     * 재연결로 복구할 수 있다.
+     */
+    @Test
+    void suspensionLiftedAfterTheLookupStillKicksButReconnectIsAllowed() {
+        Publish publish = live();
+        deactivate("DISABLED");
+        duringKick = () -> jdbc.update("UPDATE members SET account_status = 'ACTIVE' WHERE id = ?", owner);
+
+        reconciliation.reconcile();
+
+        assertThat(KICKED).containsExactly(publish.connection());
+        assertThat(status(publish)).isEqualTo("CLOSED");
+        assertThat(broadcastStatus()).isEqualTo("INTERRUPTED");
+        assertThat(broadcastQueries.checkPublishAllowance(broadcast, owner)).isEqualTo(PublishAllowance.ALLOWED);
+    }
+
     // ---- 지원 ----
 
     private record Publish(UUID session, UUID connection) {
@@ -469,6 +668,21 @@ class StreamReconciliationCycleIntegrationTest {
         return jdbc.queryForObject("SELECT status FROM stream_sessions WHERE id = ?", String.class, publish.session());
     }
 
+    private void deactivate(String accountStatus) {
+        if ("WITHDRAWN".equals(accountStatus)) {
+            jdbc.update("UPDATE members SET account_status = 'WITHDRAWN', username = NULL, password_hash = NULL "
+                    + "WHERE id = ?", owner);
+        } else {
+            jdbc.update("UPDATE members SET account_status = ? WHERE id = ?", accountStatus, owner);
+        }
+    }
+
+    private Instant time(String column) {
+        Timestamp value = jdbc.queryForObject("SELECT " + column + " FROM broadcasts WHERE id = ?", Timestamp.class,
+                broadcast);
+        return value == null ? null : value.toInstant();
+    }
+
     private String broadcastStatus() {
         return jdbc.queryForObject("SELECT status FROM broadcasts WHERE id = ?", String.class, broadcast);
     }
@@ -498,7 +712,10 @@ class StreamReconciliationCycleIntegrationTest {
             });
             server.createContext("/v3/webrtc/sessions/kick/", exchange -> {
                 UUID id = idOf(exchange.getRequestURI().getPath());
-                if (PUBLISHING.remove(id)) {
+                if (kickDown) {
+                    KICKED.add(id);
+                    write(exchange, 500, "{\"status\":\"error\",\"error\":\"boom\"}");
+                } else if (PUBLISHING.remove(id)) {
                     KICKED.add(id);
                     duringKick.run();
                     write(exchange, 200, "{\"status\":\"ok\"}");
