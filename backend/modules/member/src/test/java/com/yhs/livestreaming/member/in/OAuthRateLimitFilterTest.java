@@ -3,6 +3,7 @@ package com.yhs.livestreaming.member.in;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yhs.livestreaming.member.app.limit.RateLimitScope;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -14,9 +15,28 @@ import org.springframework.mock.web.MockHttpServletResponse;
 class OAuthRateLimitFilterTest {
 
     private final List<RateLimitScope> scopes = new ArrayList<>();
-    private final OAuthRateLimitFilter filter = new OAuthRateLimitFilter((scope, ip) -> scopes.add(scope),
+    private final List<String> clients = new ArrayList<>();
+    private final OAuthRateLimitFilter filter = new OAuthRateLimitFilter((scope, ip) -> {
+        scopes.add(scope);
+        clients.add(ip.value());
+    }, new ClientIpResolver(new MemberClientIpProperties(List.of("10.247.0.1")), Clock.systemUTC()),
             new OAuthRedirects(new MemberOAuthProperties("https://app.test", null, null,
                     new MemberOAuthProperties.Google("id", "secret", null, null, null, null))));
+
+    @Test
+    void usesTheSameClientIpResolutionAsTheAuthApi() throws Exception { // MB-T143, MB-D050 ⑧
+        MockHttpServletRequest request = request("", MemberOAuthProperties.CALLBACK_PATH);
+        request.setRemoteAddr("10.247.0.1");
+        request.addHeader("X-Forwarded-For", "198.51.100.23");
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        MockHttpServletRequest untrusted = request("", MemberOAuthProperties.CALLBACK_PATH);
+        untrusted.setRemoteAddr("192.0.2.50");
+        untrusted.addHeader("X-Forwarded-For", "198.51.100.23");
+        filter.doFilter(untrusted, new MockHttpServletResponse(), new MockFilterChain());
+
+        assertThat(clients).containsExactly("198.51.100.23", "192.0.2.50");
+    }
 
     @Test
     void startUsesTheOAuthStartScopeWithOrWithoutAContextPath() throws Exception {

@@ -63,6 +63,10 @@ member:
   # 관리자 상태·역할 변경 트랜잭션의 DB 잠금 대기 상한(MB-D037). 넘으면 409 MEMBER_ADMIN_CHANGE_CONFLICT.
   admin:
     lock-timeout: ${MEMBER_ADMIN_LOCK_TIMEOUT:3s}
+  # 클라이언트 IP 신뢰 프록시 대역(MB-D050~MB-D052). IP 리터럴·CIDR 쉼표 목록, 기본값은 빈 목록(직전 홉만 쓰고 X-Forwarded-For 무시).
+  # 직전 홉이 이 대역일 때만 X-Forwarded-For를 오른쪽부터 읽는다. 운영 값은 MB-U12에서 정한다. 호스트 이름·/0은 기동 실패.
+  client-ip:
+    trusted-proxies: ${MEMBER_CLIENTIP_TRUSTEDPROXIES:}
   oauth:
     public-base-url: ${MEMBER_OAUTH_PUBLIC_BASE_URL}
     google:

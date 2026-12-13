@@ -24,8 +24,8 @@ final class RedisKeys {
         return "auth:login:block:" + sha256(username);
     }
 
-    static String rateLimit(String scope, String clientIp) {
-        return "ratelimit:" + scope + ":" + sha256(clientIp);
+    static String rateLimit(String scope, String rateLimitSubject) {
+        return "ratelimit:" + scope + ":" + sha256(rateLimitSubject);
     }
 
     static String otpChallenge(String challengeId) {

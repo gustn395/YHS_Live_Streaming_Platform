@@ -73,6 +73,9 @@ class LoginApiIntegrationTest {
     @Autowired
     private PasswordHasher passwordHasher;
 
+    @Autowired
+    private com.yhs.livestreaming.member.in.MemberClientIpProperties clientIp;
+
     /** 실제 초기 발급 API로 받은 CSRF 토큰(G-D014). spring-security-test의 csrf()는 공유 컨텍스트의 저장소를 바꿔 쓰지 않는다. */
     private String csrfToken;
 
@@ -358,6 +361,8 @@ class LoginApiIntegrationTest {
 
     @Test
     void signupIsLimitedPerIpAndForwardedHeadersAreIgnored() throws Exception { // MB-T028, MB-D027: IP당 10분 20회
+        // 기본 설정(application.yml 빈 목록)은 어떤 직전 홉도 신뢰하지 않는다(MB-D050 ⑨, MB-T136)
+        assertThat(clientIp.trustedProxies()).isEmpty();
         for (int i = 1; i <= 20; i++) {
             mockMvc.perform(signupRequest("user%04d".formatted(i), "user" + i + "@example.com"))
                     .andExpect(status().isCreated());
