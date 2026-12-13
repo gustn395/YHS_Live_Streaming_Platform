@@ -257,17 +257,18 @@ class ManageBroadcastRenderingIntegrationTest {
     }
 
     @Test
-    void listShowsStudioLinkOnlyForReadyBroadcasts() throws Exception { // BC-D074
+    void listShowsStudioLinkOnlyForReadyAndInterruptedBroadcasts() throws Exception { // BC-D074, BC-D076
         long ready = insertBroadcast(owner, "준비 방송", "READY", "2026-12-04 15:30:00+00");
         insertBroadcast(owner, "라이브 방송", "LIVE", "2026-12-04 15:31:00+00");
-        insertBroadcast(owner, "중단 방송", "INTERRUPTED", "2026-12-04 15:32:00+00");
+        long interrupted = insertBroadcast(owner, "중단 방송", "INTERRUPTED", "2026-12-04 15:32:00+00");
         insertBroadcast(owner, "종료 방송", "ENDED", "2026-12-04 15:33:00+00");
 
         String body = send(get("/manage/broadcasts").header("Cookie", accessCookie)).body();
 
         assertThat(body).contains("라이브 방송", "중단 방송", "종료 방송")
                 .containsOnlyOnce("<a href=\"/app/broadcasts/" + ready + "/studio\">방송하기</a>")
-                .containsOnlyOnce("/studio");
+                .containsOnlyOnce("<a href=\"/app/broadcasts/" + interrupted + "/studio\">다시 연결</a>");
+        assertThat(body.split("/studio", -1)).hasSize(3); // 스튜디오 링크는 위 두 개뿐이다(LIVE·ENDED 없음)
     }
 
     @Test

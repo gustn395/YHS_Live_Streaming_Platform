@@ -427,3 +427,51 @@ describe('화면 꺼짐 방지(FE-D123)', () => {
     expect(studio.getState().wakeLockUnavailable).toBe(false);
   });
 });
+
+// FE-T100 (2): 카메라 방송의 재연결(FE-D130)과 종료 중 재연결 취소(FE-D132 (5)).
+describe('재연결', () => {
+  const paths = () => request.mock.calls.map((call) => ((call as unknown[])[0] as { path: string }).path);
+
+  it('연결이 실패한 뒤 쓰던 카메라와 같은 믹서 출력 트랙으로 재연결한다', async () => {
+    const { studio, stream } = await publishing();
+    const firstSent = sent();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    studio.reconnect();
+    await flush();
+    expect(paths()).toEqual(['/v1/broadcasts/5/start', '/v1/broadcasts/5/reconnect']);
+    expect(sent().getVideoTracks()[0]).toBe(video(stream));
+    expect(sent().getAudioTracks()[0]).toBe(firstSent.getAudioTracks()[0]);
+    expect(ended(stream)).toBe(false);
+  });
+
+  it('끊긴 채 남은 연결을 재연결로 바꾸는 동안 화면 꺼짐 방지를 풀지 않는다', async () => {
+    const lock = new FakeWakeLock();
+    wake.request.mockResolvedValueOnce(lock);
+    const { studio, stream } = await publishing();
+    emit({ kind: 'disconnected' });
+    studio.reconnect();
+    await flush();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(paths()).toEqual(['/v1/broadcasts/5/start', '/v1/broadcasts/5/reconnect']);
+    emit({ kind: 'connected' });
+    expect(lock.release).not.toHaveBeenCalled();
+    expect(sent().getVideoTracks()[0]).toBe(video(stream));
+    expect(ended(stream)).toBe(false);
+  });
+
+  it('카메라가 없으면 재연결하지 않는다', async () => {
+    create().reconnect();
+    await flush();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('재연결 중에 취소하면 그 시도만 멈추고 카메라는 유지한다', async () => {
+    const { studio, stream } = await opened();
+    studio.reconnect();
+    await flush();
+    studio.cancelReconnect();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(studio.getState().publish).toEqual({ kind: 'idle' });
+    expect(ended(stream)).toBe(false);
+  });
+});

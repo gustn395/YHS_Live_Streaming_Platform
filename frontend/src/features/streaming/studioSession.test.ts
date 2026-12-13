@@ -506,3 +506,41 @@ describe('정리', () => {
     expect(listener).not.toHaveBeenCalled();
   });
 });
+
+// FE-T100 (2): 재연결(FE-D130)과 종료 중 재연결 취소(FE-D132 (5)).
+describe('재연결', () => {
+  const paths = () => request.mock.calls.map((call) => (call as unknown[])[0] as { path: string }).map((o) => o.path);
+
+  it('연결이 실패한 뒤 쓰던 화면과 같은 믹서 출력 트랙으로 재연결 API와 새 연결을 맺는다', async () => {
+    const { studio, stream } = await publishing();
+    const firstSent = sent();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    studio.reconnect();
+    await flush();
+    expect(paths()).toEqual(['/v1/broadcasts/5/start', '/v1/broadcasts/5/reconnect']);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(sent().getVideoTracks()[0]).toBe(video(stream));
+    expect(sent().getAudioTracks()[0]).toBe(firstSent.getAudioTracks()[0]);
+    expect(allEnded(stream)).toBe(false);
+  });
+
+  it('화면이 없거나 공유가 끝났으면 재연결하지 않는다', async () => {
+    const studio = create();
+    studio.reconnect();
+    const { studio: ended, stream } = await selected();
+    video(stream).endByUser();
+    ended.reconnect();
+    await flush();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('재연결 중에 취소하면 그 시도만 멈추고 캡처는 유지한다', async () => {
+    const { studio, stream } = await selected();
+    studio.reconnect();
+    await flush();
+    studio.cancelReconnect();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(studio.getState().publish).toEqual({ kind: 'idle' });
+    expect(allEnded(stream)).toBe(false);
+  });
+});

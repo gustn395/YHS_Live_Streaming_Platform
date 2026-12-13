@@ -1106,28 +1106,49 @@ describe('시청 영역 (FE-T097)', () => {
     expect(video()).not.toBeNull();
   });
 
-  it('INTERRUPTED면 연결을 닫고, LIVE로 돌아와도 다시 연결을 눌러야 연결한다', async () => {
+  it('INTERRUPTED면 연결을 닫고, LIVE로 돌아오면 누르지 않아도 한 번 다시 연결한다(FE-D131)', async () => {
     onDetail((n) => HttpResponse.json(body(1, n === 2 ? interrupted('10:08:00') : live)));
-    const { user } = await watch();
+    await watch();
     await advance(5_000);
     expect(await screen.findByText(W.interrupted)).toBeInTheDocument();
     expect(closes[0]).toHaveBeenCalledTimes(1);
     expect(video()).toBeNull();
     expect(button(W.reconnect)).toBeNull();
     await advance(5_000);
-    expect(await screen.findByText(W.manual)).toBeInTheDocument();
-    expect(start).toHaveBeenCalledTimes(1);
-    await user.click(button(W.reconnect)!);
     await started(2);
+    await advance(5_000);
+    expect(start).toHaveBeenCalledTimes(2);
   });
 
-  it('INTERRUPTED로 들어왔으면 LIVE가 돼도 다시 연결을 눌러야 연결한다', async () => {
+  it('INTERRUPTED로 들어왔어도 LIVE가 되면 한 번 자동으로 연결한다(FE-D131 (1))', async () => {
     onDetail((n) => HttpResponse.json(body(1, n === 1 ? interrupted('10:08:00') : live)));
     renderApp('/broadcasts/1');
     await screen.findByText(W.interrupted);
-    await advance(5_000);
-    expect(await screen.findByText(W.manual)).toBeInTheDocument();
     expect(playbackCalls).toEqual([]);
+    await advance(5_000);
+    await started(1);
+  });
+
+  it('자동 복구가 실패하면 다시 시도하지 않고 다시 연결을 안내하며, 다음 LIVE 복귀에서 다시 한 번 연결한다', async () => {
+    let current: Record<string, unknown> = live;
+    onDetail(() => HttpResponse.json(body(1, current)));
+    await watch();
+    current = interrupted('10:08:00');
+    await advance(5_000);
+    await screen.findByText(W.interrupted);
+    current = live;
+    await advance(5_000);
+    await started(2);
+    await lost();
+    await screen.findByText(W.failed);
+    await advance(5_000);
+    expect(start).toHaveBeenCalledTimes(2);
+    current = interrupted('10:08:00');
+    await advance(5_000);
+    await screen.findByText(W.interrupted);
+    current = live;
+    await advance(5_000);
+    await started(3);
   });
 
   it('ENDED면 연결을 닫고 다시 연결을 보이지 않는다', async () => {
