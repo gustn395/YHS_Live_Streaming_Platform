@@ -176,6 +176,7 @@
 | 2026-12-11 (#115, ④ 뒤) | (Streaming ST-FE-02) `.\gradlew.bat :app:test --tests '*ManageBroadcastRenderingIntegrationTest'` (RED → GREEN) | 14건 중 1 실패(의도, 링크 없음) → 14건 통과 | BC-T048, BC-D074 |
 | 2026-12-11 (#115, Commit 직전) | `.\gradlew.bat :app:build`(clean 없음) | 성공(exit 0). app 552건 통과, 실패·오류·건너뜀 0 | |
 | — | 외부 Tomcat 11 plain WAR 실제 배포·렌더링 검증 (#91 BC-T075) | 미실행 | 1라운드 Q5=a. 근거: JSP 명세상 page encoding은 지시자가 있는 파일 단위로 적용되어 실행 환경(내장·외부 Tomcat)과 무관하다. 위 행은 패키징 검증이며 외부 Tomcat 실행 결과가 아니다 |
+| 2026-12-12 (#126, ④ 뒤) | (Streaming ST-FE-05) `.\gradlew.bat :app:test --tests '*ManageBroadcastRenderingIntegrationTest'` (RED → GREEN) | 14건 중 1 실패(의도, INTERRUPTED 링크 없음) → 14건 통과. S6 리뷰 반영(주석) 뒤 `--rerun` 14건 통과 | BC-T048, BC-D076 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 

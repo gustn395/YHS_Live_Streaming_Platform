@@ -60,10 +60,14 @@ const PREPARED = {
 const publishMock = vi.mocked(startPublish);
 const close = vi.fn<() => Promise<SessionCleanup>>();
 let media: ReturnType<typeof installFakeMedia>;
-let respondDetail: () => Response;
+let respondDetail: () => Response | Promise<Response>;
 let respondStart: () => Response | Promise<Response>;
+let respondReconnect: () => Response | Promise<Response>;
+let respondStop: () => Response | Promise<Response>;
 let detailCalls = 0;
 let startCalls = 0;
+let reconnectCalls = 0;
+let stopCalls = 0;
 let csrf = 0;
 
 const emit = (state: MediaConnectionState) => act(() => (publishMock.mock.calls.at(-1)?.[0] as PublishOptions).onStateChange(state));
@@ -120,8 +124,12 @@ beforeEach(() => {
   publishMock.mockImplementation(() => ({ close, replaceVideoTrack: () => Promise.resolve() }));
   detailCalls = 0;
   startCalls = 0;
+  reconnectCalls = 0;
+  stopCalls = 0;
   respondDetail = () => HttpResponse.json(detail('READY'));
   respondStart = () => HttpResponse.json(PREPARED, { status: 201 });
+  respondReconnect = () => HttpResponse.json({ ...PREPARED, publishCredential: 'fresh' }, { status: 201 });
+  respondStop = () => HttpResponse.json({ broadcastId: 5, status: 'ENDED', mediaStopped: true });
   server.use(
     http.get('*/api/v1/members/me', () => HttpResponse.json(ME)),
     http.post('*/api/v1/auth/refresh', () => problem(401, 'AUTH_REFRESH_INVALID')),
@@ -138,6 +146,14 @@ beforeEach(() => {
     http.post('*/api/v1/broadcasts/5/start', () => {
       startCalls += 1;
       return respondStart();
+    }),
+    http.post('*/api/v1/broadcasts/5/reconnect', () => {
+      reconnectCalls += 1;
+      return respondReconnect();
+    }),
+    http.post('*/api/v1/broadcasts/5/stop', () => {
+      stopCalls += 1;
+      return respondStop();
     }),
   );
 });
@@ -162,11 +178,52 @@ describe('진입', () => {
     expect(screen.queryByRole('button', { name: T.selectScreen })).toBeNull();
   });
 
-  it.each(['LIVE', 'INTERRUPTED', 'ENDED'] as const)('%s 방송이면 시작할 수 없다고 안내한다', async (status) => {
-    respondDetail = () => HttpResponse.json(detail(status));
+  it('ENDED 방송이면 송출할 수 없다고 안내한다', async () => {
+    respondDetail = () => HttpResponse.json(detail('ENDED'));
     renderApp();
     expect(await screen.findByText(T.notReady)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: T.selectScreen })).toBeNull();
+  });
+
+  it('INTERRUPTED 방송이면 들어와 캡처한 뒤 다시 연결할 수 있다(FE-D129)', async () => {
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    const app = renderApp();
+    await screen.findByRole('heading', { name: '내 방송 5' });
+    expect(button(T.reconnect)).toBeDisabled();
+    expect(screen.getByText(T.reconnectNeedsCapture)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: T.start })).toBeNull();
+    media.mediaDevices.getDisplayMedia.mockResolvedValueOnce(screenStream(true));
+    await app.user.click(button(T.selectScreen));
+    await waitFor(() => expect(button(T.reconnect)).toBeEnabled());
+    await app.user.click(button(T.reconnect));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
+    expect(reconnectCalls).toBe(1);
+    expect(startCalls).toBe(0);
+    expect((publishMock.mock.calls[0]?.[0] as PublishOptions).credential).toBe('fresh');
+  });
+
+  it('LIVE 방송이면 안내와 상태 조회만 하고, INTERRUPTED가 확인되면 캡처를 연다(FE-D129)', async () => {
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    renderApp();
+    expect(await screen.findByText(T.liveWaiting)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: T.selectScreen })).toBeNull();
+    expect(screen.queryByRole('button', { name: T.end })).toBeNull();
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    expect(await screen.findByRole('button', { name: T.selectScreen })).toBeInTheDocument();
+  });
+
+  it('LIVE 대기 중 상태 조회가 실패하면 알리고 다시 시도할 수 있다', async () => {
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    const { user } = renderApp();
+    await screen.findByText(T.liveWaiting);
+    respondDetail = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    await poll();
+    expect(await screen.findByText(BROADCAST_DETAIL_TEXT.staleWarning)).toBeInTheDocument();
+    expect(screen.getByText(T.liveWaiting)).toBeInTheDocument();
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await user.click(button(BROADCAST_DETAIL_TEXT.retry));
+    expect(await screen.findByRole('button', { name: T.selectScreen })).toBeInTheDocument();
   });
 
   it('없는 방송과 요청할 수 없는 ID를 안내한다', async () => {
@@ -261,6 +318,14 @@ describe('송출', () => {
     expect(button(T.stop)).toBeInTheDocument();
   });
 
+  it('송출 서버 장애(503)는 다른 송출 진행 중과 구분해 안내한다', async () => {
+    respondStart = () => problem(503, 'MEDIA_SERVER_UNAVAILABLE');
+    const { user } = await selected();
+    await user.click(button(T.start));
+    expect(await screen.findByText(/송출 서버에 일시적으로 연결할 수 없습니다/)).toBeInTheDocument();
+    expect(screen.queryByText(/다른 송출이 진행 중/)).toBeNull();
+  });
+
   it('송출 준비가 거부되면 이유를 안내하고 다시 시작할 수 있다', async () => {
     respondStart = () => problem(409, 'STREAM_SESSION_IN_USE');
     const { user } = await selected();
@@ -269,7 +334,7 @@ describe('송출', () => {
     expect(button(T.start)).toBeEnabled();
   });
 
-  it('연결이 끊겨도 방송 종료로 단정하지 않고, 서버가 READY가 아니면 다시 시작을 막는다', async () => {
+  it('연결이 끊겨도 방송 종료로 단정하지 않고, 서버가 INTERRUPTED가 되면 시작 대신 다시 연결을 보인다', async () => {
     await publishing();
     const failure = { kind: 'connection-failed' } as const;
     emit({ kind: 'failed', failure });
@@ -277,8 +342,8 @@ describe('송출', () => {
     expect(screen.getByText(T.broadcastStatus('방송 예정'))).toBeInTheDocument();
     respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
     await poll();
-    expect(await screen.findByText(T.cannotStart)).toBeInTheDocument();
-    expect(button(T.start)).toBeDisabled();
+    expect(await screen.findByRole('button', { name: T.reconnect })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: T.start })).toBeNull();
     expect(screen.queryByText(T.ended)).toBeNull();
   });
 
@@ -293,7 +358,7 @@ describe('송출', () => {
     expect(allEnded(stream) || allEnded(mic)).toBe(false);
     respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
     await poll();
-    await waitFor(() => expect(button(T.start)).toBeDisabled());
+    await screen.findByRole('button', { name: T.reconnect });
     await user.click(button(T.releaseCapture));
     expect(allEnded(stream) && allEnded(mic)).toBe(true);
     expect(FakeAudioContext.all.every((c) => c.state === 'closed')).toBe(true);
@@ -793,5 +858,340 @@ describe('카메라 방송(FE-T096)', () => {
     expect(await screen.findByText(T.ended)).toBeInTheDocument();
     expect(close).toHaveBeenCalledTimes(1);
     expect(allEnded(stream)).toBe(true);
+  });
+});
+
+// FE-T100 (2)·(4): 방송자 재연결(FE-D130)
+describe('재연결', () => {
+  async function interrupted() {
+    const app = await publishing();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    return app;
+  }
+
+  it('서버가 아직 LIVE면 끊김을 확인하는 중이라고 안내하고 재연결을 보내지 않는다', async () => {
+    await interrupted();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    expect(await screen.findByText(T.checkingDisconnect)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: T.reconnect })).toBeNull();
+    expect(reconnectCalls).toBe(0);
+  });
+
+  it('INTERRUPTED면 남은 시간과 함께 다시 연결하고, 여러 번 눌러도 요청과 연결은 하나다', async () => {
+    const { user, stream } = await interrupted();
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    expect(await screen.findByText(/2999/)).toBeInTheDocument();
+    await user.dblClick(button(T.reconnect));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
+    expect(reconnectCalls).toBe(1);
+    expect((publishMock.mock.calls[1]?.[0] as PublishOptions).stream.getVideoTracks()[0]).toBe(stream.getVideoTracks()[0]);
+    emit({ kind: 'connected' });
+    expect(screen.getByText(publishText({ kind: 'connected' }))).toBeInTheDocument();
+  });
+
+  it('재연결이 거부되면 이유를 안내하고 캡처를 유지해 다시 시도할 수 있다', async () => {
+    respondReconnect = () => problem(503, 'MEDIA_SERVER_UNAVAILABLE');
+    const { user, stream } = await interrupted();
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    await user.click(await screen.findByRole('button', { name: T.reconnect }));
+    expect(await screen.findByText(/송출 서버에 일시적으로 연결할 수 없습니다/)).toBeInTheDocument();
+    expect(allEnded(stream)).toBe(false);
+    respondReconnect = () => problem(409, 'STREAM_RECONNECT_EXPIRED');
+    await user.click(button(T.reconnect));
+    expect(await screen.findByText(/재연결 가능 시간이 지나/)).toBeInTheDocument();
+    expect(reconnectCalls).toBe(2);
+  });
+
+  it('송출을 중단해 캡처를 모두 끈 뒤에도 INTERRUPTED면 다시 캡처해 재연결한다', async () => {
+    const { user, stream } = await publishing();
+    await user.click(button(T.stop));
+    await user.click(button(T.confirmStop));
+    expect(allEnded(stream)).toBe(true);
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    expect(await screen.findByRole('button', { name: T.reconnect })).toBeDisabled();
+    expect(screen.getByText(T.reconnectNeedsCapture)).toBeInTheDocument();
+    const next = screenStream(true);
+    media.mediaDevices.getDisplayMedia.mockResolvedValueOnce(next);
+    await user.click(button(T.selectScreen));
+    await waitFor(() => expect(button(T.reconnect)).toBeEnabled());
+    await user.click(button(T.reconnect));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
+    expect(reconnectCalls).toBe(1);
+    expect((publishMock.mock.calls[1]?.[0] as PublishOptions).stream.getVideoTracks()[0]).toBe(next.getVideoTracks()[0]);
+  });
+
+  it('연결이 끊긴 채 남아 있어도 서버가 INTERRUPTED면 그 연결을 닫고 같은 캡처로 다시 연결한다', async () => {
+    const { user, stream } = await publishing();
+    emit({ kind: 'disconnected' });
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    expect(screen.queryByRole('button', { name: T.reconnect })).toBeNull();
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    await user.dblClick(await screen.findByRole('button', { name: T.reconnect }));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
+    expect(reconnectCalls).toBe(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect((publishMock.mock.calls[1]?.[0] as PublishOptions).stream.getVideoTracks()[0]).toBe(stream.getVideoTracks()[0]);
+    // 누른 다시 연결 버튼이 사라지므로 포커스를 송출 중단 버튼으로 옮긴다
+    expect(button(T.stop)).toHaveFocus();
+  });
+
+  it('끊긴 채 남은 연결이 있어도 화면 공유가 끝났으면 다시 고르라고 안내한다', async () => {
+    const { stream } = await publishing();
+    emit({ kind: 'disconnected' });
+    act(() => stream.tracks.forEach((t) => t.endByUser()));
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    expect(await screen.findByRole('button', { name: T.reconnect })).toBeDisabled();
+    expect(screen.getByText(T.reconnectNeedsCapture)).toBeInTheDocument();
+  });
+
+  it('캡처가 없어 조회가 실패로 멈추면 마감 뒤 확인 중이라고 하지 않고 새로고침을 안내한다', async () => {
+    respondDetail = () => HttpResponse.json({ ...detail('INTERRUPTED'), reconnectDeadlineAt: '2020-01-01T00:00:00Z' });
+    await ready();
+    respondDetail = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    await poll();
+    expect(await screen.findByText(BROADCAST_DETAIL_TEXT.expiredStale)).toBeInTheDocument();
+    expect(screen.queryByText(BROADCAST_DETAIL_TEXT.expired)).toBeNull();
+  });
+
+  it('마감이 지났으면 다시 연결을 끄고 ENDED로 단정하지 않는다', async () => {
+    await interrupted();
+    respondDetail = () => HttpResponse.json({ ...detail('INTERRUPTED'), reconnectDeadlineAt: '2020-01-01T00:00:00Z' });
+    await poll();
+    await waitFor(() => expect(button(T.reconnect)).toBeDisabled());
+    expect(screen.queryByText(T.ended)).toBeNull();
+    expect(screen.getByText(T.broadcastStatus('재연결 대기'))).toBeInTheDocument();
+  });
+});
+
+// FE-T101: 송출 중단과 방송 종료(FE-D132)
+describe('방송 종료', () => {
+  async function confirmEnd(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(button(T.end));
+    expect(screen.getByText(T.confirmEndBody)).toBeInTheDocument();
+    await user.click(button(T.confirmEnd));
+  }
+
+  it('송출 중단 확인은 마감 전 다시 연결할 수 있다고 안내한다', async () => {
+    const { user } = await publishing();
+    await user.click(button(T.stop));
+    expect(screen.getByText(T.confirmBody)).toBeInTheDocument();
+    expect(T.confirmBody).toMatch(/다시 연결/);
+  });
+
+  it('LIVE 방송은 확인을 받은 뒤 종료하고, 연결·캡처를 정리하고 종료를 표시한다', async () => {
+    const { user, stream } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    await user.click(await screen.findByRole('button', { name: T.end }));
+    await user.click(button(T.keep));
+    expect(stopCalls).toBe(0);
+    await confirmEnd(user);
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(stopCalls).toBe(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(allEnded(stream)).toBe(true);
+    expect(screen.queryByRole('button', { name: T.end })).toBeNull();
+    expect(screen.queryByText(T.endedMediaUnconfirmed)).toBeNull();
+  });
+
+  it('종료가 확정된 뒤 늦게 온 상태 조회의 LIVE가 종료 표시를 덮지 않는다', async () => {
+    const { user } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    await confirmEnd(user);
+    await screen.findByText(T.ended);
+    await poll();
+    expect(screen.getByText(T.ended)).toBeInTheDocument();
+    expect(screen.getByText(T.broadcastStatus('방송 종료'))).toBeInTheDocument();
+  });
+
+  it('연결 정리를 확인하지 못한 종료를 안내한다', async () => {
+    respondStop = () => HttpResponse.json({ broadcastId: 5, status: 'ENDED', mediaStopped: false });
+    const { user } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    await confirmEnd(user);
+    expect(await screen.findByText(T.endedMediaUnconfirmed)).toBeInTheDocument();
+  });
+
+  it('종료 요청 중에는 송출을 유지하고 다시 보내지 않는다', async () => {
+    const pending = deferred<Response>();
+    respondStop = () => pending.promise;
+    const { user, stream } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    await confirmEnd(user);
+    await waitFor(() => expect(stopCalls).toBe(1));
+    expect(button(T.end)).toHaveAttribute('aria-disabled', 'true');
+    await user.click(button(T.end));
+    expect(dialog()).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    expect(allEnded(stream)).toBe(false);
+    pending.resolve(HttpResponse.json({ broadcastId: 5, status: 'ENDED', mediaStopped: true }));
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(stopCalls).toBe(1);
+  });
+
+  it('종료가 실패하면 송출을 유지하고 상태를 한 번 확인하며 다시 보내지 않는다', async () => {
+    respondStop = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    const { user, stream } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    const before = detailCalls;
+    await confirmEnd(user);
+    expect(await screen.findByText(T.endFailed)).toBeInTheDocument();
+    await waitFor(() => expect(detailCalls).toBe(before + 1));
+    expect(stopCalls).toBe(1);
+    expect(allEnded(stream)).toBe(false);
+    expect(button(T.end)).toBeEnabled();
+  });
+
+  it('종료 실패 안내는 송출이 유지된다고 단정하지 않고, 거부 이유가 있으면 함께 보인다', async () => {
+    respondStop = () => problem(409, 'STREAM_NOT_STOPPABLE');
+    const { user } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    await confirmEnd(user);
+    expect(await screen.findByText(/지금은 종료할 수 없는 방송입니다/)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(T.endFailed))).toBeInTheDocument();
+    expect(T.endFailed).not.toMatch(/송출은 유지/);
+  });
+
+  it('종료 실패 뒤 상태 확인마저 실패하면 종료로 단정하지 않는다', async () => {
+    respondStop = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    const { user, stream } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    const before = detailCalls;
+    respondDetail = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    await confirmEnd(user);
+    await waitFor(() => expect(detailCalls).toBe(before + 1));
+    expect(await screen.findByText(BROADCAST_DETAIL_TEXT.staleWarning)).toBeInTheDocument();
+    expect(screen.queryByText(T.ended)).toBeNull();
+    expect(screen.getByText(T.broadcastStatus('방송 중'))).toBeInTheDocument();
+    expect(allEnded(stream)).toBe(false);
+  });
+
+  it('종료가 실패했지만 상태 확인이 ENDED면 모두 정리한다', async () => {
+    respondStop = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    const { user, stream } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    respondDetail = () => HttpResponse.json(detail('ENDED'));
+    await confirmEnd(user);
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(allEnded(stream)).toBe(true);
+    expect(stopCalls).toBe(1);
+    // 확인된 ENDED가 앞선 종료 실패 안내를 대신한다
+    expect(screen.queryByText(new RegExp(T.endFailed))).toBeNull();
+  });
+
+  it('종료 응답을 잃었을 때 진행 중이던 상태 조회가 실패해도 종료 확인 조회는 한 번 한다', async () => {
+    respondStop = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    const { user, stream } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    await user.click(button(T.stop));
+    await user.click(button(T.confirmStop));
+    expect(allEnded(stream)).toBe(true);
+    // 캡처가 없어 실패하면 자동 조회가 멈추는 상태에서, 종료 전에 시작한 조회가 종료 실패 뒤 실패한다
+    const inFlight = deferred<Response>();
+    respondDetail = () => inFlight.promise;
+    const before = detailCalls;
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(detailCalls).toBe(before + 1));
+    await user.click(button(T.end));
+    await user.click(button(T.confirmEnd));
+    expect(await screen.findByText(new RegExp(T.endFailed))).toBeInTheDocument();
+    respondDetail = () => HttpResponse.json(detail('ENDED'));
+    inFlight.resolve(problem(500, 'COMMON_INTERNAL_ERROR'));
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(detailCalls).toBe(before + 2);
+    expect(stopCalls).toBe(1);
+  });
+
+  it('종료 전에 시작한 조회가 성공해도 그 응답으로 종료 확인을 끝내지 않고 한 번 더 조회한다', async () => {
+    respondStop = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    const { user } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    const inFlight = deferred<Response>();
+    respondDetail = () => inFlight.promise;
+    const before = detailCalls;
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(detailCalls).toBe(before + 1));
+    await user.click(button(T.end));
+    await user.click(button(T.confirmEnd));
+    expect(await screen.findByText(new RegExp(T.endFailed))).toBeInTheDocument();
+    respondDetail = () => HttpResponse.json(detail('ENDED'));
+    inFlight.resolve(HttpResponse.json(detail('LIVE')));
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    expect(detailCalls).toBe(before + 2);
+  });
+
+  it('종료가 실패했지만 상태 확인이 404면 모두 정리한다', async () => {
+    respondStop = () => problem(500, 'COMMON_INTERNAL_ERROR');
+    const { user, stream } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    respondDetail = () => problem(404, 'BROADCAST_NOT_FOUND');
+    await confirmEnd(user);
+    expect(await screen.findByText(BROADCAST_DETAIL_TEXT.notFound)).toBeInTheDocument();
+    expect(allEnded(stream)).toBe(true);
+  });
+
+  it('재연결 중에 종료하면 재연결만 취소하고 늦은 재연결 응답으로 연결하지 않는다', async () => {
+    const reconnecting = deferred<Response>();
+    respondReconnect = () => reconnecting.promise;
+    const { user } = await publishing();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    await user.click(await screen.findByRole('button', { name: T.reconnect }));
+    await waitFor(() => expect(reconnectCalls).toBe(1));
+    await confirmEnd(user);
+    expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    reconnecting.resolve(HttpResponse.json(PREPARED, { status: 201 }));
+    await act(() => reconnecting.promise);
+    expect(publishMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('종료 중에는 다시 연결을 보내지 않는다', async () => {
+    const pending = deferred<Response>();
+    respondStop = () => pending.promise;
+    const { user } = await publishing();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    await screen.findByRole('button', { name: T.reconnect });
+    await confirmEnd(user);
+    await waitFor(() => expect(stopCalls).toBe(1));
+    expect(button(T.reconnect)).toBeDisabled();
+    expect(reconnectCalls).toBe(0);
+  });
+
+  it('종료 확인 중 화면 이동을 확인하다 취소하면 송출 중단 버튼으로 포커스를 돌린다', async () => {
+    const { user } = await publishing();
+    respondDetail = () => HttpResponse.json(detail('LIVE'));
+    await poll();
+    await user.click(await screen.findByRole('button', { name: T.end }));
+    await user.click(screen.getByRole('link', { name: LAYOUT_TEXT.myInfo }));
+    await user.click(button(T.keep));
+    expect(button(T.stop)).toHaveFocus();
+  });
+
+  it('화면을 떠나면 송출 중단으로 처리하고 종료 API를 보내지 않는다', async () => {
+    const { user, router } = await publishing();
+    await user.click(screen.getByRole('link', { name: LAYOUT_TEXT.myInfo }));
+    await user.click(button(T.confirmLeave));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/me'));
+    expect(stopCalls).toBe(0);
   });
 });

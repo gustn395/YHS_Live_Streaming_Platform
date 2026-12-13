@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
 import type { BroadcastDetail } from '../broadcast/broadcastApi';
+import type { EndingState } from './broadcastEnding';
 import { STATUS_BADGE } from '../broadcast/broadcastDisplay';
 import { BROADCAST_DETAIL_TEXT } from '../broadcast/broadcastText';
 import { createStudioSession, type StudioSessionState } from './studioSession';
@@ -14,14 +15,18 @@ interface PcStudioProps {
   broadcast: BroadcastDetail;
   /** 화면·마이크를 쓰거나 송출 중인지 알린다(FE-D118). 같은 함수를 계속 넘겨야 한다. */
   onActiveChange: (active: boolean) => void;
+  /** 상태 자동 조회가 살아 있는가(FE-D103 (3)). */
+  autoRefresh: boolean;
+  ending: EndingState;
+  onEnd: () => void;
 }
 
 /** 지금 시청자에게 나갈 소리가 하나라도 있는가. */
 const hasSound = ({ screen, microphone, microphoneMuted }: StudioSessionState) => screen?.hasAudio === true || (microphone !== null && !microphoneMuted);
 
 /** PC 방송 스튜디오(FE-D113~FE-D117). 방송 상태(broadcast)는 서버 응답이고, 이 화면은 그 상태를 추정하지 않는다. */
-export function PcStudio({ client, broadcast, onActiveChange }: PcStudioProps) {
-  const { id, status } = broadcast;
+export function PcStudio({ client, broadcast, onActiveChange, autoRefresh, ending, onEnd }: PcStudioProps) {
+  const { id, status, reconnectDeadlineAt } = broadcast;
   const [studio] = useState(() => createStudioSession({ client, broadcastId: id }));
   const state = useSyncExternalStore(studio.subscribe, studio.getState);
 
@@ -33,6 +38,10 @@ export function PcStudio({ client, broadcast, onActiveChange }: PcStudioProps) {
 
   useEffect(() => onActiveChange(active), [active, onActiveChange]);
   useEffect(() => () => studio.release(), [studio]);
+  // 종료 요청 중에는 진행 중인 재연결만 취소하고 정상 송출은 유지한다(FE-D132 (5))
+  useEffect(() => {
+    if (ending.kind === 'ending') studio.cancelReconnect();
+  }, [ending, studio]);
   // 서버가 종료를 확정했을 때만 정리한다. 조회 실패는 상태가 바뀌지 않아 여기에 오지 않는다.
   useEffect(() => {
     if (ended) studio.release();
@@ -68,10 +77,15 @@ export function PcStudio({ client, broadcast, onActiveChange }: PcStudioProps) {
           <PublishControls
             publish={publish}
             status={status}
+            deadline={reconnectDeadlineAt}
+            autoRefresh={autoRefresh}
+            ending={ending}
             ready={screen !== null && !screen.ended && !selecting}
             capturing={capturing}
             releaseText={STUDIO_TEXT.releaseCapture}
             onStart={studio.start}
+            onReconnect={studio.reconnect}
+            onEnd={onEnd}
             onRelease={studio.release}
           />
         </>

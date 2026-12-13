@@ -27,6 +27,13 @@ export interface StreamStatus {
   publishConfirmed: boolean;
 }
 
+/** 방송 종료 결과(StreamStopResponse, ST-D036). mediaStopped=false는 송출 연결 차단을 확인하지 못했다는 뜻이지 방송이 끝나지 않았다는 뜻이 아니다. */
+export interface StoppedBroadcast {
+  broadcastId: number;
+  status: 'ENDED';
+  mediaStopped: boolean;
+}
+
 /** 상태가 빠지면 컴파일되지 않는다. */
 const STATUSES: Record<BroadcastStatus, true> = { READY: true, LIVE: true, INTERRUPTED: true, ENDED: true };
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -70,6 +77,13 @@ function parseStatus(data: unknown, status: number, broadcastId: number): Stream
   return { broadcastId, status: broadcastStatus(state), publishConfirmed };
 }
 
+function parseStopped(data: unknown, status: number, broadcastId: number): StoppedBroadcast {
+  const { status: state, mediaStopped } = fieldsOf(data, status, 200, broadcastId);
+  if (state !== 'ENDED') throw new Error('종료 응답 상태 오류');
+  if (typeof mediaStopped !== 'boolean') throw new Error('mediaStopped 형식 오류');
+  return { broadcastId, status: 'ENDED', mediaStopped };
+}
+
 const withSignal = (signal: AbortSignal | undefined) => (signal === undefined ? {} : { signal });
 
 /** 송출 준비(ST-D020). 소유자만 쓰는 session 범위 요청이고, 상태를 바꾸므로 자동으로 다시 보내지 않는다(FE-D047). */
@@ -77,6 +91,21 @@ export function prepareStream(client: ApiClient, broadcastId: number, signal?: A
   return client.request(
     { method: 'post', path: `/v1/broadcasts/${broadcastId}/start`, authScope: 'session', ...withSignal(signal) },
     (data, status) => parsePrepared(data, status, broadcastId),
+  );
+}
+
+/** 재연결(ST-D035). 성공 응답은 송출 준비와 같은 새 1회용 자격증명이다. 상태를 바꾸므로 자동으로 다시 보내지 않는다(FE-D047, FE-D130). */
+export function reconnectStream(client: ApiClient, broadcastId: number, signal?: AbortSignal): Promise<PreparedStream> {
+  return client.request(
+    { method: 'post', path: `/v1/broadcasts/${broadcastId}/reconnect`, authScope: 'session', ...withSignal(signal) },
+    (data, status) => parsePrepared(data, status, broadcastId),
+  );
+}
+
+/** 방송 종료(ST-D036). 실패해도 자동으로 다시 보내지 않는다(FE-D132 (4)). */
+export function stopBroadcast(client: ApiClient, broadcastId: number): Promise<StoppedBroadcast> {
+  return client.request({ method: 'post', path: `/v1/broadcasts/${broadcastId}/stop`, authScope: 'session' }, (data, status) =>
+    parseStopped(data, status, broadcastId),
   );
 }
 
@@ -96,12 +125,16 @@ export function fetchStreamStatus(client: ApiClient, broadcastId: number, signal
   );
 }
 
-/** Streaming API의 업무 오류(ST-D023)와 HTTP 상태. 401·403은 공통 규칙(FE-D010)을 따른다. */
+/** Streaming API의 업무 오류(ST-D023·ST-D035·ST-D036·ST-D043)와 HTTP 상태. 401·403은 공통 규칙(FE-D010)을 따른다. */
 const STREAM_ERROR_STATUS = {
   BROADCAST_NOT_FOUND: 404,
   STREAM_NOT_STARTABLE: 409,
   STREAM_SESSION_IN_USE: 409,
   STREAM_SESSION_CONFLICT: 409,
+  STREAM_NOT_RECONNECTABLE: 409,
+  STREAM_RECONNECT_EXPIRED: 409,
+  STREAM_NOT_STOPPABLE: 409,
+  MEDIA_SERVER_UNAVAILABLE: 503,
 } as const;
 export type StreamErrorCode = keyof typeof STREAM_ERROR_STATUS;
 

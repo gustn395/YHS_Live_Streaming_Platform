@@ -90,13 +90,12 @@ describe('자동 연결(FE-D125)', () => {
     expect(start).toHaveBeenCalledTimes(1);
   });
 
-  it('INTERRUPTED로 들어왔으면 LIVE가 돼도 자동으로 연결하지 않는다', async () => {
-    const { session, last } = setup();
+  it('INTERRUPTED로 들어왔어도 LIVE가 되면 한 번 자동으로 연결한다(FE-D131 (1))', async () => {
+    const { session } = setup();
     session.update('INTERRUPTED');
     session.update('LIVE');
     await flush();
-    expect(request).not.toHaveBeenCalled();
-    expect(last()).toEqual({ kind: 'manual' });
+    expect(start).toHaveBeenCalledTimes(1);
   });
 
   it('탭이 숨어 있으면 자동 연결을 미루고, 탭이 보이면 한 번 연결한다', async () => {
@@ -210,15 +209,65 @@ describe('방송 상태에 따른 정리(FE-D127)', () => {
     expect(last()).toEqual({ kind: 'manual' });
   });
 
-  it('INTERRUPTED에서 LIVE로 돌아와도 자동으로 연결하지 않고, connect로만 연결한다', async () => {
+  it('INTERRUPTED에서 LIVE로 돌아오면 이전 연결을 닫은 뒤 한 번 자동으로 연결한다(FE-D131)', async () => {
     const { session } = await connected();
+    session.update('INTERRUPTED');
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+    session.update('LIVE');
+    session.update('LIVE');
+    await flush();
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it('자동 복구가 실패하면 다시 시도하지 않고, 다음 전이에서는 다시 한 번 자동으로 연결한다', async () => {
+    const { session, last } = await connected();
     session.update('INTERRUPTED');
     session.update('LIVE');
     await flush();
-    expect(start).toHaveBeenCalledTimes(1);
-    session.connect();
+    emit(fail);
+    session.update('LIVE');
     await flush();
     expect(start).toHaveBeenCalledTimes(2);
+    expect(last()).toEqual({ kind: 'failed' });
+    session.update('INTERRUPTED');
+    session.update('LIVE');
+    await flush();
+    expect(start).toHaveBeenCalledTimes(3);
+  });
+
+  it('숨은 탭에서 LIVE 복귀를 받으면 탭이 보일 때까지 미루고, 그사이 끝나면 연결하지 않는다', async () => {
+    const { session } = await connected();
+    session.update('INTERRUPTED');
+    setVisibility('hidden');
+    session.update('LIVE');
+    await flush();
+    expect(start).toHaveBeenCalledTimes(1);
+    session.update('ENDED');
+    setVisibility('visible');
+    await flush();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('숨은 탭에서 미뤄 둔 복구는 탭이 보이면 한 번 연결한다', async () => {
+    const { session } = await connected();
+    session.update('INTERRUPTED');
+    setVisibility('hidden');
+    session.update('LIVE');
+    setVisibility('visible');
+    setVisibility('visible');
+    await flush();
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it('자동 복구 대기 중 화면을 떠나면 연결하지 않는다', async () => {
+    const { session } = await connected();
+    session.update('INTERRUPTED');
+    setVisibility('hidden');
+    session.update('LIVE');
+    session.dispose();
+    setVisibility('visible');
+    await flush();
+    expect(start).toHaveBeenCalledTimes(1);
   });
 
   it.each(['INTERRUPTED', 'ENDED'] as const)('재생 정보를 기다리는 중 %s가 되면 요청을 취소하고 늦은 응답으로 연결하지 않는다', async (status) => {

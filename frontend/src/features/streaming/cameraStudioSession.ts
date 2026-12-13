@@ -34,6 +34,10 @@ export interface CameraStudioSession {
   setMicrophoneMuted(muted: boolean): void;
   /** 켠 카메라로 송출을 시작한다(FE-D114). */
   start(): void;
+  /** 켠 카메라와 같은 믹서 출력 트랙으로 재연결한다(FE-D130). 방송 상태·마감은 화면이 확인한다. */
+  reconnect(): void;
+  /** 재연결로 연결을 맺는 중이면 그 시도만 취소한다. 카메라는 유지한다(FE-D132 (5)). */
+  cancelReconnect(): void;
   /** 송출을 중단하고 캡처·믹서를 모두 정리한다(FE-D117). 다시 카메라를 켤 수 있다. */
   release(): void;
 }
@@ -122,6 +126,16 @@ export function createCameraStudioSession({ client, broadcastId }: { client: Api
 
   const isBusy = () => state.cameraPending || state.publish.kind === 'preparing';
 
+  /** 켠 카메라와 믹서 출력 트랙으로 송출 연결을 연다. */
+  const send = (open: (stream: MediaStream) => Promise<void>) => {
+    const { camera, cameraPending } = state;
+    const video = camera?.stream.getVideoTracks()[0];
+    if (video === undefined || camera?.status === 'ended' || cameraPending) return;
+    const { outputTrack, resume } = ensureMixer();
+    resume();
+    void open(new MediaStream([video, outputTrack]));
+  };
+
   return {
     getState: () => state,
     subscribe(listener) {
@@ -174,14 +188,9 @@ export function createCameraStudioSession({ client, broadcastId }: { client: Api
       mixer?.setMicrophoneMuted(muted);
       update({ microphoneMuted: muted });
     },
-    start() {
-      const { camera, cameraPending } = state;
-      const video = camera?.stream.getVideoTracks()[0];
-      if (video === undefined || camera?.status === 'ended' || cameraPending) return;
-      const { outputTrack, resume } = ensureMixer();
-      resume();
-      void publisher.start(new MediaStream([video, outputTrack]));
-    },
+    start: () => send(publisher.start),
+    reconnect: () => send(publisher.reconnect),
+    cancelReconnect: () => publisher.cancelReconnect(),
     release() {
       generation += 1;
       watched = null;

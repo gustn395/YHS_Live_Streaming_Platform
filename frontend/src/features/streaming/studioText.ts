@@ -1,4 +1,5 @@
 import { isApiError } from '../../shared/api/apiError';
+import type { EndingState } from './broadcastEnding';
 import type { CameraFailure } from './cameraStudioSession';
 import { isMediaError } from './mediaFetch';
 import type { MicrophoneFailure } from './microphone';
@@ -9,7 +10,8 @@ import { streamErrorCode, type StreamErrorCode } from './streamingApi';
 /** 방송 스튜디오 화면 문구(FE-D113~FE-D123). 송출 중단과 방송 종료를 구분해 쓴다. */
 export const STUDIO_TEXT = {
   notOwner: '내 방송만 송출할 수 있습니다.',
-  notReady: '방송 예정 상태에서만 송출을 시작할 수 있습니다.',
+  notReady: '방송 예정이거나 재연결 대기 중인 방송만 송출할 수 있습니다.',
+  liveWaiting: '이 방송은 다른 화면에서 송출 중입니다. 그 송출이 끊겨 재연결 대기 상태가 되면 이 화면에서 다시 연결할 수 있습니다.',
   manage: '내 방송 목록으로',
   mode: '방송 방식',
   modeScreen: '화면 방송',
@@ -33,11 +35,20 @@ export const STUDIO_TEXT = {
   unmute: '마이크 음소거 해제',
   start: '방송 시작',
   stop: '송출 중단',
+  reconnect: '다시 연결',
+  reconnectNeedsCapture: '다시 연결하려면 먼저 송출할 화면이나 카메라를 켜 주세요.',
+  checkingDisconnect: '송출 연결이 끊겼습니다. 서버가 끊김을 확인하면 다시 연결할 수 있습니다.',
+  end: '방송 종료',
+  ending: '방송을 종료하고 있습니다.',
+  endFailed: '방송을 종료하지 못했습니다. 방송 상태를 다시 확인합니다. 필요하면 다시 종료해 주세요.',
+  endedMediaUnconfirmed: '방송은 종료되었지만 송출 연결이 정리되었는지 확인하지 못했습니다.',
   releaseCapture: '화면·마이크 끄기',
-  cannotStart: '지금은 이 화면에서 송출을 시작할 수 없습니다.',
   confirmStopTitle: '송출을 중단할까요?',
   confirmLeaveTitle: '송출을 중단하고 화면을 나갈까요?',
-  confirmBody: '중단하면 이 화면에서 다시 이어서 송출할 수 없고, 정해진 시간이 지나면 방송이 자동으로 종료됩니다.',
+  confirmBody: '중단하면 송출 연결이 끊기고 방송은 재연결 대기 상태가 됩니다. 재연결 마감 전에는 다시 연결할 수 있고, 마감이 지나면 방송이 자동으로 종료됩니다.',
+  confirmEndTitle: '방송을 종료할까요?',
+  confirmEndBody: '종료하면 방송이 끝나고 다시 연결하거나 이어서 송출할 수 없습니다.',
+  confirmEnd: '종료하기',
   confirmStop: '중단하기',
   confirmLeave: '중단하고 나가기',
   keep: '계속 송출하기',
@@ -89,6 +100,10 @@ const STREAM_ERROR_TEXT: Record<StreamErrorCode, string> = {
   STREAM_NOT_STARTABLE: '지금은 송출을 시작할 수 없는 방송입니다. 방송 상태를 확인해 주세요.',
   STREAM_SESSION_IN_USE: '이 방송의 다른 송출이 진행 중입니다. 잠시 후 다시 시도해 주세요.',
   STREAM_SESSION_CONFLICT: '송출 요청이 겹쳤습니다. 다시 시도해 주세요.',
+  STREAM_NOT_RECONNECTABLE: '지금은 다시 연결할 수 없는 방송입니다. 방송 상태를 확인해 주세요.',
+  STREAM_RECONNECT_EXPIRED: '재연결 가능 시간이 지나 다시 연결할 수 없습니다.',
+  STREAM_NOT_STOPPABLE: '지금은 종료할 수 없는 방송입니다. 방송 상태를 확인해 주세요.',
+  MEDIA_SERVER_UNAVAILABLE: '송출 서버에 일시적으로 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.',
 };
 
 function failureText(error: unknown): string {
@@ -116,5 +131,21 @@ export function publishText(state: PublishState): string {
       return failureText(state.error);
     case 'stopped':
       return state.cleanup === 'delete-failed' ? '송출을 중단했지만 서버 연결 정리를 확인하지 못했습니다.' : '송출을 중단했습니다.';
+  }
+}
+
+/** 방송 종료 요청 안내(FE-D132). 종료 확정 자체는 방송 상태(ENDED)로 보인다. */
+export function endingText(state: EndingState): string {
+  switch (state.kind) {
+    case 'idle':
+      return '';
+    case 'ending':
+      return STUDIO_TEXT.ending;
+    case 'ended':
+      return state.mediaStopped ? '' : STUDIO_TEXT.endedMediaUnconfirmed;
+    case 'failed': {
+      const code = streamErrorCode(state.error);
+      return code === null ? STUDIO_TEXT.endFailed : `${STREAM_ERROR_TEXT[code]} ${STUDIO_TEXT.endFailed}`;
+    }
   }
 }
