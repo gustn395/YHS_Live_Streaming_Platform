@@ -1,0 +1,131 @@
+package com.yhs.livestreaming.chat.domain;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * 채팅 메시지(docs/chat/CONTEXT.md). 스키마는 Flyway {@code V20261213_1__chat_create_chat_messages.sql}이 원본이다.
+ *
+ * <ul>
+ *   <li>방송·작성자는 다른 모듈 데이터의 ID 참조이고 Entity 연관을 두지 않는다(module.md 5장).</li>
+ *   <li>닉네임은 저장하지 않는다. 표시할 때 member 공개 계약으로 조회한다(CH-D009).</li>
+ *   <li>messageId는 DB가 발급하고(GENERATED ALWAYS IDENTITY) 이 클래스는 ID를 정하지 않는다. 저장 순서 보장은 저장소가 한다(CH-D008).</li>
+ *   <li>생성 시각은 호출자가 global Clock에서 받아 넘기고 DB 정밀도(마이크로초)로 자른다. 이 클래스는 Clock에 의존하지 않는다.</li>
+ *   <li>논리 삭제된 메시지의 본문은 {@link #visibleContent()}로 내보내지 않는다(CH-D007 (3)). 삭제 동작은 CH-BE-07(CH-U10)이 더한다.</li>
+ * </ul>
+ */
+@Entity
+@Table(name = "chat_messages")
+public class ChatMessage {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "id", nullable = false, updatable = false)
+    private Long id;
+
+    /** broadcast 방송 ID. 논리 참조라 FK·연관을 두지 않는다. */
+    @Column(name = "broadcast_id", nullable = false, updatable = false)
+    private Long broadcastId;
+
+    /** 작성자 회원 ID. TEXT는 필수다(CH-D010). 논리 참조다. */
+    @Column(name = "sender_id", nullable = false, updatable = false)
+    private Long senderId;
+
+    /** 클라이언트가 전송마다 만드는 멱등 키. UNIQUE(sender_id, client_message_id)(CH-D007). */
+    @Column(name = "client_message_id", nullable = false, updatable = false)
+    private UUID clientMessageId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "message_type", length = 20, nullable = false, updatable = false)
+    private MessageType messageType;
+
+    /** 정규화한 본문(CH-D006). 논리 삭제 뒤에도 만료 삭제 전까지 행에 남지만 밖으로 내보내지 않는다. */
+    @Column(name = "content", length = MessageContent.MAX_CODE_POINTS, nullable = false, updatable = false)
+    private String content;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    protected ChatMessage() {
+    }
+
+    /**
+     * 일반 메시지를 만든다. 저장은 저장소의 {@code append}로 한다.
+     *
+     * @param createdAt 호출자가 Clock에서 받은 생성 시각
+     */
+    public static ChatMessage text(long broadcastId, long senderId, UUID clientMessageId, MessageContent content,
+                                   Instant createdAt) {
+        Objects.requireNonNull(clientMessageId, "clientMessageId");
+        Objects.requireNonNull(content, "content");
+        Objects.requireNonNull(createdAt, "createdAt");
+        ChatMessage message = new ChatMessage();
+        message.broadcastId = broadcastId;
+        message.senderId = senderId;
+        message.clientMessageId = clientMessageId;
+        message.messageType = MessageType.TEXT;
+        message.content = content.value();
+        message.createdAt = createdAt.truncatedTo(ChronoUnit.MICROS);
+        return message;
+    }
+
+    /**
+     * 같은 회원·clientMessageId로 다시 온 전송과 비교한다(CH-D007). 방송과 정규화한 본문이 모두 같아야 {@link RetryMatch#SAME}이다.
+     * 논리 삭제된 메시지도 같은 기준으로 판정하며, 판정 결과는 본문을 드러내지 않는다.
+     */
+    public RetryMatch matchRetry(long broadcastId, MessageContent content) {
+        boolean same = this.broadcastId == broadcastId && this.content.equals(content.value());
+        return same ? RetryMatch.SAME : RetryMatch.CONFLICT;
+    }
+
+    /** 밖으로 내보낼 수 있는 본문. 논리 삭제됐으면 비어 있다. */
+    public Optional<String> visibleContent() {
+        return isDeleted() ? Optional.empty() : Optional.of(content);
+    }
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public long getBroadcastId() {
+        return broadcastId;
+    }
+
+    public long getSenderId() {
+        return senderId;
+    }
+
+    public UUID getClientMessageId() {
+        return clientMessageId;
+    }
+
+    public MessageType getMessageType() {
+        return messageType;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+}

@@ -40,12 +40,15 @@ Chat 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 기�
 | 5.4·11장 "다중 서버 구성 시 Redis Pub/Sub 또는 STOMP Broker Relay 검토" | 단일 인스턴스 배포를 전제로 하고 다중 인스턴스 전용 설계·테스트를 두지 않는다. 스케일아웃이 실제로 필요할 때 다시 검토한다([G-D016](../policy.md#3-공통-결정-이력)). Simple Broker는 이 전제와 맞는다 |
 | 7장 "방송 상태 이벤트는 클라이언트 상태 전파에 사용" | 업무 이벤트는 AFTER_COMMIT으로 소비하고 Outbox·자동 재시도가 없으며 유실될 수 있다([G-D019](../policy.md#3-공통-결정-이력)). Chat 몫의 유실 허용 범위는 [CH-U19](decisions.md#2-미결)([BC-U06](../broadcast/decisions.md#2-미결)). 방송 상세 화면은 5초 REST polling으로 상태를 갱신하고 WebSocket을 쓰지 않는다([FE-D102](../frontend/broadcast/decisions.md#1-확정-결정)). 두 경로의 관계는 [CH-U18](decisions.md#2-미결) |
 | 4.7 송신 흐름 `C->>B: Assert LIVE`, 11장 "Broadcast 연계" | Broadcast는 상태·소유 조회 계약(`BroadcastQueryApi.findStatus`, 삭제된 방송은 빈 결과)을 제공하고 판정은 호출 모듈이 한다([BC-D015](../broadcast/decisions.md#1-확정-결정)·[BC-D056](../broadcast/decisions.md#1-확정-결정)). 상태 전환과의 경쟁은 [CH-U04](decisions.md#2-미결) |
-| 4.4 `senderNickname`, 11장 "발신자 닉네임" | 탈퇴 회원은 개인정보를 즉시 익명화하고 공개 조회 닉네임은 고정값이다([MB-D045](../member/decisions.md#1-확정-결정)). 다른 모듈은 member 공개 인터페이스로만 회원을 조회한다([MB-D029](../member/decisions.md#1-확정-결정)). 방식은 [CH-U12](decisions.md#2-미결) |
+| 4.4 `senderNickname`, 11장 "발신자 닉네임" | 탈퇴 회원은 개인정보를 즉시 익명화하고 공개 조회 닉네임은 고정값이다([MB-D045](../member/decisions.md#1-확정-결정)). 다른 모듈은 member 공개 인터페이스로만 회원을 조회한다([MB-D029](../member/decisions.md#1-확정-결정)). 닉네임은 저장하지 않고 표시할 때 조회한다([CH-D009](decisions.md#1-확정-결정)) |
 | 4.6 "400/401/403/404/409" | 오류 응답은 ProblemDetail + `code` + `errors[]` 형식이다([G-D003](../policy.md#3-공통-결정-이력)) |
 | 4.1 `DELETE /api/v1/broadcasts/{id}/chats/{messageId}` | 상태 변경 API는 Access 쿠키 인증과 CSRF 토큰(SPA 이중 제출)이 필요하다([G-D004](../policy.md#3-공통-결정-이력)·[G-D014](../policy.md#3-공통-결정-이력)) |
 | C-10 "JWT 상태 재검증", 5.1 "JWT 만료 및 로그인 세션 폐기 정책 적용" | 로그인 세션은 허용 목록으로 검증한다(없으면 401, 저장소 오류면 503, [G-D007](../policy.md#3-공통-결정-이력)). 공개 경로는 저장소 장애 때 익명으로 계속한다([G-D018](../policy.md#3-공통-결정-이력)). 세션 유효성과 Access Token 유효기간은 별개 검증 대상이다([CH-D002](decisions.md#1-확정-결정) (1), [CH-U03](decisions.md#2-미결)) |
 | C-11·5.3 정기 Scheduler | 스케줄링 활성화는 global에 있고 각 작업의 자동 실행은 모듈 설정값으로 끈다. 분산 잠금은 두지 않고 작업을 조건부·멱등으로 만든다([G-D016](../policy.md#3-공통-결정-이력)) |
 | "구현 우선순위 및 순서" CH-BE-12·CH-FE-06 | 후속 연동이며 선행은 Donation의 `DonationCompletedEvent` 계약이다. Chat 독립 완료는 CH-BE-11·CH-FE-05다([CH-D004](decisions.md#1-확정-결정)). 후원 전용 스키마는 Donation 계약 뒤 추가가 기본 방향이다([CH-D002](decisions.md#1-확정-결정) (4)) |
+| 3장 `chat_messages`의 `source_donation_id`·UNIQUE(source_donation_id), `message_type` TEXT/SYSTEM/DONATION, "시스템 메시지는 sender_id NULL 가능" | 초기 스키마에는 후원 전용 컬럼이 없고 유형은 TEXT만이며 `sender_id`·`client_message_id`는 NOT NULL이다. 다른 유형은 그 기능의 Issue가 Flyway로 추가한다([CH-D010](decisions.md#1-확정-결정)) |
+| 3장 "메시지 ID 및 방송 ID 인덱스", 11장 메시지 순서 | 같은 방송 저장은 ID 발급 전 방송별 잠금으로 직렬화해 messageId 순서와 커밋 순서를 같게 하고, messageId는 직접 삽입하지 않는다([CH-D008](decisions.md#1-확정-결정)) |
+| C-03 "메시지 최대 300자"·"빈 메시지 거부", 3장 멱등 UNIQUE | 입력 규칙은 [CH-D006](decisions.md#1-확정-결정), 같은 키 재전송 판정은 [CH-D007](decisions.md#1-확정-결정)이다 |
 
 ---
 

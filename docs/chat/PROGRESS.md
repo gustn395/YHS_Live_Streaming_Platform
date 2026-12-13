@@ -14,15 +14,15 @@
 
 | ID | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| CH-W00 | — | CH-W00 | 초기 기획·설계 문서 구성 | Member·Broadcast·Streaming 계약 확인 | 원문 보관·정정표·대조표([CH-D001](decisions.md#1-확정-결정)), CH-D001~D005·CH-U01~U19, C-01~C-12·CHAT-01~22·10장 완료 기준 전부 CH-T·FE-T 추적, 19개 계획, FE 최소 문서([FE-D137](../frontend/decisions.md#1-확정-결정)), 정합성 검증 | #136 | 진행 중 |
-| CH-W02 | CH-BE-01 | CH-BE-01 | 도메인·DB 기반 | CH-W00 | 원안 기준. 후원 전용 컬럼은 만들지 않는 방향 확인([CH-D002](decisions.md#1-확정-결정) (4)). 결정: CH-U05·CH-U06·CH-U07·CH-U12 | — | 대기 |
-| CH-W03 | CH-BE-02 | CH-BE-02 | 기록 조회 REST·커서 페이지네이션 | CH-W02 | 원안 기준. 커서는 CH-U07 결과를 따르고 누락 복구 조회(CH-W09)로 넓힐 수 있게 둔다. 결정: CH-U01·CH-U02(조회·접근) | — | 대기 |
+| CH-W00 | — | CH-W00 | 초기 기획·설계 문서 구성 | Member·Broadcast·Streaming 계약 확인 | 원문 보관·정정표·대조표([CH-D001](decisions.md#1-확정-결정)), CH-D001~D005·CH-U01~U19, C-01~C-12·CHAT-01~22·10장 완료 기준 전부 CH-T·FE-T 추적, 19개 계획, FE 최소 문서([FE-D137](../frontend/decisions.md#1-확정-결정)), 정합성 검증 | #136 | 완료(PR #138) |
+| CH-W02 | CH-BE-01 | CH-BE-01 | 도메인·DB 기반 | CH-W00 | 원안 기준. 확정 규칙 [CH-D006](decisions.md#1-확정-결정)~[CH-D010](decisions.md#1-확정-결정)(입력·멱등·저장 순서·닉네임·스키마 범위), 합격 기준 CH-T001·CH-T037·CH-T046 | #139 | 진행 중 |
+| CH-W03 | CH-BE-02 | CH-BE-02 | 기록 조회 REST·커서 페이지네이션 | CH-W02 | 원안 기준. 커서는 messageId 기준([CH-D008](decisions.md#1-확정-결정))이고 누락 복구 조회(CH-W09)로 넓힐 수 있게 둔다. 결정: CH-U01·CH-U02(조회·접근) | — | 대기 |
 | CH-W04 | CH-BE-03 | CH-BE-03 | WebSocket/STOMP 기반·인증·인가 | CH-W00, Member(구현됨) | 원안 기준. "CONNECT 인증"은 CH-U03에서 정한 방식으로 바꿔 읽는다([source-plan.md](source-plan.md) 정정표 1). 실제 Access 쿠키 연결로 인증·구독·전송 확인(STOMP 연결 POC 몫, [CH-D005](decisions.md#1-확정-결정) (2)), 실기기 Caddy의 기존 접속 경로에 WebSocket 라우팅 추가(streaming Issue #134 병합 뒤, Chat 전용 인프라 없음, [CH-D005](decisions.md#1-확정-결정) (3)), [stomp-protocol.md](stomp-protocol.md) 1장·2.2·3.1·4·5장 작성. 결정: CH-U03·CH-U16·CH-U17(Caddy) | — | 대기 |
-| CH-W05 | CH-BE-04 | CH-BE-04 | 메시지 작성·저장·실시간 전파 | CH-W02, CH-W04, Broadcast(구현됨) | 원안 기준 + READY·INTERRUPTED·ENDED 전송 차단(CHAT-09~11, [CH-D005](decisions.md#1-확정-결정) (1)). 결정: CH-U04 | — | 대기 |
+| CH-W05 | CH-BE-04 | CH-BE-04 | 메시지 작성·저장·실시간 전파 | CH-W02, CH-W04, Broadcast(구현됨) | 원안 기준 + READY·INTERRUPTED·ENDED 전송 차단(CHAT-09~11, [CH-D005](decisions.md#1-확정-결정) (1)). 방송별 저장 잠금의 대기 시간 한도(`lock_timeout`)와 초과 때 처리를 정한다(CH-BE-01 ④ 설계 세부, [module.md](module.md) 2장). 저장 유스케이스는 "잠금 → 멱등 조회 → 판정 → 저장" 순서를 따르고, 다른 방송 같은 멱등 키의 UNIQUE 위반을 충돌 오류·롤백으로 처리한다(CH-T016). 결정: CH-U04 | — | 대기 |
 | CH-W06 | CH-BE-05 | CH-BE-05 | Redis 전송 제한·도배 방지 | CH-W05 | 원안 기준. 결정: CH-U08 | — | 대기 |
 | CH-W07 | CH-BE-06 | CH-BE-06 | 방송 상태 이벤트 연동 | CH-W04, CH-W05 | 원안 기준 중 이벤트 소비·상태 알림 전파·이벤트 지연·누락·상태 전환 경쟁 검증(상태별 전송 차단 구현은 CH-W05, [CH-D005](decisions.md#1-확정-결정) (1)). CH-W01의 방송 연계 몫([BC-D015](../broadcast/decisions.md#1-확정-결정)·[BC-U06](../broadcast/decisions.md#2-미결)) 포함. 결정: CH-U18·CH-U19, CH-U02(이벤트 몫) | — | 대기 |
 | CH-W08 | CH-BE-07 | CH-BE-07 | 메시지 삭제·관리 권한 | CH-W03, CH-W04, CH-W05 | 원안 기준. 결정: CH-U10 | — | 대기 |
-| CH-W09 | CH-BE-08 | CH-BE-08 | 재연결·누락 복구 계약 | CH-W03, CH-W04, CH-W05, CH-W07, CH-W08 | 원안 기준. CH-U07 결과를 복구 계약에 반영([CH-D002](decisions.md#1-확정-결정) (2)). 결정: CH-U09 | — | 대기 |
+| CH-W09 | CH-BE-08 | CH-BE-08 | 재연결·누락 복구 계약 | CH-W03, CH-W04, CH-W05, CH-W07, CH-W08 | 원안 기준. 저장 순서 결정([CH-D008](decisions.md#1-확정-결정), DB 커밋 순서만 보장)을 복구 계약에 반영하고 전파 역전·실패의 누락을 다룬다([CH-D002](decisions.md#1-확정-결정) (2)). 결정: CH-U09 | — | 대기 |
 | CH-W10 | CH-BE-09 | CH-BE-09 | Redis 채팅 접속 상태·접속자 수 | CH-W04, CH-W07 | 원안 기준. 결정: CH-U11 | — | 대기 |
 | CH-W11 | CH-BE-10 | CH-BE-10 | 30일 보관·만료 삭제 작업 | CH-W02, CH-W03, CH-W08 | 원안 기준. 결정: CH-U13 | — | 대기 |
 | CH-W12 | CH-BE-11 | CH-BE-11 | 통합·동시성·보안·부하 검증 | CH-W02~CH-W11 | 원안 기준. 결정: CH-U15 | — | 대기 |
