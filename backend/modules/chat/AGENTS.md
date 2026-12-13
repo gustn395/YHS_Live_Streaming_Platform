@@ -25,6 +25,8 @@ chat 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](../../.
 | 합격 기준 | [docs/chat/test-spec.md](../../../docs/chat/test-spec.md) |
 | 실행 결과 | [docs/chat/regression-log.md](../../../docs/chat/regression-log.md) |
 | 진행 상태 | [docs/chat/PROGRESS.md](../../../docs/chat/PROGRESS.md) |
+| WebSocket/STOMP 계약(연결·Destination·인증·메시지 형식·오류를 바꿀 때) | [docs/chat/stomp-protocol.md](../../../docs/chat/stomp-protocol.md) |
+| 기획안 원문(요구사항 원문 대조할 때, 현재 규칙 아님) | [docs/chat/source-plan.md](../../../docs/chat/source-plan.md) |
 
 ## 5. 모듈 경계와 개발 규칙
 
@@ -33,4 +35,4 @@ chat 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](../../.
 
 ## 6. 미정 규칙 상태
 
-- 미정 (결정 전)
+- 미결과 결정할 Issue는 [docs/chat/decisions.md](../../../docs/chat/decisions.md) 2장(CH-U01~CH-U19)이 원본이다. 작업 시작 전 그 Issue의 미결 행을 확인한다.

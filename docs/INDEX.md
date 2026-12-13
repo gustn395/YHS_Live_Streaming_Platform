@@ -49,6 +49,7 @@
 | 실제 실행한 테스트 결과 | `docs/<module>/regression-log.md` | 실행하지 않은 것을 적지 않는다 |
 | 작업 상태·차단 요소 | `docs/<module>/PROGRESS.md` (`<P>-W##`) | 이유·이력 문장을 쓰지 않는다 |
 | 모듈 기획안 원문(입력 기록, 현재 규칙 아님) | `docs/<module>/source-plan.md` (있는 모듈만) | 고치지 않는다. 바뀐 내용은 결정 ID로 적고, 요구사항은 `<P>-T###`로 추적한다 |
+| WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 형식·오류) | `docs/chat/stomp-protocol.md` ([CH-D001](chat/decisions.md#1-확정-결정)) | REST 계약은 Spec과 `module.md`, 결정은 decisions, 실행 결과는 regression-log에 두고 이 문서는 링크한다 |
 | WHIP/WHEP 미디어 프로토콜·MediaMTX 인프라 실행 | `docs/streaming/media-protocol.md` ([ST-D010](streaming/decisions.md#1-확정-결정)) | REST 계약은 Spec, 결정은 decisions, 실행 결과는 regression-log에 두고 이 문서는 링크한다 |
 | Step 3 결정 Q1~Q10 | `backend/README.md` 9장 | 옮기지 않고 링크한다 |
 | Step 4 결정 Q1~Q7 | `docs/testing/step4-ci-coderabbit.md` 1장 | 옮기지 않고 링크한다 |
