@@ -6,7 +6,7 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
 
 ## 1. 구성
 
-같은 LAN 개발·검증 전용 구성이다. 인터넷에 공개하지 않고 공유기 포트 포워딩을 하지 않는다([ST-D005](decisions.md#1-확정-결정)).
+같은 LAN 개발·검증 전용 구성이다. 인터넷에 공개하지 않고 공유기 포트 포워딩을 하지 않는다([ST-D005](decisions.md#1-확정-결정)). 실기기 HTTPS 실행 환경(ST-W18)의 외부망 실측만 예외이고, 공개 범위·기간·원복은 [ST-D053](decisions.md#1-확정-결정)을 따른다.
 
 ```
  PC/모바일 브라우저 (같은 LAN)
@@ -165,3 +165,74 @@ TURN은 도입하지 않는다([ST-D005](decisions.md#1-확정-결정)). 외부�
 - TURN이 필요한 경우: 클라이언트 망이 UDP를 막거나(일부 회사·학교망), 아웃바운드가 TCP 443만 허용될 때. MediaMTX `webrtcLocalTCPAddress`(TCP ICE)는 TURN 전에 검토할 대안이다.
 - 판정 방법: 실측 기기에서 `chrome://webrtc-internals`의 선택된 후보 쌍(host·srflx·prflx·relay)과 ICE 실패 여부를 기록한다. 실패한 망 유형이 있을 때만 TURN을 다시 검토한다.
 - LAN 실측 결과(같은 LAN의 다른 기기 ICE 연결)는 [regression-log.md](regression-log.md)에 적는다. 외부망 결과를 LAN 결과로 추정하지 않는다.
+
+## 5. 실기기 HTTPS 실행 환경 (ST-W18)
+
+실기기(Windows Chrome·Android Chrome)가 앱 전체(React 화면·Spring API·WHIP/WHEP)를 **하나의 HTTPS 출처**로 여는 실행 환경이다. 결정은
+[ST-D052](decisions.md#1-확정-결정)(구성·허용 목록·차단·로그), [ST-D053](decisions.md#1-확정-결정)(외부망 공개 절차), [ST-D054](decisions.md#1-확정-결정)(검증 분담·iOS)이고
+기대 결과는 [test-spec.md](test-spec.md) ST-T054~ST-T057이다. 1~4장의 구성(`compose.yml`·`Caddyfile`·`smoke.sh`)은 그대로 두고 그 위에 겹쳐 쓴다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `infrastructure/docker/streaming/compose.device.yml` | `compose.yml` override. Caddy 설정·`/srv`(=`frontend/dist`, 읽기 전용)·포트·서브넷, MediaMTX ICE 후보·UDP 포트·신뢰 프록시를 환경변수로 바꾼다 |
+| `infrastructure/caddy/Caddyfile.device` | 허용 목록 라우팅(아래 순서)과 로그 가림. Admin API 꺼짐 |
+| `infrastructure/docker/streaming/smoke-device.sh` | 자동 확인(5.2) |
+| `.env.example` 실기기 절 | `DEVICE_*` 변수 설명. 실제 값은 Git이 무시하는 별도 env 파일(예: `.env.device`)에 둔다 |
+
+Caddy 판정 순서(이 설명이 원본이다. 앞에서 끝난 요청은 뒤로 가지 않는다): ① 경로 우회 표지(인코딩된 `.`·`/`·`\`·`%`, `;`, `//`, `.`·`..` 세그먼트) 404 →
+② `/internal`·`/v3`·`/actuator`(대소문자 무관)와 `.`으로 시작하는 세그먼트 404 → ③ WHIP/WHEP와 Location 세션(3장 표) MediaMTX, 그 밖의 `/live/*` 404 →
+④ `/api/*`·`/manage` 계열 Spring(OAuth 시작·콜백 포함) → ⑤ `/ca/root.crt`는 `DEVICE_CA_DOWNLOAD=on`일 때만, 그 밖의 `/ca/*` 404 → ⑥ 나머지는 React dist,
+없는 경로는 `index.html`(SPA fallback, `/assets/*` 밖은 `Cache-Control: no-store`). Caddy 데이터 디렉터리(CA 개인 키)는 `/srv` 밖 볼륨에만 있다.
+Caddy 로그 수준은 기본(INFO)으로 둔다. DEBUG에서는 가림 필터 밖의 reverse_proxy 핸들러 로그가 요청 URI(세션 값·쿼리)를 남긴다.
+
+### 5.1 시작·종료
+
+Git Bash, 저장소 루트 기준. 기존 구성(`yhs-streaming`)이나 다른 작업의 Compose와 포트·서브넷이 겹치면 env 파일의 `DEVICE_*` 포트·`DEVICE_SUBNET`을 바꾼다.
+
+```bash
+(cd frontend && npm ci && npm run build)                       # dist를 만든다. 화면을 고치면 다시 빌드(no-store라 새로고침으로 반영)
+cp infrastructure/docker/streaming/.env.example infrastructure/docker/streaming/.env.device   # 1~2절 값과 실기기 절 DEVICE_* 값을 채운다
+docker compose -p yhs-streaming-device --env-file infrastructure/docker/streaming/.env.device \
+  -f infrastructure/docker/streaming/compose.yml -f infrastructure/docker/streaming/compose.device.yml up -d
+# Backend를 SERVER_ADDRESS=127.0.0.1과 아래 값으로 시작한다(backend/README.md 4장의 나머지 필수 값은 그대로):
+#   BACKEND_PORT=<env 파일의 BACKEND_PORT>, 출처 URL 세 개(STREAMING_MEDIA_PUBLIC_BASE_URL·MEMBER_OAUTH_PUBLIC_BASE_URL·
+#   MEMBER_PASSWORD_RESET_LINK_BASE_URL)=https://<DEVICE_ORIGIN_HOST>:<DEVICE_HTTPS_PORT>,
+#   STREAMING_MEDIAMTX_APIBASEURL=http://127.0.0.1:<DEVICE_API_PORT>, STREAMING_PUBLISH_APIALLOWEDNETWORKS=127.0.0.1/32,::1/128,<DEVICE_SUBNET>
+DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/smoke-device.sh   # 자동 확인(5.2)
+docker compose -p yhs-streaming-device --env-file infrastructure/docker/streaming/.env.device \
+  -f infrastructure/docker/streaming/compose.yml -f infrastructure/docker/streaming/compose.device.yml down   # 종료(볼륨 유지 = 루트 CA 유지)
+```
+
+- 루트 CA 설치: env 파일에서 `DEVICE_CA_DOWNLOAD=on`으로 바꿔 `up -d`(Caddy 재생성) → 기기에서 `https://<출처>/ca/root.crt`를 받아 설치(경고 화면은
+  이때 한 번만 넘기고 앱 검증에서는 넘기지 않는다, ST-D053 (5)) → 다시 `off`로 `up -d` → smoke로 404를 확인한다. 설치 절차는 [POC 문서](../testing/poc-mediamtx-webrtc.md) 5장과
+  같고 파일 이름은 `yhs-streaming-device-caddy-root.crt`다. 이 프로젝트의 Caddy 볼륨은 기존 구성·POC와 달라 루트 CA도 다르다.
+- 출처를 바꾸면(LAN IP 변경, 외부망 실측) env 파일과 Backend 출처 URL 세 개를 함께 바꾸고 둘 다 다시 시작한다(ST-D052 (6)).
+- 다른 기기 접속 조건은 2.1과 같다(Private 프로필, TCP `DEVICE_HTTPS_PORT`·UDP `DEVICE_WEBRTC_UDP_PORT`만 LocalSubnet 허용, 방화벽 전체를 끄지 않음).
+
+### 5.2 자동 확인 범위 (`smoke-device.sh`)
+
+실행 중인 이 스택·Backend·빌드한 dist를 전제로 한다. 결과는 PASS·FAIL·SKIP이고 SKIP은 성공에 넣지 않는다. 비밀·쿠키·OTP·Compose config 전체를 출력하지 않는다.
+
+1. 내부 CA로 인증서 체인·출처 주소 검증(`-k` 없음. Windows curl은 내부 CA에 폐기 목록이 없어 `--ssl-no-revoke`만 쓴다)
+2. React 직접 URL·새로고침(여러 화면 경로와 없는 경로가 `index.html`·`no-store`), 해시 자원은 파일 본문
+3. Spring 전달: CSRF 204와 `XSRF-TOKEN`, `/manage` 계열 302 `/login`(같은 출처, `http://` 절대 URL이면 FAIL → ST-D052 (6) 재논의), OAuth 시작·콜백
+4. MediaMTX 전달: WHIP OPTIONS, 자격증명 없음·틀림 401, Location PATCH·DELETE, 허용하지 않은 `/live/*` 404
+5. 차단: 위 ②의 경로를 대소문자·URL 인코딩(`%2e`·`%2f`·`%5c`·이중 인코딩)·정규화(`..`·`//`·`./`·`;`) 변형으로 보내 Caddy 404이고 `index.html`·Spring·MediaMTX
+   응답이 아닌지, 데이터 디렉터리·소스 이름 경로에 원본 내용이 없는지, `/ca/root.crt`가 `DEVICE_CA_DOWNLOAD`대로인지(기본 404)
+6. 같은 PC에서 LAN IP의 내부 포트(2019·8889·Control API·DB·Redis·Mailpit·Spring, `SMOKE_INTERNAL_PORTS`)에 연결되지 않음. 대조군은 HTTPS 포트.
+   **설정 근거**이며 다른 기기·외부망에서 본 **실측 근거**가 아니다(5.3)
+7. Caddy 로그: 가짜 Bearer·쿠키·쿼리 값·Location 세션 값이 접근 로그와 upstream 장애 오류 로그(이 스택의 mediamtx를 잠시 멈춰 502를 만든다)에 없고
+   응답 Location 헤더가 없음
+8. (`SMOKE_MAILPIT_URL`이 있을 때) 테스트 계정 두 개(A·B) 가입(Backend는 HIBP 스텁 필요)·로그인·OTP → A의 `PATCH /api/v1/members/me`가 `X-XSRF-TOKEN` 없이 403,
+   있으면 200 → A 방송의 송출 준비 `publishUrl`이 같은 출처인지, B가 A 방송 송출 준비를 하면 4xx(자격증명 없음), B 자기 방송의 자격증명으로 A 경로에
+   WHIP를 보내면 401(다른 회원 방송 송출 거부, ST-T056). 계정·방송은 지우지 않으므로 실측 전용 DB에서만 실행한다
+
+### 5.3 수동 확인 (실기기)
+
+결과는 [regression-log.md](regression-log.md)에 적고, 같은 PC의 자동 확인(설정 근거)과 다른 기기에서 본 결과(실측 근거)를 나눠 적는다.
+
+- LAN(ST-T054·ST-T056): Windows Chrome과 Android Chrome에서 경고 없는 HTTPS·`window.isSecureContext`, 로그인·OTP, `/manage` 리다이렉트, 직접 URL·새로고침,
+  PC 송출 → Android 시청 1회, 비인가 송출 거부. 다른 기기에서 내부 포트 직접 접근 차단
+- 외부망(ST-T057): **사용자의 별도 승인 뒤에만** 한다. 사전 확인(CGNAT·이중 NAT·공유기 관리 권한·포트 충돌)부터 원복까지 순서와 조건은 [ST-D053](decisions.md#1-확정-결정)이다.
+  공인 IP는 env 파일(`DEVICE_ORIGIN_HOST`·`DEVICE_ICE_HOSTS`)과 Backend 출처 URL에만 넣고 저장소·Issue·regression-log에는 적지 않는다.
+- iOS Safari는 필수에서 제외하고 미검증으로 적는다([ST-D054](decisions.md#1-확정-결정)).

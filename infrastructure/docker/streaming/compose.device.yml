@@ -1,0 +1,50 @@
+# 실기기 HTTPS 실행 환경 override(ST-W18). 결정: docs/streaming/decisions.md ST-D052·ST-D053, 실행 절차: docs/streaming/media-protocol.md 5장.
+# - compose.yml 위에 겹쳐 쓴다. compose.yml·Caddyfile·smoke.sh(기존 LAN 검증 구성)는 바꾸지 않는다.
+# - 실행(저장소 루트):
+#   docker compose -p yhs-streaming-device --env-file <env 파일> -f infrastructure/docker/streaming/compose.yml \
+#     -f infrastructure/docker/streaming/compose.device.yml up -d
+# - env 파일은 .env.example의 "실기기" 절을 따른다(커밋하지 않는다). 공인 IP·공유기 정보는 저장소에 적지 않는다(ST-D053 (8)).
+# - 외부망 공개(공유기 포트 포워딩·방화벽 임시 규칙)는 사용자의 별도 승인 뒤 실측 기간에만 한다(ST-D053).
+name: yhs-streaming-device
+
+services:
+  mediamtx:
+    environment:
+      # 브라우저에 알릴 ICE 후보 주소(쉼표로 여러 개). LAN 실측은 LAN IP, 외부망 실측은 공인 IP를 더한다(ST-D053 (2)).
+      MTX_WEBRTCADDITIONALHOSTS: ${DEVICE_ICE_HOSTS:?DEVICE_ICE_HOSTS를 env 파일에 설정하세요}
+      # ICE 후보의 포트는 컨테이너가 듣는 포트이므로 호스트 포트와 같은 값으로 둔다.
+      MTX_WEBRTCLOCALUDPADDRESS: :${DEVICE_WEBRTC_UDP_PORT:-8189}
+      MTX_WEBRTCTRUSTEDPROXIES: ${DEVICE_SUBNET:-10.247.0.0/24}
+    ports: !override
+      - "${DEVICE_WEBRTC_UDP_PORT:-8189}:${DEVICE_WEBRTC_UDP_PORT:-8189}/udp"
+      # Control API는 이 PC에서만(ST-D009). Spring의 streaming.mediamtx.api-base-url을 이 포트로 맞춘다.
+      - "127.0.0.1:${DEVICE_API_PORT:-9997}:9997"
+
+  caddy:
+    environment:
+      DEVICE_ORIGIN_HOST: ${DEVICE_ORIGIN_HOST:?DEVICE_ORIGIN_HOST를 env 파일에 설정하세요}
+      # Caddyfile은 쓰지 않는다. smoke-device.sh가 Compose 설정에서 호스트 포트를 읽으려고 넘긴다.
+      DEVICE_HTTPS_PORT: ${DEVICE_HTTPS_PORT:-8443}
+      # 루트 CA 내려받기(/ca/root.crt). 기본 off, LAN 실측에서 기기에 설치할 때만 on(ST-D052, ④ 설계 세부 1).
+      DEVICE_CA_DOWNLOAD: ${DEVICE_CA_DOWNLOAD:-off}
+      BACKEND_PORT: ${BACKEND_PORT:-8080}
+    extra_hosts:
+      # Spring은 호스트(127.0.0.1)에서 실행한다. Docker Desktop은 이 이름을 기본 제공하고, Linux Docker Engine도 같은 이름을 쓰게 둔다.
+      - "host.docker.internal:host-gateway"
+    ports: !override
+      # 컨테이너는 8443으로 듣고 호스트 포트만 바꾼다.
+      - "${DEVICE_HTTPS_PORT:-8443}:8443"
+    volumes: !override
+      - ../../caddy/Caddyfile.device:/etc/caddy/Caddyfile:ro
+      # React 빌드 결과만 읽기 전용으로 둔다. 소스·.env·저장소 루트는 마운트하지 않는다(ST-D052 (2)).
+      - ../../../frontend/dist:/srv:ro
+      # 내부 CA(루트 인증서·개인 키)는 볼륨에만 있고 /srv 밖이다. 볼륨을 지우면 루트 인증서가 바뀌어 기기에 다시 설치해야 한다.
+      - caddy_data:/data
+      - caddy_config:/config
+
+networks:
+  streaming:
+    ipam: !override
+      config:
+        # 기존 구성(10.251.0.0/24)·POC와 겹치지 않게 한다. 바꾸면 Spring의 STREAMING_PUBLISH_APIALLOWEDNETWORKS에도 넣는다.
+        - subnet: ${DEVICE_SUBNET:-10.247.0.0/24}
