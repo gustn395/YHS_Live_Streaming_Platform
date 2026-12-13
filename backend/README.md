@@ -164,7 +164,10 @@ backend/
    }
    ```
 2. 코드는 `modules/<domain>/src/main/java/com/yhs/livestreaming/<domain>/{in,app,domain,out}`에 둔다. `app` 모듈의 `@SpringBootApplication`이 `com.yhs.livestreaming` 아래를 스캔하므로 추가 설정이 필요 없다.
-3. 테스트는 `modules/<domain>/src/test/java`에 둔다. Spring 컨텍스트가 필요한 통합 테스트는 `app` 모듈에 둔다(도메인 모듈에는 `@SpringBootApplication`이 없다).
+3. 테스트는 `modules/<domain>/src/test/java`에 둔다. 그 모듈의 영속성 슬라이스 테스트(`@DataJpaTest`·`@DataRedisTest` 등. 그 모듈의 클래스와
+   global 공통 설정만 `@Import`하고 다른 도메인 모듈은 올리지 않는다)도 그 모듈에 두고, 테스트 전용 설정 클래스(`<Domain>PersistenceTestApplication`)를
+   쓴다(도메인 모듈에는 `@SpringBootApplication`이 없다).
+   여러 모듈을 함께 올리거나 전체 애플리케이션 컨텍스트가 필요한 통합 테스트(`@SpringBootTest`, API·모듈 경계 검사 등)는 `app` 모듈에 둔다.
 
 ### 새 모듈 추가 절차 (예: `global`)
 

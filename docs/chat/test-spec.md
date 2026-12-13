@@ -10,7 +10,7 @@
 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)). 테스트 클래스 이름은 구현할 때 3장에 더한다.
 
 이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적는다. 2026-12-13 기준
-CH-T001·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장).
+CH-T001·CH-T016·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장).
 
 **정책 확정과 검증 완료는 다르다.** "근거" 열에 결정(`CH-D###`)만 남은 행은 합격 기준의 값이 정해졌다(정책 확정)는 뜻일 뿐이고, 검증 완료는
 [regression-log.md](regression-log.md)에 그 CH-T를 실제로 실행해 통과한 기록이 있을 때만이다. 집계는 2장에서 두 상태를 따로 센다.
@@ -32,7 +32,7 @@ CH-T001·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행은 **미�
 | CH-T013 | 메시지 저장·전파 | LIVE 방송에 로그인 회원이 보낸 메시지가 저장되고, 커밋 뒤 그 방송 구독자 모두에게 원문 4.4의 정보(메시지 ID·방송 ID·작성자·닉네임·유형·본문·생성 시각)로 전달된다 | C-03, C-04, CHAT-01, 4.4, 10장 | CH-D009, CH-U16 | CH-W05 |
 | CH-T014 | 커밋 전 전파 금지 | 저장이 롤백되면 메시지가 전파되지 않고, 저장 전에 성공을 알리지 않는다 | C-03, 초기 구현 주의점 | G-D019 | CH-W05 |
 | CH-T015 | 입력 검증 | 빈 메시지와 300자를 넘는 메시지는 거부되고 저장·전파되지 않는다 | C-03, C-07, 5.2 | CH-D006 | CH-W05 |
-| CH-T016 | 전송 멱등성 | 같은 회원이 같은 clientMessageId로 여러 번(동시 포함) 보내도 메시지는 1건만 저장·전파된다. 같은 방송의 동시 재전송은 방송 잠금 뒤 조회로 기존 한 건이 된다. 다른 방송으로 같은 키가 동시에 오면 방송 잠금이 막지 못하므로 UNIQUE 위반을 충돌 오류로 바꾸고 그 트랜잭션을 롤백하는지 검증한다(멱등 키 전용 잠금은 두지 않는다) | C-03, CHAT-14 | CH-D007 | CH-W05, CH-W12 |
+| CH-T016 | 전송 멱등성 | 같은 회원이 같은 clientMessageId로 여러 번(동시 포함) 보내도 메시지는 1건만 저장·전파된다. 같은 방송의 동시 재전송은 방송 잠금 뒤 조회로 기존 한 건이 된다. 다른 방송으로 같은 키가 동시에 오면 방송 잠금이 막지 못하므로 UNIQUE 위반을 충돌 오류로 바꾸고 그 트랜잭션을 롤백하는지 검증한다(멱등 키 전용 잠금은 두지 않는다) | C-03, CHAT-14 | CH-D007 | CH-W02, CH-W05, CH-W12 |
 | CH-T017 | 상태별 전송 차단 | READY·INTERRUPTED·ENDED 방송으로의 일반 메시지 전송은 거부되고 저장·전파되지 않는다. 판정은 현재 방송 상태 조회 결과다 | C-08, CHAT-09, CHAT-11, 4.7, 7장, 10장 | CH-D005 (1), BC-D015 | CH-W05 |
 | CH-T018 | LIVE 복구 뒤 전송 | INTERRUPTED에서 LIVE로 복구된 방송에 다시 메시지를 보낼 수 있다 | C-08, CHAT-10, 10장 | — | CH-W05, CH-W07 |
 | CH-T019 | 개인 오류 응답 | 전송 실패 사유는 보낸 사용자에게만 전달되고 내부 데이터·구현 정보를 담지 않는다 | 4.2, 5.2 | CH-U16 | CH-W05 |
@@ -73,8 +73,8 @@ CH-T001·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행은 **미�
 | CH-T 전체 | 46 (BE 합격 기준 39, FE 추적 7) |
 | 정책 확정(근거의 미결이 CH-BE-01에서 모두 결정됨) | 5 (CH-T001·CH-T002·CH-T015·CH-T016·CH-T046) |
 | 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음) | 1 (CH-T001) |
-| 일부 담당 몫만 통과(최종 검증 작업 남음) | 2 (CH-T037·CH-T046: CH-W02 몫 통과, 최종 CH-W12) |
-| 미실행 | 43 |
+| 일부 담당 몫만 통과(최종 검증 작업 남음) | 3 (CH-T016: CH-W02 저장소 몫 통과, CH-W05 남음, 최종 CH-W12 / CH-T037·CH-T046: CH-W02 몫 통과, 최종 CH-W12) |
+| 미실행 | 42 |
 | 원문 기능 요구사항 C-01~C-12 | 12/12 추적 |
 | 원문 테스트 명세 CHAT-01~CHAT-22 | 22/22 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |
@@ -88,4 +88,4 @@ CH-T001·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행은 **미�
 | [CH-T001](#1-요구사항과-합격-기준) | `chat.domain.MessageContentTest`, `chat.domain.ChatMessageTest`, `chat.out.ChatMessageSchemaConstraintTest`, `chat.out.ChatMessageRepositoryAdapterTest` |
 | [CH-T037](#1-요구사항과-합격-기준) | app `architecture.ModuleBoundaryTest`(CH-W02 몫: chat이 다른 모듈 내부를 참조하지 않음) |
 | [CH-T046](#1-요구사항과-합격-기준) | `chat.out.ChatMessageAppendLockIntegrationTest`, `chat.out.ChatMessageLockKeyTest` |
-| [CH-T016](#1-요구사항과-합격-기준) | (CH-W02 저장소 몫, 최종 담당 아님) `chat.out.ChatMessageAppendLockIntegrationTest#sameKeyRetryOnSameBroadcastReturnsExistingAfterLock` |
+| [CH-T016](#1-요구사항과-합격-기준) | (CH-W02 저장소 몫, CH-W05 남음, 최종 검증은 CH-W12) `chat.out.ChatMessageAppendLockIntegrationTest#sameKeyRetryOnSameBroadcastReturnsExistingAfterLock` |

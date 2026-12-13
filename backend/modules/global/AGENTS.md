@@ -11,7 +11,7 @@ global 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](../..
 
 - 이 폴더(`backend/modules/global/`)와 기본 패키지 `com.yhs.livestreaming.global`.
 - 패키지는 기능별(`error`·`security`·`auth`·`openapi`)이다. 구조는 [docs/global/module.md](../../../docs/global/module.md) 1장.
-- Spring 컨텍스트가 필요한 통합 테스트는 `app` 모듈에 둔다([backend/README.md 5장](../../README.md#5-모듈과-패키지-규칙)).
+- Spring 컨텍스트가 필요한 통합 테스트의 위치는 [backend/README.md 5장](../../README.md#5-모듈과-패키지-규칙) "도메인 구현을 시작할 때"를 따른다.
 
 ## 3. 문서 진입점
 

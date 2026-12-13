@@ -7,11 +7,9 @@ import com.yhs.livestreaming.chat.domain.MessageContent;
 import com.yhs.livestreaming.chat.domain.RetryMatch;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -69,7 +67,6 @@ class ChatMessageAppendLockIntegrationTest {
     private PlatformTransactionManager transactionManager;
 
     private ExecutorService executor;
-    private final List<Long> commitOrder = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -90,29 +87,21 @@ class ChatMessageAppendLockIntegrationTest {
     /** 자기 트랜잭션에서 저장하고 {@code appended}를 알린 뒤 {@code release}를 받으면 커밋(또는 롤백)한다. */
     private CompletableFuture<Long> appendAndHold(ChatMessage message, CountDownLatch appended,
                                                   CountDownLatch release, boolean rollback) {
-        return CompletableFuture.supplyAsync(() -> {
-            Long id = new TransactionTemplate(transactionManager).execute(status -> {
-                Long saved = repository.append(message).getId();
-                appended.countDown();
-                await(release);
-                if (rollback) {
-                    status.setRollbackOnly();
-                }
-                return saved;
-            });
-            if (!rollback) {
-                commitOrder.add(id);
+        return CompletableFuture.supplyAsync(() -> new TransactionTemplate(transactionManager).execute(status -> {
+            Long saved = repository.append(message).getId();
+            appended.countDown();
+            await(release);
+            if (rollback) {
+                status.setRollbackOnly();
             }
-            return id;
-        }, executor);
+            return saved;
+        }), executor);
     }
 
     private CompletableFuture<Long> appendAsync(ChatMessage message) {
-        return CompletableFuture.supplyAsync(() -> {
-            Long id = new TransactionTemplate(transactionManager).execute(status -> repository.append(message).getId());
-            commitOrder.add(id);
-            return id;
-        }, executor);
+        return CompletableFuture.supplyAsync(
+                () -> new TransactionTemplate(transactionManager).execute(status -> repository.append(message).getId()),
+                executor);
     }
 
     private static void await(CountDownLatch latch) {
@@ -155,6 +144,10 @@ class ChatMessageAppendLockIntegrationTest {
         return jdbc.queryForMap("SELECT broadcast_id, content FROM chat_messages WHERE id = ?", id);
     }
 
+    /**
+     * 둘째는 첫째가 커밋해 잠금을 풀 때까지 ID를 받지 못하고 기다린다(대기 중 시퀀스가 첫째 ID에 머문다). 그래서 커밋 순서가 ID 순서와
+     * 같다. 커밋 순서 자체는 스레드의 기록 순서로 재지 않는다(커밋 뒤 기록은 서로 앞지를 수 있다).
+     */
     @Test
     void sameBroadcastWaitsBeforeIdIssuanceAndCommitsInIdOrder() throws Exception {
         CountDownLatch appended = new CountDownLatch(1);
@@ -173,7 +166,6 @@ class ChatMessageAppendLockIntegrationTest {
 
         assertThat(issuedWhileWaiting).isEqualTo(firstId);
         assertThat(secondId).isGreaterThan(firstId);
-        assertThat(commitOrder).containsExactly(firstId, secondId);
     }
 
     @Test
