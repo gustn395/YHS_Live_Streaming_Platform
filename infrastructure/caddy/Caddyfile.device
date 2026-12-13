@@ -1,5 +1,7 @@
 # 실기기 HTTPS 실행 환경 Caddy 설정(ST-W18). 결정: docs/streaming/decisions.md ST-D052·ST-D053, 절차: docs/streaming/media-protocol.md 5장.
-# compose.device.yml이 기존 Caddyfile 대신 이 파일을 쓴다. 기존 Caddyfile(LAN POC 검증)은 바꾸지 않는다.
+# compose.device.yml(컨테이너 Caddy)과 host-caddy.sh(Windows 호스트 Caddy, ST-D056)가 이 파일 하나를 함께 쓴다. 기존 Caddyfile(LAN POC
+# 검증)은 바꾸지 않는다. 실행 방식마다 다른 것은 듣는 포트·업스트림·정적 파일·CA 경로뿐이고(아래 DEVICE_* 환경변수, 기본값은 컨테이너
+# 방식), 라우팅·차단·로그 마스킹·CA 내려받기 규칙은 두 방식이 같다.
 # - 하나의 HTTPS 출처에서 React(dist), Spring(/api·/manage), MediaMTX(WHIP/WHEP)를 함께 제공한다(FE-D110 같은 출처).
 # - 허용 목록 방식이다. 판정 순서(아래 1~6 handle, 앞에서 끝난 요청은 뒤로 가지 않음)의 설명 원본은 media-protocol.md 5장이다.
 # - 로그: 요청 경로의 Location 세션 값과 쿼리 값을 가리고, 응답 Location 헤더를 지운다. Cookie·Authorization 등 자격증명 헤더는
@@ -31,8 +33,9 @@
 	}
 }
 
-# 컨테이너는 8443으로 듣는다. 호스트 포트(DEVICE_HTTPS_PORT)는 compose.device.yml이 연결한다. 호스트 판정에는 포트를 쓰지 않는다.
-https://{$DEVICE_ORIGIN_HOST}:8443 {
+# 컨테이너는 8443으로 듣고 호스트 포트(DEVICE_HTTPS_PORT)는 compose.device.yml이 연결한다. 호스트 Caddy는 DEVICE_LISTEN_PORT로 직접
+# 듣는다. 호스트 판정에는 포트를 쓰지 않는다.
+https://{$DEVICE_ORIGIN_HOST}:{$DEVICE_LISTEN_PORT:8443} {
 	tls internal
 
 	# 1) 경로 우회 표지. 원래 요청 URI의 경로 부분(쿼리 앞)을 본다.
@@ -50,17 +53,19 @@ https://{$DEVICE_ORIGIN_HOST}:8443 {
 	# 3) WHIP/WHEP. 기존 Caddyfile과 같은 정규식이다. MediaMTX가 돌려주는 Location이 그대로 맞도록 경로를 바꾸지 않는다.
 	@media path_regexp media ^/live/[a-f0-9]{32}/(whip|whep)(/[0-9a-f-]{36})?$
 	handle @media {
-		reverse_proxy mediamtx:8889
+		# 호스트 Caddy는 127.0.0.1에만 공개한 MediaMTX 포트로 보낸다(compose.device-host-caddy.yml).
+		reverse_proxy {$DEVICE_MEDIAMTX_HOST:mediamtx}:{$DEVICE_MEDIAMTX_PORT:8889}
 	}
 	@live path_regexp live (?i)^/live(/.*)?$
 	handle @live {
 		respond 404
 	}
 
-	# 4) Spring. OAuth 시작·콜백(/api/v1/auth/oauth2/…)도 /api/* 안에 있다.
+	# 4) Spring. OAuth 시작·콜백(/api/v1/auth/oauth2/…)도 /api/* 안에 있다. reverse_proxy는 trusted_proxies가 없으므로 받은
+	#    X-Forwarded-For를 믿지 않고 직접 연결한 주소로 바꿔 보낸다. Spring은 신뢰 프록시 대역에서 온 연결일 때만 이 값을 읽는다(MB-D050).
 	@spring path_regexp spring ^/(api/.+|manage(/.*)?)$
 	handle @spring {
-		reverse_proxy host.docker.internal:{$BACKEND_PORT}
+		reverse_proxy {$DEVICE_SPRING_HOST:host.docker.internal}:{$BACKEND_PORT}
 	}
 
 	# 5) 루트 CA 인증서(공개 인증서만). 기본은 제공하지 않는다.
@@ -69,7 +74,7 @@ https://{$DEVICE_ORIGIN_HOST}:8443 {
 		expression `{env.DEVICE_CA_DOWNLOAD} == "on"`
 	}
 	handle @ca_download {
-		root * /data/caddy/pki/authorities/local
+		root * {$DEVICE_CA_DIR:/data/caddy/pki/authorities/local}
 		rewrite * /root.crt
 		header Content-Type application/x-x509-ca-cert
 		header Content-Disposition "attachment; filename=yhs-streaming-device-caddy-root.crt"
@@ -82,7 +87,7 @@ https://{$DEVICE_ORIGIN_HOST}:8443 {
 
 	# 6) React dist. 해시가 붙은 /assets/* 밖(index.html·SPA 경로)은 저장하지 않게 해 다시 빌드한 화면이 바로 보이게 한다.
 	handle {
-		root * /srv
+		root * {$DEVICE_SITE_ROOT:/srv}
 		@not_asset not path /assets/*
 		header @not_asset Cache-Control no-store
 		try_files {path} /index.html

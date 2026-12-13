@@ -169,14 +169,16 @@ TURN은 도입하지 않는다([ST-D005](decisions.md#1-확정-결정)). 외부�
 ## 5. 실기기 HTTPS 실행 환경 (ST-W18)
 
 실기기(Windows Chrome·Android Chrome)가 앱 전체(React 화면·Spring API·WHIP/WHEP)를 **하나의 HTTPS 출처**로 여는 실행 환경이다. 결정은
-[ST-D052](decisions.md#1-확정-결정)(구성·허용 목록·차단·로그), [ST-D053](decisions.md#1-확정-결정)(외부망 공개 절차), [ST-D054](decisions.md#1-확정-결정)(검증 분담·iOS), [ST-D055](decisions.md#1-확정-결정)(외부망 실측 선결 조건 MB-U06)이고
-기대 결과는 [test-spec.md](test-spec.md) ST-T054~ST-T057이다. 1~4장의 구성(`compose.yml`·`Caddyfile`·`smoke.sh`)은 그대로 두고 그 위에 겹쳐 쓴다.
+[ST-D052](decisions.md#1-확정-결정)(구성·허용 목록·차단·로그), [ST-D053](decisions.md#1-확정-결정)(외부망 공개 절차), [ST-D054](decisions.md#1-확정-결정)(검증 분담·iOS), [ST-D055](decisions.md#1-확정-결정)(외부망 실측 선결 조건 MB-U06), [ST-D056](decisions.md#1-확정-결정)(호스트 Caddy 방식·실제 클라이언트 IP 보존)이고
+기대 결과는 [test-spec.md](test-spec.md) ST-T054~ST-T060이다. 1~4장의 구성(`compose.yml`·`Caddyfile`·`smoke.sh`)은 그대로 두고 그 위에 겹쳐 쓴다.
 
 | 파일 | 역할 |
 | --- | --- |
 | `infrastructure/docker/streaming/compose.device.yml` | `compose.yml` override. Caddy 설정·`/srv`(=`frontend/dist`, 읽기 전용)·포트·서브넷, MediaMTX ICE 후보·UDP 포트·신뢰 프록시를 환경변수로 바꾼다 |
-| `infrastructure/caddy/Caddyfile.device` | 허용 목록 라우팅(아래 순서)과 로그 가림. Admin API 꺼짐 |
-| `infrastructure/docker/streaming/smoke-device.sh` | 자동 확인(5.2) |
+| `infrastructure/caddy/Caddyfile.device` | 허용 목록 라우팅(아래 순서)과 로그 가림. Admin API 꺼짐. 컨테이너·호스트 두 방식이 함께 쓰고 듣는 포트·업스트림·정적 파일·CA 경로만 `DEVICE_*` 환경변수로 바뀐다([ST-D056](decisions.md#1-확정-결정) (2)) |
+| `infrastructure/docker/streaming/compose.device-host-caddy.yml` | 호스트 Caddy 방식 override(5.1.1): Caddy 컨테이너 제외, MediaMTX WHIP/WHEP를 `127.0.0.1`에만 공개, MediaMTX 신뢰 프록시는 이 네트워크 게이트웨이 /32 |
+| `infrastructure/docker/streaming/host-caddy.sh` | 호스트 Caddy `start`·`stop`·`status`(버전 고정 확인, 포트 충돌 시 중단, 직접 실행한 프로세스만 종료) |
+| `infrastructure/docker/streaming/smoke-device.sh` | 자동 확인(5.2). `DEVICE_CADDY_MODE=host`면 호스트 방식을 같은 검사로 본다 |
 | `.env.example` 실기기 절 | `DEVICE_*` 변수 설명. 실제 값은 Git이 무시하는 별도 env 파일(예: `.env.device`)에 둔다 |
 
 Caddy 판정 순서(이 설명이 원본이다. 앞에서 끝난 요청은 뒤로 가지 않는다): ① 경로 우회 표지(인코딩된 `.`·`/`·`\`·`%`, `;`, `//`, `.`·`..` 세그먼트) 404 →
@@ -209,6 +211,31 @@ docker compose -p yhs-streaming-device --env-file infrastructure/docker/streamin
 - 출처를 바꾸면(LAN IP 변경, 외부망 실측) env 파일과 Backend 출처 URL 세 개를 함께 바꾸고 둘 다 다시 시작한다(ST-D052 (6)).
 - 다른 기기 접속 조건은 2.1과 같다(Private 프로필, TCP `DEVICE_HTTPS_PORT`·UDP `DEVICE_WEBRTC_UDP_PORT`만 LocalSubnet 허용, 방화벽 전체를 끄지 않음).
 
+#### 5.1.1 호스트 Caddy 방식 (Windows, 실제 클라이언트 IP 보존)
+
+위 컨테이너 방식에서는 Docker Desktop 포트 공개가 출발지를 게이트웨이 주소로 바꿔 Spring 요청 제한이 모든 기기를 한 키로 센다([ST-D055](decisions.md#1-확정-결정)).
+기기별 제한이 필요한 실측(ST-T059, 외부망 ST-T057, ST-FE-07)은 Caddy를 호스트 프로세스로 띄우는 이 방식으로 한다([ST-D056](decisions.md#1-확정-결정)).
+컨테이너 방식과 같은 호스트 포트를 쓰므로 둘을 동시에 띄우지 않는다.
+
+```bash
+# 0) Caddy v2.11.9 Windows 실행 파일: 공식 릴리스 zip을 받아 같은 릴리스의 checksums.txt(SHA-512)로 확인한다. PATH에 넣지 않고 CADDY_BIN으로 지정한다
+export CADDY_BIN=<caddy.exe 경로>
+docker compose -p yhs-streaming-device-host --env-file infrastructure/docker/streaming/.env.device \
+  -f infrastructure/docker/streaming/compose.yml -f infrastructure/docker/streaming/compose.device.yml \
+  -f infrastructure/docker/streaming/compose.device-host-caddy.yml up -d     # mediamtx만 뜬다(8889는 127.0.0.1:<DEVICE_MEDIAMTX_HTTP_PORT>)
+# Backend는 5.1과 같고 다음만 더한다: MEMBER_CLIENTIP_TRUSTEDPROXIES=127.0.0.1/32,::1/128,
+#   STREAMING_PUBLISH_APIALLOWEDNETWORKS에 <DEVICE_HOST_SUBNET>(기본 10.246.0.0/24)
+DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/host-caddy.sh start
+DEVICE_CADDY_MODE=host DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/smoke-device.sh
+DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/host-caddy.sh stop   # 종료(CA 데이터는 남는다)
+```
+
+- `host-caddy.sh`는 env 파일에서 `DEVICE_ORIGIN_HOST`·`DEVICE_HTTPS_PORT`·`DEVICE_CA_DOWNLOAD`·`BACKEND_PORT`·`DEVICE_MEDIAMTX_HTTP_PORT`만 읽는다(비밀을 Caddy에 넘기지 않음).
+  포트를 이미 쓰고 있으면 기존 프로세스를 끄지 않고 멈추고, `stop`은 PID 파일의 프로세스가 직접 실행한 caddy(실행 파일 경로·시작 시각 일치)일 때만 끝낸다.
+- 루트 CA 설치는 5.1과 같다(`DEVICE_CA_DOWNLOAD=on`으로 `start` → 설치 → `off`로 다시 `start`). PC에서 `root.crt`를 직접 옮겨도 된다(같은 폴더의 `*.key`는 옮기지 않는다).
+- Windows가 `caddy.exe`의 방화벽 허용을 물으면 취소한다. 접근은 위 포트 규칙으로만 연다.
+- Spring의 신뢰 대역은 루프백만이고 forward-headers는 쓰지 않는다. 신뢰 경계와 그 한계는 5.4다.
+
 ### 5.2 자동 확인 범위 (`smoke-device.sh`)
 
 실행 중인 이 스택·Backend·빌드한 dist를 전제로 한다. 결과는 PASS·FAIL·SKIP이고 SKIP은 성공에 넣지 않는다. 비밀·쿠키·OTP·Compose config 전체를 출력하지 않는다.
@@ -233,6 +260,21 @@ docker compose -p yhs-streaming-device --env-file infrastructure/docker/streamin
 
 - LAN(ST-T054·ST-T056): Windows Chrome과 Android Chrome에서 경고 없는 HTTPS·`window.isSecureContext`, 로그인·OTP, `/manage` 리다이렉트, 직접 URL·새로고침,
   PC 송출 → Android 시청 1회, 비인가 송출 거부. 다른 기기에서 내부 포트 직접 접근 차단
-- 외부망(ST-T057): **사용자의 별도 승인 뒤에만** 한다. 사전 확인(CGNAT·이중 NAT·공유기 관리 권한·포트 충돌)부터 원복까지 순서와 조건은 [ST-D053](decisions.md#1-확정-결정)이다. 포트를 열기 전에 확인할 선결 조건([MB-U06](../member/decisions.md#2-미결) 결정·적용)은 [ST-D055](decisions.md#1-확정-결정)다.
+- 외부망(ST-T057): **사용자의 별도 승인 뒤에만** 한다. 사전 확인(CGNAT·이중 NAT·공유기 관리 권한·포트 충돌)부터 원복까지 순서와 조건은 [ST-D053](decisions.md#1-확정-결정)이다. 포트를 열기 전에 확인할 선결 조건(MB-U06 결정([MB-D050~MB-D052](../member/decisions.md#1-확정-결정))과 #140 완료 조건)은 [ST-D055](decisions.md#1-확정-결정)다.
   공인 IP는 env 파일(`DEVICE_ORIGIN_HOST`·`DEVICE_ICE_HOSTS`)과 Backend 출처 URL에만 넣고 저장소·Issue·regression-log에는 적지 않는다.
+  선결 조건을 충족한 뒤에는 호스트 Caddy 방식(5.1.1)으로 한다([ST-D056](decisions.md#1-확정-결정) (7)).
+- 실제 클라이언트 IP(ST-T059): 호스트 Caddy 방식에서 PC·Android가 틀린 로그인을 한 번씩 보내고 Caddy 접근 로그 `remote_ip`와 Redis `ratelimit:login:*` 키가
+  기기마다 다른지, 위조 `X-Forwarded-For`를 넣은 요청이 다른 키를 만들거나 다른 기기 키를 올리지 않는지 본다. 주소 원문은 기록하지 않는다.
 - iOS Safari는 필수에서 제외하고 미검증으로 적는다([ST-D054](decisions.md#1-확정-결정)).
+
+### 5.4 실측 환경 신뢰 경계·CA 수명주기
+
+- Spring은 `SERVER_ADDRESS=127.0.0.1`로 듣고 member 신뢰 대역은 `127.0.0.1/32`·`::1/128`만이다([ST-D056](decisions.md#1-확정-결정) (5)). 호스트 Caddy는 받은
+  `X-Forwarded-For`를 믿지 않고(trusted_proxies 없음) 직접 연결한 주소로 바꿔 보낸다.
+- 루프백 신뢰는 Caddy 프로세스를 인증하지 않는다. 이 PC의 다른 프로세스와 Docker Desktop이 루프백으로 넘기는 컨테이너 연결도 신뢰된다. 실측 환경에서만
+  받아들이고 운영에는 그대로 쓰지 않는다(ST-D056 (6), 운영은 [MB-U12](../member/decisions.md#2-미결)).
+- 환경 분리(ST-T060): 호스트 방식은 프로젝트 이름 `yhs-streaming-device-host`, 네트워크 `DEVICE_HOST_SUBNET`(기본 10.246.0.0/24)을 쓰고, 실행·종료는 이 프로젝트와
+  `host-caddy.sh`가 띄운 프로세스만 다룬다. 다른 작업과 병렬로 띄울 때는 env 파일의 포트·대역을 바꾸고 `-p`·`DEVICE_PROJECT`를 맞춘다.
+- 실행 파일과 CA 데이터는 수명이 다르다. `caddy.exe`는 다시 받아 체크섬으로 확인할 수 있는 일회용이다. CA 데이터(루트·중간 인증서와 **개인 키**)는
+  `DEVICE_CADDY_HOME`(기본 `~/.yhs-streaming-device-caddy`, 저장소 안이면 `host-caddy.sh`가 거부)에 남고 기기에 설치한 루트 CA와 짝이므로 지우지 않는다. 외부망 실측(ST-T057)·
+  ST-FE-07은 이 CA를 다시 쓴다. 지우거나 옮기면 기기에 새 루트 CA를 다시 설치해야 한다. 컨테이너 방식 CA(Compose 볼륨)는 이와 다른 CA다.

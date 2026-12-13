@@ -18,14 +18,24 @@
 #   DEVICE_ENV_FILE=<env 파일 경로> bash infrastructure/docker/streaming/smoke-device.sh
 #   - DEVICE_ENV_FILE: Compose에 넘길 env 파일(기본: 이 폴더의 .env). 상대 경로는 이 스크립트 폴더 기준이다. DEVICE_PROJECT: Compose 프로젝트 이름(기본 yhs-streaming-device).
 #   - SMOKE_MAILPIT_URL(예: http://127.0.0.1:18025): 있으면 8절(가입·로그인·OTP·CSRF)을 실행한다. Backend는 HIBP 스텁을 써야 한다.
-#   - SMOKE_INTERNAL_PORTS: LAN IP에서 닿으면 안 되는 호스트 포트 목록(기본: 2019 8889 9997 15432 16379 11025 18025와 BACKEND_PORT).
+#   - SMOKE_INTERNAL_PORTS: LAN IP에서 닿으면 안 되는 호스트 포트 목록(기본: 2019 8889 9997 15432 16379 11025 18025와 BACKEND_PORT,
+#     호스트 Caddy 방식이면 DEVICE_MEDIAMTX_HTTP_PORT도).
+#   - DEVICE_CADDY_MODE: container(기본, compose.device.yml의 Caddy 컨테이너) 또는 host(host-caddy.sh로 띄운 호스트 Caddy,
+#     compose.device-host-caddy.yml, ST-D056). 두 방식에 같은 검사를 한다. host는 기본 프로젝트가 yhs-streaming-device-host이고,
+#     출처·포트·CA·로그는 host-caddy.sh가 남긴 상태 파일(DEVICE_CADDY_HOME/state.env)에서 읽는다.
 # 필요 도구: docker(compose), curl, openssl, sha256sum, timeout(coreutils)
 set -u
 
 cd "$(dirname "$0")"
 
 ENV_FILE=${DEVICE_ENV_FILE:-.env}
-PROJECT=${DEVICE_PROJECT:-yhs-streaming-device}
+MODE=${DEVICE_CADDY_MODE:-container}
+case "$MODE" in
+  container) PROJECT=${DEVICE_PROJECT:-yhs-streaming-device} ;;
+  host) PROJECT=${DEVICE_PROJECT:-yhs-streaming-device-host} ;;
+  *) echo "[FAIL] DEVICE_CADDY_MODE는 container 또는 host입니다: $MODE"; exit 1 ;;
+esac
+CADDY_HOME=${DEVICE_CADDY_HOME:-$HOME/.yhs-streaming-device-caddy}
 INDEX_FILE="../../../frontend/dist/index.html"
 
 pass=0
@@ -46,24 +56,45 @@ if [ ! -f "$INDEX_FILE" ]; then
 fi
 # 배열로 두어 env 파일 경로에 공백이 있어도 하나의 인자로 넘긴다.
 COMPOSE=(docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f compose.yml -f compose.device.yml)
+[ "$MODE" = "host" ] && COMPOSE+=(-f compose.device-host-caddy.yml)
 # Compose가 해석한 설정. 인증 비밀이 들어 있으므로 변수에만 두고 출력하지 않는다.
 CFG=$("${COMPOSE[@]}" config 2>/dev/null)
 if [ -z "$CFG" ]; then
-  echo "[FAIL] Compose 설정을 해석하지 못했습니다(compose.yml + compose.device.yml, env $ENV_FILE)."
+  echo "[FAIL] Compose 설정을 해석하지 못했습니다(${COMPOSE[*]:6}, env $ENV_FILE)."
   exit 1
 fi
 cfg_env() { printf '%s\n' "$CFG" | grep -E "^ +$1:" | head -1 | cut -d: -f2- | sed -E "s/^[[:space:]]+//; s/^[\"']//; s/[\"']$//"; }
-ORIGIN_HOST=$(cfg_env DEVICE_ORIGIN_HOST)
-HTTPS_PORT=$(cfg_env DEVICE_HTTPS_PORT)
-CA_DOWNLOAD=$(cfg_env DEVICE_CA_DOWNLOAD)
-BACKEND_PORT=$(cfg_env BACKEND_PORT)
-unset CFG
+state_get() { grep -E "^$1=" "$CADDY_HOME/state.env" 2>/dev/null | tail -1 | cut -d= -f2-; }
+MTX_HTTP_PORT=""
+HOST_LOG=""
+if [ "$MODE" = "host" ]; then
+  unset CFG
+  if [ ! -f "$CADDY_HOME/state.env" ]; then
+    echo "[FAIL] 호스트 Caddy 상태 파일이 없습니다($CADDY_HOME/state.env). host-caddy.sh start를 먼저 실행하세요."
+    exit 1
+  fi
+  ORIGIN_HOST=$(state_get ORIGIN_HOST)
+  HTTPS_PORT=$(state_get HTTPS_PORT)
+  CA_DOWNLOAD=$(state_get CA_DOWNLOAD)
+  BACKEND_PORT=$(state_get BACKEND_PORT)
+  MTX_HTTP_PORT=$(state_get MEDIAMTX_HTTP_PORT)
+  HOST_CA_DIR=$(state_get CA_DIR)
+  HOST_LOG=$(state_get LOG_FILE)
+  # 이번 실행 전 로그 길이. 7절은 그 뒤에 쌓인 부분만 본다.
+  HOST_LOG_OFFSET=$( [ -f "$HOST_LOG" ] && wc -c <"$HOST_LOG" | tr -d ' ' || echo 0)
+else
+  ORIGIN_HOST=$(cfg_env DEVICE_ORIGIN_HOST)
+  HTTPS_PORT=$(cfg_env DEVICE_HTTPS_PORT)
+  CA_DOWNLOAD=$(cfg_env DEVICE_CA_DOWNLOAD)
+  BACKEND_PORT=$(cfg_env BACKEND_PORT)
+  unset CFG
+fi
 if [ -z "$ORIGIN_HOST" ] || [ -z "$HTTPS_PORT" ] || [ -z "$BACKEND_PORT" ]; then
-  echo "[FAIL] Compose 설정에서 DEVICE_ORIGIN_HOST·DEVICE_HTTPS_PORT·BACKEND_PORT를 읽지 못했습니다(compose.device.yml이 적용됐는지 확인)."
+  echo "[FAIL] DEVICE_ORIGIN_HOST·DEVICE_HTTPS_PORT·BACKEND_PORT를 읽지 못했습니다(모드 $MODE: compose.device.yml 적용 또는 host-caddy.sh 상태 파일 확인)."
   exit 1
 fi
 BASE="https://${ORIGIN_HOST}:${HTTPS_PORT}"
-INTERNAL_PORTS=${SMOKE_INTERNAL_PORTS:-"2019 8889 9997 15432 16379 11025 18025 ${BACKEND_PORT}"}
+INTERNAL_PORTS=${SMOKE_INTERNAL_PORTS:-"2019 8889 9997 15432 16379 11025 18025 ${BACKEND_PORT} ${MTX_HTTP_PORT}"}
 HEX_A="0123456789abcdef0123456789abcdef"
 RUN=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
 SESSION_UUID="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')-aaaa-4bbb-8ccc-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
@@ -103,19 +134,45 @@ if ! command -v timeout >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "== 실기기 HTTPS smoke ($(date '+%Y-%m-%d %H:%M:%S'), 출처 https://<DEVICE_ORIGIN_HOST>:${HTTPS_PORT}, 프로젝트 $PROJECT)"
+echo "== 실기기 HTTPS smoke ($(date '+%Y-%m-%d %H:%M:%S'), 출처 https://<DEVICE_ORIGIN_HOST>:${HTTPS_PORT}, 프로젝트 $PROJECT, Caddy $MODE)"
 
 echo "-- 1. 스택·인증서"
-if ! "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx caddy; then
-  echo "[FAIL] $PROJECT 스택의 caddy가 실행 중이 아닙니다. media-protocol.md 5장 절차로 먼저 띄우세요."
-  exit 1
-fi
-# MSYS_NO_PATHCONV: Git Bash(msys)가 컨테이너 안 경로(/data/…)를 Windows 경로로 바꾸지 않게 이 명령에만 준다(Linux에서는 영향 없음).
-if MSYS_NO_PATHCONV=1 "${COMPOSE[@]}" exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >"$TMP/root.crt" 2>/dev/null && grep -q 'BEGIN CERTIFICATE' "$TMP/root.crt"; then
-  ok "내부 루트 CA 인증서 확보(컨테이너 /data, 공개 인증서만)"
+if [ "$MODE" = "host" ]; then
+  if ! DEVICE_CADDY_HOME="$CADDY_HOME" DEVICE_ENV_FILE="$ENV_FILE" bash ./host-caddy.sh status >/dev/null 2>&1; then
+    echo "[FAIL] 호스트 Caddy가 실행 중이 아닙니다(host-caddy.sh status). media-protocol.md 5장 절차로 먼저 띄우세요."
+    exit 1
+  fi
+  if ! "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx mediamtx; then
+    echo "[FAIL] $PROJECT 스택의 mediamtx가 실행 중이 아닙니다."
+    exit 1
+  fi
+  # 최종 병합된 Compose 설정: 컨테이너 Caddy가 빠지고, MediaMTX WHIP/WHEP 포트는 루프백에만 공개돼야 한다(ST-D056 (3)).
+  services=$("${COMPOSE[@]}" config --services 2>/dev/null)
+  if printf '%s\n' "$services" | grep -qx caddy; then ng "병합 설정에 caddy 서비스가 남아 있음(호스트 방식에서는 빠져야 함)"
+  elif printf '%s\n' "$services" | grep -qx mediamtx; then ok "병합 설정: caddy 서비스 없음, mediamtx 있음"
+  else ng "병합 설정에서 mediamtx를 찾지 못함"; fi
+  mtx_id=$("${COMPOSE[@]}" ps -q mediamtx 2>/dev/null | head -1)
+  bindings=$(docker port "$mtx_id" 8889/tcp 2>/dev/null | tr -d '\r')
+  if [ -n "$bindings" ] && ! printf '%s\n' "$bindings" | grep -qvE '^127\.0\.0\.1:'; then ok "mediamtx 8889 공개는 127.0.0.1에만(${bindings//$'\n'/, })"
+  else ng "mediamtx 8889 공개가 루프백 밖에도 있거나 없음(${bindings:-없음})"; fi
+  if [ -n "$HOST_CA_DIR" ] && grep -q 'BEGIN CERTIFICATE' "$HOST_CA_DIR/root.crt" 2>/dev/null && cp "$HOST_CA_DIR/root.crt" "$TMP/root.crt"; then
+    ok "내부 루트 CA 인증서 확보(호스트 Caddy 데이터 폴더, 공개 인증서만)"
+  else
+    echo "[FAIL] 내부 루트 CA 인증서를 읽지 못했습니다."
+    exit 1
+  fi
 else
-  echo "[FAIL] 내부 루트 CA 인증서를 읽지 못했습니다."
-  exit 1
+  if ! "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx caddy; then
+    echo "[FAIL] $PROJECT 스택의 caddy가 실행 중이 아닙니다. media-protocol.md 5장 절차로 먼저 띄우세요."
+    exit 1
+  fi
+  # MSYS_NO_PATHCONV: Git Bash(msys)가 컨테이너 안 경로(/data/…)를 Windows 경로로 바꾸지 않게 이 명령에만 준다(Linux에서는 영향 없음).
+  if MSYS_NO_PATHCONV=1 "${COMPOSE[@]}" exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >"$TMP/root.crt" 2>/dev/null && grep -q 'BEGIN CERTIFICATE' "$TMP/root.crt"; then
+    ok "내부 루트 CA 인증서 확보(컨테이너 /data, 공개 인증서만)"
+  else
+    echo "[FAIL] 내부 루트 CA 인증서를 읽지 못했습니다."
+    exit 1
+  fi
 fi
 verify_opt="-verify_hostname $ORIGIN_HOST"
 [[ "$ORIGIN_HOST" =~ ^[0-9.]+$ ]] && verify_opt="-verify_ip $ORIGIN_HOST"
@@ -243,7 +300,11 @@ else
   fi
 fi
 sleep 1
-"${COMPOSE[@]}" logs --no-color --since "$START_TS" caddy >"$TMP/caddy.log" 2>&1
+if [ "$MODE" = "host" ]; then
+  tail -c +"$((HOST_LOG_OFFSET + 1))" "$HOST_LOG" >"$TMP/caddy.log" 2>&1
+else
+  "${COMPOSE[@]}" logs --no-color --since "$START_TS" caddy >"$TMP/caddy.log" 2>&1
+fi
 if grep -qE "smk${RUN}|$SESSION_UUID" "$TMP/caddy.log"; then
   ng "Caddy 로그에 가짜 자격증명·쿠키·쿼리·세션 값이 남음($(grep -cE "smk${RUN}|$SESSION_UUID" "$TMP/caddy.log")줄)"
 else
