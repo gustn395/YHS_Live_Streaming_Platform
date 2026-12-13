@@ -21,7 +21,7 @@
 
 추가 기술 결정 (사용자 이견 없음):
 
-- setup-gradle 캐시는 `cache-provider: basic`(MIT 오픈소스)을 쓴다. 기본값 `enhanced`는 상용 라이브러리다.
+- Gradle 캐시는 상용 라이브러리인 setup-gradle 기본값 `enhanced`를 쓰지 않는다. 처음에는 `cache-provider: basic`(MIT 오픈소스)을 썼고, 현재 방식은 [ci-gradle-cache.md](ci-gradle-cache.md) 1장이 원본이다(CI-142).
 - CodeRabbit은 자동 리뷰만 한다. 필수 승인·필수 체크로 지정하지 않는다(후속 단계에서 검토).
 
 ## 2. CI 구성 (`.github/workflows/backend-ci.yml`)
@@ -126,6 +126,7 @@
     `actions/checkout@*, actions/setup-java@*, actions/upload-artifact@*, gradle/actions/setup-gradle@*`
   - `Require actions to be pinned to a full-length commit SHA`: 켬 (현재 워크플로는 4개 모두 SHA 고정이라 바로 통과한다)
   - 4개 Action은 모두 `node24` JavaScript Action이라 내부에서 다른 Action을 호출하지 않는다. Action을 추가하거나 바꾸면 이 목록도 함께 고친다.
+  - 이후 추가: `actions/setup-node@*`([fe02](fe02-ci-split.md) G1), `actions/cache/restore@*`·`actions/cache/save@*`([ci-gradle-cache.md](ci-gradle-cache.md) 3장).
   - 하위 경로 Action(`gradle/actions/setup-gradle@*`) 표기는 GitHub 문서 예시에 직접 없다. 첫 CI 실행에서 차단되면 `gradle/actions/*`로 바꾸고 6장에 기록한다.
 - [ ] **Workflow permissions**: `Read repository contents and packages permissions`
 - [ ] **Allow GitHub Actions to create and approve pull requests**: 끔
