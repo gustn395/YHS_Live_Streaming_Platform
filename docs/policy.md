@@ -30,6 +30,7 @@
 - Access Token은 HS256 JWT(15분), Refresh Token은 256비트 난수(7일 절대 만료, 해시만 저장)이고 HttpOnly·Secure·SameSite=Strict 쿠키로 전달한다([MB-D012](member/decisions.md#1-확정-결정)~[MB-D014](member/decisions.md#1-확정-결정)).
 - OTP 메일은 SMTP로 동기 발송하고 실패하면 503이다([MB-D016](member/decisions.md#1-확정-결정)).
 - 로그인 실패·회원 단위 OTP·IP 기준 요청 수를 제한하고(429), Redis를 쓸 수 없으면 인증 관련 요청을 503으로 거부한다([MB-D017](member/decisions.md#1-확정-결정)~[MB-D019](member/decisions.md#1-확정-결정)) 단, 인증이 필요 없는 공개 경로는 로그인 세션을 확인할 수 없어도 비로그인으로 처리한다([G-D018](#3-공통-결정-이력)).
+- IP 요청 제한의 클라이언트 IP는 직접 연결한 주소이고, 그 주소가 설정한 신뢰 프록시일 때만 `X-Forwarded-For`를 오른쪽부터 읽는다(기본은 신뢰 프록시 없음). IPv6는 /64 단위로 센다([MB-D050](member/decisions.md#1-확정-결정)~[MB-D052](member/decisions.md#1-확정-결정)). 운영 환경 값과 검증은 미결([MB-U12](member/decisions.md#2-미결)).
 - Google 로그인은 OIDC 인증을 1차 인증으로만 쓰고 LOCAL과 같이 이메일 OTP를 거친다. 처음 로그인하면 PENDING GOOGLE 회원으로 자동 가입하며 LOCAL 계정과 병합하지 않는다([MB-D023](member/decisions.md#1-확정-결정)~[MB-D025](member/decisions.md#1-확정-결정)).
 - 로그인한 회원은 자기 정보를 조회하고 닉네임만 바꿀 수 있다. 요청마다 계정 상태를 다시 확인해 정지·없는 회원의 세션을 폐기한다. 다른 모듈은 member의 공개 인터페이스로만 회원을 조회하고 이메일·username은 받지 않는다([MB-D028](member/decisions.md#1-확정-결정), [MB-D029](member/decisions.md#1-확정-결정)).
 - 만료 PENDING 회원은 1시간마다 배치로 정리하고, 그 회원이 쥔 username·이메일로 LOCAL 가입하면 그 자리에서 회수한다. 반복 가입은 IP 가입 제한과 24시간 만료로 대응한다([MB-D030](member/decisions.md#1-확정-결정), [MB-D031](member/decisions.md#1-확정-결정)).

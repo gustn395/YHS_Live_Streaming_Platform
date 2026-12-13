@@ -54,4 +54,4 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 ## 2. 차단 요소
 
-- 외부망 실측(ST-W18의 ST-T057, ST-FE-07의 FE-T103): [MB-U06](../member/decisions.md#2-미결) 신뢰 프록시·클라이언트 IP 결정과 적용 전까지 진행하지 않는다([ST-D055](decisions.md#1-확정-결정))
+- 외부망 실측(ST-W18의 ST-T057, ST-FE-07의 FE-T103): [MB-U06](../member/decisions.md#2-미결) 신뢰 프록시·클라이언트 IP 결정과 적용 전까지 진행하지 않는다([ST-D055](decisions.md#1-확정-결정)). 정책은 확정됐고([MB-D050~MB-D052](../member/decisions.md#1-확정-결정)·[ST-D056](decisions.md#1-확정-결정)), member MB-W23(Issue #140)의 관련 완료 조건(MB-T136~MB-T143, ST-T058~ST-T060) 충족 전까지 이 차단은 유지한다

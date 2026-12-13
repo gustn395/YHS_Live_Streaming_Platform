@@ -23,7 +23,8 @@
 | MB-W19 | OTP 로그인 완료 때 이전 로그인 세션 폐기(BE-11, MB-D041) | #43 | 완료(PR #44) |
 | MB-W20 | 설정 검증 보완(로그인 실패·OTP 발급 제한·고정 창 기간·OAuth 포트), 인덱스 검토, 문서 정비, 최종 회귀(BE-12, MB-D042·MB-D043) | #46 | 완료(PR #47) |
 | MB-W21 | 회원 탈퇴(익명화·탈퇴 OTP), 로그인 수단 정책 기록(MB-U08 확정), 감사 이력 actor FK 인덱스 검토, Google 엔드포인트 포트 검사(BE-13, MB-D044~D046) | #49 | 완료(PR #51) |
-| MB-W22 | 예상 memberId 일치 검증: 모든 기기 로그아웃·회원 탈퇴·탈퇴 OTP 발급(BE-14, MB-D048, MB-U11 확정) | #59 | 진행 중(구현·리뷰 완료, FE 후속 PR Merge 뒤 main Merge·FULL E2E 대기) |
+| MB-W22 | 예상 memberId 일치 검증: 모든 기기 로그아웃·회원 탈퇴·탈퇴 OTP 발급(BE-14, MB-D048, MB-U11 확정) | #59 | 완료(PR #61) |
+| MB-W23 | 신뢰 프록시 기반 클라이언트 IP 판정·제한 키 단위(MB-D050~MB-D052, MB-U06 확정)와 실기기 실제 IP 보존 구성(streaming [ST-D056](../streaming/decisions.md#1-확정-결정)) | #140 | 진행 중 |
 
 ## 2. 차단 요소
 
@@ -32,7 +33,8 @@
 - BE-03(MB-W05)에서 할 일로 넘겨받음: OpenAPI cookie 방식 보안 스킴 정의. 쿠키 이름·속성은 확정([MB-D013](decisions.md#1-확정-결정)). 근거: [docs/global/module.md](../global/module.md) 1장.
 - ~~[G-U02](../policy.md#4-공통-미결) CSRF 방식 미결~~ — 해소([G-D014](../policy.md#3-공통-결정-이력), 2026-11-26).
 - Frontend 협의 안건(Issue #13에서 FE 코드는 고치지 않음): FE-D014·FE-U04(XSRF 헤더 사용과 `GET /api/v1/auth/csrf` 호출, G-D014), FE-U02(쿠키 이름·오류 코드, MB-D011~D013), FE-U08(`status=OTP_REQUIRED`, MB-D015).
-- 외부 공개 전 결정: [MB-U06](decisions.md#2-미결) 신뢰 프록시·클라이언트 IP, [MB-U04](decisions.md#2-미결) 키 교체·복구.
+- 외부 공개 전 결정: ~~[MB-U06](decisions.md#2-미결) 신뢰 프록시·클라이언트 IP~~ — 정책 확정([MB-D050~MB-D052](decisions.md#1-확정-결정), Issue #140, 구현·검증은 MB-W23), [MB-U04](decisions.md#2-미결) 키 교체·복구.
+- 배포 전 확인(MB-W23, [MB-U12](decisions.md#2-미결)): MB-U06 해소는 운영 보안 검증 완료가 아니다. 운영 환경의 외부 공개 전에 운영 신뢰 프록시 대역 값을 정하고, 실제 클라이언트 IP 보존과 신뢰 프록시 경계를 운영 구조에서 따로 실측한다. 실측 환경의 루프백 신뢰 경계([ST-D056](../streaming/decisions.md#1-확정-결정))는 운영에 그대로 쓰지 않는다.
 - ~~범위 밖 미결 [MB-U07](decisions.md#2-미결) 모든 기기 로그아웃·회원별 세션 색인·정지 시 즉시 폐기~~ — 해소(BE-09 MB-D032~D035, BE-10 MB-D036~D040 확정, 2026-11-29).
 - Frontend 협의 안건: FE-U02(Refresh 호출 시점·FE-D007과의 관계, `AUTH_REFRESH_INVALID`, MB-D020~D022). Issue #17에서 FE 문서·코드는 고치지 않는다.
 - ~~범위 밖 미결 [MB-U08](decisions.md#2-미결) 기존 LOCAL 회원의 Google 계정 연결~~ — 해소(미지원 확정, [MB-D044](decisions.md#1-확정-결정), Issue #49).
