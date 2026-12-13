@@ -57,7 +57,7 @@
 
 ### streaming
 
-구현 중인 확정 규칙이다(송출 세션 저장 구조, broadcast 대사 포트, 송출 준비·Publish 인증, 송출 신호, 시청 정보, 재연결, 명시적 종료, 대사까지 구현, 시청자 수는 구현 중). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
+구현 중인 확정 규칙이다(송출 세션 저장 구조, broadcast 대사 포트, 송출 준비·Publish 인증, 송출 신호, 시청 정보, 재연결, 명시적 종료, 대사, 시청자 수, 정지·탈퇴 회원의 진행 중 송출 차단까지 구현, 통합 검증은 진행 중). 이유·이력은 [streaming decisions.md](streaming/decisions.md#1-확정-결정)에 둔다.
 
 - 송출 세션 상태는 PREPARING·CONNECTING·ACTIVE·STOPPING·CLOSED·FAILED이고 정해진 전이만 허용한다([ST-D011](streaming/decisions.md#1-확정-결정)).
 - 방송당 유효 세션(끝나지 않은 PREPARING·CONNECTING·ACTIVE·STOPPING)은 하나다. 새 세션 요청은 기존 세션이 PREPARING이면 그 세션을 닫고(만료 전 CLOSED, 만료 FAILED) 새로 만들고, CONNECTING 이후면 거부한다. 다만 자격증명이 만료됐고 MediaMTX에 실제 연결이 없는 CONNECTING은 FAILED로 닫고 새로 만든다. 재연결에서는 MediaMTX에 실제 연결이 없는 CONNECTING(만료와 관계없이 FAILED)·ACTIVE(CLOSED)를 닫고 새로 만든다. 같은 세션을 두고 경쟁하면 한쪽만 반영되고 자동 재시도하지 않는다([ST-D012](streaming/decisions.md#1-확정-결정), [ST-D023](streaming/decisions.md#1-확정-결정), [ST-D033](streaming/decisions.md#1-확정-결정)).
