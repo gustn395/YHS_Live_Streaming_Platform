@@ -44,9 +44,10 @@ if [ ! -f "$INDEX_FILE" ]; then
   echo "[FAIL] frontend/dist/index.html이 없습니다. frontend에서 npm run build를 먼저 실행하세요."
   exit 1
 fi
-COMPOSE="docker compose -p $PROJECT --env-file $ENV_FILE -f compose.yml -f compose.device.yml"
+# 배열로 두어 env 파일 경로에 공백이 있어도 하나의 인자로 넘긴다.
+COMPOSE=(docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f compose.yml -f compose.device.yml)
 # Compose가 해석한 설정. 인증 비밀이 들어 있으므로 변수에만 두고 출력하지 않는다.
-CFG=$($COMPOSE config 2>/dev/null)
+CFG=$("${COMPOSE[@]}" config 2>/dev/null)
 if [ -z "$CFG" ]; then
   echo "[FAIL] Compose 설정을 해석하지 못했습니다(compose.yml + compose.device.yml, env $ENV_FILE)."
   exit 1
@@ -73,7 +74,7 @@ MTX_STOPPED=0
 cleanup() {
   local rc=$?
   if [ "$MTX_STOPPED" = "1" ]; then
-    $COMPOSE start mediamtx >/dev/null 2>&1 || { echo "[FAIL] mediamtx 다시 시작 실패. '$COMPOSE start mediamtx'로 시작하세요."; rc=1; }
+    "${COMPOSE[@]}" start mediamtx >/dev/null 2>&1 || { echo "[FAIL] mediamtx 다시 시작 실패. '$(printf '%q ' "${COMPOSE[@]}")start mediamtx'로 시작하세요."; rc=1; }
   fi
   rm -rf "$TMP"
   exit "$rc"
@@ -105,12 +106,12 @@ fi
 echo "== 실기기 HTTPS smoke ($(date '+%Y-%m-%d %H:%M:%S'), 출처 https://<DEVICE_ORIGIN_HOST>:${HTTPS_PORT}, 프로젝트 $PROJECT)"
 
 echo "-- 1. 스택·인증서"
-if ! $COMPOSE ps --status running --services 2>/dev/null | grep -qx caddy; then
+if ! "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx caddy; then
   echo "[FAIL] $PROJECT 스택의 caddy가 실행 중이 아닙니다. media-protocol.md 5장 절차로 먼저 띄우세요."
   exit 1
 fi
 # MSYS_NO_PATHCONV: Git Bash(msys)가 컨테이너 안 경로(/data/…)를 Windows 경로로 바꾸지 않게 이 명령에만 준다(Linux에서는 영향 없음).
-if MSYS_NO_PATHCONV=1 $COMPOSE exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >"$TMP/root.crt" 2>/dev/null && grep -q 'BEGIN CERTIFICATE' "$TMP/root.crt"; then
+if MSYS_NO_PATHCONV=1 "${COMPOSE[@]}" exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >"$TMP/root.crt" 2>/dev/null && grep -q 'BEGIN CERTIFICATE' "$TMP/root.crt"; then
   ok "내부 루트 CA 인증서 확보(컨테이너 /data, 공개 인증서만)"
 else
   echo "[FAIL] 내부 루트 CA 인증서를 읽지 못했습니다."
@@ -152,11 +153,13 @@ for p in /manage /manage/broadcasts "/manage?x=1"; do
   else ng "GET $p → $code (기대 302 /login, Spring)"; fi
 done
 code=$(req GET /api/v1/auth/oauth2/authorization/google)
-if [ "$code" != "000" ] && [ "$code" != "404" ] && ! is_index; then ok "GET OAuth 시작 경로 → $code (Spring까지 전달, index 아님)"
-else ng "GET OAuth 시작 경로 → $code (index=$(is_index && echo y || echo n))"; fi
+# Spring 응답 헤더가 있어야 하고, 연결 실패(000)·프록시 오류(5xx, Caddy 502 등)·404는 전달로 보지 않는다.
+spring_reached() { [ "$code" != "000" ] && [ "$code" != "404" ] && [ "${code:0:1}" != "5" ] && ! is_index && from_spring; }
+if spring_reached; then ok "GET OAuth 시작 경로 → $code (Spring까지 전달, index 아님)"
+else ng "GET OAuth 시작 경로 → $code (Spring 미도달 또는 오류, index=$(is_index && echo y || echo n))"; fi
 code=$(req GET "/api/v1/auth/oauth2/code/google?code=smk${RUN}c&state=smk${RUN}s")
-if [ "$code" != "000" ] && ! is_index && from_spring; then ok "GET OAuth 콜백 경로 → $code (Spring까지 전달)"
-else ng "GET OAuth 콜백 경로 → $code (Spring 미도달)"; fi
+if spring_reached; then ok "GET OAuth 콜백 경로 → $code (Spring까지 전달)"
+else ng "GET OAuth 콜백 경로 → $code (Spring 미도달 또는 오류)"; fi
 
 echo "-- 4. MediaMTX 전달(WHIP/WHEP·Location)"
 code=$(req OPTIONS "/live/$HEX_A/whip")
@@ -230,17 +233,17 @@ req DELETE "/live/$HEX_A/whip/$SESSION_UUID" >/dev/null
 if [ "${SMOKE_SKIP_UPSTREAM_ERROR:-0}" = "1" ]; then
   sk "upstream 장애 오류 로그(SMOKE_SKIP_UPSTREAM_ERROR=1)"
 else
-  if $COMPOSE stop mediamtx >/dev/null 2>&1; then
+  if "${COMPOSE[@]}" stop mediamtx >/dev/null 2>&1; then
     MTX_STOPPED=1
     code=$(req DELETE "/live/$HEX_A/whep/$SESSION_UUID?token=smk${RUN}q")
     [ "$code" = "502" ] && ok "mediamtx 정지 중 Location DELETE → 502 (upstream 장애 오류 로그 생성)" || ng "mediamtx 정지 중 Location DELETE → $code (기대 502)"
-    $COMPOSE start mediamtx >/dev/null 2>&1 && MTX_STOPPED=0
+    "${COMPOSE[@]}" start mediamtx >/dev/null 2>&1 && MTX_STOPPED=0
   else
     ng "mediamtx 정지 실패(upstream 장애 오류 로그를 만들지 못함)"
   fi
 fi
 sleep 1
-$COMPOSE logs --no-color --since "$START_TS" caddy >"$TMP/caddy.log" 2>&1
+"${COMPOSE[@]}" logs --no-color --since "$START_TS" caddy >"$TMP/caddy.log" 2>&1
 if grep -qE "smk${RUN}|$SESSION_UUID" "$TMP/caddy.log"; then
   ng "Caddy 로그에 가짜 자격증명·쿠키·쿼리·세션 값이 남음($(grep -cE "smk${RUN}|$SESSION_UUID" "$TMP/caddy.log")줄)"
 else

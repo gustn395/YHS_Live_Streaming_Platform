@@ -16,4 +16,5 @@ FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계�
 
 ## 2. 차단 요소
 
-- 없음. 각 작업의 Backend 선행은 [streaming PROGRESS](../../streaming/PROGRESS.md)를 따른다.
+- ST-FE-07 외부망 실측(FE-T103): [MB-U06](../../member/decisions.md#2-미결) 결정과 적용 전까지 진행하지 않는다([ST-D055](../../streaming/decisions.md#1-확정-결정)).
+- 각 작업의 Backend 선행은 [streaming PROGRESS](../../streaming/PROGRESS.md)를 따른다.
