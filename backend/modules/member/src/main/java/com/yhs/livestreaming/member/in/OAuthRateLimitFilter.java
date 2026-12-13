@@ -26,10 +26,12 @@ class OAuthRateLimitFilter extends OncePerRequestFilter {
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, MemberOAuthProperties.START_PATH);
 
     private final RequestRateLimiter limiter;
+    private final ClientIpResolver clientIpResolver;
     private final OAuthRedirects redirects;
 
-    OAuthRateLimitFilter(RequestRateLimiter limiter, OAuthRedirects redirects) {
+    OAuthRateLimitFilter(RequestRateLimiter limiter, ClientIpResolver clientIpResolver, OAuthRedirects redirects) {
         this.limiter = limiter;
+        this.clientIpResolver = clientIpResolver;
         this.redirects = redirects;
     }
 
@@ -39,7 +41,7 @@ class OAuthRateLimitFilter extends OncePerRequestFilter {
         // 보안 체인과 같은 matcher로 고른다: context path를 빼고 디코딩한 앱 내부 경로 기준
         RateLimitScope scope = START.matches(request) ? RateLimitScope.OAUTH_START : RateLimitScope.LOGIN;
         try {
-            limiter.acquire(scope, ClientIp.of(request));
+            limiter.acquire(scope, clientIpResolver.resolve(request));
         } catch (TooManyRequestsException ex) {
             redirects.toFailure(response, OAuthFailure.RATE_LIMITED);
             return;

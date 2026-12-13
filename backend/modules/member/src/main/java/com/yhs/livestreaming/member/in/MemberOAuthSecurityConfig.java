@@ -85,7 +85,8 @@ public class MemberOAuthSecurityConfig {
     SecurityFilterChain memberOAuthFilterChain(HttpSecurity http, MemberOAuthProperties properties,
                                                ClientRegistrationRepository registrations, OAuthStateStore stateStore,
                                                AuthCookieWriter cookies, GoogleLoginService googleLoginService,
-                                               RequestRateLimiter rateLimiter) throws Exception {
+                                               RequestRateLimiter rateLimiter, ClientIpResolver clientIpResolver)
+            throws Exception {
         OAuthRedirects redirects = new OAuthRedirects(properties);
         OAuthCookieAuthorizationRequestRepository requests =
                 new OAuthCookieAuthorizationRequestRepository(stateStore, cookies);
@@ -118,7 +119,7 @@ public class MemberOAuthSecurityConfig {
                         .successHandler(new GoogleLoginSuccessHandler(googleLoginService, cookies, redirects))
                         .failureHandler(new GoogleLoginFailureHandler(cookies, redirects)))
                 // Bean이 아니라 new로 이 체인에만 한 번 등록한다(서블릿 필터 중복 등록 방지)
-                .addFilterBefore(new OAuthRateLimitFilter(rateLimiter, redirects),
+                .addFilterBefore(new OAuthRateLimitFilter(rateLimiter, clientIpResolver, redirects),
                         OAuth2AuthorizationRequestRedirectFilter.class);
         return http.build();
     }

@@ -45,7 +45,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 인증 API(MB-W04~W10). 상태를 바꾸는 요청은 모두 CSRF 토큰이 필요하다(G-D014). IP 요청 제한을 서비스 호출보다 먼저 건다
- * (MB-D018, 클라이언트 IP는 {@code getRemoteAddr()}만).
+ * (MB-D018, 클라이언트 IP는 {@link ClientIpResolver}, MB-D050).
  */
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -58,6 +58,7 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
     private final RefreshService refreshService;
     private final LogoutService logoutService;
     private final RequestRateLimiter rateLimiter;
+    private final ClientIpResolver clientIpResolver;
     private final AuthCookieWriter cookies;
     private final CsrfTokenRenewer csrfTokenRenewer;
     private final PasswordResetService passwordResetService;
@@ -66,7 +67,7 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
                         LoginCompletionService loginCompletionService, RefreshService refreshService,
                         LogoutService logoutService, RequestRateLimiter rateLimiter,
                         AuthCookieWriter cookies, CsrfTokenRenewer csrfTokenRenewer,
-                        PasswordResetService passwordResetService) {
+                        PasswordResetService passwordResetService, ClientIpResolver clientIpResolver) {
         this.signupService = signupService;
         this.loginService = loginService;
         this.otpService = otpService;
@@ -77,13 +78,14 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
         this.cookies = cookies;
         this.csrfTokenRenewer = csrfTokenRenewer;
         this.passwordResetService = passwordResetService;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @Override
     @PostMapping("/signup")
     public ResponseEntity<SignupResponse> signup(@Valid @RequestBody SignupRequest request,
                                                  HttpServletRequest httpRequest) {
-        rateLimiter.acquire(RateLimitScope.SIGNUP, ClientIp.of(httpRequest));
+        rateLimiter.acquire(RateLimitScope.SIGNUP, clientIpResolver.resolve(httpRequest));
         SignupResult result = signupService.signup(
                 new SignupCommand(request.username(), request.password(), request.email(), request.nickname()));
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -95,7 +97,7 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
     public ResponseEntity<OtpRequiredResponse> login(@Valid @RequestBody LoginRequest request,
                                                      HttpServletRequest httpRequest,
                                                      HttpServletResponse httpResponse) {
-        rateLimiter.acquire(RateLimitScope.LOGIN, ClientIp.of(httpRequest));
+        rateLimiter.acquire(RateLimitScope.LOGIN, clientIpResolver.resolve(httpRequest));
         LoginChallenge challenge = loginService.login(request.username(), request.password());
         cookies.writeChallenge(httpResponse, challenge.challengeId(), challenge.challengeExpiresAt());
         return ResponseEntity.ok(OtpRequiredResponse.until(challenge.otpExpiresAt()));
@@ -106,7 +108,7 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
     public ResponseEntity<OtpRequiredResponse> resendOtp(
             @CookieValue(name = MemberAuthCookies.OTP_CHALLENGE, required = false) String challengeId,
             HttpServletRequest httpRequest) {
-        rateLimiter.acquire(RateLimitScope.OTP, ClientIp.of(httpRequest));
+        rateLimiter.acquire(RateLimitScope.OTP, clientIpResolver.resolve(httpRequest));
         OtpResent resent = otpService.resend(requireChallenge(challengeId));
         return ResponseEntity.ok(OtpRequiredResponse.until(resent.otpExpiresAt()));
     }
@@ -119,7 +121,7 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
             @CookieValue(name = MemberAuthCookies.REFRESH_TOKEN, required = false) String previousRefreshToken,
             @Valid @RequestBody OtpVerifyRequest request,
             HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
-        rateLimiter.acquire(RateLimitScope.OTP, ClientIp.of(httpRequest));
+        rateLimiter.acquire(RateLimitScope.OTP, clientIpResolver.resolve(httpRequest));
         VerifiedOtp verified = otpService.verify(requireChallenge(challengeId), request.code());
         // Challenge는 위에서 소비됐다. 쓸모없어진 쿠키를 먼저 지우고, 아래에서 실패하면 인증 쿠키 없이 다시 로그인하게 한다.
         cookies.clearChallenge(httpResponse);
@@ -140,7 +142,7 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
     public ResponseEntity<LoginSuccessResponse> refresh(
             @CookieValue(name = MemberAuthCookies.REFRESH_TOKEN, required = false) String refreshToken,
             HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
-        rateLimiter.acquire(RateLimitScope.REFRESH, ClientIp.of(httpRequest));
+        rateLimiter.acquire(RateLimitScope.REFRESH, clientIpResolver.resolve(httpRequest));
         CompletedLogin refreshed;
         try {
             refreshed = refreshService.refresh(refreshToken);
@@ -180,7 +182,7 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
     @PostMapping("/password-reset")
     public ResponseEntity<Void> requestPasswordReset(@Valid @RequestBody PasswordResetRequest request,
                                                      HttpServletRequest httpRequest) {
-        rateLimiter.acquire(RateLimitScope.PASSWORD_RESET, ClientIp.of(httpRequest));
+        rateLimiter.acquire(RateLimitScope.PASSWORD_RESET, clientIpResolver.resolve(httpRequest));
         passwordResetService.submit(request.email());
         return ResponseEntity.accepted().build();
     }
@@ -190,7 +192,7 @@ public class ApiV1AuthController implements ApiV1AuthSpec {
     @PostMapping("/password-reset/confirm")
     public ResponseEntity<Void> confirmPasswordReset(@Valid @RequestBody PasswordResetConfirmRequest request,
                                                      HttpServletRequest httpRequest) {
-        rateLimiter.acquire(RateLimitScope.PASSWORD_RESET_CONFIRM, ClientIp.of(httpRequest));
+        rateLimiter.acquire(RateLimitScope.PASSWORD_RESET_CONFIRM, clientIpResolver.resolve(httpRequest));
         passwordResetService.confirm(request.token(), request.newPassword());
         return ResponseEntity.noContent().build();
     }

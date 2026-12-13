@@ -3,6 +3,7 @@ package com.yhs.livestreaming.member.out.redis;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
 import com.yhs.livestreaming.global.error.TooManyRequestsException;
+import com.yhs.livestreaming.member.app.limit.ClientAddress;
 import com.yhs.livestreaming.member.app.limit.MemberLimitProperties;
 import com.yhs.livestreaming.member.app.limit.MemberLimitProperties.Window;
 import com.yhs.livestreaming.member.app.limit.RateLimitScope;
@@ -30,11 +31,11 @@ public class RedisRequestRateLimiter implements RequestRateLimiter {
     }
 
     @Override
-    public void acquire(RateLimitScope scope, String clientIp) {
+    public void acquire(RateLimitScope scope, ClientAddress client) {
         Window window = limits.window(scope);
         List<?> result;
         try {
-            result = redis.execute(SCRIPT, List.of(RedisKeys.rateLimit(scope.key(), clientIp)),
+            result = redis.execute(SCRIPT, List.of(RedisKeys.rateLimit(scope.key(), client.rateLimitSubject())),
                     Integer.toString(window.max()), Long.toString(window.window().toMillis()));
         } catch (DataAccessException ex) {
             throw unavailable();
