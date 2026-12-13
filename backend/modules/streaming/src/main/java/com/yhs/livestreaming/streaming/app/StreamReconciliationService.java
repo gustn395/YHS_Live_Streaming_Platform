@@ -5,6 +5,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
 import com.yhs.livestreaming.broadcast.app.api.LiveBroadcast;
+import com.yhs.livestreaming.broadcast.app.api.PublishAllowance;
 import com.yhs.livestreaming.streaming.domain.StreamSession;
 import com.yhs.livestreaming.streaming.domain.StreamSessionStatus;
 import java.time.Clock;
@@ -20,6 +21,7 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -36,10 +38,14 @@ import org.springframework.transaction.support.TransactionOperations;
  * 다음 주기에는 그다음 대상부터 이어 가며, 끝에 닿으면 처음부터 다시 본다. 장애가 {@value #MAX_OUTAGES}번 이어지면 그 작업을 이번
  * 주기에서 멈춘다(대상마다 Timeout을 기다리지 않게). 다시 하는 것은 다음 주기뿐이고 그 안에서 재시도하지 않는다. 실패한 조회를 근거로
  * 상태를 바꾸거나 끊지 않는다.
+ *
+ * <p>남은 송출 차단은 회원이 ACTIVE가 아니게 된 방송자의 유효한 송출도 끊는다(ST-D050). 판정은 broadcast 송출 허용 조회이고, 끊긴 것을
+ * 확인했을 때만 끊김 처리를 한다. 차단 시각은 보장하지 않는다(주기·처리량 상한·장애에 따라 늦어진다).
  */
 @Service
 public class StreamReconciliationService {
 
+    private static final Logger log = LoggerFactory.getLogger(StreamReconciliationService.class);
     private static final int BATCH = 100;
     private static final int MAX_OUTAGES = 3;
     private static final UUID FIRST = new UUID(0, 0);
@@ -84,7 +90,7 @@ public class StreamReconciliationService {
         this.stops = stops;
         this.clock = clock;
         this.transactions = transactions;
-        this.failures = new RepeatedFailureLog(LoggerFactory.getLogger(StreamReconciliationService.class), clock);
+        this.failures = new RepeatedFailureLog(log, clock);
     }
 
     /** 트랜잭션 밖에서 호출해야 한다(대상마다 따로 커밋하고, MediaMTX 호출을 트랜잭션 밖에 둔다). */
@@ -261,10 +267,33 @@ public class StreamReconciliationService {
         }
         StreamSession session = found.get(0);
         if (session.isValid() && session.getStatus() != StreamSessionStatus.STOPPING && isOpen(session.getBroadcastId())) {
+            if (isPublisherInactive(session)) {
+                return kickInactive(session, connectionId, attempts);
+            }
             return true;
         }
         attempts.count++;
         return stops.stopOnce(session.getId(), connectionId) != MediaKickResult.RETRYABLE;
+    }
+
+    /** 송출 허용 조회가 회원 비ACTIVE인지. 조회 예외는 판정할 수 없는 것이라 그대로 던져 장애로 센다(ST-D050 (1)). */
+    private boolean isPublisherInactive(StreamSession session) {
+        return broadcasts.checkPublishAllowance(session.getBroadcastId(), session.getPublisherId())
+                == PublishAllowance.MEMBER_INACTIVE;
+    }
+
+    /**
+     * 비ACTIVE 회원의 송출을 끊는다. 끊긴 것을 확인했을 때만 끊김 신호와 같은 처리를 하고, 그 밖에는 상태를 바꾸지 않고 다음 주기에
+     * 다시 한다(ST-D050 (2)). 끊김 처리는 세션을 다시 읽으므로 Hook이 먼저 처리했어도 마감을 늘리지 않는다.
+     */
+    private boolean kickInactive(StreamSession session, UUID connectionId, Attempts attempts) {
+        attempts.count++;
+        MediaKickResult result = kicker.kick(connectionId);
+        if (result == MediaKickResult.STOPPED) {
+            signals.onUnavailable(session);
+            log.info("회원 비활성 송출 차단"); // 식별자는 남기지 않는다
+        }
+        return result != MediaKickResult.RETRYABLE;
     }
 
     /** 종료되지 않았고 삭제되지 않은 방송인지. */
