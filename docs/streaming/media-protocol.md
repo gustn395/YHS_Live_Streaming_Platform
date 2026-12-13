@@ -169,7 +169,7 @@ TURN은 도입하지 않는다([ST-D005](decisions.md#1-확정-결정)). 외부�
 ## 5. 실기기 HTTPS 실행 환경 (ST-W18)
 
 실기기(Windows Chrome·Android Chrome)가 앱 전체(React 화면·Spring API·WHIP/WHEP)를 **하나의 HTTPS 출처**로 여는 실행 환경이다. 결정은
-[ST-D052](decisions.md#1-확정-결정)(구성·허용 목록·차단·로그), [ST-D053](decisions.md#1-확정-결정)(외부망 공개 절차), [ST-D054](decisions.md#1-확정-결정)(검증 분담·iOS)이고
+[ST-D052](decisions.md#1-확정-결정)(구성·허용 목록·차단·로그), [ST-D053](decisions.md#1-확정-결정)(외부망 공개 절차), [ST-D054](decisions.md#1-확정-결정)(검증 분담·iOS), [ST-D055](decisions.md#1-확정-결정)(외부망 실측 선결 조건 MB-U06)이고
 기대 결과는 [test-spec.md](test-spec.md) ST-T054~ST-T057이다. 1~4장의 구성(`compose.yml`·`Caddyfile`·`smoke.sh`)은 그대로 두고 그 위에 겹쳐 쓴다.
 
 | 파일 | 역할 |
@@ -233,6 +233,6 @@ docker compose -p yhs-streaming-device --env-file infrastructure/docker/streamin
 
 - LAN(ST-T054·ST-T056): Windows Chrome과 Android Chrome에서 경고 없는 HTTPS·`window.isSecureContext`, 로그인·OTP, `/manage` 리다이렉트, 직접 URL·새로고침,
   PC 송출 → Android 시청 1회, 비인가 송출 거부. 다른 기기에서 내부 포트 직접 접근 차단
-- 외부망(ST-T057): **사용자의 별도 승인 뒤에만** 한다. 사전 확인(CGNAT·이중 NAT·공유기 관리 권한·포트 충돌)부터 원복까지 순서와 조건은 [ST-D053](decisions.md#1-확정-결정)이다.
+- 외부망(ST-T057): **사용자의 별도 승인 뒤에만** 한다. 사전 확인(CGNAT·이중 NAT·공유기 관리 권한·포트 충돌)부터 원복까지 순서와 조건은 [ST-D053](decisions.md#1-확정-결정)이다. 포트를 열기 전에 확인할 선결 조건([MB-U06](../member/decisions.md#2-미결) 결정·적용)은 [ST-D055](decisions.md#1-확정-결정)다.
   공인 IP는 env 파일(`DEVICE_ORIGIN_HOST`·`DEVICE_ICE_HOSTS`)과 Backend 출처 URL에만 넣고 저장소·Issue·regression-log에는 적지 않는다.
 - iOS Safari는 필수에서 제외하고 미검증으로 적는다([ST-D054](decisions.md#1-확정-결정)).
