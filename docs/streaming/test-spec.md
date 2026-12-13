@@ -72,11 +72,11 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 
 ## 2. 집계
 
-2026-12-13 ST-W16(Issue #132) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-13 ST-W16(Issue #132)·ST-W18(Issue #134) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| ST-T 전체 | 53 (BE 합격 기준 49, FE 추적 4) |
+| ST-T 전체 | 57 (BE 합격 기준 53, FE 추적 4) |
 | 원문 기능 요구사항 S-01~S-12 | 12/12 추적 |
 | 원문 테스트 명세 STR-01~STR-20 | 20/20 추적 |
 | 넘겨받은 BRD-08~BRD-15·POC-10 | 9/9 추적 |

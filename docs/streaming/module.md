@@ -119,7 +119,7 @@ stateDiagram-v2
 
 ## 2. As-Is
 
-2026-12-13 저장소 기준(ST-W10~ST-W15, ST-W17 반영, ST-W16 통합 검증 반영).
+2026-12-13 저장소 기준(ST-W10~ST-W15, ST-W17 반영, ST-W16 통합 검증 반영, ST-W18 실기기 HTTPS 실행 환경은 1.7과 테스트 항목).
 
 - 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock·인증 주체·오류·OpenAPI), `:modules:broadcast`(공개 계약 `broadcast.app.api`만), springdoc(API 문서 주석, ST-W09), 테스트용
   Testcontainers PostgreSQL·Flyway(broadcast와 같은 묶음).
