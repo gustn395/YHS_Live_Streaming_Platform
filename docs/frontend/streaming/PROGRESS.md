@@ -12,8 +12,9 @@ FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계�
 | FE-W18 | ST-FE-03 모바일 방송 스튜디오(FE-D119~FE-D123) | #119 | 완료(#121) |
 | FE-W19 | ST-FE-04 실시간 시청 플레이어(FE-D124~FE-D128) | #122 | 완료(#124) |
 | FE-W20 | ST-FE-05 재연결·종료 UI(FE-D129~FE-D132, JSP 링크 BC-D076) | #126 | 완료(#128) |
-| FE-W21 | ST-FE-06 시청자 수 표시(FE-D133~FE-D136) | #130 | 진행 중 |
+| FE-W21 | ST-FE-06 시청자 수 표시(FE-D133~FE-D136) | #130 | 완료(#133) |
 
 ## 2. 차단 요소
 
-- 없음. 각 작업의 Backend 선행은 [streaming PROGRESS](../../streaming/PROGRESS.md)를 따른다.
+- ST-FE-07 외부망 실측(FE-T103): [MB-U06](../../member/decisions.md#2-미결) 결정과 적용 전까지 진행하지 않는다([ST-D055](../../streaming/decisions.md#1-확정-결정)).
+- 각 작업의 Backend 선행은 [streaming PROGRESS](../../streaming/PROGRESS.md)를 따른다.

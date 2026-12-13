@@ -4,7 +4,8 @@
 # - 실행 전 이 폴더의 .env.example을 .env로 복사하고 STREAMING_LAN_IP와 MediaMTX 인증 비밀 두 개를 설정한다(.env는 커밋하지 않는다).
 # - 송출·시청·Control API 인증은 Spring이 한다(ST-D019). Backend 시작 전·후 확인 절차는 media-protocol.md 2장(ST-D024).
 # - `docker compose config` 출력에는 인증 비밀이 들어가므로 화면·로그에 남기지 않는다.
-# - 인터넷에 공개하지 않는다. 공유기 포트 포워딩을 하지 않는다(ST-D005).
+# - 인터넷에 공개하지 않는다. 공유기 포트 포워딩을 하지 않는다(ST-D005). 실기기 HTTPS 실행 환경(compose.device.yml, ST-W18)의
+#   외부망 실측만 예외이고, 별도 승인·공개 범위·기간·원복은 ST-D053을 따른다.
 # - POC Compose(poc/mediamtx-webrtc)와 같은 호스트 포트(8443·8189)를 쓰므로 동시에 띄우지 않는다.
 # - 이미지 태그는 패치 버전까지 고정한다(latest 금지). 바꾸면 smoke.sh 기대값과 media-protocol.md를 함께 고친다.
 name: yhs-streaming

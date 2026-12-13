@@ -1,6 +1,7 @@
 # Streaming MediaMTX 설정(ST-W06). 결정: docs/streaming/decisions.md ST-D005~ST-D009, 설명: docs/streaming/media-protocol.md
 # - 버전: bluenviron/mediamtx:1.21.4-ffmpeg(compose.yml). 버전을 바꾸면 smoke.sh 기대값과 media-protocol.md를 함께 고친다.
-# - 이 구성은 같은 LAN 개발·검증 전용이다. 인터넷에 공개하지 않는다(ST-D005).
+# - 이 구성은 같은 LAN 개발·검증 전용이다. 인터넷에 공개하지 않는다(ST-D005). 실기기 HTTPS 실행 환경(ST-W18)의 외부망 실측만
+#   예외이고 ST-D053을 따른다(compose.device.yml이 ICE 후보·UDP 포트·신뢰 프록시를 환경변수로 덮어쓴다).
 
 logLevel: info
 logDestinations: [stdout]

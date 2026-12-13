@@ -113,10 +113,13 @@ stateDiagram-v2
   인터넷에 공개하지 않고 TURN은 두지 않는다([ST-D005](decisions.md#1-확정-결정)).
 - 인증: `authMethod: http`로 publish·read·api를 Spring 인증 경로가 판정한다([ST-D019](decisions.md#1-확정-결정)~[ST-D021](decisions.md#1-확정-결정)). 인증 전환 뒤 smoke·기동·배포 전 확인은 [ST-D024](decisions.md#1-확정-결정).
 - 실행 방법·설정 값·프로토콜 세부는 [media-protocol.md](media-protocol.md).
+- 실기기 HTTPS 실행 환경(ST-W18): 위 구성 위에 override(`compose.device.yml`·`Caddyfile.device`)를 겹쳐 React dist·Spring(`/api/*`·`/manage`)·WHIP/WHEP를
+  한 HTTPS 출처로 제공하고 나머지 경로는 허용 목록으로 막는다. Spring 설정은 바꾸지 않는다([ST-D052](decisions.md#1-확정-결정)~[ST-D054](decisions.md#1-확정-결정),
+  절차는 [media-protocol.md](media-protocol.md) 5장).
 
 ## 2. As-Is
 
-2026-12-13 저장소 기준(ST-W10~ST-W15, ST-W17 반영, ST-W16 통합 검증 반영).
+2026-12-13 저장소 기준(ST-W10~ST-W15, ST-W17 반영, ST-W16 통합 검증 반영, ST-W18 실기기 HTTPS 실행 환경은 1.7과 테스트 항목).
 
 - 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock·인증 주체·오류·OpenAPI), `:modules:broadcast`(공개 계약 `broadcast.app.api`만), springdoc(API 문서 주석, ST-W09), 테스트용
   Testcontainers PostgreSQL·Flyway(broadcast와 같은 묶음).
@@ -238,7 +241,7 @@ stateDiagram-v2
 - 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionServiceIntegrationTest`·
   `StreamActivityLookupTest`·`MediaMtxSessionClientTest`(JDK HttpServer 스텁)·`MediaMtxPropertiesTest`·`PublishCredentialsTest`·`PublishPropertiesTest`·
   `PublishAuthorizationServiceTest`·`PublishAuthorizationIntegrationTest`·`StreamStartServiceTest`·`StreamPlaybackServiceTest`·`PublishSignalServiceTest`·`StreamStopServiceTest`·`StreamStopConcurrencyIntegrationTest`·`MediaMtxAuthBodyTest`·`ViewerCountCacheTest`·`ViewerCountServiceTest`·`ViewerCountPropertiesTest`·`StreamReconciliationServiceTest`·`StreamReconciliationRunnerTest`·`RepeatedFailureLogTest`, app `StreamReconciliationCycleIntegrationTest`(주기 대사, 실제 PostgreSQL + MediaMTX 스텁)·`StreamingReconciliationIntegrationTest`(실제 구현체로 기동 LIVE 대사, 스텁은 Control API Basic 비밀이 없으면 401)·
-  `StreamingStartApiIntegrationTest`·`StreamingPlaybackApiIntegrationTest`·`StreamingStopApiIntegrationTest`·`MediaMtxAuthEndpointIntegrationTest`·`MediaMtxSignalEndpointIntegrationTest`·`StreamingViewerCountApiIntegrationTest`(MediaMTX 스텁)·`StreamingOpenApiIntegrationTest`·`StreamingApiContractIntegrationTest`(공개 API 6개 응답 계약과 OpenAPI 문서 양방향 대조, ST-W16)·`StreamingCompositeRaceIntegrationTest`(진입점 사이 복합 경쟁, MediaMTX 스텁, ST-W16)(영속성·통합 클래스는 실제 PostgreSQL). 모듈 경계·순환 의존은 app `ModuleBoundaryTest`(G-D015). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh). 실행 결과는 [regression-log.md](regression-log.md).
+  `StreamingStartApiIntegrationTest`·`StreamingPlaybackApiIntegrationTest`·`StreamingStopApiIntegrationTest`·`MediaMtxAuthEndpointIntegrationTest`·`MediaMtxSignalEndpointIntegrationTest`·`StreamingViewerCountApiIntegrationTest`(MediaMTX 스텁)·`StreamingOpenApiIntegrationTest`·`StreamingApiContractIntegrationTest`(공개 API 6개 응답 계약과 OpenAPI 문서 양방향 대조, ST-W16)·`StreamingCompositeRaceIntegrationTest`(진입점 사이 복합 경쟁, MediaMTX 스텁, ST-W16)(영속성·통합 클래스는 실제 PostgreSQL). 모듈 경계·순환 의존은 app `ModuleBoundaryTest`(G-D015). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh), 실기기 HTTPS 실행 환경(ST-W18)은 [smoke-device.sh](../../infrastructure/docker/streaming/smoke-device.sh). 실행 결과는 [regression-log.md](regression-log.md).
 
 ## 3. 공개 API
 
