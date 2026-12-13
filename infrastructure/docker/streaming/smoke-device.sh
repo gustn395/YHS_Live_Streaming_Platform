@@ -26,6 +26,10 @@
 # 필요 도구: docker(compose), curl, openssl, sha256sum, timeout(coreutils)
 set -u
 
+# 호스트 Caddy 폴더는 cd 전에 호출한 폴더 기준 절대 경로로 정한다(상태 파일·host-caddy.sh status가 같은 폴더를 보게).
+CADDY_HOME=${DEVICE_CADDY_HOME:-$HOME/.yhs-streaming-device-caddy}
+case "$CADDY_HOME" in /* | [A-Za-z]:[\\/]*) ;; *) CADDY_HOME="$PWD/$CADDY_HOME" ;; esac
+
 cd "$(dirname "$0")"
 
 ENV_FILE=${DEVICE_ENV_FILE:-.env}
@@ -35,7 +39,6 @@ case "$MODE" in
   host) PROJECT=${DEVICE_PROJECT:-yhs-streaming-device-host} ;;
   *) echo "[FAIL] DEVICE_CADDY_MODE는 container 또는 host입니다: $MODE"; exit 1 ;;
 esac
-CADDY_HOME=${DEVICE_CADDY_HOME:-$HOME/.yhs-streaming-device-caddy}
 INDEX_FILE="../../../frontend/dist/index.html"
 
 pass=0

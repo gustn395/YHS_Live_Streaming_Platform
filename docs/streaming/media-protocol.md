@@ -227,12 +227,17 @@ docker compose -p yhs-streaming-device-host --env-file infrastructure/docker/str
 #   STREAMING_PUBLISH_APIALLOWEDNETWORKS에 <DEVICE_HOST_SUBNET>(기본 10.246.0.0/24)
 DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/host-caddy.sh start
 DEVICE_CADDY_MODE=host DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/smoke-device.sh
-DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/host-caddy.sh stop   # 종료(CA 데이터는 남는다)
+DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/host-caddy.sh stop   # Caddy 종료(CA 데이터는 남는다)
+docker compose -p yhs-streaming-device-host --env-file infrastructure/docker/streaming/.env.device \
+  -f infrastructure/docker/streaming/compose.yml -f infrastructure/docker/streaming/compose.device.yml \
+  -f infrastructure/docker/streaming/compose.device-host-caddy.yml stop      # MediaMTX 종료(컨테이너·볼륨 유지, 지울 때만 down)
 ```
 
-- `host-caddy.sh`는 env 파일에서 `DEVICE_ORIGIN_HOST`·`DEVICE_HTTPS_PORT`·`DEVICE_CA_DOWNLOAD`·`BACKEND_PORT`·`DEVICE_MEDIAMTX_HTTP_PORT`만 읽는다(비밀을 Caddy에 넘기지 않음).
+- `host-caddy.sh`는 env 파일을 Compose가 해석한 값(`config --environment`, 인라인 주석·따옴표·`${…}` 보간이 `up`과 같음)에서 `DEVICE_ORIGIN_HOST`·`DEVICE_HTTPS_PORT`·`DEVICE_CA_DOWNLOAD`·`BACKEND_PORT`·`DEVICE_MEDIAMTX_HTTP_PORT`만 쓴다(`config --environment`가 필요하다. Docker Compose v5.5.1에서 확인). env 파일을 source하지 않고, 비밀은 Caddy에 넘기거나 출력하지 않는다.
   포트를 이미 쓰고 있으면 기존 프로세스를 끄지 않고 멈추고, `stop`은 PID 파일의 프로세스가 직접 실행한 caddy(실행 파일 경로·시작 시각 일치)일 때만 끝낸다.
-- 루트 CA 설치는 5.1과 같다(`DEVICE_CA_DOWNLOAD=on`으로 `start` → 설치 → `off`로 다시 `start`). PC에서 `root.crt`를 직접 옮겨도 된다(같은 폴더의 `*.key`는 옮기지 않는다).
+- 루트 CA 설치: `start`는 이미 실행 중이면 거부하고 설정은 시작할 때만 읽으므로 값을 바꿀 때마다 먼저 `stop`한다. `stop` → env 파일 `DEVICE_CA_DOWNLOAD=on` →
+  `start` → 기기에서 `https://<출처>/ca/root.crt`를 받아 설치(경고는 이때 한 번만 넘김) → `stop` → `off` → `start` → `/ca/root.crt`가 404인지 확인(smoke 5절).
+  PC에서 `root.crt`를 직접 옮겨도 된다(같은 폴더의 `*.key`는 옮기지 않는다). CA 데이터는 그대로 남아 이미 설치한 기기에는 다시 설치하지 않는다.
 - Windows가 `caddy.exe`의 방화벽 허용을 물으면 취소한다. 접근은 위 포트 규칙으로만 연다.
 - Spring의 신뢰 대역은 루프백만이고 forward-headers는 쓰지 않는다. 신뢰 경계와 그 한계는 5.4다.
 
@@ -276,5 +281,5 @@ DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/host-caddy.sh s
 - 환경 분리(ST-T060): 호스트 방식은 프로젝트 이름 `yhs-streaming-device-host`, 네트워크 `DEVICE_HOST_SUBNET`(기본 10.246.0.0/24)을 쓰고, 실행·종료는 이 프로젝트와
   `host-caddy.sh`가 띄운 프로세스만 다룬다. 다른 작업과 병렬로 띄울 때는 env 파일의 포트·대역을 바꾸고 `-p`·`DEVICE_PROJECT`를 맞춘다.
 - 실행 파일과 CA 데이터는 수명이 다르다. `caddy.exe`는 다시 받아 체크섬으로 확인할 수 있는 일회용이다. CA 데이터(루트·중간 인증서와 **개인 키**)는
-  `DEVICE_CADDY_HOME`(기본 `~/.yhs-streaming-device-caddy`, 저장소 안이면 `host-caddy.sh`가 거부)에 남고 기기에 설치한 루트 CA와 짝이므로 지우지 않는다. 외부망 실측(ST-T057)·
+  `DEVICE_CADDY_HOME`(기본 `~/.yhs-streaming-device-caddy`, 상대 경로는 호출한 폴더 기준. 저장소 안이거나 경로에 공백이 있으면 `host-caddy.sh`가 거부한다. 이 경로는 `Caddyfile.device`의 `{$…}` 환경변수 치환으로 `root`·CA 경로에 들어가는데, 치환된 값이 공백에서 지시어 인자로 나뉘기 때문이다)에 남고 기기에 설치한 루트 CA와 짝이므로 지우지 않는다. 외부망 실측(ST-T057)·
   ST-FE-07은 이 CA를 다시 쓴다. 지우거나 옮기면 기기에 새 루트 CA를 다시 설치해야 한다. 컨테이너 방식 CA(Compose 볼륨)는 이와 다른 CA다.

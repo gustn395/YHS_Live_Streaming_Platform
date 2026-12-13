@@ -145,11 +145,11 @@ class ClientIpResolverTest {
     void invalidHeaderWarningHasOnlyTheReason(CapturedOutput output) {
         ClientIpResolver resolver = resolver(PROXY);
         int before = output.getAll().length();
-        resolver.resolve(request(PROXY, "secret-host.example"));
+        resolver.resolve(request(PROXY, CLIENT + ", secret-host.example")); // 비정상 값 왼쪽에 IP 리터럴 원문
 
         String warning = output.getAll().substring(before);
         assertThat(warning).contains("X-Forwarded-For").contains("사유=INVALID_VALUE")
-                .doesNotContain("secret-host.example").doesNotContain(PROXY);
+                .doesNotContain("secret-host.example").doesNotContain(CLIENT).doesNotContain(PROXY);
     }
 
     @Test

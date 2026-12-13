@@ -6,8 +6,10 @@
 #
 # 사용법(저장소 루트, Git Bash):
 #   DEVICE_ENV_FILE=<env 파일> bash infrastructure/docker/streaming/host-caddy.sh start|stop|status
-#   - DEVICE_ENV_FILE: compose와 같은 env 파일(기본: 이 폴더의 .env, 상대 경로는 이 폴더 기준). 아래 키만 읽고 비밀은 읽지 않는다.
-#   - DEVICE_CADDY_HOME: Caddy 데이터(내부 CA 개인 키 포함)·로그·PID 폴더. 저장소 밖이어야 한다(기본: $HOME/.yhs-streaming-device-caddy).
+#   - DEVICE_ENV_FILE: compose와 같은 env 파일(기본: 이 폴더의 .env, 상대 경로는 이 폴더 기준). Compose가 해석한 값(docker compose config
+#     --environment) 중 아래 load_env의 키만 쓰고, 비밀은 쓰거나 출력하지 않는다.
+#   - DEVICE_CADDY_HOME: Caddy 데이터(내부 CA 개인 키 포함)·로그·PID 폴더. 저장소 밖이어야 한다(기본: $HOME/.yhs-streaming-device-caddy,
+#     상대 경로는 호출한 폴더 기준).
 #   - CADDY_BIN: caddy 실행 파일(기본: PATH의 caddy). 버전은 컨테이너 이미지와 같은 v2.11.9여야 한다. 자동으로 내려받지 않는다.
 # 안전 장치:
 #   - 듣는 포트(DEVICE_HTTPS_PORT)를 이미 무언가 쓰고 있으면 아무 프로세스도 끄지 않고 멈춘다.
@@ -32,13 +34,22 @@ LOG_FILE="$HOME_DIR/caddy.log"
 
 die() { echo "[FAIL] $*" >&2; exit 1; }
 
-# env 파일에서 KEY=값 한 줄만 읽는다(source하지 않아 파일 안의 명령을 실행하지 않는다). 없으면 기본값.
-env_get() {
-  local key=$1 default=${2:-} line
-  line=$(grep -E "^[[:space:]]*${key}=" "$ENV_FILE" | tail -1 || true)
-  line=${line#*=}
-  line=$(printf '%s' "$line" | tr -d '\r' | sed -E "s/^[[:space:]]+//; s/[[:space:]]+$//; s/^[\"']//; s/[\"']$//")
-  printf '%s' "${line:-$default}"
+# env 파일 값은 Compose가 해석한 결과를 쓴다(인라인 주석·따옴표·${…} 보간이 compose up과 같다). source·eval은 쓰지 않고, Compose도
+# 값 안의 $(…)·백틱을 실행하지 않는다. 출력에는 비밀과 셸 환경변수가 섞이므로 변수에만 두고 아래 키만 남기며 화면에 내지 않는다.
+ENV_KEYS='DEVICE_ORIGIN_HOST|DEVICE_HTTPS_PORT|DEVICE_CA_DOWNLOAD|BACKEND_PORT|DEVICE_MEDIAMTX_HTTP_PORT'
+ENV_RESOLVED=""
+load_env() {
+  local out
+  if ! out=$(cd "$SCRIPT_DIR" && docker compose --env-file "$ENV_FILE" -f compose.yml -f compose.device.yml \
+    -f compose.device-host-caddy.yml config --environment 2>/dev/null); then
+    die "Compose가 env 파일을 해석하지 못했습니다(값 형식 확인: docker compose … config). 비밀이 섞일 수 있어 오류 원문은 표시하지 않습니다: $ENV_FILE"
+  fi
+  ENV_RESOLVED=$(printf '%s\n' "$out" | tr -d '\r' | grep -E "^(${ENV_KEYS})=" || true)
+}
+env_get() { # 없으면 기본값
+  local key=$1 default=${2:-} value
+  value=$(printf '%s\n' "$ENV_RESOLVED" | grep -E "^${key}=" | tail -1 | cut -d= -f2- || true)
+  printf '%s' "${value:-$default}"
 }
 
 case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) IS_WINDOWS=1 ;; *) IS_WINDOWS=0 ;; esac
@@ -100,6 +111,7 @@ cmd_start() {
   if pid=$(running_pid); then die "이미 실행 중입니다(PID 파일 $PID_FILE). 먼저 stop 하세요."; fi
 
   local origin https_port ca_download backend_port mtx_port
+  load_env
   origin=$(env_get DEVICE_ORIGIN_HOST)
   https_port=$(env_get DEVICE_HTTPS_PORT 8443)
   ca_download=$(env_get DEVICE_CA_DOWNLOAD off)

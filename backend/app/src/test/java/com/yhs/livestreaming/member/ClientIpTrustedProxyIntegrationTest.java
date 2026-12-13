@@ -71,6 +71,7 @@ class ClientIpTrustedProxyIntegrationTest {
 
         assertThat(rateLimitKeys()).containsExactlyInAnyOrderElementsOf(keys(CLIENT,
                 "signup", "login", "otp", "refresh", "password-reset", "password-reset-confirm"));
+        assertThat(redis.opsForValue().get(key("otp", CLIENT))).isEqualTo("2"); // OTP 확인·재발송이 같은 키
     }
 
     @Test
@@ -82,6 +83,7 @@ class ClientIpTrustedProxyIntegrationTest {
 
         assertThat(rateLimitKeys()).containsExactlyInAnyOrderElementsOf(keys(UNTRUSTED_PEER,
                 "signup", "login", "otp", "refresh", "password-reset", "password-reset-confirm"));
+        assertThat(redis.opsForValue().get(key("otp", UNTRUSTED_PEER))).isEqualTo("2"); // OTP 확인·재발송이 같은 키
     }
 
     @Test
@@ -98,7 +100,7 @@ class ClientIpTrustedProxyIntegrationTest {
     }
 
     @Test
-    void forgedLeftValuesDoNotChangeTheCounter() throws Exception { // MB-D050 ④: 왼쪽 위조 값은 키에 영향 없음
+    void forgedLeftValuesDoNotChangeTheCounter() throws Exception { // MB-T138, MB-D050 ④: 왼쪽 위조 값은 키에 영향 없음
         for (String forged : new String[]{"203.0.113.1", "unknown", "1.2.3", "10.0.0.1, 10.0.0.2"}) {
             mockMvc.perform(login().with(RealCsrf.token(csrfToken)).with(peer("127.0.0.1"))
                     .header("X-Forwarded-For", forged + ", " + CLIENT));
