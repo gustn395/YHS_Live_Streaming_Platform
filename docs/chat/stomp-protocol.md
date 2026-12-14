@@ -98,7 +98,7 @@ ERROR 프레임 code(global 오류 코드와 같은 의미로 재사용, [G-D003
 ## 5. 경로 연결
 
 - 실기기 HTTPS(호스트·컨테이너 Caddy 공통 `infrastructure/caddy/Caddyfile.device`): Spring 규칙(`@spring`)에 `/ws/chat` 경로 하나만 정확히 더했다. `/ws/*`·하위 경로는 열지 않는다([CH-D019](decisions.md#1-확정-결정) (1)). 판정 순서 설명은 streaming [media-protocol.md](../streaming/media-protocol.md) 5장, 자동 확인은 `smoke-device.sh` 3절(Upgrade와 STOMP CONNECT를 따로 판정)이다.
-- Vite 개발 프록시: CH-FE-01([CH-U17](decisions.md#2-미결) 남은 몫).
+- Vite 개발·preview 프록시(`frontend/vite.config.ts`): 정규식 키 `'^/ws/chat$'`로 경로가 정확히 `/ws/chat`인 요청만 `ws: true`로 Backend에 넘기고 Origin은 바꾸지 않는다. 하위 경로·다른 `/ws/*`는 넘기지 않는다(CH-FE-01 #154, frontend [FE-D145](../frontend/chat/decisions.md#1-확정-결정)). 브라우저 확인은 frontend [chat test-spec](../frontend/chat/test-spec.md) E2E-20이다.
 
 ## 6. 검증
 

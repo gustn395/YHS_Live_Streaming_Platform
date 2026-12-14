@@ -1,0 +1,75 @@
+import type { ApiClient } from '../../shared/api/apiClient';
+import { parseIsoInstant } from '../../shared/time/isoInstant';
+
+/** 메시지 유형(CH-D010). 지금은 TEXT만 있다. */
+export type ChatMessageType = 'TEXT';
+
+/** 채팅 메시지 한 건(원문 4.4, CH-D012 (4)). 기록 조회 항목과 Topic `CHAT_MESSAGE`의 data가 같은 형식이다(CH-D018). */
+export interface ChatMessage {
+  messageId: number;
+  broadcastId: number;
+  senderId: number;
+  senderNickname: string;
+  messageType: ChatMessageType;
+  /** 사용자가 쓴 본문. 화면은 HTML로 해석하지 않는다. */
+  content: string;
+  /** ISO-8601 문자열 그대로 둔다. */
+  createdAt: string;
+}
+
+/** 기록 조회 응답(CH-D012 (4)). nextCursor는 hasNext=true일 때만 값이 있다. */
+export interface ChatHistoryPage {
+  items: ChatMessage[];
+  nextCursor: number | null;
+  hasNext: boolean;
+}
+
+export interface ChatHistoryQuery {
+  /** 이 messageId 미만(CH-D012 (1)). */
+  before?: number;
+  /** 1~100, 없으면 서버 기본 30(CH-D012 (2)). */
+  size?: number;
+}
+
+/** 1 이상의 안전한 정수 ID(메시지·회원·방송). Topic 파서도 같이 쓴다. */
+export const isPositiveId = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
+
+/** 이 방송의 메시지인지 확인하고 돌려준다. 어긋나면 던진다(REST는 공통 Client가 invalid-response로 바꾼다). */
+export function parseChatMessage(value: unknown, broadcastId: number): ChatMessage {
+  if (typeof value !== 'object' || value === null) throw new Error('메시지 형식 오류');
+  const { messageId, broadcastId: owner, senderId, senderNickname, messageType, content, createdAt } = value as Record<string, unknown>;
+  if (!isPositiveId(messageId)) throw new Error('messageId 형식 오류');
+  if (owner !== broadcastId) throw new Error('방송 ID 불일치');
+  if (!isPositiveId(senderId)) throw new Error('senderId 형식 오류');
+  if (typeof senderNickname !== 'string') throw new Error('senderNickname 형식 오류');
+  if (messageType !== 'TEXT') throw new Error('messageType 형식 오류');
+  if (typeof content !== 'string') throw new Error('content 형식 오류');
+  parseIsoInstant(createdAt, 'createdAt');
+  return { messageId, broadcastId, senderId, senderNickname, messageType, content, createdAt: createdAt as string };
+}
+
+function parseHistory(data: unknown, status: number, broadcastId: number): ChatHistoryPage {
+  if (status !== 200 || typeof data !== 'object' || data === null) throw new Error('기록 조회 응답 형식 오류');
+  const { items, nextCursor, hasNext } = data as Record<string, unknown>;
+  if (!Array.isArray(items)) throw new Error('items 형식 오류');
+  if (typeof hasNext !== 'boolean') throw new Error('hasNext 형식 오류');
+  if (hasNext ? !isPositiveId(nextCursor) : nextCursor !== null) throw new Error('nextCursor 형식 오류');
+  return { items: items.map((item) => parseChatMessage(item, broadcastId)), nextCursor: nextCursor as number | null, hasNext };
+}
+
+/** 채팅 기록 조회(`GET /api/v1/broadcasts/{id}/chats`). 비로그인도 쓰는 공개 경로라 인증 영향 범위는 none이다(FE-D010). */
+export function fetchChatHistory(client: ApiClient, broadcastId: number, query: ChatHistoryQuery = {}, signal?: AbortSignal): Promise<ChatHistoryPage> {
+  const params: Record<string, number> = {};
+  if (query.before !== undefined) params.before = query.before;
+  if (query.size !== undefined) params.size = query.size;
+  return client.request(
+    {
+      method: 'get',
+      path: `/v1/broadcasts/${broadcastId}/chats`,
+      authScope: 'none',
+      ...(Object.keys(params).length === 0 ? {} : { params }),
+      ...(signal === undefined ? {} : { signal }),
+    },
+    (data, status) => parseHistory(data, status, broadcastId),
+  );
+}
