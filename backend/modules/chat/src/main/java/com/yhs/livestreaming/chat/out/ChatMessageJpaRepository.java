@@ -14,6 +14,13 @@ interface ChatMessageJpaRepository extends JpaRepository<ChatMessage, Long> {
 
     Optional<ChatMessage> findBySenderIdAndClientMessageId(Long senderId, UUID clientMessageId);
 
+    /**
+     * 이 트랜잭션에만 적용되는 잠금 대기 한도(CH-D021). {@code set_config(..., true)}는 {@code SET LOCAL}과 같아 커밋·롤백 때 원래 값으로
+     * 돌아간다. 값은 {@code <정수>ms} 형식이다.
+     */
+    @Query(value = "select set_config('lock_timeout', :value, true)", nativeQuery = true)
+    String setLocalLockTimeout(@Param("value") String value);
+
     /** 트랜잭션 범위 advisory lock(int4 2개 키). 트랜잭션이 끝나면(커밋·롤백) 풀린다. void 함수라 행 수로 감싼다. */
     @Query(value = "select count(*) from (select pg_advisory_xact_lock(:classId, :objectId)) l", nativeQuery = true)
     long acquireTransactionAdvisoryLock(@Param("classId") int classId, @Param("objectId") int objectId);

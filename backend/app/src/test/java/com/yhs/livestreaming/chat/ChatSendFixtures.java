@@ -1,0 +1,273 @@
+package com.yhs.livestreaming.chat;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.jayway.jsonpath.JsonPath;
+import com.yhs.livestreaming.global.auth.AuthCookieNames;
+import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
+import com.yhs.livestreaming.member.app.session.LoginSessionStore;
+import com.yhs.livestreaming.member.app.session.NewLoginSession;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.context.ApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
+import org.springframework.messaging.simp.user.SimpUserRegistry;
+import org.springframework.messaging.support.MessageBuilder;
+import testsupport.RawStompClient;
+import testsupport.RawStompClient.Frame;
+
+/**
+ * 메시지 전송 app 통합 테스트(CH-BE-04)의 준비·연결·단언 도구. 회원·방송은 SQL로 넣고, 로그인 연결은 실제 Access 쿠키와 Redis 로그인 세션으로
+ * 만든다. 테스트가 끝나면 {@link #cleanUp()}으로 연결·데이터를 지운다.
+ */
+final class ChatSendFixtures {
+
+    static final String ORIGIN = "https://app.test";
+    static final int PROTOCOL_ERROR = 1002;
+    static final String ERRORS = "/user/queue/errors";
+
+    private final int port;
+    private final JdbcTemplate jdbc;
+    private final AccessTokenIssuer issuer;
+    private final LoginSessionStore sessions;
+    private final ApplicationContext context;
+    private final List<RawStompClient> clients = new ArrayList<>();
+    private int seq;
+
+    ChatSendFixtures(int port, JdbcTemplate jdbc, AccessTokenIssuer issuer, LoginSessionStore sessions,
+                     ApplicationContext context) {
+        this.port = port;
+        this.jdbc = jdbc;
+        this.issuer = issuer;
+        this.sessions = sessions;
+        this.context = context;
+    }
+
+    void cleanUp() {
+        clients.forEach(RawStompClient::abort);
+        jdbc.update("DELETE FROM chat_messages");
+        jdbc.update("DELETE FROM broadcast_stream_sessions");
+        jdbc.update("DELETE FROM broadcasts");
+        jdbc.update("DELETE FROM members");
+    }
+
+    // ---- 데이터 ----
+
+    long member(String username) {
+        return jdbc.queryForObject("INSERT INTO members (username, password_hash, email, email_verified, nickname, role, "
+                + "account_type, account_status, created_at, updated_at) VALUES (?, 'x', ?, true, ?, 'USER', 'LOCAL', "
+                + "'ACTIVE', now(), now()) RETURNING id", Long.class, username, username + "@example.com", username);
+    }
+
+    long broadcast(String status, boolean deleted) {
+        long owner = member("owner" + (++seq));
+        return jdbc.queryForObject("""
+                INSERT INTO broadcasts (owner_id, title, description, stream_path_id, status, active_stream_session_id,
+                    started_at, interrupted_at, reconnect_deadline_at, ended_at, deleted_at, version, created_at,
+                    updated_at)
+                SELECT ?, '방송', '설명', ?, s, CASE WHEN s = 'READY' THEN NULL ELSE gen_random_uuid() END,
+                       CASE WHEN s = 'READY' THEN NULL ELSE t END,
+                       CASE WHEN s = 'INTERRUPTED' THEN t + interval '1 second' END,
+                       CASE WHEN s = 'INTERRUPTED' THEN now() + interval '1 hour' END,
+                       CASE WHEN s = 'ENDED' THEN t + interval '1 second' END,
+                       CASE WHEN ? THEN now() END,
+                       0, now(), now()
+                FROM (SELECT ?::varchar AS s, now() - interval '1 hour' AS t) x
+                RETURNING id
+                """, Long.class, owner, String.format("%032d", seq), deleted, status);
+    }
+
+    long liveBroadcast() {
+        return broadcast("LIVE", false);
+    }
+
+    long ownerOf(long broadcastId) {
+        return jdbc.queryForObject("SELECT owner_id FROM broadcasts WHERE id = ?", Long.class, broadcastId);
+    }
+
+    UUID activeSession(long broadcastId) {
+        return jdbc.queryForObject("SELECT active_stream_session_id FROM broadcasts WHERE id = ?", UUID.class,
+                broadcastId);
+    }
+
+    /** LIVE 방송을 종료 상태로 바꾼다(상태 열 제약을 지키는 직접 갱신, 전환 명령의 부수 효과 없이). */
+    void endDirectly(long broadcastId) {
+        jdbc.update("UPDATE broadcasts SET status = 'ENDED', ended_at = now() WHERE id = ?", broadcastId);
+    }
+
+    long messageCount(long broadcastId) {
+        return jdbc.queryForObject("SELECT count(*) FROM chat_messages WHERE broadcast_id = ?", Long.class,
+                broadcastId);
+    }
+
+    long totalMessages() {
+        return jdbc.queryForObject("SELECT count(*) FROM chat_messages", Long.class);
+    }
+
+    /** 로그인 세션(하루 유효)과 Access Token을 만든다. 같은 토큰으로 연 연결은 같은 로그인 세션이다. */
+    String accessToken(long memberId) {
+        String sid = ("WsSend" + memberId + "Sid" + "x".repeat(48)).substring(0, 43);
+        Instant expiresAt = Instant.now().plus(Duration.ofDays(1));
+        // Refresh Token 해시는 세션마다 달라야 한다(같으면 뒤 세션 생성이 앞 세션과 충돌한다)
+        sessions.create(new NewLoginSession(sid, memberId, "%064x".formatted(memberId), expiresAt));
+        return issuer.issue(memberId, "USER", sid, expiresAt).value();
+    }
+
+    // ---- 연결 ----
+
+    RawStompClient memberConnected(String accessToken) throws Exception {
+        String csrf = RawStompClient.issueCsrf(port);
+        RawStompClient client = RawStompClient.open(port, ORIGIN,
+                "XSRF-TOKEN=" + csrf + "; " + AuthCookieNames.ACCESS_TOKEN + "=" + accessToken);
+        clients.add(client);
+        client.connect(csrf);
+        assertThat(client.next().command()).isEqualTo("CONNECTED");
+        return client;
+    }
+
+    RawStompClient anonymousConnected() throws Exception {
+        String csrf = RawStompClient.issueCsrf(port);
+        RawStompClient client = RawStompClient.open(port, ORIGIN, "XSRF-TOKEN=" + csrf);
+        clients.add(client);
+        client.connect(csrf);
+        assertThat(client.next().command()).isEqualTo("CONNECTED");
+        return client;
+    }
+
+    /** 로그인 연결에서 Topic과 개인 오류 큐를 구독하고 두 구독이 브로커에 등록될 때까지 기다린다. */
+    RawStompClient memberReady(String accessToken, long broadcastId) throws Exception {
+        RawStompClient client = memberConnected(accessToken);
+        client.subscribe("t", "/topic/chat/" + broadcastId);
+        client.subscribe("e", ERRORS);
+        expectedTopic.merge(broadcastId, 1, Integer::sum);
+        expectedErrorQueues++;
+        awaitRegistered(broadcastId);
+        return client;
+    }
+
+    RawStompClient anonymousReady(long broadcastId) throws Exception {
+        RawStompClient client = anonymousConnected();
+        client.subscribe("t", "/topic/chat/" + broadcastId);
+        expectedTopic.merge(broadcastId, 1, Integer::sum);
+        awaitRegistered(broadcastId);
+        return client;
+    }
+
+    /** 이 도구 밖에서 직접 보낸 Topic SUBSCRIBE 하나를 기대 수에 더하고 등록될 때까지 기다린다. */
+    void awaitExtraTopicSubscription(long broadcastId) throws InterruptedException {
+        expectedTopic.merge(broadcastId, 1, Integer::sum);
+        awaitRegistered(broadcastId);
+    }
+
+    private final java.util.Map<Long, Integer> expectedTopic = new java.util.HashMap<>();
+    private int expectedErrorQueues;
+
+    /**
+     * 지금까지 보낸 SUBSCRIBE가 브로커에 모두 등록될 때까지 기다린다(최대 5초). Topic은 브로커 구독 registry의 그 Topic 구독 수로,
+     * 개인 오류 큐는 사용자 registry에서 세션을 찾아 그 세션의 변환된 큐({@code /queue/errors-user{세션}})가 브로커에 있는지로 확인한다.
+     */
+    private void awaitRegistered(long broadcastId) throws InterruptedException {
+        Instant limit = Instant.now().plusSeconds(5);
+        while (Instant.now().isBefore(limit)) {
+            if (topicSubscriptions(broadcastId) >= expectedTopic.get(broadcastId)
+                    && registeredErrorQueues() >= expectedErrorQueues) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        throw new IllegalStateException("구독 등록 대기 제한 시간 초과: topic=" + topicSubscriptions(broadcastId) + "/"
+                + expectedTopic.get(broadcastId) + ", errors=" + registeredErrorQueues() + "/" + expectedErrorQueues
+                + ", users=" + context.getBean(SimpUserRegistry.class).getUserCount());
+    }
+
+    private int topicSubscriptions(long broadcastId) {
+        return count(broker().getSubscriptionRegistry().findSubscriptions(probe("/topic/chat/" + broadcastId)));
+    }
+
+    private int registeredErrorQueues() {
+        SimpUserRegistry users = context.getBean(SimpUserRegistry.class);
+        return (int) users.findSubscriptions(sub -> ERRORS.equals(sub.getDestination())).stream()
+                .filter(sub -> count(broker().getSubscriptionRegistry().findSubscriptions(
+                        probe("/queue/errors-user" + sub.getSession().getId()))) > 0)
+                .count();
+    }
+
+    private SimpleBrokerMessageHandler broker() {
+        return context.getBean(SimpleBrokerMessageHandler.class);
+    }
+
+    private static int count(org.springframework.util.MultiValueMap<String, String> subscriptions) {
+        return subscriptions.values().stream().mapToInt(List::size).sum();
+    }
+
+    private static Message<byte[]> probe(String destination) {
+        SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        accessor.setDestination(destination);
+        return MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+    }
+
+    // ---- 전송·단언 ----
+
+    static String body(UUID clientMessageId, String content) {
+        return "{\"clientMessageId\":\"" + clientMessageId + "\",\"content\":" + jsonString(content) + "}";
+    }
+
+    static String jsonString(String value) {
+        StringBuilder out = new StringBuilder("\"");
+        value.codePoints().forEach(cp -> {
+            if (cp == '"' || cp == '\\') {
+                out.append('\\').appendCodePoint(cp);
+            } else if (cp < 0x20) {
+                out.append(String.format("\\u%04x", cp));
+            } else {
+                out.appendCodePoint(cp);
+            }
+        });
+        return out.append('"').toString();
+    }
+
+    static void send(RawStompClient client, long broadcastId, String body) {
+        client.sendTo("/app/chat/" + broadcastId + "/send", body);
+    }
+
+    /** 다음 프레임이 그 방송 Topic의 CHAT_MESSAGE이고 본문이 {@code content}다. */
+    static Frame assertChatMessage(RawStompClient client, long broadcastId, String content) {
+        Frame frame = client.next();
+        assertThat(frame.command()).isEqualTo("MESSAGE");
+        assertThat(frame.header("destination")).isEqualTo("/topic/chat/" + broadcastId);
+        assertThat((String) JsonPath.read(frame.body(), "$.type")).isEqualTo("CHAT_MESSAGE");
+        assertThat((String) JsonPath.read(frame.body(), "$.data.content")).isEqualTo(content);
+        return frame;
+    }
+
+    /** 다음 프레임이 개인 오류 큐의 {@code {code, clientMessageId}}다. 연결은 닫히지 않는다. */
+    static void assertPersonalError(RawStompClient client, String code, UUID clientMessageId) {
+        Frame frame = client.next();
+        assertThat(frame.command()).isEqualTo("MESSAGE");
+        assertThat(frame.header("destination")).isEqualTo(ERRORS);
+        assertThat((String) JsonPath.read(frame.body(), "$.code")).isEqualTo(code);
+        Object id = JsonPath.read(frame.body(), "$.clientMessageId");
+        assertThat(id).isEqualTo(clientMessageId == null ? null : clientMessageId.toString());
+        assertThat(frame.body()).doesNotContain("Exception").doesNotContain("SQL").doesNotContain("at com.");
+        assertThat(client.isClosed()).isFalse();
+    }
+
+    static void assertNothing(RawStompClient client) {
+        assertThat(client.poll(Duration.ofMillis(700))).isNull();
+    }
+
+    static void assertErrorAndClosed(RawStompClient client, String code) {
+        Frame error = client.next();
+        assertThat(error.command()).isEqualTo("ERROR");
+        assertThat(error.header("message")).isEqualTo(code);
+        assertThat(error.body()).isEmpty();
+        assertThat(client.awaitClose()).isEqualTo(PROTOCOL_ERROR);
+    }
+}
