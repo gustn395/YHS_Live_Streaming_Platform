@@ -13,7 +13,8 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
-    "e2e:smoke": "playwright test --grep @smoke"
+    "e2e:smoke": "playwright test --grep @smoke",
+    "e2e:media": "playwright test -c playwright.media.config.ts"
   },
   "dependencies": {
     "axios": "1.21.1",

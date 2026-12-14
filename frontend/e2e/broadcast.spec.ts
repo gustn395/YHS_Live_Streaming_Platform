@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page, type Response } from '@playwright/test';
 import { createAccount, type TestAccount } from './support/accounts';
+import { createReadyBroadcast, editLinkId, jspRow } from './support/broadcasts';
 import { applyBroadcastState, type FixtureState } from './support/dbFixture';
 import { messageIds, waitForNewOtp } from './support/mailpit';
 import { logIn } from './support/session';
@@ -31,27 +32,6 @@ async function currentMemberId(page: Page): Promise<number> {
   expect(body.status).toBe(200);
   expect(typeof body.data.memberId).toBe('number');
   return body.data.memberId as number;
-}
-
-/** 준비 단계: JSP 등록 폼으로 READY 방송을 만들고 내 방송 목록의 수정 링크에서 ID를 읽는다. */
-async function createReadyBroadcast(page: Page, title: string): Promise<number> {
-  await page.goto('/manage/broadcasts/new');
-  await page.getByLabel('제목').fill(title);
-  await page.getByRole('button', { name: '등록' }).click();
-  await expect(page.getByRole('status')).toHaveText('방송을 등록했습니다.');
-  return editLinkId(page, title);
-}
-
-function jspRow(page: Page, title: string) {
-  return page.getByRole('row').filter({ hasText: title });
-}
-
-/** JSP 내 방송 목록에서 그 제목 줄의 수정 링크로 방송 ID를 읽는다. */
-async function editLinkId(page: Page, title: string): Promise<number> {
-  const href = await jspRow(page, title).getByRole('link', { name: '수정' }).getAttribute('href');
-  const id = Number(/^\/manage\/broadcasts\/(\d+)\/edit$/.exec(href ?? '')?.[1]);
-  expect(Number.isSafeInteger(id) && id > 0, '수정 링크의 방송 ID').toBe(true);
-  return id;
 }
 
 test('E2E-16 비로그인 관리 화면 접근은 로그인 뒤 원래 관리 화면으로 돌아오고 React↔JSP를 오간다 @slow', async ({ page }) => {
