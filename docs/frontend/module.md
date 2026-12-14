@@ -90,7 +90,7 @@ BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a3
   `oidcStub.ts`(가짜 OIDC 공급자, Node 내장 `http`·`crypto`, 127.0.0.1, `OIDC_STUB_*` 기본값 없음, `/authorize`·`/authorize/decision`·`/token`·`/jwks`·`/healthz`,
   메모리 RSA 키·RS256 ID Token, 1회용 요청 ID·code, 횟수만 담는 통계 파일, FE-T071), `google.spec.ts`(E2E-12·13, `@google`, 실제 Google 호스트 요청을
   context route로 중단·0건 단언, E2E-13은 `browser.newContext()` 2개로 격리, 콜백 302 Location은 경로·쿼리만 비교).
-  ESLint는 e2e가 앱 소스(`src`)를 import하지 못하게 막는다. 서버 묶음은 `infrastructure/docker/e2e/compose.yml`(프로젝트 `yhs-e2e`, postgres·redis·mailpit
+  ESLint는 e2e가 앱 소스(`src`)를 import하지 못하게 막는다. 예외는 채팅 E2E 테스트 번들 진입 파일 `e2e/support/chatClientEntry.ts` 한 파일이다([FE-D146](chat/decisions.md#1-확정-결정) (3), CH-FE-01 #154, [chat module](chat/module.md) 2장). 서버 묶음은 `infrastructure/docker/e2e/compose.yml`(프로젝트 `yhs-e2e`, postgres·redis·mailpit
   고정 태그, `127.0.0.1` 15432·16379·11025·18025, 볼륨 선언 없음 — postgres·redis 이미지가 익명 볼륨을 선언해 초기화는 `down -v`, 비밀번호 `${E2E_POSTGRES_PASSWORD:?}`,
   healthcheck 2초 간격).
 - E2E CI: `.github/workflows/e2e-ci.yml`(Gate `e2e-ci`, 처음에는 필수 체크 아님 [FE-U12](decisions.md#2-미결)). 구성·판정·로그·Cleanup의 원본은

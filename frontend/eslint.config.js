@@ -33,6 +33,8 @@ export default defineConfig([
     languageOptions: { globals: globals.node },
     rules: restrict(R.alias, { regex: '(?:^|/)src(?:/|$)', message: 'E2E는 앱 소스를 import하지 않는다(실제 화면만 조작).' }),
   },
+  // 예외 한 파일: 채팅 E2E 테스트 번들 진입 파일은 이번 클라이언트의 공개 인터페이스를 import한다(FE-D146 (3)). 다른 e2e 파일은 그대로 막는다.
+  { files: ['e2e/support/chatClientEntry.ts'], languageOptions: { globals: globals.browser }, rules: restrict(R.alias) },
 
   // 운영 코드 계층별 규칙. 같은 규칙은 뒤의 설정이 덮어쓰므로 영역마다 전체 목록을 준다.
   { files: ['src/main.tsx', 'src/app/**'], ignores: TESTS, rules: restrict(R.alias, R.test, R.msw, R.axios) },

@@ -41,11 +41,11 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
-| CH-FE-01 | CH-FE-01 | 채팅 REST·WebSocket/STOMP 기반 | CH-W03, CH-W04 | 원안 기준 + Vite 개발 프록시 WebSocket 연결([CH-D005](decisions.md#1-확정-결정) (3)). 메시지 타입은 Topic 봉투 형식([CH-D018](decisions.md#1-확정-결정))과 [stomp-protocol.md](stomp-protocol.md) 3.1절. CH-BE-03에서 넘어온 실측: 호스트 Caddy 방식과 다른 기기에서 `/ws/chat` Upgrade·STOMP CONNECT([CH-D019](decisions.md#1-확정-결정) (2), CH-T012). 결정: CH-U17(Vite) | — | 대기 |
+| CH-FE-01 | CH-FE-01 | 채팅 REST·WebSocket/STOMP 기반 | CH-W03, CH-W04 | 원안 기준 + Vite 개발 프록시 WebSocket 연결([CH-D005](decisions.md#1-확정-결정) (3)). 메시지 타입은 Topic 봉투 형식([CH-D018](decisions.md#1-확정-결정))과 [stomp-protocol.md](stomp-protocol.md) 3.1절. 확정 규칙: CSRF 토큰 획득 [FE-D140](../frontend/decisions.md#1-확정-결정), 라이브러리·연결 수명·재연결·형식 오류·Vite 프록시·검증 [FE-D141](../frontend/chat/decisions.md#1-확정-결정)~[FE-D146](../frontend/chat/decisions.md#1-확정-결정), 합격 기준 FE-T104(CH-T039). CH-BE-03에서 넘어온 호스트 Caddy 방식·다른 기기 실측은 CH-FE-05로 다시 넘김([CH-D019](decisions.md#1-확정-결정) (2)). 결정: CH-U17(Vite) 확정 | #154 | 진행 중([FE-W23](../frontend/chat/PROGRESS.md#1-작업-상태)) |
 | CH-FE-02 | CH-FE-02 | 실시간 채팅 UI·이전 기록 | CH-FE-01, CH-W05 | 원안 기준. 방송 상세 채팅 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정), CH-W01 대체 몫) | — | 대기 |
 | CH-FE-03 | CH-FE-03 | 메시지 작성·삭제·오류 처리 | CH-FE-02, CH-W06, CH-W08 | 원안 기준 | — | 대기 |
 | CH-FE-04 | CH-FE-04 | 방송 상태 연동·자동 재연결·누락 복구 | CH-FE-01~CH-FE-03, CH-W07, CH-W09 | 원안 기준. CH-W01 대체 몫(중단 중 채팅 정지). 결정: CH-U18(FE 몫, frontend 협의) | — | 대기 |
-| CH-FE-05 | CH-FE-05 | 채팅 접속자 수·Chat 통합 E2E | CH-FE-01~CH-FE-04, CH-W10~CH-W12 | 원안 기준. 끝나면 Chat 독립 완료([CH-D004](decisions.md#1-확정-결정)) | — | 대기 |
+| CH-FE-05 | CH-FE-05 | 채팅 접속자 수·Chat 통합 E2E | CH-FE-01~CH-FE-04, CH-W10~CH-W12 | 원안 기준. 호스트 Caddy 방식과 다른 기기에서 `/ws/chat` Upgrade·STOMP CONNECT 실측(CH-BE-03 → CH-FE-01 → 이 작업, [CH-D019](decisions.md#1-확정-결정) (2), CH-T012). 끝나면 Chat 독립 완료([CH-D004](decisions.md#1-확정-결정)) | — | 대기 |
 | CH-FE-06 | CH-FE-06 | 후원 메시지 UI(후속 연동) | CH-FE-02, CH-W13 | 원안 기준 | — | 대기(차단) |
 
 ## 2. 차단 요소

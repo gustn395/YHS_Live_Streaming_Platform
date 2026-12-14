@@ -300,3 +300,57 @@ describe('Retry-After', () => {
     expect(failure.kind === 'http' ? failure.retryAfterSeconds : 'x').toBe(expected);
   });
 });
+
+// FE-T104·FE-D140: 공통 Client 밖(채팅 STOMP CONNECT)이 쓰는 토큰 획득. 기존 소스를 그대로 쓰고 따로 저장하지 않는다.
+describe('연결용 CSRF 토큰 획득(obtainCsrfToken)', () => {
+  it('쿠키가 있으면 /csrf를 부르지 않고 쿠키 값을 돌려준다', async () => {
+    document.cookie = 'XSRF-TOKEN=cookie-token; path=/';
+    const csrf = controlledCsrf();
+
+    await expect(createApiClient().obtainCsrfToken()).resolves.toBe('cookie-token');
+    expect(csrf.calls()).toBe(0);
+  });
+
+  it('쿠키가 없으면 /csrf를 상태 변경 요청과 함께 한 번만 부르고 발급된 값을 돌려준다', async () => {
+    const csrf = controlledCsrf();
+    const seen = recordWrites();
+    const client = createApiClient();
+
+    const token = client.obtainCsrfToken();
+    const write = client.request({ method: 'post', path: '/v1/things', authScope: 'none' });
+    csrf.release();
+
+    await expect(token).resolves.toBe('issued-token');
+    await write;
+    expect(csrf.calls()).toBe(1);
+    expect(seen).toEqual(['issued-token']);
+  });
+
+  it('호출마다 쿠키를 다시 읽는다(앞서 받은 값을 저장하지 않는다)', async () => {
+    document.cookie = 'XSRF-TOKEN=first; path=/';
+    const client = createApiClient();
+    await expect(client.obtainCsrfToken()).resolves.toBe('first');
+
+    document.cookie = 'XSRF-TOKEN=second; path=/';
+    await expect(client.obtainCsrfToken()).resolves.toBe('second');
+  });
+
+  it('/csrf가 실패하면 정규화한 ApiError로 reject한다', async () => {
+    const csrf = controlledCsrf();
+    csrf.failNext();
+    const token = createApiClient().obtainCsrfToken();
+    csrf.release();
+
+    const failure = await failureOf(token);
+    expect(failure).toMatchObject({ kind: 'http', status: 500 });
+  });
+
+  it('기다리는 중 signal이 취소되면 canceled로 reject한다', async () => {
+    controlledCsrf();
+    const controller = new AbortController();
+    const token = createApiClient().obtainCsrfToken(controller.signal);
+    controller.abort();
+
+    expect(await failureOf(token)).toEqual({ kind: 'canceled' });
+  });
+});
