@@ -79,13 +79,17 @@
 
 ### chat
 
-구현 중인 확정 규칙이다(메시지 도메인·저장 기반, CH-BE-01). 기획안 원문([source-plan.md](chat/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([CH-D001](chat/decisions.md#1-확정-결정)). 이유·이력은 [chat decisions.md](chat/decisions.md#1-확정-결정)에 둔다.
+구현 중인 확정 규칙이다(메시지 도메인·저장 기반 CH-BE-01, 기록 조회 CH-BE-02). 기획안 원문([source-plan.md](chat/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([CH-D001](chat/decisions.md#1-확정-결정)). 이유·이력은 [chat decisions.md](chat/decisions.md#1-확정-결정)에 둔다.
 
 - 메시지 본문은 제어 문자·짝 없는 surrogate를 거부하고(앞뒤 공백 제거 전 검사), 앞뒤 공백을 지운 뒤 비어 있지 않고 300자(코드 포인트) 이하여야 한다. 규칙은 Domain 한 곳에만 둔다([CH-D006](chat/decisions.md#1-확정-결정)).
 - 같은 회원의 같은 clientMessageId 재전송은 방송·본문이 같으면 기존 메시지 한 건으로 처리하고 다르면 거부한다. 논리 삭제된 메시지는 되살리거나 다시 내보내지 않는다([CH-D007](chat/decisions.md#1-확정-결정)).
 - 같은 방송 안에서 메시지 ID 순서는 커밋 순서와 같다(방송별 저장 직렬화). 이것은 STOMP 전파 순서를 보장하지 않는다([CH-D008](chat/decisions.md#1-확정-결정)).
 - 발신자 닉네임은 저장하지 않고 표시할 때 회원 정보에서 조회한다. 닉네임 변경·탈퇴 익명화는 다음 조회·전파부터 반영된다([CH-D009](chat/decisions.md#1-확정-결정)).
 - 메시지 유형은 현재 일반 메시지(TEXT)만 있다. 후원·시스템 메시지는 그 기능의 Issue가 추가한다([CH-D010](chat/decisions.md#1-확정-결정)).
+- 채팅 기록은 비로그인으로 조회한다. LIVE·INTERRUPTED·ENDED 방송은 기록을, READY 방송은 빈 목록을 주고, 없는 방송과 삭제된 방송은 구분하지 않고 찾을 수 없음으로 응답한다([CH-D011](chat/decisions.md#1-확정-결정)).
+- 기록은 메시지 ID 커서로 최신부터 과거 방향으로 페이지를 나눈다(기본 30건, 최대 100건). 논리 삭제·보관기간 만료 메시지는 나오지 않는다([CH-D012](chat/decisions.md#1-확정-결정)).
+- 보관기간(기본 30일)이 지난 메시지는 물리 삭제 전에도 조회되지 않으며, 조회와 만료 삭제는 같은 기준을 쓴다([CH-D013](chat/decisions.md#1-확정-결정)).
+- 기록의 작성자를 회원 정보에서 찾지 못하면 조회 전체를 서버 오류로 처리한다([CH-D014](chat/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력
 

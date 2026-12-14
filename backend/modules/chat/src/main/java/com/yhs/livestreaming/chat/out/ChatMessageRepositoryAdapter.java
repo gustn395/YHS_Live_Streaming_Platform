@@ -2,8 +2,11 @@ package com.yhs.livestreaming.chat.out;
 
 import com.yhs.livestreaming.chat.app.ChatMessageRepository;
 import com.yhs.livestreaming.chat.domain.ChatMessage;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,5 +52,13 @@ public class ChatMessageRepositoryAdapter implements ChatMessageRepository {
     @Override
     public Optional<ChatMessage> findById(long id) {
         return jpa.findById(id);
+    }
+
+    @Override
+    public List<ChatMessage> findHistory(long broadcastId, Long beforeMessageId, Instant expiryCutoff, int limit) {
+        Limit max = Limit.of(limit);
+        return beforeMessageId == null
+                ? jpa.findLatestVisible(broadcastId, expiryCutoff, max)
+                : jpa.findVisibleBefore(broadcastId, beforeMessageId, expiryCutoff, max);
     }
 }

@@ -7,6 +7,12 @@ plugins {
 dependencies {
     // 공통 기반: JPA 공통 설정(G-D010). 메시지 도메인·저장 기반(CH-BE-01)
     implementation(project(":modules:global"))
+    // 다른 모듈 공개 계약만 쓴다: 방송 상태 조회(`broadcast.app.api`, BC-D056)·닉네임 일괄 조회(`member.app.api`, MB-D029).
+    // 기록 조회(CH-BE-02). 경계는 app ModuleBoundaryTest가 검사한다
+    implementation(project(":modules:broadcast"))
+    implementation(project(":modules:member"))
+    // REST Spec(Swagger) 어노테이션(G-D008). broadcast·streaming과 같다
+    implementation(libs.springdoc.openapi.starter.webmvc.ui)
 
     // 영속성 테스트: Testcontainers PostgreSQL + Flyway 마이그레이션(G-D009). streaming과 같은 묶음이다
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")

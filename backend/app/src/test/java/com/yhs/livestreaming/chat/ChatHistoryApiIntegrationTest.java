@@ -1,0 +1,317 @@
+package com.yhs.livestreaming.chat;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import testsupport.AppIntegrationTest;
+import testsupport.RealCsrf;
+
+/**
+ * 채팅 기록 조회 REST(CH-D011~CH-D014). 비로그인 조회·응답 형식(CH-T002), 논리 삭제·만료 제외(CH-T003), 방송 격리(CH-T004), 방송
+ * 상태별 응답(CH-T005), 오류 응답(CH-T035 조회 몫), 닉네임 조회 실패(CH-T047), 공개 경로 범위. 실제 보안 필터·PostgreSQL로 검증한다.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@AppIntegrationTest
+@ExtendWith(OutputCaptureExtension.class)
+class ChatHistoryApiIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    private int pathSeq;
+
+    private String csrf;
+
+    @BeforeEach
+    void issueCsrf() throws Exception {
+        csrf = RealCsrf.issue(mockMvc);
+    }
+
+    @AfterEach
+    void cleanUp() {
+        jdbc.update("DELETE FROM chat_messages");
+        jdbc.update("DELETE FROM broadcasts");
+        jdbc.update("DELETE FROM members");
+    }
+
+    private long insertMember(String username, String nickname) {
+        return jdbc.queryForObject("INSERT INTO members (username, password_hash, email, email_verified, nickname, role, "
+                + "account_type, account_status, created_at, updated_at) VALUES (?, 'x', ?, true, ?, 'USER', 'LOCAL', "
+                + "'ACTIVE', now(), now()) RETURNING id", Long.class, username, username + "@example.com", nickname);
+    }
+
+    /** 상태별 필수 열을 채운 방송 Fixture(BC-D022). */
+    private long insertBroadcast(long ownerId, String status) {
+        return jdbc.queryForObject("""
+                INSERT INTO broadcasts (owner_id, title, description, stream_path_id, status, active_stream_session_id,
+                    started_at, interrupted_at, reconnect_deadline_at, ended_at, version, created_at, updated_at)
+                SELECT ?, '방송', '설명', ?, s, CASE WHEN s = 'READY' THEN NULL ELSE gen_random_uuid() END,
+                       CASE WHEN s = 'READY' THEN NULL ELSE t END,
+                       CASE WHEN s = 'INTERRUPTED' THEN t + interval '1 second' END,
+                       CASE WHEN s = 'INTERRUPTED' THEN t + interval '181 seconds' END,
+                       CASE WHEN s = 'ENDED' THEN t + interval '1 second' END,
+                       0, now(), now()
+                FROM (SELECT ?::varchar AS s, now() - interval '1 hour' AS t) x
+                RETURNING id
+                """, Long.class, ownerId, String.format("%032d", ++pathSeq), status);
+    }
+
+    /** created_at은 지금으로부터 {@code ageSeconds}초 전. ID는 DB가 발급한다(CH-D008). */
+    private long insertMessage(long broadcastId, long senderId, String content, long ageSeconds) {
+        return jdbc.queryForObject("""
+                INSERT INTO chat_messages (broadcast_id, sender_id, client_message_id, message_type, content, created_at)
+                VALUES (?, ?, ?, 'TEXT', ?, now() - ? * interval '1 second') RETURNING id
+                """, Long.class, broadcastId, senderId, UUID.randomUUID(), content, ageSeconds);
+    }
+
+    private ResultActions getChats(long broadcastId, String query) throws Exception {
+        return mockMvc.perform(get("/api/v1/broadcasts/" + broadcastId + "/chats" + query));
+    }
+
+    private String okBody(long broadcastId, String query) throws Exception {
+        return getChats(broadcastId, query).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private static List<Long> ids(String body) {
+        List<Number> ids = JsonPath.read(body, "$.items[*].messageId");
+        return ids.stream().map(Number::longValue).toList();
+    }
+
+    @Test
+    void anonymousReadsNewestFirstWithMessageFields() throws Exception { // CH-T002
+        long owner = insertMember("owner01", "방송자");
+        long viewer = insertMember("viewer01", "시청자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        long first = insertMessage(broadcast, viewer, "처음", 20);
+        long second = insertMessage(broadcast, owner, "두번째", 10);
+
+        String body = okBody(broadcast, "");
+
+        assertThat(ids(body)).containsExactly(second, first);
+        Map<String, Object> page = JsonPath.read(body, "$");
+        assertThat(page).containsOnlyKeys("items", "nextCursor", "hasNext");
+        assertThat(JsonPath.<Boolean>read(body, "$.hasNext")).isFalse();
+        assertThat(JsonPath.<Object>read(body, "$.nextCursor")).isNull();
+        Map<String, Object> item = JsonPath.read(body, "$.items[1]");
+        assertThat(item).containsOnlyKeys("messageId", "broadcastId", "senderId", "senderNickname", "messageType",
+                "content", "createdAt");
+        assertThat(item).containsEntry("senderNickname", "시청자").containsEntry("messageType", "TEXT")
+                .containsEntry("content", "처음");
+        assertThat(((Number) item.get("broadcastId")).longValue()).isEqualTo(broadcast);
+        assertThat(((Number) item.get("senderId")).longValue()).isEqualTo(viewer);
+    }
+
+    @Test
+    void cursorWalksOlderPagesAndDefaultSizeIsThirty() throws Exception { // CH-T002
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "ENDED");
+        for (int i = 0; i < 31; i++) {
+            insertMessage(broadcast, owner, "m" + i, 100 - i);
+        }
+
+        String first = okBody(broadcast, "");
+        assertThat(ids(first)).hasSize(30);
+        assertThat(JsonPath.<Boolean>read(first, "$.hasNext")).isTrue();
+        long cursor = JsonPath.<Number>read(first, "$.nextCursor").longValue();
+        assertThat(cursor).isEqualTo(ids(first).get(29));
+
+        String second = okBody(broadcast, "?before=" + cursor + "&size=30");
+        assertThat(ids(second)).hasSize(1).allMatch(id -> id < cursor);
+        assertThat(JsonPath.<Boolean>read(second, "$.hasNext")).isFalse();
+        assertThat(JsonPath.<Object>read(second, "$.nextCursor")).isNull();
+    }
+
+    @Test
+    void deletedAndExpiredMessagesAreExcluded() throws Exception { // CH-T003
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "INTERRUPTED");
+        long kept = insertMessage(broadcast, owner, "남음", 60);
+        long deleted = insertMessage(broadcast, owner, "삭제됨", 50);
+        jdbc.update("UPDATE chat_messages SET deleted_at = now() WHERE id = ?", deleted);
+        insertMessage(broadcast, owner, "만료", 31L * 24 * 3600);
+
+        String body = okBody(broadcast, "");
+
+        assertThat(ids(body)).containsExactly(kept);
+        assertThat(body).doesNotContain("삭제됨", "만료");
+    }
+
+    @Test
+    void otherBroadcastMessagesDoNotMix() throws Exception { // CH-T004
+        long owner = insertMember("owner01", "방송자");
+        long mine = insertBroadcast(owner, "LIVE");
+        long other = insertBroadcast(owner, "LIVE");
+        long own = insertMessage(mine, owner, "내 방송", 10);
+        insertMessage(other, owner, "다른 방송", 5);
+
+        assertThat(ids(okBody(mine, ""))).containsExactly(own);
+    }
+
+    @Test
+    void readyBroadcastReturnsEmptyPage() throws Exception { // CH-T005
+        long owner = insertMember("owner01", "방송자");
+        long ready = insertBroadcast(owner, "READY");
+
+        String body = okBody(ready, "");
+
+        assertThat(JsonPath.<List<?>>read(body, "$.items")).isEmpty();
+        assertThat(JsonPath.<Boolean>read(body, "$.hasNext")).isFalse();
+        assertThat(JsonPath.<Object>read(body, "$.nextCursor")).isNull();
+    }
+
+    @Test
+    void missingAndDeletedBroadcastAreNotFound() throws Exception { // CH-T005
+        long owner = insertMember("owner01", "방송자");
+        long deleted = insertBroadcast(owner, "ENDED");
+        insertMessage(deleted, owner, "남은 메시지", 10);
+        jdbc.update("UPDATE broadcasts SET deleted_at = now() WHERE id = ?", deleted);
+
+        for (long id : new long[] {deleted, 987654321L}) {
+            getChats(id, "").andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("BROADCAST_NOT_FOUND"));
+        }
+    }
+
+    @Test
+    void invalidParametersAreInvalidInput() throws Exception { // CH-T035(CH-D012 (2))
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+
+        for (String query : List.of("?size=0", "?size=101", "?before=0", "?before=-1", "?before=abc", "?size=x",
+                "?before=99999999999999999999")) {
+            getChats(broadcast, query).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
+        }
+    }
+
+    @Test
+    void nonIntegerValuesNameTheParameter() throws Exception { // CH-D012 (2), S6 반영: 형식 오류는 어느 값인지 알린다
+        getChats(1L, "?before=abc").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("before")));
+        mockMvc.perform(get("/api/v1/broadcasts/99999999999999999999/chats"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("broadcastId")));
+    }
+
+    @Test
+    void sameCursorGivesSameResultWhenDataIsUnchanged() throws Exception { // CH-T002
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        for (int i = 0; i < 5; i++) {
+            insertMessage(broadcast, owner, "m" + i, 100 - i);
+        }
+        long cursor = JsonPath.<Number>read(okBody(broadcast, "?size=2"), "$.nextCursor").longValue();
+
+        assertThat(okBody(broadcast, "?before=" + cursor + "&size=2"))
+                .isEqualTo(okBody(broadcast, "?before=" + cursor + "&size=2"));
+    }
+
+    @Test
+    void walkingWithNextCursorIgnoresNewMessagesWithoutGapOrDuplicate() throws Exception { // CH-T002
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        List<Long> older = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            older.add(0, insertMessage(broadcast, owner, "m" + i, 100 - i));
+        }
+
+        List<Long> walked = new java.util.ArrayList<>();
+        String body = okBody(broadcast, "?size=2");
+        long arrived = -1;
+        while (true) {
+            walked.addAll(ids(body));
+            if (arrived < 0) {
+                arrived = insertMessage(broadcast, owner, "새 메시지", 0);
+            }
+            if (!JsonPath.<Boolean>read(body, "$.hasNext")) {
+                break;
+            }
+            body = okBody(broadcast, "?size=2&before=" + JsonPath.<Number>read(body, "$.nextCursor").longValue());
+        }
+
+        assertThat(walked).containsExactlyElementsOf(older).doesNotContain(arrived);
+    }
+
+    @Test
+    void hasNextIsExactWhenDeletedAndExpiredRowsAreMixed() throws Exception { // CH-T002 size+1 경계
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        long a = insertMessage(broadcast, owner, "a", 100);
+        insertMessage(broadcast, owner, "만료", 31L * 24 * 3600);
+        long b = insertMessage(broadcast, owner, "b", 90);
+        long deleted = insertMessage(broadcast, owner, "삭제", 80);
+        jdbc.update("UPDATE chat_messages SET deleted_at = now() WHERE id = ?", deleted);
+        long c = insertMessage(broadcast, owner, "c", 70);
+
+        // 보이는 것은 c·b·a 3건. 남은 건수 = size(3)이면 다음 페이지가 없다
+        String exact = okBody(broadcast, "?size=3");
+        assertThat(ids(exact)).containsExactly(c, b, a);
+        assertThat(JsonPath.<Boolean>read(exact, "$.hasNext")).isFalse();
+        assertThat(JsonPath.<Object>read(exact, "$.nextCursor")).isNull();
+
+        // 남은 건수 = size+1(3 = 2+1)이면 다음 페이지가 있고 커서는 마지막 반환 항목이다
+        String more = okBody(broadcast, "?size=2");
+        assertThat(ids(more)).containsExactly(c, b);
+        assertThat(JsonPath.<Boolean>read(more, "$.hasNext")).isTrue();
+        assertThat(JsonPath.<Number>read(more, "$.nextCursor").longValue()).isEqualTo(b);
+    }
+
+    @Test
+    void invalidParametersWinOverMissingBroadcast() throws Exception { // ④ 설계 세부 Q2
+        getChats(987654321L, "?size=0").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
+    }
+
+    @Test
+    void missingSenderIsInternalErrorWithLog(CapturedOutput output) throws Exception { // CH-T047(CH-D014)
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        insertMessage(broadcast, 987654L, "주인 없음", 10);
+
+        getChats(broadcast, "").andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_ERROR"));
+
+        assertThat(output.getAll())
+                .containsPattern(Pattern.compile("\\bERROR\\b[^\\n]*GlobalExceptionHandler[^\\n]*처리하지 않은 예외"))
+                .containsPattern(Pattern.compile("IllegalStateException: chat message sender not found: broadcastId="
+                        + broadcast + ", senderId=987654"));
+    }
+
+    @Test
+    void onlyGetOnNumericBroadcastIsPublic() throws Exception { // 공개 경로 범위(G-D004)
+        mockMvc.perform(get("/api/v1/broadcasts/1/chats/1"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(delete("/api/v1/broadcasts/1/chats").with(RealCsrf.token(csrf)))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/broadcasts/abc/chats"))
+                .andExpect(status().isUnauthorized());
+    }
+}
