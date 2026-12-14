@@ -25,6 +25,7 @@ comment 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](../.
 | 합격 기준 | [docs/comment/test-spec.md](../../../docs/comment/test-spec.md) |
 | 실행 결과 | [docs/comment/regression-log.md](../../../docs/comment/regression-log.md) |
 | 진행 상태 | [docs/comment/PROGRESS.md](../../../docs/comment/PROGRESS.md) |
+| 기획안 원문(요구사항 원문 대조할 때, 현재 규칙 아님) | [docs/comment/source-plan.md](../../../docs/comment/source-plan.md) |
 
 ## 5. 모듈 경계와 개발 규칙
 
@@ -33,4 +34,4 @@ comment 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](../.
 
 ## 6. 미정 규칙 상태
 
-- 미정 (결정 전)
+- 미결과 결정할 Issue는 [docs/comment/decisions.md](../../../docs/comment/decisions.md) 2장(CM-U01~CM-U13)이 원본이다. 작업 시작 전 그 Issue의 미결 행을 확인한다.
