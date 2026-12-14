@@ -10,7 +10,8 @@
 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)). 테스트 클래스 이름은 구현할 때 3장에 더한다.
 
 이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적는다. 2026-12-14 기준
-CH-W02 몫(CH-T001·CH-T016·CH-T037·CH-T046)과 CH-W03 몫(CH-T002~CH-T005·CH-T035·CH-T047·CH-T048)만 실행했고(CH-T037은 CH-W03에서 재실행) 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장).
+CH-W02 몫(CH-T001·CH-T016·CH-T037·CH-T046), CH-W03 몫(CH-T002~CH-T005·CH-T035·CH-T047·CH-T048), CH-W04 몫(CH-T006~CH-T012·CH-T026·CH-T036)만
+실행했고(CH-T037은 CH-W03에서 재실행) 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장). CH-T012의 호스트 Caddy 방식·다른 기기 실측은 미실행이고 CH-FE-01 몫이다.
 
 **정책 확정과 검증 완료는 다르다.** "근거" 열에 결정(`CH-D###`)만 남은 행은 합격 기준의 값이 정해졌다(정책 확정)는 뜻일 뿐이고, 검증 완료는
 [regression-log.md](regression-log.md)에 그 CH-T를 실제로 실행해 통과한 기록이 있을 때만이다. 집계는 2장에서 두 상태를 따로 센다.
@@ -23,7 +24,7 @@ CH-W02 몫(CH-T001·CH-T016·CH-T037·CH-T046)과 CH-W03 몫(CH-T002~CH-T005·CH
 | CH-T004 | 방송별 격리 | 한 방송의 기록 조회·구독에 다른 방송의 메시지·알림이 섞이지 않는다 | C-04, CHAT-04 | — | CH-W03, CH-W05, CH-W12 |
 | CH-T005 | 방송 상태별 조회 | LIVE·INTERRUPTED·ENDED 방송의 기록을 조회한다. READY 방송은 메시지를 조회하지 않고 200 빈 목록(hasNext=false, nextCursor=null)을 준다. 없는 방송과 논리 삭제된 방송은 모두 404 `BROADCAST_NOT_FOUND`다 | C-08, 11장 | CH-D011 | CH-W03 |
 | CH-T006 | 비로그인 구독·구독 정리 | 로그인하지 않은 사용자가 허용 출처에서 Access 쿠키 없이 `/ws/chat`에 연결해(CONNECT에 CSRF 토큰) 비로그인 읽기 연결이 되고 방송 채팅(`/topic/chat/{broadcastId}`)을 구독한다. 세션 저장소 장애 때도 비로그인 연결로 계속한다. 구독을 해제하거나 연결이 끊기면 서버의 구독이 정리된다 | C-02, CHAT-02 | [CH-D015](decisions.md#1-확정-결정), [CH-D017](decisions.md#1-확정-결정), G-D018 | CH-W04 |
-| CH-T007 | 비로그인 전송 거부 | 로그인하지 않은 연결의 메시지 전송(SEND)은 거부되고 저장·전파되지 않는다. 거부는 오류 code만 담은 STOMP ERROR 프레임이고, 서버가 그 연결을 실제로 끊는다 | C-03, CHAT-03, 5.1 | [CH-D016](decisions.md#1-확정-결정), [CH-D017](decisions.md#1-확정-결정) | CH-W04 |
+| CH-T007 | 비로그인 전송 거부 | 로그인하지 않은 연결의 메시지 전송(SEND)은 거부되고 저장·전파되지 않는다. 거부는 오류 code만 담은 STOMP ERROR 프레임이고, 서버가 그 연결을 실제로 끊는다 | C-03, CHAT-03, 5.1 | [CH-D016](decisions.md#1-확정-결정), [CH-D017](decisions.md#1-확정-결정) | CH-W04, CH-W05 |
 | CH-T008 | 발신자 위조 차단 | 작성자는 서버가 인증한 회원으로만 정해지고, 요청 본문의 발신자 값은 쓰이지 않는다. CH-W04 몫: SEND 재검증에 쓰는 memberId·sessionId·토큰 만료 시각은 핸드셰이크에서 서버가 검증한 인증 결과(Principal과 G-D023 details)만이고, 프레임 헤더·본문의 값은 쓰이지 않는다. 저장 몫은 CH-W05 | C-03, 5.1 | [CH-D015](decisions.md#1-확정-결정), [CH-D016](decisions.md#1-확정-결정) | CH-W04, CH-W05 |
 | CH-T009 | Destination 인가 | SUBSCRIBE는 `/topic/chat/{broadcastId}`(1 이상 정수)이고 있는 방송이면 상태(READY·LIVE·INTERRUPTED·ENDED)와 무관하게 허용되고, 없는 방송과 논리 삭제된 방송은 같은 방식으로 거부된다. SEND는 `/app/chat/{broadcastId}/send`이고 로그인 연결일 때만 인가를 통과한다. `/topic/**`로의 직접 SEND, 허용 밖 Destination, `/user/**` 구독(CH-W05 전), Destination이 없는 SEND·SUBSCRIBE, 지원하지 않는 명령(ACK·NACK·BEGIN·COMMIT·ABORT)은 ERROR 프레임과 연결 종료로 거부된다. CONNECT·UNSUBSCRIBE·DISCONNECT·heartbeat는 Destination 검사로 막히지 않는다 | 5.1 | [CH-D017](decisions.md#1-확정-결정), [CH-D011](decisions.md#1-확정-결정) | CH-W04 |
 | CH-T010 | Origin·CSRF | 핸드셰이크 `Origin`이 허용 출처 목록에 정확히 있을 때만 연결된다. 목록에 없는 출처(요청과 같은 출처 포함, Spring 기본 동작에 의존하지 않음), `Origin` 헤더 없음, 값 `null`은 HTTP 403으로 거부된다. CONNECT 프레임의 CSRF 토큰(`X-XSRF-TOKEN`)이 없거나 맞지 않으면 ERROR 프레임과 연결 종료다(비로그인 연결 포함). 허용 목록이 비었거나 `*`·패턴, http·https가 아닌 scheme, path·query·fragment·userinfo가 있으면 애플리케이션이 시작되지 않고, port가 있거나 없는 정상 형식은 받아들인다 | 5.1 | G-D014, [CH-D015](decisions.md#1-확정-결정) | CH-W04 |
@@ -68,15 +69,15 @@ CH-W02 몫(CH-T001·CH-T016·CH-T037·CH-T046)과 CH-W03 몫(CH-T002~CH-T005·CH
 
 ## 2. 집계
 
-2026-12-14 CH-BE-03(Issue #149) 정책 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-14 CH-BE-03(Issue #149) 실행 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
 | CH-T 전체 | 48 (BE 합격 기준 41, FE 추적 7) |
 | 정책 확정(근거의 미결이 CH-BE-03까지 모두 결정됨) | 18 (CH-T001·CH-T002·CH-T003·CH-T005~CH-T013·CH-T015·CH-T016·CH-T026·CH-T046·CH-T047·CH-T048) |
-| 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음) | 5 (CH-T001·CH-T002·CH-T005·CH-T047·CH-T048) |
-| 일부 담당 몫만 통과(최종 검증 작업 남음) | 6 (CH-T016: CH-W02 저장소 몫 통과, CH-W05 남음, 최종 CH-W12 / CH-T037: CH-W02 몫 통과(CH-W03에서 broadcast·member 공개 계약 참조 추가 뒤 재실행 통과), 최종 CH-W12 / CH-T046: CH-W02 몫 통과, 최종 CH-W12 / CH-T003: CH-W03 몫 통과, CH-W08·CH-W11 남음 / CH-T004: CH-W03 조회 몫 통과, CH-W05·CH-W12 남음 / CH-T035: CH-W03 조회 몫 통과, CH-W08·CH-W12 남음) |
-| 미실행 | 37 |
+| 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음) | 8 (CH-T001·CH-T002·CH-T005·CH-T006·CH-T009·CH-T010·CH-T047·CH-T048) |
+| 일부 담당 몫만 통과(최종 검증 작업 남음) | 12 (CH-T016: CH-W02 저장소 몫 통과, CH-W05 남음, 최종 CH-W12 / CH-T037: CH-W02 몫 통과(CH-W03에서 broadcast·member 공개 계약 참조 추가 뒤 재실행 통과), 최종 CH-W12 / CH-T046: CH-W02 몫 통과, 최종 CH-W12 / CH-T003: CH-W03 몫 통과, CH-W08·CH-W11 남음 / CH-T004: CH-W03 조회 몫 통과, CH-W05·CH-W12 남음 / CH-T035: CH-W03 조회 몫 통과, CH-W08·CH-W12 남음 / CH-T007: CH-W04 거부 몫 통과, 저장·전파 없음 확인은 CH-W05 / CH-T008: CH-W04 몫 통과, 저장 몫 CH-W05 / CH-T011: CH-W04 몫 통과, 최종 CH-W12 / CH-T012: CH-W04 몫 통과(실기기는 컨테이너 Caddy 방식 smoke), CH-W05 전송 몫·CH-FE-01 호스트 Caddy·다른 기기 남음 / CH-T026: CH-W04 몫 통과, CH-W09 남음 / CH-T036: CH-W04 몫 통과, 최종 CH-W12) |
+| 미실행 | 28 |
 | 원문 기능 요구사항 C-01~C-12 | 12/12 추적 |
 | 원문 테스트 명세 CHAT-01~CHAT-22 | 22/22 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |

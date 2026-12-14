@@ -221,7 +221,10 @@ else ng "GET OAuth 시작 경로 → $code (Spring 미도달 또는 오류, inde
 code=$(req GET "/api/v1/auth/oauth2/code/google?code=smk${RUN}c&state=smk${RUN}s")
 if spring_reached; then ok "GET OAuth 콜백 경로 → $code (Spring까지 전달)"
 else ng "GET OAuth 콜백 경로 → $code (Spring 미도달 또는 오류)"; fi
-# 채팅 WebSocket(CH-D019 (1)·(2)): HTTP Upgrade 결과와 STOMP CONNECT 결과를 따로 판정한다. Origin은 이 출처(BASE)다.
+# 채팅 WebSocket(CH-D019 (1)·(2)): HTTP Upgrade 결과와 STOMP CONNECT 결과를 따로 판정한다. Origin은 이 출처를 브라우저 형식으로
+# 쓴 값이다(https 기본 포트 443은 생략, 8443 같은 다른 포트는 유지). 서버는 Origin을 글자 그대로 비교한다(CH-D015 (3)).
+WS_ORIGIN=$BASE
+[ "$HTTPS_PORT" = "443" ] && WS_ORIGIN="https://${ORIGIN_HOST}"
 csrf_tok=$(req GET /api/v1/auth/csrf >/dev/null; grep -i '^set-cookie: XSRF-TOKEN=' "$TMP/h" | head -1 | sed -E 's/^[^=]+=//; s/;.*$//' | tr -d '\r')
 ws_key=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' | xxd -r -p 2>/dev/null | base64 2>/dev/null)
 [ -n "$ws_key" ] || ws_key="c21rLXdzLWtleS0wMDAwMA=="
@@ -233,15 +236,16 @@ ws_upgrade() { # ws_upgrade <경로> [Origin 값] → 상태코드
     -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H "Sec-WebSocket-Key: $ws_key" \
     "${o[@]}" "$BASE$1" 2>/dev/null
 }
-code=$(ws_upgrade /ws/chat "$BASE")
+code=$(ws_upgrade /ws/chat "$WS_ORIGIN")
 if [ "$code" = "101" ] && [[ "$(hdr Upgrade)" == [Ww]eb[Ss]ocket ]]; then ok "WebSocket /ws/chat Upgrade(Origin 이 출처) → 101 (Caddy가 Spring까지 Upgrade 전달)"
 else ng "WebSocket /ws/chat Upgrade → $code (기대 101)"; fi
 code=$(ws_upgrade /ws/chat)
 if [ "$code" = "403" ] && from_spring; then ok "WebSocket /ws/chat Upgrade(Origin 없음) → 403 (Spring Origin 검사)"
 else ng "WebSocket /ws/chat Upgrade(Origin 없음) → $code (기대 403, spring=$(from_spring && echo y || echo n))"; fi
 for p in /ws/chat/x /ws /ws/other; do
-  code=$(ws_upgrade "$p" "$BASE")
-  if [ "$code" != "101" ] && ! from_spring; then ok "WebSocket $p Upgrade → $code (Spring 미전달)"
+  code=$(ws_upgrade "$p" "$WS_ORIGIN")
+  # 연결 실패(000)는 응답 헤더가 없어 "Spring 미전달"로 보이므로 PASS로 치지 않는다.
+  if [ "$code" != "000" ] && [ "$code" != "101" ] && ! from_spring; then ok "WebSocket $p Upgrade → $code (Spring 미전달)"
   else ng "WebSocket $p Upgrade → $code (spring=$(from_spring && echo y || echo n), /ws/chat 밖은 열지 않음)"; fi
 done
 if ! command -v node >/dev/null 2>&1; then
@@ -250,7 +254,7 @@ elif [ -z "$csrf_tok" ]; then
   ng "STOMP CONNECT: CSRF 쿠키를 받지 못함"
 else
   # Node 내장 WebSocket(undici). 내부 CA는 NODE_EXTRA_CA_CERTS로만 믿는다(검증 생략 없음). 토큰 값은 출력하지 않는다.
-  stomp=$(SMK_URL="wss://${ORIGIN_HOST}:${HTTPS_PORT}/ws/chat" SMK_ORIGIN="$BASE" SMK_CSRF="$csrf_tok" \
+  stomp=$(SMK_URL="wss://${ORIGIN_HOST}:${HTTPS_PORT}/ws/chat" SMK_ORIGIN="$WS_ORIGIN" SMK_CSRF="$csrf_tok" \
     NODE_EXTRA_CA_CERTS="$TMP/root.crt" timeout 15 node -e '
 const ws = new WebSocket(process.env.SMK_URL, { headers: { Origin: process.env.SMK_ORIGIN, Cookie: "XSRF-TOKEN=" + process.env.SMK_CSRF } });
 const done = (r) => { console.log(r); try { ws.close(); } catch (e) {} process.exit(0); };

@@ -164,18 +164,24 @@ class ChatWebSocketIntegrationTest {
         assertThat(client.awaitClose()).isEqualTo(PROTOCOL_ERROR);
     }
 
-    /** 구독이 실제로 등록됐는지: 서버가 Topic에 보낸 메시지를 받을 때까지 보낸다. 첫 프레임이 MESSAGE여야 한다. */
-    private void assertReceivesTopicMessage(RawStompClient client, long broadcastId) {
-        for (int attempt = 0; attempt < 50; attempt++) {
-            broker.convertAndSend("/topic/chat/" + broadcastId, (Object) "{\"type\":\"PING\"}");
-            Frame frame = client.poll(Duration.ofMillis(200));
-            if (frame != null) {
-                assertThat(frame.command()).isEqualTo("MESSAGE");
-                assertThat(frame.header("destination")).isEqualTo("/topic/chat/" + broadcastId);
-                return;
-            }
-        }
-        throw new AssertionError("Topic 메시지를 받지 못했다");
+    /**
+     * 구독이 실제로 등록됐는지: 브로커 구독 registry에 등록될 때까지 기다린 뒤 Topic에 메시지를 한 번만 보내고, 다음 프레임이 그
+     * MESSAGE여야 한다. 한 번만 보내므로 늦게 도착한 MESSAGE가 뒤의 ERROR 검증 자리에 남지 않는다.
+     */
+    private void assertReceivesTopicMessage(RawStompClient client, long broadcastId) throws InterruptedException {
+        awaitSubscriptions(broadcastId, true);
+
+        broker.convertAndSend("/topic/chat/" + broadcastId, (Object) "{\"type\":\"PING\"}");
+        Frame frame = client.poll(Duration.ofSeconds(5));
+        assertThat(frame).as("Topic 메시지").isNotNull();
+        assertThat(frame.command()).isEqualTo("MESSAGE");
+        assertThat(frame.header("destination")).isEqualTo("/topic/chat/" + broadcastId);
+    }
+
+    private static Message<byte[]> topicProbe(long broadcastId) {
+        SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        accessor.setDestination("/topic/chat/" + broadcastId);
+        return MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
     }
 
     // ---- 핸드셰이크 Origin (CH-T010) ----
@@ -315,15 +321,20 @@ class ChatWebSocketIntegrationTest {
     }
 
     private void assertSubscriptionsCleared(long broadcastId) throws InterruptedException {
-        SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
-        accessor.setDestination("/topic/chat/" + broadcastId);
-        Message<byte[]> probe = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+        awaitSubscriptions(broadcastId, false);
+    }
+
+    /** 브로커 구독 registry에서 그 Topic의 구독이 있음({@code present}) 또는 없음이 될 때까지 최대 5초 기다리고 단언한다. */
+    private void awaitSubscriptions(long broadcastId, boolean present) throws InterruptedException {
+        Message<byte[]> probe = topicProbe(broadcastId);
         SimpleBrokerMessageHandler handler = context.getBean(SimpleBrokerMessageHandler.class);
         Instant limit = Instant.now().plusSeconds(5);
-        while (!handler.getSubscriptionRegistry().findSubscriptions(probe).isEmpty() && Instant.now().isBefore(limit)) {
+        while (handler.getSubscriptionRegistry().findSubscriptions(probe).isEmpty() == present
+                && Instant.now().isBefore(limit)) {
             Thread.sleep(50);
         }
-        assertThat(handler.getSubscriptionRegistry().findSubscriptions(probe)).isEmpty();
+        assertThat(handler.getSubscriptionRegistry().findSubscriptions(probe).isEmpty())
+                .as(present ? "구독 등록" : "구독 정리").isEqualTo(!present);
     }
 
     // ---- 재연결 인증 (CH-T026) ----
@@ -367,7 +378,7 @@ class ChatWebSocketIntegrationTest {
     }
 
     /** 핸드셰이크·CONNECT·구독은 되고 SEND만 비로그인으로 거부된다. */
-    private void assertAnonymousReadConnection(RawStompClient client, long broadcastId) {
+    private void assertAnonymousReadConnection(RawStompClient client, long broadcastId) throws InterruptedException {
         client.subscribe("s-1", "/topic/chat/" + broadcastId);
         assertReceivesTopicMessage(client, broadcastId);
         client.sendTo("/app/chat/" + broadcastId + "/send", "{}");

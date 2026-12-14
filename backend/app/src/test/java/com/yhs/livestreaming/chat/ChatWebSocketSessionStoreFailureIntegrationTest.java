@@ -13,9 +13,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
+import org.springframework.messaging.support.MessageBuilder;
 import org.testcontainers.containers.GenericContainer;
 import testsupport.AppIntegrationTest;
 import testsupport.RawStompClient;
@@ -53,6 +59,9 @@ class ChatWebSocketSessionStoreFailureIntegrationTest {
 
     @Autowired
     private StringRedisTemplate redis;
+
+    @Autowired
+    private ApplicationContext context;
 
     private RawStompClient client;
     private boolean paused;
@@ -118,12 +127,19 @@ class ChatWebSocketSessionStoreFailureIntegrationTest {
         assertThat(client.next().command()).isEqualTo("CONNECTED");
         client.subscribe("s-1", "/topic/chat/" + broadcast);
 
-        Frame message = null;
-        for (int attempt = 0; attempt < 50 && message == null; attempt++) {
-            broker.convertAndSend("/topic/chat/" + broadcast, (Object) "{\"type\":\"PING\"}");
-            message = client.poll(Duration.ofMillis(200));
+        // 구독이 브로커 registry에 등록될 때까지 기다린 뒤 한 번만 보낸다(늦게 온 MESSAGE가 아래 ERROR 자리에 남지 않게)
+        SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        accessor.setDestination("/topic/chat/" + broadcast);
+        Message<byte[]> probe = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+        SimpleBrokerMessageHandler handler = context.getBean(SimpleBrokerMessageHandler.class);
+        Instant limit = Instant.now().plusSeconds(5);
+        while (handler.getSubscriptionRegistry().findSubscriptions(probe).isEmpty() && Instant.now().isBefore(limit)) {
+            Thread.sleep(50);
         }
-        assertThat(message).isNotNull();
+        assertThat(handler.getSubscriptionRegistry().findSubscriptions(probe)).as("구독 등록").isNotEmpty();
+        broker.convertAndSend("/topic/chat/" + broadcast, (Object) "{\"type\":\"PING\"}");
+        Frame message = client.poll(Duration.ofSeconds(5));
+        assertThat(message).as("Topic 메시지").isNotNull();
         assertThat(message.command()).isEqualTo("MESSAGE");
 
         client.sendTo("/app/chat/" + broadcast + "/send", "{}"); // 비로그인 연결이므로 전송은 거부된다

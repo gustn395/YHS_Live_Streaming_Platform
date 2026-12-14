@@ -96,7 +96,7 @@ Topic 전파는 아직 없다(CH-BE-04).
   Spring Security 기본 XOR 인터셉터를 바꾸고, `AuthorizationManager<Message<?>>` 빈으로 인가 규칙을 넣는다. 인바운드 채널 순서는 Spring Security가
   정한 SecurityContext → CSRF → 인가 그대로다(통합 테스트로 확인). HTTP CSRF 구성은 바꾸지 않았다.
 - 설정: `ChatWebSocketProperties`(`chat.websocket.allowed-origins` = 필수 환경변수 `CHAT_WEBSOCKET_ALLOWED_ORIGINS`, test 프로필은
-  `application-test.yml`의 `https://app.test`). 항목을 브라우저 Origin 형식(소문자 scheme·host, 기본 port 생략)으로 정규화하고 형식 오류·빈 목록은 기동 실패.
+  `application-test.yml`의 `https://app.test`). 항목을 브라우저 Origin 형식(소문자 scheme·host, IPv6는 WHATWG 압축형으로 DNS 조회 없이 직렬화·zone 거부, 기본 port 생략)으로 정규화하고 형식 오류·빈 목록은 기동 실패.
   공급처: 로컬 개발 `.env.example`, 로컬 E2E [frontend test-spec](../frontend/test-spec.md) 3장, e2e-ci `.github/workflows/e2e-ci.yml`, 실기기
   [media-protocol.md](../streaming/media-protocol.md) 5.1·streaming `.env.example` 안내, 변수 설명 [backend/README.md](../../backend/README.md) 4장.
 - `ChatOriginHandshakeInterceptor`: Origin 헤더가 정확히 하나이고 그 값이 (설정 때 정규화한) 목록에 글자 그대로 있을 때만 통과, 아니면 403(들어온 값은 정규화하지 않으므로 대소문자·기본 port만 다른 값도 거부). Spring 기본 Origin 검사에도 같은 목록을 넣는다(우리 인터셉터 뒤에 실행).

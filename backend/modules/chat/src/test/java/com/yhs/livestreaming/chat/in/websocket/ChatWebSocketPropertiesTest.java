@@ -33,6 +33,26 @@ class ChatWebSocketPropertiesTest {
     }
 
     @Test
+    void normalizesIpv6HostToBrowserCompressedForm() { // WHATWG URL: 가장 긴 0 구간(2조각 이상, 같으면 앞쪽)을 ::로, 소문자, 앞자리 0 제거
+        runner.withPropertyValues("chat.websocket.allowed-origins=http://[0:0:0:0:0:0:0:1]:5173,http://[::1]:5173,"
+                        + "https://[2001:0DB8:0000:0000:0001:0000:0000:0001],https://[2001:db8:0:1::1]:8443,"
+                        + "http://[::ffff:192.168.0.1],http://[1:0:0:2:0:0:0:3],http://[1:2:3:4:5:6:7:8]")
+                .run(context -> assertThat(context.getBean(ChatWebSocketProperties.class).allowedOrigins())
+                        .containsExactly("http://[::1]:5173", "https://[2001:db8::1:0:0:1]",
+                                "https://[2001:db8:0:1::1]:8443", "http://[::ffff:c0a8:1]", "http://[1:0:0:2::3]",
+                                "http://[1:2:3:4:5:6:7:8]"));
+    }
+
+    @Test
+    void ipv6WithZoneOrInvalidLiteralFailsStartup() {
+        for (String value : new String[] {"http://[fe80::1%25eth0]", "http://[fe80::1%eth0]", "http://[::g]",
+            "http://[1:2:3]"}) {
+            runner.withPropertyValues("chat.websocket.allowed-origins=" + value)
+                    .run(context -> assertThat(context).as(value).hasFailed());
+        }
+    }
+
+    @Test
     void missingOrEmptyListFailsStartup() {
         runner.run(context -> assertThat(context).hasFailed());
         runner.withPropertyValues("chat.websocket.allowed-origins=").run(context -> assertThat(context).hasFailed());
