@@ -2,6 +2,7 @@ package com.yhs.livestreaming.global.security.jwt;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.yhs.livestreaming.global.auth.AccessTokenExpiry;
 import com.yhs.livestreaming.global.auth.AuthCookieNames;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.LoginSessionStatus;
@@ -74,6 +75,13 @@ class AccessTokenAuthenticationFilterTest {
         assertThat(authentication.getAuthorities()).extracting(GrantedAuthority::getAuthority)
                 .containsExactly("ROLE_USER");
         assertThat(sessionChecks).containsExactly(SID + ":42");
+    }
+
+    @Test
+    void authenticatedRequestCarriesVerifiedTokenExpiryAsDetails() throws Exception { // GL-T023, G-D023
+        run(request(GOOD));
+
+        assertThat(seenByChain.get().getDetails()).isEqualTo(new AccessTokenExpiry(CLAIMS.expiresAt()));
     }
 
     @Test

@@ -93,7 +93,8 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
    Backend 변수 이름과 형식의 원본은 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수)이다. E2E 값: DB
    `SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:15432/yhs`, 사용자 `yhs`, 비밀번호 `E2E_POSTGRES_PASSWORD`와 같은 값, Redis `127.0.0.1:16379`,
    메일 `127.0.0.1:11025`(`MEMBER_SMTP_AUTH=false`, `MEMBER_SMTP_STARTTLS=false`), OTP 메일 보내는 주소 `MEMBER_OTP_MAIL_FROM=no-reply@e2e.test`(기본값 없는 필수 값, 없으면 Backend 기동 실패, MB-D016), `BACKEND_PORT=18080`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`은 더미 값(Secret도 위 방식의 난수),
-   `MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`, `MEMBER_PASSWORD_RESET_LINK_BASE_URL=http://localhost:5173`(비밀번호 재설정 링크 출처, 기본값 없는 필수 값, MB-D034).
+   `MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`, `MEMBER_PASSWORD_RESET_LINK_BASE_URL=http://localhost:5173`(비밀번호 재설정 링크 출처, 기본값 없는 필수 값, MB-D034),
+   `CHAT_WEBSOCKET_ALLOWED_ORIGINS=http://localhost:5173`(채팅 WebSocket 허용 출처, 기본값 없는 필수 값, CH-D015).
    가짜 OIDC 공급자 값(기대값 원본 [FE-T072](#1-요구사항과-합격-기준) (1)): `OIDC_STUB_PORT=18098`, `OIDC_STUB_REDIRECT_URI=http://localhost:5173/api/v1/auth/oauth2/code/google`,
    `MEMBER_OAUTH_GOOGLE_AUTHORIZATIONURI=http://127.0.0.1:18098/authorize`, `MEMBER_OAUTH_GOOGLE_TOKENURI=http://127.0.0.1:18098/token`,
    `MEMBER_OAUTH_GOOGLE_JWKSETURI=http://127.0.0.1:18098/jwks`, `MEMBER_OAUTH_GOOGLE_ISSUERURI=http://127.0.0.1:18098`, `E2E_OIDC_STUB_URL=http://127.0.0.1:18098`.

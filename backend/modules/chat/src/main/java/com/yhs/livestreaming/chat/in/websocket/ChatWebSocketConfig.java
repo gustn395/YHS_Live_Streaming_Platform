@@ -1,0 +1,69 @@
+package com.yhs.livestreaming.chat.in.websocket;
+
+import com.yhs.livestreaming.chat.app.ChatSubscriptionService;
+import com.yhs.livestreaming.global.auth.LoginSessionVerifier;
+import java.time.Clock;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.config.annotation.web.socket.EnableWebSocketSecurity;
+import org.springframework.security.messaging.web.csrf.CsrfChannelInterceptor;
+import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
+import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
+import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+
+/**
+ * 실시간 채팅 WebSocket/STOMP 구성(CH-D015~CH-D017, stomp-protocol 1·2장). 연결 경로는 {@code /ws/chat} 하나이고 SockJS는 쓰지 않는다.
+ * Simple Broker가 {@code /topic}을, 애플리케이션이 {@code /app}을 맡는다.
+ *
+ * <p>보안은 Spring Security 메시징({@link EnableWebSocketSecurity})을 쓴다. 인바운드 채널 순서는 SecurityContext → CSRF → 인가다.
+ * CSRF는 기본 XOR 비교 대신 원값 비교({@link CsrfChannelInterceptor})로 바꾼다. FE는 {@code XSRF-TOKEN} 쿠키 원값을 CONNECT
+ * {@code X-XSRF-TOKEN} 헤더로 보내고, 서버는 핸드셰이크 때 받은 토큰과 비교한다. 순서와 SecurityContext 처리는 그대로다. 기존 HTTP CSRF
+ * 구성(G-D014)은 바꾸지 않는다.
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableWebSocketMessageBroker
+@EnableWebSocketSecurity
+@EnableConfigurationProperties(ChatWebSocketProperties.class)
+class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
+
+    static final String ENDPOINT = "/ws/chat";
+
+    private final ChatWebSocketProperties properties;
+
+    ChatWebSocketConfig(ChatWebSocketProperties properties) {
+        this.properties = properties;
+    }
+
+    @Override
+    public void registerStompEndpoints(StompEndpointRegistry registry) {
+        // Spring 기본 Origin 검사에도 같은 목록을 넣지만, 판정은 ChatOriginHandshakeInterceptor(정확히 일치, Origin 필수)가 한다
+        registry.addEndpoint(ENDPOINT)
+                .setAllowedOrigins(properties.allowedOrigins().toArray(String[]::new))
+                .addInterceptors(new ChatOriginHandshakeInterceptor(properties));
+        registry.setErrorHandler(new ChatStompErrorHandler());
+    }
+
+    @Override
+    public void configureMessageBroker(MessageBrokerRegistry registry) {
+        registry.enableSimpleBroker("/topic");
+        registry.setApplicationDestinationPrefixes("/app");
+    }
+
+    /** Spring Security 메시징이 이 이름의 빈으로 기본 XOR CSRF 인터셉터를 바꾼다(CH-BE-03 ④ 설계 세부 Q2=a). */
+    @Bean
+    ChannelInterceptor csrfChannelInterceptor() {
+        return new CsrfChannelInterceptor();
+    }
+
+    /** Spring Security 메시징의 인가 인터셉터가 쓰는 메시지 인가 규칙(CH-D017). */
+    @Bean
+    AuthorizationManager<Message<?>> chatMessageAuthorizationManager(ChatSubscriptionService subscriptions,
+                                                                     LoginSessionVerifier sessions, Clock clock) {
+        return new ChatMessageAuthorizationManager(subscriptions, new ChatSendAuthenticationCheck(sessions, clock));
+    }
+}

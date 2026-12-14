@@ -24,12 +24,12 @@ Chat 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 기�
 
 | # | 원문 위치 | 원문 | 정정 | 근거 |
 | --- | --- | --- | --- | --- |
-| 1 | 5.1 "STOMP CONNECT 단계 인증", 11장 "WebSocket 인증" 행 | 인증을 STOMP CONNECT 프레임에서 한다 | 이 저장소의 Access Token은 HttpOnly 쿠키(`__Host-yhs_at`, Path=/, SameSite=Strict)로만 전달되고 인증 필터는 이 쿠키만 읽는다(`Authorization` 헤더 미사용). 브라우저 스크립트는 토큰을 읽어 CONNECT 헤더에 넣을 수 없다. 쿠키가 실리는 시점은 WebSocket 핸드셰이크(HTTP)다. 인증 방식은 [CH-U03](decisions.md#2-미결)에서 정한다 | [MB-D012](../member/decisions.md#1-확정-결정)~[MB-D014](../member/decisions.md#1-확정-결정), global `AuthCookieNames`·`AccessTokenAuthenticationFilter` |
+| 1 | 5.1 "STOMP CONNECT 단계 인증", 11장 "WebSocket 인증" 행 | 인증을 STOMP CONNECT 프레임에서 한다 | 이 저장소의 Access Token은 HttpOnly 쿠키(`__Host-yhs_at`, Path=/, SameSite=Strict)로만 전달되고 인증 필터는 이 쿠키만 읽는다(`Authorization` 헤더 미사용). 브라우저 스크립트는 토큰을 읽어 CONNECT 헤더에 넣을 수 없다. 쿠키가 실리는 시점은 WebSocket 핸드셰이크(HTTP)다. 인증 방식은 [CH-U03](decisions.md#2-미결)에서 핸드셰이크 쿠키 인증으로 정했다([CH-D015](decisions.md#1-확정-결정)) | [MB-D012](../member/decisions.md#1-확정-결정)~[MB-D014](../member/decisions.md#1-확정-결정), global `AuthCookieNames`·`AccessTokenAuthenticationFilter` |
 | 2 | 4.7 Architecture `DonationEventListener`, 6장 `DonationCompletedEventListener` | 같은 구성 요소의 이름이 두 가지다 | 같은 구성 요소(후원 완료 이벤트 소비)의 표기 불일치다. 클래스 이름은 CH-BE-12 구현 때 정한다 | 원문 4.7·6장 |
-| 3 | 4.4 메시지 수신 응답, 4.5 삭제 이벤트 | 4.4에는 형식 구분 필드가 없고 4.5에만 `type`이 있다 | 같은 구독 Destination(`/topic/chat/{broadcastId}`)으로 두 형식이 오지만 구분 방법이 정의돼 있지 않다. 형식은 [CH-U16](decisions.md#2-미결)에서 정한다 | 원문 4.2·4.4·4.5 |
+| 3 | 4.4 메시지 수신 응답, 4.5 삭제 이벤트 | 4.4에는 형식 구분 필드가 없고 4.5에만 `type`이 있다 | 같은 구독 Destination(`/topic/chat/{broadcastId}`)으로 두 형식이 오지만 구분 방법이 정의돼 있지 않다. 형식은 [CH-U16](decisions.md#2-미결)에서 봉투 `{type, data}`로 정했다([CH-D018](decisions.md#1-확정-결정)) | 원문 4.2·4.4·4.5 |
 | 4 | "구현 우선순위 및 순서" 표의 "Issue" 열 | CH-W00과 CH-BE-xx·CH-FE-xx가 같은 열에 있다 | CH-W00은 작업 ID이고 CH-BE-xx·CH-FE-xx는 별칭이다. 작업 ID는 [CH-D003](decisions.md#1-확정-결정) | [docs/INDEX.md](../INDEX.md) 3장 |
 | 5 | "구현 우선순위 및 순서" CH-BE-04·CH-BE-06 완료 기준 | "Broadcast LIVE 상태 검증"(CH-BE-04)과 "상태별 채팅 작성 제어"(CH-BE-06)가 같은 판정을 나눠 가진다 | 상태별 일반 메시지 전송 차단은 CH-BE-04, CH-BE-06은 이벤트 소비·상태 알림·경쟁 검증이다 | [CH-D005](decisions.md#1-확정-결정) (1) |
-| 6 | "구현 우선순위 및 순서" CH-BE-03 완료 기준 "Caddy 연결 호환" | 연결 경로·선행이 없다 | 저장소에 STOMP 연결 POC 기록이 없어 실제 연결 확인을 CH-BE-03에 넣는다. 실기기 Caddy 설정(streaming Issue #134, PR #137로 main 병합)에 WebSocket 경로가 없어 기존 접속 경로에 라우팅을 추가하는 작업이 필요하다 | [CH-D005](decisions.md#1-확정-결정) (2)·(3), [CH-U17](decisions.md#2-미결) |
+| 6 | "구현 우선순위 및 순서" CH-BE-03 완료 기준 "Caddy 연결 호환" | 연결 경로·선행이 없다 | 저장소에 STOMP 연결 POC 기록이 없어 실제 연결 확인을 CH-BE-03에 넣는다. 실기기 Caddy 설정(streaming Issue #134, PR #137로 main 병합)에 WebSocket 경로가 없어 기존 접속 경로에 라우팅을 추가하는 작업이 필요하다 | [CH-D005](decisions.md#1-확정-결정) (2)·(3), [CH-U17](decisions.md#2-미결), 경로·검증 [CH-D019](decisions.md#1-확정-결정) |
 
 ### 기존 확정 정책과 다른 원문 서술
 
@@ -43,7 +43,7 @@ Chat 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 기�
 | 4.4 `senderNickname`, 11장 "발신자 닉네임" | 탈퇴 회원은 개인정보를 즉시 익명화하고 공개 조회 닉네임은 고정값이다([MB-D045](../member/decisions.md#1-확정-결정)). 다른 모듈은 member 공개 인터페이스로만 회원을 조회한다([MB-D029](../member/decisions.md#1-확정-결정)). 닉네임은 저장하지 않고 표시할 때 조회한다([CH-D009](decisions.md#1-확정-결정)) |
 | 4.6 "400/401/403/404/409" | 오류 응답은 ProblemDetail + `code` + `errors[]` 형식이다([G-D003](../policy.md#3-공통-결정-이력)) |
 | 4.1 `DELETE /api/v1/broadcasts/{id}/chats/{messageId}` | 상태 변경 API는 Access 쿠키 인증과 CSRF 토큰(SPA 이중 제출)이 필요하다([G-D004](../policy.md#3-공통-결정-이력)·[G-D014](../policy.md#3-공통-결정-이력)) |
-| C-10 "JWT 상태 재검증", 5.1 "JWT 만료 및 로그인 세션 폐기 정책 적용" | 로그인 세션은 허용 목록으로 검증한다(없으면 401, 저장소 오류면 503, [G-D007](../policy.md#3-공통-결정-이력)). 공개 경로는 저장소 장애 때 익명으로 계속한다([G-D018](../policy.md#3-공통-결정-이력)). 세션 유효성과 Access Token 유효기간은 별개 검증 대상이다([CH-D002](decisions.md#1-확정-결정) (1), [CH-U03](decisions.md#2-미결)) |
+| C-10 "JWT 상태 재검증", 5.1 "JWT 만료 및 로그인 세션 폐기 정책 적용" | 로그인 세션은 허용 목록으로 검증한다(없으면 401, 저장소 오류면 503, [G-D007](../policy.md#3-공통-결정-이력)). 공개 경로는 저장소 장애 때 익명으로 계속한다([G-D018](../policy.md#3-공통-결정-이력)). 세션 유효성과 Access Token 유효기간은 별개 검증 대상이다([CH-D002](decisions.md#1-확정-결정) (1)). WebSocket은 전송마다 둘을 따로 다시 확인하고 실패하면 연결을 끊는다([CH-D016](decisions.md#1-확정-결정)) |
 | C-11·5.3 정기 Scheduler | 스케줄링 활성화는 global에 있고 각 작업의 자동 실행은 모듈 설정값으로 끈다. 분산 잠금은 두지 않고 작업을 조건부·멱등으로 만든다([G-D016](../policy.md#3-공통-결정-이력)) |
 | "구현 우선순위 및 순서" CH-BE-12·CH-FE-06 | 후속 연동이며 선행은 Donation의 `DonationCompletedEvent` 계약이다. Chat 독립 완료는 CH-BE-11·CH-FE-05다([CH-D004](decisions.md#1-확정-결정)). 후원 전용 스키마는 Donation 계약 뒤 추가가 기본 방향이다([CH-D002](decisions.md#1-확정-결정) (4)) |
 | 3장 `chat_messages`의 `source_donation_id`·UNIQUE(source_donation_id), `message_type` TEXT/SYSTEM/DONATION, "시스템 메시지는 sender_id NULL 가능" | 초기 스키마에는 후원 전용 컬럼이 없고 유형은 TEXT만이며 `sender_id`·`client_message_id`는 NOT NULL이다. 다른 유형은 그 기능의 Issue가 Flyway로 추가한다([CH-D010](decisions.md#1-확정-결정)) |

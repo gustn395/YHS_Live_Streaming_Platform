@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.global.security.jwt;
 
+import com.yhs.livestreaming.global.auth.AccessTokenExpiry;
 import com.yhs.livestreaming.global.auth.AuthCookieNames;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.LoginSessionStatus;
@@ -85,6 +86,7 @@ public class AccessTokenAuthenticationFilter extends OncePerRequestFilter {
                 new AuthenticatedMember(claims.memberId(), claims.role(), claims.sessionId());
         UsernamePasswordAuthenticationToken authentication = UsernamePasswordAuthenticationToken.authenticated(
                 principal, null, List.of(new SimpleGrantedAuthority("ROLE_" + claims.role())));
+        authentication.setDetails(new AccessTokenExpiry(claims.expiresAt())); // G-D023: 만료 시각만, 토큰 값은 넣지 않는다
         SecurityContext context = contextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         contextHolder.setContext(context);

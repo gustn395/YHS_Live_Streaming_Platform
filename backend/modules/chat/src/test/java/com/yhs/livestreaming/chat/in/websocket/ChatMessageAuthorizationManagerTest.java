@@ -1,0 +1,182 @@
+package com.yhs.livestreaming.chat.in.websocket;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+import com.yhs.livestreaming.chat.app.ChatSubscriptionService;
+import com.yhs.livestreaming.global.auth.AccessTokenExpiry;
+import com.yhs.livestreaming.global.auth.AuthenticatedMember;
+import com.yhs.livestreaming.global.auth.LoginSessionStatus;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+
+/**
+ * CH-T006·T007·T009·T036(인가 몫, CONNECT 전 프레임 거부는 stomp-protocol 2.2절): STOMP 명령·Destination 허용 목록(CH-D017). CONNECT 전 프레임, 허용 밖 Destination·명령,
+ * Destination 없는 SEND·SUBSCRIBE는 거부한다. 거부는 code를 담은 예외로 끝나고 ERROR 프레임·연결 종료로 이어진다(CH-D016 (3)).
+ */
+class ChatMessageAuthorizationManagerTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-14T10:00:00Z");
+
+    private final ChatSubscriptionService subscriptions = mock(ChatSubscriptionService.class);
+    private final ChatSendAuthenticationCheck sendCheck = new ChatSendAuthenticationCheck(
+            (sessionId, memberId) -> LoginSessionStatus.ACTIVE, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final ChatMessageAuthorizationManager manager = new ChatMessageAuthorizationManager(subscriptions, sendCheck);
+
+    private final Map<String, Object> session = new HashMap<>();
+
+    private static final Authentication ANONYMOUS = new AnonymousAuthenticationToken("key", "anonymousUser",
+            List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS")));
+
+    private static Authentication member() {
+        UsernamePasswordAuthenticationToken token = UsernamePasswordAuthenticationToken.authenticated(
+                new AuthenticatedMember(42L, "USER", "sid-1"), null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+        token.setDetails(new AccessTokenExpiry(NOW.plusSeconds(60)));
+        return token;
+    }
+
+    private Message<byte[]> frame(StompCommand command, String destination) {
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(command);
+        accessor.setSessionId("ws-1");
+        accessor.setSessionAttributes(session);
+        if (destination != null) {
+            accessor.setDestination(destination);
+        }
+        return MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+    }
+
+    private boolean granted(Authentication authentication, Message<?> message) {
+        return manager.authorize(() -> authentication, message).isGranted();
+    }
+
+    private void connect() {
+        assertThat(granted(ANONYMOUS, frame(StompCommand.CONNECT, null))).isTrue();
+    }
+
+    private void assertRejected(Authentication authentication, Message<?> message, String code) {
+        assertThatThrownBy(() -> manager.authorize(() -> authentication, message))
+                .isInstanceOfSatisfying(ChatStompRejectedException.class, ex -> assertThat(ex.code()).isEqualTo(code));
+    }
+
+    @Test
+    void connectIsAllowedForAnonymousAndMemberConnections() {
+        assertThat(granted(ANONYMOUS, frame(StompCommand.CONNECT, null))).isTrue();
+        assertThat(granted(member(), frame(StompCommand.STOMP, null))).isTrue();
+    }
+
+    @Test
+    void heartbeatAndDisconnectNeedNoDestination() {
+        SimpMessageHeaderAccessor heartbeat = SimpMessageHeaderAccessor.create(SimpMessageType.HEARTBEAT);
+        heartbeat.setSessionAttributes(session);
+        assertThat(granted(ANONYMOUS, MessageBuilder.createMessage(new byte[0], heartbeat.getMessageHeaders()))).isTrue();
+        assertThat(granted(ANONYMOUS, frame(StompCommand.DISCONNECT, null))).isTrue();
+    }
+
+    @Test
+    void framesBeforeConnectAreRejected() { // 정상 CONNECT(= CSRF 검증 통과)를 거치지 않은 SEND·SUBSCRIBE
+        given(subscriptions.isSubscribable(anyLong())).willReturn(true);
+
+        assertRejected(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/topic/chat/7"), "AUTH_ACCESS_DENIED");
+        assertRejected(member(), frame(StompCommand.SEND, "/app/chat/7/send"), "AUTH_ACCESS_DENIED");
+        assertRejected(ANONYMOUS, frame(StompCommand.UNSUBSCRIBE, null), "AUTH_ACCESS_DENIED");
+    }
+
+    @Test
+    void subscribeToExistingBroadcastTopicIsAllowedWithoutLogin() {
+        given(subscriptions.isSubscribable(7L)).willReturn(true);
+        connect();
+
+        assertThat(granted(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/topic/chat/7"))).isTrue();
+    }
+
+    @Test
+    void subscribeToMissingOrDeletedBroadcastIsRejected() {
+        given(subscriptions.isSubscribable(8L)).willReturn(false);
+        connect();
+
+        assertRejected(member(), frame(StompCommand.SUBSCRIBE, "/topic/chat/8"), "AUTH_ACCESS_DENIED");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "/topic/chat/0", "/topic/chat/-1", "/topic/chat/abc", "/topic/chat/07",
+            "/topic/chat/7/x", "/topic/chat/7/", "/topic/chat/99999999999999999999", "/topic/chat/",
+            "/topic/other/7", "/user/queue/errors", "/user/42/queue/errors", "/app/chat/7/send", "/queue/chat/7"})
+    void subscribeOutsideAllowListIsRejectedWithoutLookup(String destination) {
+        connect();
+
+        assertRejected(member(), frame(StompCommand.SUBSCRIBE, destination), "AUTH_ACCESS_DENIED");
+        verify(subscriptions, never()).isSubscribable(anyLong());
+    }
+
+    @Test
+    void sendFromMemberConnectionPassesRevalidation() {
+        connect();
+
+        assertThat(granted(member(), frame(StompCommand.SEND, "/app/chat/7/send"))).isTrue();
+    }
+
+    @Test
+    void sendFromAnonymousConnectionIsUnauthenticated() {
+        connect();
+
+        assertRejected(ANONYMOUS, frame(StompCommand.SEND, "/app/chat/7/send"), "AUTH_UNAUTHENTICATED");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "/app/chat/0/send", "/app/chat/7", "/app/chat/7/send/x", "/app/chat/abc/send",
+            "/topic/chat/7", "/user/queue/errors", "/app/other"})
+    void sendOutsideAllowListIsRejected(String destination) {
+        connect();
+
+        assertRejected(member(), frame(StompCommand.SEND, destination), "AUTH_ACCESS_DENIED");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StompCommand.class, names = {"ACK", "NACK", "BEGIN", "COMMIT", "ABORT"})
+    void unsupportedCommandsAreRejected(StompCommand command) {
+        connect();
+
+        assertRejected(member(), frame(command, null), "AUTH_ACCESS_DENIED");
+    }
+
+    @Test
+    void unsubscribeAfterConnectIsAllowed() {
+        connect();
+
+        assertThat(granted(ANONYMOUS, frame(StompCommand.UNSUBSCRIBE, null))).isTrue();
+    }
+
+    @Test
+    void messageWithoutSessionAttributesIsRejected() {
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+
+        assertRejected(ANONYMOUS, message, "AUTH_ACCESS_DENIED");
+    }
+}

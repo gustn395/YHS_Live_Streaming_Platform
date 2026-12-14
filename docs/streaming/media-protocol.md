@@ -185,7 +185,7 @@ TURN은 도입하지 않는다([ST-D005](decisions.md#1-확정-결정)). 외부�
 
 Caddy 판정 순서(이 설명이 원본이다. 앞에서 끝난 요청은 뒤로 가지 않는다): ① 경로 우회 표지(인코딩된 `.`·`/`·`\`·`%`, `;`, `//`, `.`·`..` 세그먼트) 404 →
 ② `/internal`·`/v3`·`/actuator`(대소문자 무관)와 `.`으로 시작하는 세그먼트 404 → ③ WHIP/WHEP와 Location 세션(3장 표) MediaMTX, 그 밖의 `/live/*` 404 →
-④ `/api/*`·`/manage` 계열 Spring(OAuth 시작·콜백 포함) → ⑤ `/ca/root.crt`는 `DEVICE_CA_DOWNLOAD=on`일 때만, 그 밖의 `/ca/*` 404 → ⑥ 나머지는 React dist,
+④ `/api/*`·`/manage` 계열 Spring(OAuth 시작·콜백 포함)과 채팅 WebSocket `/ws/chat` 하나(정확히 일치, Upgrade 전달, [CH-D019](../chat/decisions.md#1-확정-결정)) → ⑤ `/ca/root.crt`는 `DEVICE_CA_DOWNLOAD=on`일 때만, 그 밖의 `/ca/*` 404 → ⑥ 나머지는 React dist,
 없는 경로는 `index.html`(SPA fallback, `/assets/*` 밖은 `Cache-Control: no-store`). Caddy 데이터 디렉터리(CA 개인 키)는 `/srv` 밖 볼륨에만 있다.
 Caddy 로그 수준은 기본(INFO)으로 둔다. DEBUG에서는 가림 필터 밖의 reverse_proxy 핸들러 로그가 요청 URI(세션 값·쿼리)를 남긴다.
 
@@ -199,8 +199,8 @@ cp infrastructure/docker/streaming/.env.example infrastructure/docker/streaming/
 docker compose -p yhs-streaming-device --env-file infrastructure/docker/streaming/.env.device \
   -f infrastructure/docker/streaming/compose.yml -f infrastructure/docker/streaming/compose.device.yml up -d
 # Backend를 SERVER_ADDRESS=127.0.0.1과 아래 값으로 시작한다(backend/README.md 4장의 나머지 필수 값은 그대로):
-#   BACKEND_PORT=<env 파일의 BACKEND_PORT>, 출처 URL 세 개(STREAMING_MEDIA_PUBLIC_BASE_URL·MEMBER_OAUTH_PUBLIC_BASE_URL·
-#   MEMBER_PASSWORD_RESET_LINK_BASE_URL)=https://<DEVICE_ORIGIN_HOST>:<DEVICE_HTTPS_PORT>,
+#   BACKEND_PORT=<env 파일의 BACKEND_PORT>, 출처 값 네 개(STREAMING_MEDIA_PUBLIC_BASE_URL·MEMBER_OAUTH_PUBLIC_BASE_URL·
+#   MEMBER_PASSWORD_RESET_LINK_BASE_URL·CHAT_WEBSOCKET_ALLOWED_ORIGINS)=https://<DEVICE_ORIGIN_HOST>:<DEVICE_HTTPS_PORT>,
 #   STREAMING_MEDIAMTX_APIBASEURL=http://127.0.0.1:<DEVICE_API_PORT>, STREAMING_PUBLISH_APIALLOWEDNETWORKS=127.0.0.1/32,::1/128,<DEVICE_SUBNET>
 DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/smoke-device.sh   # 자동 확인(5.2)
 docker compose -p yhs-streaming-device --env-file infrastructure/docker/streaming/.env.device \
@@ -210,7 +210,7 @@ docker compose -p yhs-streaming-device --env-file infrastructure/docker/streamin
 - 루트 CA 설치: env 파일에서 `DEVICE_CA_DOWNLOAD=on`으로 바꿔 `up -d`(Caddy 재생성) → 기기에서 `https://<출처>/ca/root.crt`를 받아 설치(경고 화면은
   이때 한 번만 넘기고 앱 검증에서는 넘기지 않는다, ST-D053 (5)) → 다시 `off`로 `up -d` → smoke로 404를 확인한다. 설치 절차는 [POC 문서](../testing/poc-mediamtx-webrtc.md) 5장과
   같고 파일 이름은 `yhs-streaming-device-caddy-root.crt`다. 이 프로젝트의 Caddy 볼륨은 기존 구성·POC와 달라 루트 CA도 다르다.
-- 출처를 바꾸면(LAN IP 변경, 외부망 실측) env 파일과 Backend 출처 URL 세 개를 함께 바꾸고 둘 다 다시 시작한다(ST-D052 (6)).
+- 출처를 바꾸면(LAN IP 변경, 외부망 실측) env 파일과 Backend 출처 값 네 개를 함께 바꾸고 둘 다 다시 시작한다(ST-D052 (6), 채팅 허용 출처 CH-D015).
 - 다른 기기 접속 조건은 2.1과 같다(Private 프로필, TCP `DEVICE_HTTPS_PORT`·UDP `DEVICE_WEBRTC_UDP_PORT`만 LocalSubnet 허용, 방화벽 전체를 끄지 않음).
 
 #### 5.1.1 호스트 Caddy 방식 (Windows, 실제 클라이언트 IP 보존)

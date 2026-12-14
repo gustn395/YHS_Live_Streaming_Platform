@@ -4,11 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yhs.livestreaming.broadcast.app.api.ActiveStreamLookup;
 import com.yhs.livestreaming.broadcast.app.api.ActiveStreamStatus;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastEndedEvent;
 import com.yhs.livestreaming.broadcast.in.BroadcastAutoEndScheduler;
 import com.yhs.livestreaming.broadcast.in.BroadcastReconciliationRunner;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -29,8 +32,9 @@ import testsupport.AppIntegrationTest;
 /**
  * BC-T069(BC-D064 (4)): 기동 LIVE 대사가 포트 조회에서 기다리는 동안에도 공용 스케줄러의 자동 종료가 마감 지난 방송을 끝낸다. 기동
  * 완료 전({@link ApplicationStartedEvent})에 LIVE 방송을 하나 두어, 실제 대사 실행기가 그 방송의 포트 조회에서 latch로 멈추게 한다.
- * 자동 종료·대사 자동 실행을 모두 켜므로, 공용 스케줄러 자동 구성 유지와 기동 뒤 전용 실행기 시작도 여기서 확인한다(BC-W10
- * CodeRabbit R2). 테스트 자동 롤백을 쓰지 않는다.
+ * 자동 종료·대사 자동 실행을 모두 켜므로, 공용 스케줄러 유지와 기동 뒤 전용 실행기 시작도 여기서 확인한다(BC-W10
+ * CodeRabbit R2). STOMP 브로커가 {@code messageBrokerTaskScheduler}를 더한 뒤(CH-BE-03)에도 공용 스케줄러가 따로 있고 자동 종료가
+ * 실제로 공용 스케줄러 스레드에서 도는지 종료 이벤트를 받은 스레드로 확인한다(GL-T024). 테스트 자동 롤백을 쓰지 않는다.
  */
 @SpringBootTest(properties = {"broadcast.auto-end.enabled=true", "broadcast.reconciliation.enabled=true"})
 @AppIntegrationTest
@@ -45,6 +49,8 @@ class BroadcastMaintenanceIsolationIntegrationTest {
     private BlockingPort port;
     @Autowired
     private ApplicationContext context;
+    @Autowired
+    private EndedThreadRecorder endedThreads;
 
     @AfterEach
     void cleanUp() {
@@ -60,7 +66,10 @@ class BroadcastMaintenanceIsolationIntegrationTest {
         assertThat(port.lookupThread).startsWith("broadcast-reconcile-"); // 기동 뒤 전용 실행기가 대사를 시작했다
         assertThat(context.getBeansOfType(BroadcastAutoEndScheduler.class)).hasSize(1);
         assertThat(context.getBeansOfType(BroadcastReconciliationRunner.class)).hasSize(1);
-        assertThat(context.getBeansOfType(TaskScheduler.class)).containsOnlyKeys("taskScheduler"); // 공용 스케줄러 자동 구성 유지
+        // 공용 스케줄러와 STOMP 브로커 스케줄러는 서로 다른 빈이다(GL-T024)
+        assertThat(context.getBeansOfType(TaskScheduler.class))
+                .containsOnlyKeys("taskScheduler", "messageBrokerTaskScheduler");
+        assertThat(context.getBean("taskScheduler")).isNotSameAs(context.getBean("messageBrokerTaskScheduler"));
         long owner = jdbc.queryForObject("SELECT owner_id FROM broadcasts WHERE status = 'LIVE'", Long.class);
         long expired = jdbc.queryForObject("INSERT INTO broadcasts (owner_id, title, stream_path_id, status, "
                 + "active_stream_session_id, started_at, interrupted_at, reconnect_deadline_at, version, created_at, "
@@ -74,6 +83,10 @@ class BroadcastMaintenanceIsolationIntegrationTest {
         }
 
         assertThat(status(expired)).isEqualTo("ENDED"); // 공용 스케줄러(5초 fixed delay)가 끝냄
+        assertThat(endedThreads.byBroadcast).containsKey(expired);
+        assertThat(endedThreads.byBroadcast.get(expired))
+                .startsWith("scheduling-") // Boot 공용 스케줄러 기본 접두어(spring.task.scheduling.thread-name-prefix)
+                .doesNotStartWith("MessageBroker-");
         assertThat(port.release.getCount()).isOne(); // 그동안 대사는 계속 포트에서 기다림
     }
 
@@ -93,6 +106,21 @@ class BroadcastMaintenanceIsolationIntegrationTest {
         @Bean
         LiveSeeder liveSeeder(JdbcTemplate jdbc) {
             return new LiveSeeder(jdbc);
+        }
+
+        @Bean
+        EndedThreadRecorder endedThreadRecorder() {
+            return new EndedThreadRecorder();
+        }
+    }
+
+    /** 종료 이벤트는 종료 전이와 같은 스레드에서 동기로 발행되므로, 받은 스레드가 자동 종료를 실행한 스레드다. */
+    static class EndedThreadRecorder {
+        final Map<Long, String> byBroadcast = new ConcurrentHashMap<>();
+
+        @EventListener
+        public void onEnded(BroadcastEndedEvent event) {
+            byBroadcast.put(event.broadcastId(), Thread.currentThread().getName());
         }
     }
 
