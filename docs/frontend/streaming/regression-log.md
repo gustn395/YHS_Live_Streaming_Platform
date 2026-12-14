@@ -4,6 +4,55 @@ FE streaming 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 
 ## 1. 실행 기록
 
+### 2026-12-13~14 ST-FE-07(Issue #144) 실미디어 통합 E2E·LAN 실기기 — 기준 96abcab + 작업 트리(커밋 전)
+
+자동 확인(같은 PC, 설정 근거)과 실기기 관찰(다른 기기, 실측 근거)을 나눠 적는다. 주소·계정·비밀 값은 적지 않는다. 외부망(FE-T103)은 표 맨 아래, 외부망 HTTPS 접근·원복(ST-T057)은 [streaming regression-log](../../streaming/regression-log.md)에 따로 적는다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 준비 | `npm ci` | 성공 |
+| 정적 검사 | `npx tsc -p tsconfig.e2e.json` / `npx eslint e2e e2e-media playwright.media.config.ts` | 0 / 0 |
+| CI 수집 제외 | `npx playwright test --list` / `-c playwright.media.config.ts --list` | 기본 설정 19건·7파일, `e2e-media` 0건 / 실미디어 설정 1건(FE-D138) |
+| RED | `npm run e2e:media`(송출 없는 READY 방송에 비로그인 시청) | 실패: 수신 판정 `수신 연결 없음`(의도한 실패) |
+| GREEN 1차 | 같은 명령(송출·M-1~M-4 확장) | 실패: M-2에서 시청 B 컨텍스트를 닫은 뒤 30초 안에 `시청 1`로 돌아오지 않음 |
+| 원인 분석(S4) | 임시 탐침 spec(2초마다 MediaMTX 시청 세션 수·시청자 수 API·화면, 분석 뒤 삭제) | `browserContext.close()`(강제 종료): 시청 세션이 약 31초 동안 2로 남고 API·화면은 MediaMTX 값을 따라감. 페이지 이동(정상 이탈): 세션 즉시 1, 화면 약 6초에 `시청 1`. 이 환경의 실측값이며 보장된 최대 시간이 아니다. spec은 페이지 이동 뒤 닫도록 바꿈 |
+| GREEN | `npm run e2e:media` 3회 | 3회 통과(53.9~54.5초). 송출 LIVE, 비로그인 시청 영상 `framesDecoded`·음성 `packetsReceived`·`totalAudioEnergy` 증가, 시청자 수 API 0 → 화면 1→2→1, Control API로 이 방송 송출 세션만 끊은 뒤 대기·남은 시간 → `다시 연결` → 새 PeerConnection으로 자동 복구·수신 재확인, 종료 뒤 ENDED·시청자 수 숨김·12초 동안 새 WHEP 0건·경로 세션 0개 |
+| S6 반영 뒤 | `npm run e2e:media` 1회(정리를 `test.afterEach`로 옮기고 Control API 세션 응답을 `id`·`state`·`path`만 남김) | 통과(55.9초, 정상 경로의 `afterEach` 정리 포함). 확인: 제한 시간을 넘기면 본문 `finally`는 실행되지 않고 `afterEach`는 호출된다(저장소 밖 일회용 Playwright 테스트). **미검증**: 이 spec이 실제로 제한 시간을 넘겼을 때 방송 종료·컨텍스트·MediaMTX 세션이 정리되는지(제한 시간 초과를 만들어 실행하지 않음) |
+| CodeRabbit 반영 뒤 | 정리 요청(`/csrf`·`/stop`)에 요청마다 5초 제한·컨텍스트는 `Promise.allSettled`로 모두 닫기, M-4 WHEP 감시를 종료 전에 시작해 ENDED 표시 전·뒤로 나눠 셈. 저장소 밖 일회용 Playwright 테스트 2건 + `npm run e2e:media` 1회 | 일회용: 응답하지 않는 서버에서 정리 5.1초에 끝나고 열린 컨텍스트 0, 종료 직후 WHEP 요청이 감시에 잡힘(표시 전 1·뒤 0. 예전 등록 위치에서는 세지 못함). 실미디어 통과(57.2초, Backend WARN·ERROR 0). 실제 spec에서 정리 요청이 응답하지 않는 상황은 만들지 않음 |
+| FE CI 항목 | `npm run lint` / `npx vitest run` / `npm run build` | 0 / 93파일 1780건 통과 / 성공 |
+| 일반 E2E 회귀 | `npm run e2e`(Full, Backend 대사 끔, 새 `yhs-e2e`) + HIBP·OIDC 스텁 검사 | 19건 통과(5.3분) / 두 검사 통과 |
+| Backend | — | 코드 변경 없어 실행하지 않음(`:app:build` 제외, 사용자 지시) |
+| 실기기 환경 자동 확인 | `smoke-device.sh`(호스트 Caddy 방식, Mailpit 포함, 실측 전용 DB) | PASS 104 / FAIL 0 / SKIP 0(같은 PC, 설정 근거) |
+| 실기기 HTTPS | Windows Chrome(시크릿 창)·Android Chrome, 호스트 Caddy 루트 CA를 두 기기에 설치(지문 확인) | 두 기기 모두 경고 없는 HTTPS, `isSecureContext` 참. Security 패널 인증서 신뢰·TLS 1.3·자원 모두 HTTPS. 일반 프로필 창의 "주의 요함"은 이전 인증서 예외가 남은 프로필 상태로 보고 분석하지 않음 |
+
+LAN 실기기 체크리스트(사용자 관찰 24개 항목, 서버 근거는 MediaMTX 로그·Caddy 접근 로그·방송 상태):
+
+| 묶음 | 항목 | 사용자 관찰 | 서버 근거 | 판정 |
+| --- | --- | --- | --- | --- |
+| A 권한(FE-T093 (3)·T094·T096 (1)) | PC 화면 선택 취소, PC 마이크 거부, Android 카메라·마이크 거부 | 4개 OK | 송출 전이라 세션 없음(해당 없음) | 통과(사용자 관찰) |
+| B PC 송출 → Android 비로그인 시청(FE-T098·T093·T094·T095·T097) | 시작, 영상, 화면 오디오, 마이크 오디오, `시청 1`, 음소거, 장치 변경, 공유 중지·재선택 | 8개 OK | PC WHIP 201 → Android WHEP 201(20초 뒤), 경로 트랙 Opus·VP8. 음소거·장치 변경·재선택 동안 송출·시청 세션이 바뀌지 않음(같은 연결) | 통과 |
+| C1 송출 중단 | Android 재연결 대기 | OK | 송출 세션 종료와 같은 시각 INTERRUPTED 기록, 시청 세션 종료 | 통과 |
+| C2 다시 연결 | Android 자동 복구 | OK | 22초 뒤 새 WHIP 201, 4초 뒤 Android 새 WHEP 201 | 통과 |
+| C3 Android Wi-Fi 단절·복귀 | 자동 복구 | OK | Android 새 WHEP 201 두 번(5초 간격), 이전 시청 세션 정리 | 통과 |
+| C4 PC Wi-Fi 단절·복귀 | 송출 재연결·Android 복구 | OK | 송출 세션이 다시 연결 시점부터 종료까지 하나로 유지됨. 새 WHIP 없음, 두 번째 INTERRUPTED 없음. Android 시청 세션은 종료 35초 전에 닫힌 뒤 다시 생기지 않음 | **미검증**: 송출 측 실제 단절과 재연결이 서버에 관측되지 않음 |
+| C5 방송 종료 | Android 재생·시청자 수 정리 | OK | ENDED, 송출 세션 종료(이때 시청 세션 없음) | 종료는 통과, 시청 화면 정리는 사용자 관찰만 |
+| D Android 송출 → PC 시청(FE-T098 반대 방향·T096) | 시작, PC 수신·시청자 수, 전면·후면 전환, 회전, Wake Lock, 화면 잠금·복귀, 종료 | 7개 OK | Android WHIP 201 → PC WHEP 201. 종료까지 4분 37초 동안 송출·시청 세션이 바뀌지 않음(전환·회전·잠금 복귀 동안 같은 연결), INTERRUPTED 없음, 종료 때 두 세션 정리 | 통과(Wake Lock 획득·해제 자체는 사용자 관찰만) |
+
+- Backend 경고·오류 0건. 종료 때 MediaMTX `[API] session not found` 1건은 종료 정리가 이미 닫힌 세션을 찾은 기록이고, 연결 뒤 닫을 때 Location DELETE 404는 이전 실측에서 확인한 정상 동작이다.
+- iOS Safari는 미검증(ST-D054).
+
+외부망 실기기(FE-T103, 2026-12-14 13:52~13:57, 공개 창은 별도 승인. 서버 근거는 MediaMTX 로그·Control API 세션 통계·Caddy 접근 로그):
+
+| 항목 | 사용자 관찰 | 서버 근거 | 판정 |
+| --- | --- | --- | --- |
+| 외부 HTTPS·동일 출처 | Android LTE/5G 경고 없이 접속(최초 시도 로딩 지속, 재시도 뒤 정상) | NAT Loopback 됨, PC·Android가 같은 공인 IP 출처 사용(FE-D110 유지). 최초 지연은 원인 미확인 | 통과 |
+| E1 PC 송출 → Android(LTE/5G) 비로그인 시청·종료 | OK | 58초. 송출 RTP 10,534건·손실 0, 시청 쪽 약 9.3MB 송신(약 2.3Mbps)·Android RTCP 293건 수신. TURN 서버 없는 구성이라 relay 후보는 원래 없다(관측값 아님). 종료와 같은 시각 두 세션 정리 | 통과 |
+| E2 Android(LTE/5G) 송출 → PC 시청·종료 | OK | 29초. WHIP 출발 이동통신망, 송출 RTP 3,275건·손실 0(TURN 서버 없는 구성). 종료와 같은 시각 두 세션 정리 | 통과 |
+| TURN 판단 | — | 판정 근거는 서버 쪽 지표다(기기 `webrtc-internals` 후보 쌍은 기록하지 않음, 계측 한계). 시그널링(WHIP/WHEP 201)·ICE(양방향 성립)·NAT·포트(UDP 8189 포워딩과 공인 IP 후보)·방화벽·미디어(RTP 증가, 손실 0)가 모두 정상 | **TURN 불필요**([media-protocol 4장](../../streaming/media-protocol.md#4-네트워크turn-판단-기준)) |
+
+- 계측 한계: MediaMTX에는 Docker Desktop UDP 전달 때문에 원격 후보가 Docker 게이트웨이(prflx)로 보여, 기기 쪽 실제 후보 유형(host·srflx)은 알 수 없다. 기기의 `chrome://webrtc-internals` 선택 후보 쌍은 기록하지 않았다(추가 실측 없이 진행, 사용자 결정). 측정 시간은 방송마다 1분 이하이고 이동통신망 1곳(같은 통신사)만 봤다. UDP를 막는 망·포워딩 없는 서버는 시험하지 않았다.
+- LAN에서 확인한 세부 기능(권한·음소거·전환·회전·재연결)은 외부망에서 반복하지 않았다(사용자 지시).
+
 ### 2026-12-13 ST-FE-06(Issue #130) 시청자 수 표시 — 기준 c63bfa7 + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

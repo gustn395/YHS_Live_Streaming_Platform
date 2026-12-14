@@ -164,6 +164,8 @@ TURN은 도입하지 않는다([ST-D005](decisions.md#1-확정-결정)). 외부�
 - 서버에 공인 IP(또는 공인 IP로 가는 고정 포워딩)가 있고 8189/udp가 열려 있으면, 대부분의 클라이언트는 서버 host 후보로 직접 연결된다. 이때 TURN은 필요 없다.
 - TURN이 필요한 경우: 클라이언트 망이 UDP를 막거나(일부 회사·학교망), 아웃바운드가 TCP 443만 허용될 때. MediaMTX `webrtcLocalTCPAddress`(TCP ICE)는 TURN 전에 검토할 대안이다.
 - 판정 방법: 실측 기기에서 `chrome://webrtc-internals`의 선택된 후보 쌍(host·srflx·prflx·relay)과 ICE 실패 여부를 기록한다. 실패한 망 유형이 있을 때만 TURN을 다시 검토한다.
+- 실패 원인은 시그널링(WHIP/WHEP HTTP)·ICE 후보(공인 주소 광고)·NAT·포트 포워딩·방화벽·실제 미디어 수신으로 나눠 확인하고, 연결 실패만으로 TURN 도입을 정하지 않는다([ST-D057](decisions.md#1-확정-결정) (5)).
+- 실측 결과(2026-12-14, ST-FE-07): 가정용 공유기 포워딩(TCP 8443·UDP 8189)과 공인 IP 후보로 PC↔Android(LTE/5G) 양방향 송출·시청이 TURN 서버 없이 연결됐고 RTP 손실 0이었다. 지금 구성에서는 TURN을 도입하지 않는다. 판정은 위 판정 방법의 기기 쪽 선택 후보 쌍 대신 서버 쪽 지표(WHIP/WHEP 201, RTP 수신·손실, RTCP 수신)로 했다. 기기 쪽 후보 쌍은 기록하지 않았고(서버에는 Docker Desktop UDP 전달로 게이트웨이 주소만 보인다), UDP 차단 망은 시험하지 않았다. 근거는 [FE regression-log](../frontend/streaming/regression-log.md)·[regression-log](regression-log.md).
 - LAN 실측 결과(같은 LAN의 다른 기기 ICE 연결)는 [regression-log.md](regression-log.md)에 적는다. 외부망 결과를 LAN 결과로 추정하지 않는다.
 
 ## 5. 실기기 HTTPS 실행 환경 (ST-W18)

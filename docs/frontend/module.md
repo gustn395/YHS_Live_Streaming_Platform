@@ -78,7 +78,7 @@ BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a3
   생략한다(`scripts/mediaProxy.ts`). 미디어를 쓰려면 로컬 Backend에 `STREAMING_MEDIA_PUBLIC_BASE_URL=http://localhost:5173`을 준다.
 - 스크립트: `lint`(ESLint), `typecheck`(`tsc -b --noEmit`: app·test·node·e2e 4개 tsconfig), `test`(Vitest, jsdom, `src/**`·`scripts/**`·`e2e/support/**`의
   `*.test.ts`), `build`(`tsc -b` → `vite build` → `node scripts/checkDist.ts`), `e2e`·`e2e:smoke`(Playwright. CI는 `.github/workflows/e2e-ci.yml`이
-  `e2e`에 `--grep-invert @slow`(PR) 또는 인자 없이(main push·수동) 실행, [FE-D044](decisions.md#1-확정-결정)).
+  `e2e`에 `--grep-invert @slow`(PR) 또는 인자 없이(main push·수동) 실행, [FE-D044](decisions.md#1-확정-결정)), `e2e:media`(Streaming 실미디어 E2E, 별도 설정 `playwright.media.config.ts`, CI 제외, [FE-D138](streaming/decisions.md#1-확정-결정), As-Is는 [streaming/module.md](streaming/module.md#2-as-is) 2.7).
 - E2E([FE-D039](decisions.md#1-확정-결정), [FE-D040](decisions.md#1-확정-결정), CI [FE-D044](decisions.md#1-확정-결정)): `@playwright/test` 1.65.0(devDependency), `playwright.config.ts`
   (Chromium 하나, `testMatch` `**/*.spec.ts`, workers 1, 재시도 0, timeout 30초, webServer 없음, `baseURL`은 `E2E_BASE_URL`, 실패한 테스트만 trace·스크린샷을 OS 임시 폴더
   `yhs-e2e/test-results`에, 리포터 `list`), `e2e/globalSetup.ts`(Frontend `/`·프록시 경유 `/api/v1/auth/csrf` 204·Mailpit `/api/v1/info`·가짜 OIDC 공급자 `/healthz` 확인, Backend Google 시작

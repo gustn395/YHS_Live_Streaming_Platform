@@ -19,5 +19,5 @@
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true
   },
-  "include": ["playwright.config.ts", "e2e/**/*.ts"]
+  "include": ["playwright.config.ts", "playwright.media.config.ts", "e2e/**/*.ts", "e2e-media/**/*.ts"]
 }
