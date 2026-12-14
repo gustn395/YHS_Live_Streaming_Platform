@@ -10,7 +10,9 @@ import com.yhs.livestreaming.member.app.session.NewLoginSession;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -32,6 +34,8 @@ final class ChatSendFixtures {
     static final String ORIGIN = "https://app.test";
     static final int PROTOCOL_ERROR = 1002;
     static final String ERRORS = "/user/queue/errors";
+    /** {@link #ERRORS} 구독이 브로커에 등록될 때 바뀌는 세션별 큐 이름의 접두사(뒤에 서버 WebSocket 세션 ID가 붙는다). */
+    private static final String SESSION_ERROR_QUEUE_PREFIX = "/queue/errors-user";
 
     private final int port;
     private final JdbcTemplate jdbc;
@@ -141,13 +145,18 @@ final class ChatSendFixtures {
         return client;
     }
 
-    /** 로그인 연결에서 Topic과 개인 오류 큐를 구독하고 두 구독이 브로커에 등록될 때까지 기다린다. */
+    /**
+     * 로그인 연결에서 Topic과 개인 오류 큐를 구독하고 두 구독이 브로커에 등록될 때까지 기다린다. 개인 오류 큐는 이 연결의 서버
+     * WebSocket 세션 ID로 확인한다(앞 테스트에서 끊긴 연결의 큐가 아직 남아 있어도 대기가 일찍 끝나지 않게).
+     */
     RawStompClient memberReady(String accessToken, long broadcastId) throws Exception {
+        Set<String> before = userSessionIds();
         RawStompClient client = memberConnected(accessToken);
+        String sessionId = newSessionId(before);
         client.subscribe("t", "/topic/chat/" + broadcastId);
         client.subscribe("e", ERRORS);
         expectedTopic.merge(broadcastId, 1, Integer::sum);
-        expectedErrorQueues++;
+        errorQueueSessions.add(sessionId);
         awaitRegistered(broadcastId);
         return client;
     }
@@ -167,36 +176,61 @@ final class ChatSendFixtures {
     }
 
     private final java.util.Map<Long, Integer> expectedTopic = new java.util.HashMap<>();
-    private int expectedErrorQueues;
+    /** 이 fixture가 {@link #memberReady}로 만든 연결의 서버 WebSocket 세션 ID. */
+    private final Set<String> errorQueueSessions = new HashSet<>();
 
     /**
      * 지금까지 보낸 SUBSCRIBE가 브로커에 모두 등록될 때까지 기다린다(최대 5초). Topic은 브로커 구독 registry의 그 Topic 구독 수로,
-     * 개인 오류 큐는 사용자 registry에서 세션을 찾아 그 세션의 변환된 큐({@code /queue/errors-user{세션}})가 브로커에 있는지로 확인한다.
+     * 개인 오류 큐는 이 fixture가 만든 세션마다 그 세션의 변환된 큐({@code /queue/errors-user{세션}})가 브로커에 있는지로 확인한다.
      */
     private void awaitRegistered(long broadcastId) throws InterruptedException {
         Instant limit = Instant.now().plusSeconds(5);
         while (Instant.now().isBefore(limit)) {
             if (topicSubscriptions(broadcastId) >= expectedTopic.get(broadcastId)
-                    && registeredErrorQueues() >= expectedErrorQueues) {
+                    && missingErrorQueues().isEmpty()) {
                 return;
             }
             Thread.sleep(20);
         }
         throw new IllegalStateException("구독 등록 대기 제한 시간 초과: topic=" + topicSubscriptions(broadcastId) + "/"
-                + expectedTopic.get(broadcastId) + ", errors=" + registeredErrorQueues() + "/" + expectedErrorQueues
-                + ", users=" + context.getBean(SimpUserRegistry.class).getUserCount());
+                + expectedTopic.get(broadcastId) + ", 등록 안 된 오류 큐 세션=" + missingErrorQueues());
     }
 
     private int topicSubscriptions(long broadcastId) {
-        return count(broker().getSubscriptionRegistry().findSubscriptions(probe("/topic/chat/" + broadcastId)));
+        return brokerSubscriptions("/topic/chat/" + broadcastId);
     }
 
-    private int registeredErrorQueues() {
-        SimpUserRegistry users = context.getBean(SimpUserRegistry.class);
-        return (int) users.findSubscriptions(sub -> ERRORS.equals(sub.getDestination())).stream()
-                .filter(sub -> count(broker().getSubscriptionRegistry().findSubscriptions(
-                        probe("/queue/errors-user" + sub.getSession().getId()))) > 0)
-                .count();
+    private int brokerSubscriptions(String destination) {
+        return count(broker().getSubscriptionRegistry().findSubscriptions(probe(destination)));
+    }
+
+    private Set<String> missingErrorQueues() {
+        Set<String> missing = new HashSet<>();
+        for (String sessionId : errorQueueSessions) {
+            if (brokerSubscriptions(SESSION_ERROR_QUEUE_PREFIX + sessionId) == 0) {
+                missing.add(sessionId);
+            }
+        }
+        return missing;
+    }
+
+    /** 사용자 registry에 있는 모든 세션 ID. */
+    private Set<String> userSessionIds() {
+        Set<String> ids = new HashSet<>();
+        context.getBean(SimpUserRegistry.class).getUsers()
+                .forEach(user -> user.getSessions().forEach(session -> ids.add(session.getId())));
+        return ids;
+    }
+
+    /**
+     * 연결 직전 목록({@code before})에 없던 세션 하나의 ID. Spring은 CONNECTED 프레임을 보내기 전에 SessionConnectedEvent로 사용자
+     * registry에 세션을 등록하므로, CONNECTED를 받은 뒤에는 기다리지 않고 바로 찾을 수 있다.
+     */
+    private String newSessionId(Set<String> before) {
+        Set<String> added = userSessionIds();
+        added.removeAll(before);
+        assertThat(added).as("새 로그인 연결의 세션").hasSize(1);
+        return added.iterator().next();
     }
 
     private SimpleBrokerMessageHandler broker() {
