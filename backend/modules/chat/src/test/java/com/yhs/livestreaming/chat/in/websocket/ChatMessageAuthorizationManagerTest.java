@@ -35,7 +35,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 /**
- * CH-T006·T007·T009·T036(인가 몫, CONNECT 전 프레임 거부는 stomp-protocol 2.2절): STOMP 명령·Destination 허용 목록(CH-D017). CONNECT 전 프레임, 허용 밖 Destination·명령,
+ * CH-T006·T007·T009·T036(인가 몫, CONNECT 전 프레임 거부는 stomp-protocol 2.2절): STOMP 명령·Destination 허용 목록(CH-D017,
+ * 개인 오류 큐 구독은 로그인 연결만 CH-D022 (5)). CONNECT 전 프레임, 허용 밖 Destination·명령,
  * Destination 없는 SEND·SUBSCRIBE는 거부한다. 거부는 code를 담은 예외로 끝나고 ERROR 프레임·연결 종료로 이어진다(CH-D016 (3)).
  */
 class ChatMessageAuthorizationManagerTest {
@@ -125,12 +126,28 @@ class ChatMessageAuthorizationManagerTest {
     @NullSource
     @ValueSource(strings = {"", "/topic/chat/0", "/topic/chat/-1", "/topic/chat/abc", "/topic/chat/07",
             "/topic/chat/7/x", "/topic/chat/7/", "/topic/chat/99999999999999999999", "/topic/chat/",
-            "/topic/other/7", "/user/queue/errors", "/user/42/queue/errors", "/app/chat/7/send", "/queue/chat/7"})
+            "/topic/other/7", "/user/42/queue/errors", "/user/queue/errors/x", "/user/queue/other", "/user/queue/",
+            "/user/queue/errors-x", "/queue/errors", "/queue/errors-userws-1", "/app/chat/7/send", "/queue/chat/7"})
     void subscribeOutsideAllowListIsRejectedWithoutLookup(String destination) {
         connect();
 
         assertRejected(member(), frame(StompCommand.SUBSCRIBE, destination), "AUTH_ACCESS_DENIED");
         verify(subscriptions, never()).isSubscribable(anyLong());
+    }
+
+    @Test
+    void memberConnectionMaySubscribeToPersonalErrorQueue() { // CH-D022 (5)
+        connect();
+
+        assertThat(granted(member(), frame(StompCommand.SUBSCRIBE, "/user/queue/errors"))).isTrue();
+        verify(subscriptions, never()).isSubscribable(anyLong());
+    }
+
+    @Test
+    void anonymousConnectionMayNotSubscribeToPersonalErrorQueue() { // CH-D022 (5)
+        connect();
+
+        assertRejected(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/user/queue/errors"), "AUTH_ACCESS_DENIED");
     }
 
     @Test
