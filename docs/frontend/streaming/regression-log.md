@@ -18,6 +18,7 @@ FE streaming 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 | 원인 분석(S4) | 임시 탐침 spec(2초마다 MediaMTX 시청 세션 수·시청자 수 API·화면, 분석 뒤 삭제) | `browserContext.close()`(강제 종료): 시청 세션이 약 31초 동안 2로 남고 API·화면은 MediaMTX 값을 따라감. 페이지 이동(정상 이탈): 세션 즉시 1, 화면 약 6초에 `시청 1`. 이 환경의 실측값이며 보장된 최대 시간이 아니다. spec은 페이지 이동 뒤 닫도록 바꿈 |
 | GREEN | `npm run e2e:media` 3회 | 3회 통과(53.9~54.5초). 송출 LIVE, 비로그인 시청 영상 `framesDecoded`·음성 `packetsReceived`·`totalAudioEnergy` 증가, 시청자 수 API 0 → 화면 1→2→1, Control API로 이 방송 송출 세션만 끊은 뒤 대기·남은 시간 → `다시 연결` → 새 PeerConnection으로 자동 복구·수신 재확인, 종료 뒤 ENDED·시청자 수 숨김·12초 동안 새 WHEP 0건·경로 세션 0개 |
 | S6 반영 뒤 | `npm run e2e:media` 1회(정리를 `test.afterEach`로 옮기고 Control API 세션 응답을 `id`·`state`·`path`만 남김) | 통과(55.9초, 정상 경로의 `afterEach` 정리 포함). 확인: 제한 시간을 넘기면 본문 `finally`는 실행되지 않고 `afterEach`는 호출된다(저장소 밖 일회용 Playwright 테스트). **미검증**: 이 spec이 실제로 제한 시간을 넘겼을 때 방송 종료·컨텍스트·MediaMTX 세션이 정리되는지(제한 시간 초과를 만들어 실행하지 않음) |
+| CodeRabbit 반영 뒤 | 정리 요청(`/csrf`·`/stop`)에 요청마다 5초 제한·컨텍스트는 `Promise.allSettled`로 모두 닫기, M-4 WHEP 감시를 종료 전에 시작해 ENDED 표시 전·뒤로 나눠 셈. 저장소 밖 일회용 Playwright 테스트 2건 + `npm run e2e:media` 1회 | 일회용: 응답하지 않는 서버에서 정리 5.1초에 끝나고 열린 컨텍스트 0, 종료 직후 WHEP 요청이 감시에 잡힘(표시 전 1·뒤 0. 예전 등록 위치에서는 세지 못함). 실미디어 통과(57.2초, Backend WARN·ERROR 0). 실제 spec에서 정리 요청이 응답하지 않는 상황은 만들지 않음 |
 | FE CI 항목 | `npm run lint` / `npx vitest run` / `npm run build` | 0 / 93파일 1780건 통과 / 성공 |
 | 일반 E2E 회귀 | `npm run e2e`(Full, Backend 대사 끔, 새 `yhs-e2e`) + HIBP·OIDC 스텁 검사 | 19건 통과(5.3분) / 두 검사 통과 |
 | Backend | — | 코드 변경 없어 실행하지 않음(`:app:build` 제외, 사용자 지시) |

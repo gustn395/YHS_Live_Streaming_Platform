@@ -24,13 +24,20 @@ async function apiViewerCount(page: Page, id: number): Promise<unknown> {
   return ((await response.json()) as { viewerCount: unknown }).viewerCount;
 }
 
-/** 중간 실패 때의 정리: 아직 끝나지 않은 방송을 종료 API로 끝낸다(송출 차단은 Backend가 한다). 결과는 출력하지 않는다. */
+/**
+ * 중간 실패 때의 정리: 아직 끝나지 않은 방송을 종료 API로 끝낸다(송출 차단은 Backend가 한다). 결과는 출력하지 않는다.
+ * 응답이 없어도 뒤의 컨텍스트 정리가 이어지게 요청마다 5초로 끊는다(전체 10초 이내).
+ */
 async function endQuietly(studio: Page, id: number): Promise<void> {
   await studio
     .evaluate(async (broadcastId) => {
-      await fetch('/api/v1/auth/csrf');
+      await fetch('/api/v1/auth/csrf', { signal: AbortSignal.timeout(5_000) });
       const token = decodeURIComponent(/(?:^|; )XSRF-TOKEN=([^;]+)/.exec(document.cookie)?.[1] ?? '');
-      await fetch(`/api/v1/broadcasts/${broadcastId}/stop`, { method: 'POST', headers: { 'X-XSRF-TOKEN': token } });
+      await fetch(`/api/v1/broadcasts/${broadcastId}/stop`, {
+        method: 'POST',
+        headers: { 'X-XSRF-TOKEN': token },
+        signal: AbortSignal.timeout(5_000),
+      });
     }, id)
     .catch(() => undefined);
 }
@@ -56,10 +63,12 @@ test('M 실미디어 송출·시청·시청자 수·끊김·재연결·종료', 
   let id = 0;
   let ended = false;
   cleanup = async () => {
-    if (id > 0 && !ended) await endQuietly(studio, id);
-    await viewerContextB.close().catch(() => undefined);
-    await viewerContextA.close();
-    await publisherContext.close();
+    try {
+      if (id > 0 && !ended) await endQuietly(studio, id);
+    } finally {
+      // 하나가 실패해도 나머지 컨텍스트를 닫는다
+      await Promise.allSettled([viewerContextB.close(), viewerContextA.close(), publisherContext.close()]);
+    }
   };
   await logInToApp(studio);
   id = await createReadyBroadcast(studio, `E2E-MEDIA-${randomBytes(4).toString('hex')}`);
@@ -115,20 +124,25 @@ test('M 실미디어 송출·시청·시청자 수·끊김·재연결·종료', 
   });
 
   await test.step('M-4 방송을 종료하면 ENDED를 보이고 시청 재연결이 멈추며 세션이 정리된다', async () => {
+    // 종료 전에 감시를 시작해 빠지는 요청이 없게 하고, 종료 직전부터 ENDED 표시 전과 표시 뒤를 나눠 센다.
+    // 이 시점 시청 A는 연결돼 있으므로 어느 구간에도 새 WHEP가 없어야 한다(자동 재시도 없음 FE-D126, ENDED 뒤 중단 FE-T101)
+    const whep = { beforeEnded: 0, afterEnded: 0 };
+    let endedShown = false;
+    viewerA.on('request', (r) => {
+      if (r.method() === 'POST' && /\/whep$/.test(new URL(r.url()).pathname)) whep[endedShown ? 'afterEnded' : 'beforeEnded'] += 1;
+    });
     await studio.getByRole('button', { name: '방송 종료' }).click();
     await studio.getByRole('alertdialog').getByRole('button', { name: '종료하기' }).click();
     await expect(studio.getByText('방송 상태: 방송 종료')).toBeVisible();
     ended = true;
 
     await expect(watchStatus(viewerA)).toHaveText('방송이 끝났습니다.', { timeout: 30_000 });
+    endedShown = true;
     await expect(viewerA.getByText('시청 연결 기준')).toHaveCount(0);
-    let whepAfterEnd = 0;
-    viewerA.on('request', (r) => {
-      if (r.method() === 'POST' && /\/whep$/.test(new URL(r.url()).pathname)) whepAfterEnd += 1;
-    });
     // 상세 조회 주기(5초)보다 길게 지켜본다
     await viewerA.waitForTimeout(12_000);
-    expect(whepAfterEnd, 'ENDED 뒤 새 WHEP 요청 수').toBe(0);
+    expect(whep.beforeEnded, '종료 직전부터 ENDED 표시 전 새 WHEP 요청 수').toBe(0);
+    expect(whep.afterEnded, 'ENDED 표시 뒤 새 WHEP 요청 수').toBe(0);
     await expect.poll(async () => (await pathSessions(streamPath)).length, { message: '이 방송 경로의 남은 WebRTC 세션 수' }).toBe(0);
   });
 });
