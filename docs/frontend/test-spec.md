@@ -72,6 +72,7 @@
   Vitest 수는 FE 전체로만 센다(모듈 화면의 테스트 파일이 공통 `app/`에도 있다).
 - [streaming](streaming/test-spec.md#2-집계) 요구사항 11건(FE-T093~FE-T103)은 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #97, [FE-D109](decisions.md#1-확정-결정)). 이 중 FE-T099(#112)와 FE-T093~FE-T095(#115)를 구현했다.
 - [chat](chat/test-spec.md#2-집계) 요구사항 7건(FE-T104~FE-T110)도 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #136, [FE-D137](decisions.md#1-확정-결정)).
+- [comment](comment/test-spec.md#2-집계) 요구사항 3건(FE-T111~FE-T113)도 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #150, [FE-D139](decisions.md#1-확정-결정)).
   #115 작업 트리의 Vitest 전체는 87파일 1541건이고, 이번 추가는 91건이다(2026-12-11).
 
 ## 3. E2E 실행 절차 (FE-D039, FE-D040)

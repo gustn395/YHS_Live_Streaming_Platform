@@ -4,12 +4,41 @@
 
 ## 1. 작업 상태
 
-broadcast 계획에서 넘어온 작업이다([broadcast PROGRESS](../broadcast/PROGRESS.md)). Issue 단위는 이 모듈 계획 때 정한다.
+작업 ID 구성은 [CM-D004](decisions.md#1-확정-결정), Issue 구성은 [CM-D005](decisions.md#1-확정-결정)(문서 1·BE 5·FE 3, 합계 9개, 아래 기존 작업 CM-W01 제외)다.
+"선행"은 그 Issue를 Merge하기 전에 main에 있어야 하는 작업이다. "원안"은 [source-plan.md](source-plan.md) 12장 표의 별칭이고, 완료 기준의 "원안 기준"은
+그 표의 같은 별칭 행 완료 기준이다(둘을 합친 작업은 두 행 모두). 합격 기준은 [test-spec.md](test-spec.md)의 CM-T(FE 화면은
+[FE comment test-spec](../frontend/comment/test-spec.md)의 FE-T)이고, 각 작업의 미결은 [decisions.md](decisions.md) 2장의 결정 시점을 따른다. Comment 독립
+완료는 CM-W06과 CM-FE-03이 끝난 시점이다([CM-D005](decisions.md#1-확정-결정)).
+
+### Backend·문서
+
+| ID | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| CM-W00 | CM-DOC-01 | — | 초기 기획·설계 문서 구성 | Member·Broadcast 계약 확인 | 원문 보관·정정표·대조표([CM-D001](decisions.md#1-확정-결정)), CM-D001~D007·CM-U01~U13, CM-01~CM-07·CMT-01~17·10장·12장 원안 완료 기준 전부 CM-T·FE-T 추적, 9개 계획, FE 최소 문서([FE-D139](../frontend/decisions.md#1-확정-결정)), 정합성 검증 | #150 | 진행 중 |
+| CM-W02 | CM-BE-01 | CM-BE-01 | 모듈 기반·도메인·DB | CM-W00 | 원안 기준 + Gradle 의존(comment → global·member·broadcast), Flyway 파일 이름(`V<yyyymmdd>_<순번>__comment_…`), 다른 모듈 FK·Entity 연관 없음([CM-D001](decisions.md#1-확정-결정)). 결정: CM-U01·CM-U02 | — | 대기 |
+| CM-W03 | CM-BE-02 | CM-BE-02 | 댓글 작성 API | CM-W02 | 원안 기준 + OpenAPI 보안 요구사항 보정, 삭제된 방송 작성 차단은 상태 직접 확인([CM-D006](decisions.md#1-확정-결정)). 결정: CM-U03·CM-U04 | — | 대기 |
+| CM-W04 | CM-BE-03 | CM-BE-03 | 공개 댓글 목록·페이지 | CM-W02 | 원안 기준 + 공개 경로 등록(목록 조회, 등록 범위는 이 Issue에서 정함), 삭제된 방송 공개 조회 차단([CM-D006](decisions.md#1-확정-결정)). 결정: CM-U05·CM-U06 | — | 대기 |
+| CM-W05 | CM-BE-04 | CM-BE-04, CM-BE-05 | 댓글 수정·삭제 API | CM-W03 | 원안 CM-BE-04·CM-BE-05 두 행 기준 전부(작성자 권한, 방송·댓글 관계, 본문 검증, 수정 시각, 삭제 댓글 수정 차단, 낙관적 잠금 충돌, 논리 삭제, 중복 삭제, Swagger). 원안 CM-BE-05의 공개 목록 제외는 API 통합 검증을 CM-W06이 맡는다(CM-T011). 결정: CM-U07·CM-U08·CM-U09 | — | 대기 |
+| CM-W06 | CM-BE-05 | CM-BE-06, CM-BE-07 | 통합·동시성·보안 검증 | CM-W02~CM-W05 | 원안 CM-BE-06·CM-BE-07 두 행 기준 전부 + 삭제된 댓글의 공개 목록 제외 API 통합 검증(원안 CM-BE-05 몫, CM-W04·CM-W05 뒤, CM-T011). 원안의 "이벤트 연계"는 이벤트를 소비하지 않는 상태의 차단·데이터 보존 검증으로 대신한다([CM-D006](decisions.md#1-확정-결정), CM-T023). 경쟁 검증은 CM-U03 결과를 따른다 | — | 대기 |
+
+기존 작업(broadcast 계획에서 넘어온 행, [broadcast PROGRESS](../broadcast/PROGRESS.md), [CM-D004](decisions.md#1-확정-결정)):
 
 | ID | 작업 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- |
-| CM-W01 | 방송 연계: 삭제 방송의 공개 접근 처리, 방송 상세의 댓글 영역 | BroadcastDeletedEvent·공개 상태 조회로 처리하고 댓글 데이터 보존은 comment 정책으로 정함([broadcast 원문](../broadcast/source-plan.md) B-05), 상세 댓글 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정)) | — | 대기 |
+| CM-W01 | 방송 연계: 삭제 방송의 공개 접근 처리, 방송 상세의 댓글 영역 | BroadcastDeletedEvent·공개 상태 조회로 처리하고 댓글 데이터 보존은 comment 정책으로 정함([broadcast 원문](../broadcast/source-plan.md) B-05), 상세 댓글 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정)) | — | 대체(→CM-W03·CM-W04·CM-W06·CM-FE-01) |
+
+### Frontend (React)
+
+React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W##`을 받는다([FE-D091](../frontend/decisions.md#1-확정-결정) (2)). 상태 원본은
+[FE comment PROGRESS](../frontend/comment/PROGRESS.md)이고, 이 표는 계획(선행·완료 기준)과 FE-W 링크만 둔다. FE 문서 위치는 [FE-D139](../frontend/decisions.md#1-확정-결정).
+
+| 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
+| --- | --- | --- | --- | --- | --- | --- |
+| CM-FE-01 | CM-FE-01 | 댓글 API 연동·공개 목록 UI | CM-W04 | 원안 기준. 방송 상세 댓글 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정), CM-W01 대체 몫). 결정: CM-U13(frontend 협의) | — | 대기 |
+| CM-FE-02 | CM-FE-02 | 작성·수정·삭제 UI·권한 처리 | CM-FE-01, CM-W03, CM-W05 | 원안 기준 | — | 대기 |
+| CM-FE-03 | CM-FE-03 | Comment 독립 E2E·방송 상세 통합 검증 | CM-FE-01, CM-FE-02 | 원안 기준. 단 원안의 Chat UI 통합 검증은 CM-FE-01과 CH-FE-02 중 나중에 Merge되는 작업이 맡는다(두 화면이 모두 있는 첫 작업, 2장). 선행에서 BE 통합 검증(CM-W06)을 뺀다([CM-D005](decisions.md#1-확정-결정) (2)). 끝나고 CM-W06도 끝나면 Comment 독립 완료 | — | 대기 |
 
 ## 2. 차단 요소
 
-- 미정 (결정 전)
+- 없음. CM-FE-01은 Chat 화면 작업(CH-FE-02)과 방송 상세 화면 파일을 함께 고칠 수 있어, 착수 때 FE PROGRESS에서 순서를 확인한다([CM-U13](decisions.md#2-미결)).
+  나중에 Merge되는 쪽이 Chat UI 통합 검증을 맡으며, CH-FE-02가 나중이면 CM-FE-01 착수 때 그 몫을 chat 문서에 알린다.

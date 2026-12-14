@@ -13,6 +13,8 @@ comment 모듈 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4장](..
 | [test-spec.md](test-spec.md) | 요구사항·합격 기준(`CM-T###`) |
 | [regression-log.md](regression-log.md) | 실제 실행한 테스트 결과 |
 | [PROGRESS.md](PROGRESS.md) | 작업 상태(`CM-W##`)·차단 요소 |
+| [source-plan.md](source-plan.md) | 기획안 원문(입력 기록, 현재 규칙 아님)·정정표·기존 정책 대조표([CM-D001](decisions.md#1-확정-결정)) |
+| [FE comment 문서](../frontend/comment/INDEX.md) | Comment 화면 문서([FE-D139](../frontend/decisions.md#1-확정-결정)) |
 
 ## 2. 읽는 순서
 
@@ -32,7 +34,7 @@ comment 모듈 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4장](..
 
 ## 4. 원본 관계
 
-원본 관계는 [docs/INDEX.md 2장](../INDEX.md#2-원본-관계)을 따른다. 이 모듈에 따로 정한 예외는 없다.
+원본 관계는 [docs/INDEX.md 2장](../INDEX.md#2-원본-관계)을 따른다. 이 모듈의 선택 문서는 source-plan(원문 입력 기록)이다([CM-D001](decisions.md#1-확정-결정)).
 
 ## 5. 수정 기준
 
