@@ -30,7 +30,8 @@ comment 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](../.
 ## 5. 모듈 경계와 개발 규칙
 
 - 모듈 경계·패키지 규칙은 [루트 AGENTS.md](../../../AGENTS.md)와 [backend/README.md 5장](../../README.md#5-모듈과-패키지-규칙)이
-  원본이다. comment 전용으로 확정된 규칙은 아직 없다.
+  원본이다. comment 전용 확정 규칙(작성·수정·삭제 권한, 논리 삭제, 삭제된 방송의 댓글 처리 등)의 요지는
+  [docs/policy.md 2장 comment 절](../../../docs/policy.md#comment), 결정 원문은 [decisions.md](../../../docs/comment/decisions.md) 1장이다.
 
 ## 6. 미정 규칙 상태
 
