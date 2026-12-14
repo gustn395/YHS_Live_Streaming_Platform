@@ -63,7 +63,9 @@ https://{$DEVICE_ORIGIN_HOST}:{$DEVICE_LISTEN_PORT:8443} {
 
 	# 4) Spring. OAuth 시작·콜백(/api/v1/auth/oauth2/…)도 /api/* 안에 있다. reverse_proxy는 trusted_proxies가 없으므로 받은
 	#    X-Forwarded-For를 믿지 않고 직접 연결한 주소로 바꿔 보낸다. Spring은 신뢰 프록시 대역에서 온 연결일 때만 이 값을 읽는다(MB-D050).
-	@spring path_regexp spring ^/(api/.+|manage(/.*)?)$
+	#    채팅 WebSocket은 /ws/chat 하나만 보낸다(docs/chat/decisions.md CH-D019 (1)). /ws/*·하위 경로는 열지 않는다. reverse_proxy가
+	#    HTTP/1.1 Upgrade를 그대로 전달하고, Origin 검사는 Spring이 한다(CH-D015).
+	@spring path_regexp spring ^/(api/.+|manage(/.*)?|ws/chat)$
 	handle @spring {
 		reverse_proxy {$DEVICE_SPRING_HOST:host.docker.internal}:{$BACKEND_PORT}
 	}

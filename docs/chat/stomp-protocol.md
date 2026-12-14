@@ -4,19 +4,20 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 [module.md](module.md) 1장과 Swagger Spec, 결정 이유는 [decisions.md](decisions.md), 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
 
-구현 전이다. 각 절의 값은 결정한 Issue(괄호의 미결 ID)가 이 문서에 적는다. 원문 값은 "원안"이며 확정 계약이 아니다([CH-D002](decisions.md#1-확정-결정)).
+연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 메시지 처리기·Topic 전파·개인 오류 큐는 CH-W05다.
+값이 "원안"인 항목은 확정 계약이 아니며 그 항목을 구현하는 Issue가 정한다([CH-D002](decisions.md#1-확정-결정)).
 
 ## 1. 구성
 
-원안([source-plan.md](source-plan.md) 4.2). 확정은 CH-BE-03([CH-U03](decisions.md#2-미결)·[CH-U17](decisions.md#2-미결)).
-
-| 항목 | 원안 | 상태 |
+| 항목 | 값 | 상태 |
 | --- | --- | --- |
-| 연결 Endpoint | `/ws/chat` | 원안 |
-| 발신 Destination | `/app/chat/{broadcastId}/send` | 원안 |
-| 구독 Destination | `/topic/chat/{broadcastId}` | 원안 |
-| 개인 오류 Destination | `/user/queue/errors` | 원안 |
+| 연결 Endpoint | `/ws/chat`(순수 WebSocket, SockJS 없음) | 확정 ([CH-D015](decisions.md#1-확정-결정) (1)) |
+| 발신 Destination | `/app/chat/{broadcastId}/send` | 확정 ([CH-D017](decisions.md#1-확정-결정) (2)). 처리기는 CH-BE-04 |
+| 구독 Destination | `/topic/chat/{broadcastId}` | 확정 ([CH-D017](decisions.md#1-확정-결정) (1)) |
+| 개인 오류 Destination | `/user/queue/errors`(업무 오류 전용) | 계약 유지 ([CH-D016](decisions.md#1-확정-결정) (4)). 구독 허용·전파는 CH-BE-04 |
 | 브로커 | Spring Simple Broker(단일 인스턴스 전제, [G-D016](../policy.md#3-공통-결정-이력)) | 원안 |
+
+`broadcastId`는 1 이상 정수다.
 
 ## 2. 인증·인가
 
@@ -30,25 +31,76 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 
 ### 2.2 연결·프레임 인증과 Destination 인가
 
-- 미정 (결정 전)
+**핸드셰이크(HTTP)** ([CH-D015](decisions.md#1-확정-결정))
+
+| 조건 | 결과 |
+| --- | --- |
+| `Origin` 헤더가 허용 출처 목록에 정확히 있음 | 다음 단계로 진행 |
+| `Origin` 없음, 값이 `null`, 목록에 없음(같은 출처 포함) | 핸드셰이크 거부(HTTP 403, Upgrade 안 함) |
+| Access 쿠키 인증 성공(global 인증 필터, 세션 ACTIVE) | 로그인 연결. Principal은 `AuthenticatedMember`, 토큰 만료 시각은 [G-D023](../policy.md#3-공통-결정-이력) details |
+| 쿠키 없음·무효·세션 없음, 또는 세션 저장소 장애(공개 경로, [G-D018](../policy.md#3-공통-결정-이력)) | 비로그인 읽기 연결 |
+
+허용 출처 목록은 Chat 설정이다. 각 값은 `http` 또는 `https` scheme + host + 선택적 port이고 path·query·fragment·userinfo는 허용하지 않는다.
+목록이 비었거나 `*`·패턴·형식 오류가 있으면 애플리케이션이 시작되지 않는다. 기본값은 없다. 값은 필수 환경변수 `CHAT_WEBSOCKET_ALLOWED_ORIGINS`(쉼표 구분)로 받고 test 프로필만 프로필 설정 파일에 둔다([CH-D015](decisions.md#1-확정-결정) (3)).
+설정 키(`chat.websocket.allowed-origins`)와 공급처는 [module.md](module.md) 2장 As-Is에 있다.
+
+**STOMP 프레임** ([CH-D015](decisions.md#1-확정-결정) (4)·[CH-D016](decisions.md#1-확정-결정)·[CH-D017](decisions.md#1-확정-결정))
+
+| 명령 | 허용 조건 | 비고 |
+| --- | --- | --- |
+| CONNECT | `X-XSRF-TOKEN` 헤더의 CSRF 토큰이 유효(비로그인 연결 포함) | `XSRF-TOKEN` 쿠키의 원값을 그대로 보낸다(XOR 마스킹 값 아님). 서버는 핸드셰이크 때 받은 토큰과 원값으로 비교한다. CONNECT가 성공하지 않은 연결의 다른 프레임은 거부(`AUTH_ACCESS_DENIED`) |
+| SUBSCRIBE | Destination이 `/topic/chat/{broadcastId}`이고 그 방송이 있음(상태 무관) | 없는 방송·삭제된 방송은 같은 방식으로 거부. `/user/**`는 CH-BE-04 전까지 거부 |
+| SEND | Destination이 `/app/chat/{broadcastId}/send`이고 로그인 연결이며, 그 SEND 시점에 로그인 세션이 유효하고 현재 시각이 토큰 만료 시각 전 | 세션·만료 확인은 핸드셰이크 때 서버가 검증한 sessionId·memberId·만료 시각만 쓴다. 인증된 연결에 만료 시각 details가 없거나 타입이 다르면 거부(fail-closed) |
+| UNSUBSCRIBE·DISCONNECT, heartbeat | Destination 검사 없이 허용 | |
+| Destination이 없는 SEND·SUBSCRIBE, `/topic/**`로의 SEND, 그 밖의 Destination, 지원하지 않는 명령(ACK·NACK·BEGIN·COMMIT·ABORT 등) | 거부 | |
+
+거부는 4장의 ERROR 프레임과 연결 종료다. SEND하지 않는 연결은 연결 중에 다시 검증하지 않는다.
 
 ## 3. 메시지 형식
 
-원안은 [source-plan.md](source-plan.md) 4.3(전송 요청)·4.4(수신)·4.5(삭제 이벤트)다. 같은 구독 Destination에 오는 형식의 구분은
-[CH-U16](decisions.md#2-미결)(CH-BE-03), 필드별 세부는 해당 Issue에서 정한다. 이미 정한 것: 본문 입력 규칙 [CH-D006](decisions.md#1-확정-결정), clientMessageId 멱등 판정 [CH-D007](decisions.md#1-확정-결정), 닉네임은 표시할 때 조회 [CH-D009](decisions.md#1-확정-결정), messageId 순서는 DB 커밋 순서이며 전파 순서가 아님 [CH-D008](decisions.md#1-확정-결정). 후원 필드는 [CH-U14](decisions.md#2-미결).
+원안은 [source-plan.md](source-plan.md) 4.3(전송 요청)·4.4(수신)·4.5(삭제 이벤트)다. 이미 정한 것: 본문 입력 규칙 [CH-D006](decisions.md#1-확정-결정), clientMessageId 멱등 판정 [CH-D007](decisions.md#1-확정-결정), 닉네임은 표시할 때 조회 [CH-D009](decisions.md#1-확정-결정), messageId 순서는 DB 커밋 순서이며 전파 순서가 아님 [CH-D008](decisions.md#1-확정-결정). 후원 필드는 [CH-U14](decisions.md#2-미결).
+전송 요청(4.3)의 필드 세부와 오류는 CH-BE-04가 정한다.
 
 ### 3.1 확정 형식
 
-- 미정 (결정 전)
+`/topic/chat/{broadcastId}`의 모든 메시지는 봉투 형식이다([CH-D018](decisions.md#1-확정-결정)).
+
+```json
+{ "type": "<이벤트 종류>", "data": { } }
+```
+
+| type | data | 구현 Issue |
+| --- | --- | --- |
+| `CHAT_MESSAGE` | messageId·broadcastId·senderId·senderNickname·messageType·content·createdAt(원문 4.4, 기록 조회 항목과 같음 [CH-D012](decisions.md#1-확정-결정) (4)) | CH-BE-04 |
+| `MESSAGE_DELETED` | broadcastId·messageId(원문 4.5의 `type` 밖 필드) | CH-BE-07 |
+
+- 그 밖의 type(방송 상태 알림 등)의 이름과 data는 그 기능의 Issue가 이 표에 더한다.
+- 클라이언트는 모르는 type을 무시한다.
 
 ## 4. 오류
 
-- 미정 (결정 전)
+| 구분 | 전달 | 연결 | 내용 |
+| --- | --- | --- | --- |
+| 핸드셰이크 거부(Origin) | HTTP 403 | 성립 안 함 | — |
+| 인증·인가 실패와 예상하지 못한 처리 오류 | STOMP ERROR 프레임 | 서버가 끊는다 | `message` 헤더에 아래 code만 담고 본문은 비운다. 예외 메시지·Stack Trace·인증 정보 등 내부 데이터·구현 정보는 담지 않는다([CH-D016](decisions.md#1-확정-결정) (3)) |
+| 업무 오류(입력·방송 상태·전송 제한 등) | 개인 오류 Destination `/user/queue/errors` | 유지 | CH-BE-04가 형식·code를 정한다 |
+
+ERROR 프레임 code(global 오류 코드와 같은 의미로 재사용, [G-D003](../policy.md#3-공통-결정-이력)):
+
+| code | 경우 |
+| --- | --- |
+| `AUTH_UNAUTHENTICATED` | 비로그인 연결의 SEND, 로그인 세션 폐기·없음·회원 불일치, 토큰 만료, 인증된 연결의 만료 시각 details 없음·타입 불일치 |
+| `AUTH_SESSION_STORE_UNAVAILABLE` | SEND 재검증 중 세션 저장소 장애 |
+| `AUTH_CSRF_INVALID` | CONNECT의 CSRF 토큰 없음·불일치 |
+| `AUTH_ACCESS_DENIED` | 허용 밖 Destination·명령, Destination 없는 SEND·SUBSCRIBE, CONNECT 전 프레임, 없는 방송·삭제된 방송 구독 |
+| `COMMON_INTERNAL_ERROR` | 위에 해당하지 않는 예상하지 못한 내부 오류 |
 
 ## 5. 경로 연결
 
-- 미정 (결정 전)
+- 실기기 HTTPS(호스트·컨테이너 Caddy 공통 `infrastructure/caddy/Caddyfile.device`): Spring 규칙(`@spring`)에 `/ws/chat` 경로 하나만 정확히 더했다. `/ws/*`·하위 경로는 열지 않는다([CH-D019](decisions.md#1-확정-결정) (1)). 판정 순서 설명은 streaming [media-protocol.md](../streaming/media-protocol.md) 5장, 자동 확인은 `smoke-device.sh` 3절(Upgrade와 STOMP CONNECT를 따로 판정)이다.
+- Vite 개발 프록시: CH-FE-01([CH-U17](decisions.md#2-미결) 남은 몫).
 
 ## 6. 검증
 
-- 해당 없음 (구현 전)
+- 이 계약의 1장·2.2절·4장·5장은 [test-spec.md](test-spec.md) CH-T036과 3장 대응표의 테스트가 확인한다. 실행 결과는 [regression-log.md](regression-log.md)에만 적는다.
+- 실제 연결은 HTTP Upgrade 성공과 STOMP CONNECT 성공을 구분해 기록한다([CH-D019](decisions.md#1-확정-결정) (2)). 실기기 경로는 `smoke-device.sh` 3절이 두 결과를 따로 판정한다.

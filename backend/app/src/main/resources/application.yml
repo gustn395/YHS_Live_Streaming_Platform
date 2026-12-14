@@ -84,6 +84,12 @@ streaming:
     api-secret: ${STREAMING_MEDIAMTX_API_SECRET}
     media-public-base-url: ${STREAMING_MEDIA_PUBLIC_BASE_URL:https://localhost:8443}
 
+# 채팅 WebSocket 핸드셰이크 허용 출처(CH-D015 (3)). 기본값 없는 필수 값이고 없으면 기동하지 않는다. 쉼표로 구분한
+# http·https 출처(scheme + host + 선택적 port, 경로·와일드카드 없음). 브라우저가 화면을 여는 출처와 같아야 한다.
+chat:
+  websocket:
+    allowed-origins: ${CHAT_WEBSOCKET_ALLOWED_ORIGINS}
+
 server:
   port: ${BACKEND_PORT:8080}
 

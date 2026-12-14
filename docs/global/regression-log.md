@@ -35,3 +35,6 @@
 | 2026-12-02 | `.\gradlew.bat :modules:global:test --tests "*AccessTokenAuthenticationFilterTest"` (G-D018 RED) | 컴파일 실패(의도): 공개 경로 매처 생성자 없음 | |
 | 2026-12-02 | `.\gradlew.bat :modules:global:test --rerun`, `:app:test --tests RedisUnavailable·security.*·broadcast.*·architecture.*` (G-D018 GREEN) | 성공(exit 0). global 56, app 64 통과 | GL-T013·GL-T022 |
 | 2026-12-02 | `.\gradlew.bat :modules:global:test :app:build` (G-D018, S10 지적 0 뒤 S5·Commit 직전, clean 없음) | 성공(exit 0). global 56, app 250 통과(실패 0) | |
+| 2026-12-14 18:2x~18:3x | (#149 CH-W04) `./gradlew :modules:global:test --tests …AccessTokenExpiryTest --tests …AccessTokenAuthenticationFilterTest` → `:modules:global:test` | RED(details 없음) → GREEN. global 120 통과 | GL-T023 |
+| 2026-12-14 19:1x~19:18 | (#149 CH-W04, 스케줄러 회귀 S4 뒤) `./gradlew :modules:global:test --tests …GlobalSchedulingConfigTest` | RED 3건(의도: `taskScheduler` 없음, 작업 스레드 `MessageBroker-1`, 키 불일치; 처음 1건은 테스트 오류 `getPoolSize()`=현재 스레드 수라 core pool size로 고침) → GREEN 5/5 | GL-T024 |
+| 2026-12-14 19:19~19:20 | (#149 CH-W04) `./gradlew :app:test --tests …BroadcastMaintenanceIsolationIntegrationTest`(단언 수정 뒤) / global 수정만 HEAD로 되돌려 같은 명령 / 복원 | 통과 1/1 → 되돌림 상태 RED(`taskScheduler` 없음) → 복원(`cmp` 일치) | GL-T024 app 쪽. 이 테스트를 먼저 바꿔 RED를 본 것이 아니라 수정 뒤 되돌려 확인 |

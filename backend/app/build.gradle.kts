@@ -44,6 +44,8 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-data-redis")
     // 가짜 OIDC 공급자의 ID Token 서명(테스트 전용, MB-D023). Nimbus는 이 모듈을 통해 BOM이 정한 버전으로 들어온다
     testImplementation("org.springframework.security:spring-security-oauth2-jose")
+    // 채팅 WebSocket 통합 테스트(CH-D019 (2)): 서버 쪽 Topic 발행(SimpMessagingTemplate)·인바운드 채널 확인. 런타임은 chat 모듈이 가져온다
+    testImplementation("org.springframework:spring-messaging")
     // 모듈 경계 검사(G-D015): 다른 모듈은 member.app.api만 참조, global은 도메인 모듈을 참조하지 않음
     testImplementation(libs.archunit.junit5)
 

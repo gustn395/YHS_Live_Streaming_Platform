@@ -18,14 +18,15 @@
 
 | 필요 | 쓰는 계약 | 원본 | 비고 |
 | --- | --- | --- | --- |
-| 현재 회원 | `@CurrentMember`(`AuthenticatedMember`: memberId·role·sessionId) | [G-D006](../policy.md#3-공통-결정-이력) | REST에 쓴다. WebSocket에서 인증 주체를 얻는 방식은 [CH-U03](decisions.md#2-미결) |
-| 로그인 세션 유효성 | global `LoginSessionVerifier.verify(sessionId, memberId)` | [G-D007](../policy.md#3-공통-결정-이력) | 세션 폐기 반영. Access Token 유효기간과 별개([CH-D002](decisions.md#1-확정-결정) (1)) |
+| 현재 회원 | `@CurrentMember`(`AuthenticatedMember`: memberId·role·sessionId) | [G-D006](../policy.md#3-공통-결정-이력) | REST에 쓴다. WebSocket은 핸드셰이크 인증 결과를 연결 Principal로 이어받는다([CH-D015](decisions.md#1-확정-결정)) |
+| 로그인 세션 유효성 | global `LoginSessionVerifier.verify(sessionId, memberId)` | [G-D007](../policy.md#3-공통-결정-이력) | 세션 폐기 반영. Access Token 유효기간과 별개([CH-D002](decisions.md#1-확정-결정) (1)). WebSocket SEND마다 재검증([CH-D016](decisions.md#1-확정-결정)) |
+| 토큰 만료 시각 | global 인증 결과 details(만료 시각만 담는 record) | [G-D023](../policy.md#3-공통-결정-이력) | WebSocket SEND마다 만료 확인, 없거나 타입이 다르면 실패([CH-D016](decisions.md#1-확정-결정)). record는 global `AccessTokenExpiry(expiresAt)` |
 | 비로그인 허용 경로 | global `PublicEndpointContributor` | [G-D004](../policy.md#3-공통-결정-이력), [G-D018](../policy.md#3-공통-결정-이력) | 기록 조회·WebSocket 연결 경로 등록 |
 | 회원 닉네임 | `member.app.api.MemberQueryApi`(`findById`, `findAllByIds` 최대 100개) | [member module.md](../member/module.md) 3장, [MB-D029](../member/decisions.md#1-확정-결정) | 탈퇴 회원은 고정 닉네임. 닉네임은 저장하지 않고 표시할 때 조회([CH-D009](decisions.md#1-확정-결정)) |
 | 방송 상태·소유자 | `broadcast.app.api.BroadcastQueryApi.findStatus` | [broadcast module.md](../broadcast/module.md) 3장, [BC-D015](../broadcast/decisions.md#1-확정-결정)·[BC-D056](../broadcast/decisions.md#1-확정-결정) | 삭제된 방송은 빈 결과. 현재 코드는 잠금 없이 읽는다 |
 | 방송 상태 변화 | `BroadcastStarted`·`Interrupted`·`Resumed`·`Ended`·`DeletedEvent` | [BC-D058](../broadcast/decisions.md#1-확정-결정)·[BC-D061](../broadcast/decisions.md#1-확정-결정), Deleted는 [broadcast module.md](../broadcast/module.md) 2장, [G-D019](../policy.md#3-공통-결정-이력) | AFTER_COMMIT 소비, 유실 가능([CH-U19](decisions.md#2-미결)) |
 | 오류 응답 | global ProblemDetail 형식 | [G-D003](../policy.md#3-공통-결정-이력) | REST |
-| 상태 변경 보호 | CSRF 이중 제출 | [G-D014](../policy.md#3-공통-결정-이력) | REST 삭제. STOMP 적용은 [CH-U03](decisions.md#2-미결) |
+| 상태 변경 보호 | CSRF 이중 제출 | [G-D014](../policy.md#3-공통-결정-이력) | REST 삭제. STOMP는 CONNECT 프레임 `X-XSRF-TOKEN`([CH-D015](decisions.md#1-확정-결정) (4)) |
 | 정기 작업 | global 스케줄링, 모듈 설정값으로 자동 실행 끔 | [G-D016](../policy.md#3-공통-결정-이력) | 만료 삭제 |
 
 ### 1.3 다른 모듈 계약 부족·변경 필요
@@ -35,8 +36,9 @@
 | 필요 | 담당 | 시점 | 상태 |
 | --- | --- | --- | --- |
 | `DonationCompletedEvent` 공개 계약 | Donation | CH-BE-12 착수 전 | 없음(Donation 미구현, [PROGRESS.md](PROGRESS.md) 2장 차단 요소) |
-| 실기기 Caddy 허용 목록에 WebSocket 경로 라우팅 추가(기존 접속 경로, Chat 전용 인프라 없음) | 변경은 Chat(CH-BE-03), 설정 파일은 Streaming 인프라(`infrastructure/caddy/Caddyfile.device`, streaming Issue #134 작업이 PR #137로 main 병합) | CH-BE-03 | 대기([CH-D005](decisions.md#1-확정-결정) (3), [CH-U17](decisions.md#2-미결)) |
-| Vite 개발 프록시 WebSocket 연결 | Chat(CH-FE-01), 파일은 frontend | CH-FE-01 | 대기([CH-U17](decisions.md#2-미결)) |
+| 실기기 Caddy 허용 목록에 WebSocket 경로 라우팅 추가(기존 접속 경로, Chat 전용 인프라 없음) | 변경은 Chat(CH-BE-03), 설정 파일은 Streaming 인프라(`infrastructure/caddy/Caddyfile.device`, streaming Issue #134 작업이 PR #137로 main 병합) | CH-BE-03 | 반영(#149, 미병합): `/ws/chat` 하나만 Spring으로, smoke에 Upgrade·CONNECT 검사([CH-D019](decisions.md#1-확정-결정)) |
+| global 인증 결과 details에 검증된 토큰 만료 시각 추가(`AuthenticatedMember` 불변) | 결정은 공통([G-D023](../policy.md#3-공통-결정-이력)), 변경은 Chat(CH-BE-03), 파일은 global 인증 필터 | CH-BE-03 | 반영(#149, 미병합): `AccessTokenExpiry` |
+| Vite 개발 프록시 WebSocket 연결 | Chat(CH-FE-01), 파일은 frontend | CH-FE-01 | 대기([CH-U17](decisions.md#2-미결) 남은 몫) |
 | Broadcast 이벤트 유실 허용 범위 표시([BC-U06](../broadcast/decisions.md#2-미결) Chat 몫) | Chat(결정), broadcast decisions 행 갱신 | CH-BE-06 | 대기([CH-U19](decisions.md#2-미결)) |
 | Member 탈퇴·닉네임 변경 알림 | — | — | 불필요(닉네임을 저장하지 않음, [CH-D009](decisions.md#1-확정-결정)) |
 
@@ -51,14 +53,21 @@
 
 ### 1.5 WebSocket/STOMP
 
-계약 원본은 [stomp-protocol.md](stomp-protocol.md)다.
+계약 원본은 [stomp-protocol.md](stomp-protocol.md)다. 연결 인증·출처 검증은 [CH-D015](decisions.md#1-확정-결정), 연결 중 재검증·오류 구분은 [CH-D016](decisions.md#1-확정-결정), Destination 인가는 [CH-D017](decisions.md#1-확정-결정), Topic 형식은 [CH-D018](decisions.md#1-확정-결정), 경로·검증은 [CH-D019](decisions.md#1-확정-결정)다. CH-BE-03은 인가 계층까지이고 SEND 처리기·저장·전파는 CH-BE-04다. 구성 요소 배치는 2장 As-Is "WebSocket 연결·인증·인가"에 있다.
+
+설계 세부(CH-BE-03 ④, 2026-12-14):
+
+- 허용 출처 설정은 기본값 없는 필수 환경변수 `CHAT_WEBSOCKET_ALLOWED_ORIGINS`(쉼표 구분)이고 test 프로필만 설정 파일에 둔다([CH-D015](decisions.md#1-확정-결정) (3)). 예시 파일뿐 아니라 실제 전달 경로(CI workflow, 실행 스크립트·Compose, 실행 문서)에 모두 넣는다.
+- CONNECT CSRF는 Spring Security 메시징 기본 XOR 인터셉터 대신 원값 비교 인터셉터로 검증한다. 바꿀 때 SecurityContext 전달·인가 인터셉터의 등록과 실행 순서를 유지하고, 정상 CONNECT와 CSRF 검증을 거치지 않은 SEND·SUBSCRIBE가 통과하지 않음을 검증한다. 기존 HTTP CSRF 구성([G-D014](../policy.md#3-공통-결정-이력))은 바꾸지 않는다.
+- ERROR 프레임 code는 global 오류 코드를 같은 의미로 재사용하고, 예상하지 못한 내부 예외는 `COMMON_INTERNAL_ERROR`로 처리한다. 예외 메시지·Stack Trace·인증 정보는 프레임에 넣지 않는다([stomp-protocol.md](stomp-protocol.md) 4장).
 
 ## 2. As-Is
 
-2026-12-14 CH-W03(CH-BE-02, Issue #146) 코드 기준. 기록 조회 REST가 있고, STOMP·저장 유스케이스는 아직 없다.
+2026-12-14 CH-W04(CH-BE-03, Issue #149) 코드 기준. 기록 조회 REST와 WebSocket/STOMP 연결·인증·인가가 있고, SEND 처리기·저장 유스케이스·
+Topic 전파는 아직 없다(CH-BE-04).
 
-- 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`(공개 계약만), springdoc, 테스트용
-  data-jpa-test·Testcontainers PostgreSQL·Flyway(streaming과 같은 묶음).
+- 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`(공개 계약만), springdoc,
+  `spring-boot-starter-websocket`·`spring-security-messaging`(CH-BE-03), 테스트용 data-jpa-test·Testcontainers PostgreSQL·Flyway(streaming과 같은 묶음).
 - domain: `MessageContent`(본문 입력 규칙의 유일한 구현, [CH-D006](decisions.md#1-확정-결정). 생성자 직접 호출도 같은 검사),
   `InvalidMessageContentException`(사유 CONTROL_CHARACTER·MALFORMED_SURROGATE·BLANK·TOO_LONG·NOT_NORMALIZED, 오류 코드 연결은
   CH-BE-04), `MessageType`(TEXT), `RetryMatch`(SAME·CONFLICT), `ChatMessage` Entity(`text(...)` 생성, `matchRetry`([CH-D007](decisions.md#1-확정-결정)),
@@ -66,14 +75,43 @@
   Clock에 의존하지 않는다). `BaseTimeEntity`를 쓰지 않아 `updated_at`이 없다.
 - app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findById`·`findHistory`). 모듈 안에서만 쓰며 공개 API가 아니다.
   `ChatHistoryService`(기록 조회, 아래 "기록 조회"), `ChatHistoryPage`·`ChatHistoryItem`, `ChatErrorCode`(BROADCAST_NOT_FOUND),
-  `ChatRetentionProperties`(`chat.retention.period`, 기본 30일, 0 이하 기동 실패, [CH-D013](decisions.md#1-확정-결정)).
+  `ChatRetentionProperties`(`chat.retention.period`, 기본 30일, 0 이하 기동 실패, [CH-D013](decisions.md#1-확정-결정)),
+  `ChatSubscriptionService`(구독 대상 확인: `findStatus`가 있으면 구독 가능, 상태 무관, [CH-D017](decisions.md#1-확정-결정) (1)).
 - in: `ApiV1ChatController`·`ApiV1ChatSpec`(Tag Chat)·`dto`(`ChatHistoryResponse`·`ChatMessageResponse`), `ChatPublicEndpoints`
-  (`GET /api/v1/broadcasts/{id:\d+}/chats`만 공개).
+  (`GET /api/v1/broadcasts/{id:\d+}/chats`와 WebSocket 핸드셰이크 `GET /ws/chat`만 공개).
+- in/websocket: 아래 "WebSocket 연결·인증·인가".
 - out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`. 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
   before 유무로 JPQL 메서드 2개(`findLatestVisible`·`findVisibleBefore`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
 - 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`),
   PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`),
-  app 통합(`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). 실행 결과는 [regression-log.md](regression-log.md).
+  app 통합(`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
+  `ChatOriginHandshakeInterceptorTest`·`ChatMessageAuthorizationManagerTest`·`ChatSendAuthenticationCheckTest`·`ChatStompErrorHandlerTest`),
+  app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`,
+  클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
+
+**WebSocket 연결·인증·인가([CH-D015](decisions.md#1-확정-결정)~[CH-D017](decisions.md#1-확정-결정), CH-BE-03 ④ 설계 세부)**
+
+- `ChatWebSocketConfig`: `@EnableWebSocketMessageBroker`·`@EnableWebSocketSecurity`. 엔드포인트 `/ws/chat`(SockJS 없음), Simple Broker
+  `/topic`, 애플리케이션 접두어 `/app`. 오류 처리기는 `ChatStompErrorHandler`. `csrfChannelInterceptor` 빈(원값 비교 `CsrfChannelInterceptor`)으로
+  Spring Security 기본 XOR 인터셉터를 바꾸고, `AuthorizationManager<Message<?>>` 빈으로 인가 규칙을 넣는다. 인바운드 채널 순서는 Spring Security가
+  정한 SecurityContext → CSRF → 인가 그대로다(통합 테스트로 확인). HTTP CSRF 구성은 바꾸지 않았다.
+- 설정: `ChatWebSocketProperties`(`chat.websocket.allowed-origins` = 필수 환경변수 `CHAT_WEBSOCKET_ALLOWED_ORIGINS`, test 프로필은
+  `application-test.yml`의 `https://app.test`). 항목을 브라우저 Origin 형식(소문자 scheme·host, 기본 port 생략)으로 정규화하고 형식 오류·빈 목록은 기동 실패.
+  공급처: 로컬 개발 `.env.example`, 로컬 E2E [frontend test-spec](../frontend/test-spec.md) 3장, e2e-ci `.github/workflows/e2e-ci.yml`, 실기기
+  [media-protocol.md](../streaming/media-protocol.md) 5.1·streaming `.env.example` 안내, 변수 설명 [backend/README.md](../../backend/README.md) 4장.
+- `ChatOriginHandshakeInterceptor`: Origin 헤더가 정확히 하나이고 그 값이 (설정 때 정규화한) 목록에 글자 그대로 있을 때만 통과, 아니면 403(들어온 값은 정규화하지 않으므로 대소문자·기본 port만 다른 값도 거부). Spring 기본 Origin 검사에도 같은 목록을 넣는다(우리 인터셉터 뒤에 실행).
+- `ChatMessageAuthorizationManager`: CONNECT는 허용하고 세션 속성에 "CONNECT 통과"를 표시한다(CSRF 인터셉터 뒤에 실행되므로 CSRF를 통과한
+  CONNECT만 표시된다). DISCONNECT·heartbeat는 바로 허용, 그 밖은 표시가 있을 때만. SUBSCRIBE는 `/topic/chat/{1 이상 정수}` + `ChatSubscriptionService`,
+  SEND는 `/app/chat/{1 이상 정수}/send` + `ChatSendAuthenticationCheck`, UNSUBSCRIBE는 허용, 나머지(ACK·NACK·BEGIN·COMMIT·ABORT, `/user/**` 등)는 거부.
+  거부는 `ChatStompRejectedException(ErrorCode)`로 끝낸다. CONNECT 통과 표시 판정 `connected(headers)`는 ERROR 처리기도 같이 쓴다.
+- `ChatSendAuthenticationCheck`: principal `AuthenticatedMember`와 details `AccessTokenExpiry`가 아니면 실패, `clock.instant() ≥ expiresAt`이면
+  실패(세션 저장소를 부르지 않음), `LoginSessionVerifier`가 ACTIVE가 아니면 실패. 저장소 장애 예외는 그대로 올린다.
+- `ChatStompErrorHandler`: ERROR 프레임 `message` 헤더에 code만, 본문은 비운다. 원인 사슬에서 `ChatStompRejectedException` → 그 code,
+  `LoginSessionStoreUnavailableException` → `AUTH_SESSION_STORE_UNAVAILABLE`, `CsrfException` → `AUTH_CSRF_INVALID`, `AccessDeniedException` →
+  `AUTH_ACCESS_DENIED`, 그 밖은 `COMMON_INTERNAL_ERROR`. Spring 7 `StompSubProtocolHandler`는 CONNECT 전 프레임을 채널에 넘기기 전에
+  `IllegalStateException`으로 막으므로(S4 확인), "CONNECT 통과 표시가 없는 세션의 CONNECT 아닌 프레임"이면 `AUTH_ACCESS_DENIED`로 바꾼다(예외 메시지는 보지 않는다).
+  브로커·서버가 만든 ERROR(`handleErrorMessageToClient`)도 다시 만든다: 알려진 공통 code면 그 code만, 아니면 `COMMON_INTERNAL_ERROR`, 본문·다른 헤더는 버린다.
+  ERROR 프레임을 보낸 뒤 연결 종료(1002)는 Spring이 한다.
 
 **저장 잠금([CH-D008](decisions.md#1-확정-결정), CH-BE-01 ④ 설계 세부)**
 
@@ -112,8 +150,9 @@
 
 ## 4. 다른 모듈 의존
 
-- global: JPA 공통 설정, Clock, 오류 응답(`ErrorCode`·`CommonErrorCode`·`BusinessException`, 변환은 global 처리기가 한다), 공개 경로(`PublicEndpointContributor`).
-- broadcast: `BroadcastQueryApi.findStatus`(기록 조회의 상태 판정, CH-W03).
+- global: JPA 공통 설정, Clock, 오류 응답(`ErrorCode`·`CommonErrorCode`·`BusinessException`, 변환은 global 처리기가 한다), 공개 경로(`PublicEndpointContributor`),
+  인증(`AuthenticatedMember`·`AccessTokenExpiry`·`LoginSessionVerifier`·`LoginSessionStatus`·`LoginSessionStoreUnavailableException`, CH-W04).
+- broadcast: `BroadcastQueryApi.findStatus`(기록 조회의 상태 판정 CH-W03, 구독 대상 확인 CH-W04).
 - member: `MemberQueryApi.findAllByIds`(기록 조회의 닉네임, CH-W03).
 - 경계는 app `ModuleBoundaryTest`가 검사한다(app.api 밖 참조 금지).
 

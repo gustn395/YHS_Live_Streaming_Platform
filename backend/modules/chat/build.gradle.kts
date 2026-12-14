@@ -13,6 +13,10 @@ dependencies {
     implementation(project(":modules:member"))
     // REST Spec(Swagger) 어노테이션(G-D008). broadcast·streaming과 같다
     implementation(libs.springdoc.openapi.starter.webmvc.ui)
+    // 실시간 채팅 WebSocket/STOMP(CH-D015~D017, README 6장 Chat 시점). Simple Broker, SockJS 미사용
+    implementation("org.springframework.boot:spring-boot-starter-websocket")
+    // STOMP 메시지 인가·CONNECT CSRF(Spring Security 메시징, CH-D015 (4)·CH-D017). 버전은 Spring Boot BOM이 정한다
+    implementation("org.springframework.security:spring-security-messaging")
 
     // 영속성 테스트: Testcontainers PostgreSQL + Flyway 마이그레이션(G-D009). streaming과 같은 묶음이다
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
