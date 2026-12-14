@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -8,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -16,6 +18,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -210,15 +214,45 @@ class ChatHistoryApiIntegrationTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({"?before=, before", "?size=, size", "?before=%20, before", "?size=%20, size",
+            "?before=&size=10, before", "?before=5&size=, size"})
+    void emptyValuesAreInvalidInputNotOmission(String query, String parameter) throws Exception { // 빈 값은 생략이 아니다(CodeRabbit 반영)
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        insertMessage(broadcast, owner, "m", 10);
+
+        getChats(broadcast, query).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
+                .andExpect(jsonPath("$.detail").value(containsString(parameter)));
+    }
+
+    @Test
+    void omittedParametersKeepNewestPageAndDefaultSize() throws Exception { // CH-D012, CodeRabbit 반영 회귀
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        List<Long> newestFirst = new ArrayList<>();
+        for (int i = 0; i < 31; i++) {
+            newestFirst.add(0, insertMessage(broadcast, owner, "m" + i, 100 - i));
+        }
+
+        String body = okBody(broadcast, "");
+        assertThat(ids(body)).containsExactlyElementsOf(newestFirst.subList(0, 30));
+        assertThat(JsonPath.<Boolean>read(body, "$.hasNext")).isTrue();
+        assertThat(ids(okBody(broadcast, "?size=5"))).containsExactlyElementsOf(newestFirst.subList(0, 5));
+        assertThat(ids(okBody(broadcast, "?before=" + newestFirst.get(29))))
+                .containsExactly(newestFirst.get(30));
+    }
+
     @Test
     void nonIntegerValuesNameTheParameter() throws Exception { // CH-D012 (2), S6 반영: 형식 오류는 어느 값인지 알린다
         getChats(1L, "?before=abc").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
-                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("before")));
+                .andExpect(jsonPath("$.detail").value(containsString("before")));
         mockMvc.perform(get("/api/v1/broadcasts/99999999999999999999/chats"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
-                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("broadcastId")));
+                .andExpect(jsonPath("$.detail").value(containsString("broadcastId")));
     }
 
     @Test
@@ -238,12 +272,12 @@ class ChatHistoryApiIntegrationTest {
     void walkingWithNextCursorIgnoresNewMessagesWithoutGapOrDuplicate() throws Exception { // CH-T002
         long owner = insertMember("owner01", "방송자");
         long broadcast = insertBroadcast(owner, "LIVE");
-        List<Long> older = new java.util.ArrayList<>();
+        List<Long> older = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             older.add(0, insertMessage(broadcast, owner, "m" + i, 100 - i));
         }
 
-        List<Long> walked = new java.util.ArrayList<>();
+        List<Long> walked = new ArrayList<>();
         String body = okBody(broadcast, "?size=2");
         long arrived = -1;
         while (true) {

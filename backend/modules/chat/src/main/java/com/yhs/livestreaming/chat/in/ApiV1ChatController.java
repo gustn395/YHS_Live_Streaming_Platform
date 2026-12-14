@@ -3,10 +3,13 @@ package com.yhs.livestreaming.chat.in;
 import com.yhs.livestreaming.chat.app.ChatHistoryService;
 import com.yhs.livestreaming.chat.in.dto.ChatHistoryResponse;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
+import org.springframework.beans.propertyeditors.CustomNumberEditor;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.WebDataBinder;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.InitBinder;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -24,6 +27,16 @@ public class ApiV1ChatController implements ApiV1ChatSpec {
 
     ApiV1ChatController(ChatHistoryService history) {
         this.history = history;
+    }
+
+    /**
+     * {@code before}·{@code size}의 빈 값·공백 값을 생략과 구분해 400으로 보낸다. 생략은 그대로 null이다. 이유와 근거는 module.md 2장
+     * "기록 조회" 절.
+     */
+    @InitBinder({"before", "size"})
+    void rejectEmptyNumbers(WebDataBinder binder) {
+        binder.registerCustomEditor(Long.class, new CustomNumberEditor(Long.class, false));
+        binder.registerCustomEditor(Integer.class, new CustomNumberEditor(Integer.class, false));
     }
 
     @Override

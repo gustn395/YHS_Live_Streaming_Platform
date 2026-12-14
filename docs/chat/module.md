@@ -97,6 +97,11 @@
   400 `COMMON_INVALID_INPUT`으로 바꾼다. 본문은 공통 형식(ProblemDetail + code, [G-D003](../policy.md#3-공통-결정-이력))이고 broadcast
   지역 처리기와 같은 방식으로 만든다(global `GlobalExceptionHandler`는 공개 API가 아니라 쓰지 않는다, CH-BE-02 S6 반영). detail에는 파라미터
   이름만 담는다. 전역 처리는 이 경우를 `COMMON_BAD_REQUEST`로 내며, 다른 모듈과의 차이는 별도 Issue로 다루지 않는다(사용자 결정, 2026-12-14).
+- `before=`·`size=`처럼 값이 비었거나 공백뿐인 파라미터는 생략이 아니라 400 `COMMON_INVALID_INPUT`이다(사용자 지시, CodeRabbit 리뷰
+  반영 조건 2026-12-14. CH-D012 (2)의 "형식 오류"를 이렇게 적용한다). 기본 변환은 빈 값을 null로 바꾸고 공백 값도 결국 null이 되어
+  생략과 구분하지 못하므로, `ApiV1ChatController`의 `@InitBinder({"before", "size"})`가 빈 값을 거부하는 `CustomNumberEditor`를 등록해
+  위 지역 처리기로 보낸다. 파라미터 타입(`Long`·`Integer`)과 Swagger 정수 계약, 서비스 범위 검증은 그대로이고, 생략하면 null(최신
+  페이지·기본 크기)이다.
 - 만료 기준 시각 = `clock.instant() − 보관기간`을 **뺀 뒤** 마이크로초로 자른 값이고, 요청마다 한 번 계산한다. `created_at`이 이보다 큰
   것만 반환한다. 만료 물리 삭제(CH-BE-10)도 같은 계산·같은 설정을 쓴다.
 - 작성자를 찾지 못하면 `IllegalStateException`(broadcastId·senderId·messageId)을 던지고 전역 처리가 500 `COMMON_INTERNAL_ERROR`와 ERROR 로그를 낸다.
