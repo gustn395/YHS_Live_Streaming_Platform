@@ -1,8 +1,11 @@
 package com.yhs.livestreaming.chat.out;
 
 import com.yhs.livestreaming.chat.domain.ChatMessage;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,4 +17,16 @@ interface ChatMessageJpaRepository extends JpaRepository<ChatMessage, Long> {
     /** 트랜잭션 범위 advisory lock(int4 2개 키). 트랜잭션이 끝나면(커밋·롤백) 풀린다. void 함수라 행 수로 감싼다. */
     @Query(value = "select count(*) from (select pg_advisory_xact_lock(:classId, :objectId)) l", nativeQuery = true)
     long acquireTransactionAdvisoryLock(@Param("classId") int classId, @Param("objectId") int objectId);
+
+    /** 최신 페이지(CH-D012). 논리 삭제·만료 제외를 DB가 거른 뒤 limit을 적용한다. 인덱스 (broadcast_id, id)를 쓴다. */
+    @Query("select m from ChatMessage m where m.broadcastId = :broadcastId and m.deletedAt is null"
+            + " and m.createdAt > :cutoff order by m.id desc")
+    List<ChatMessage> findLatestVisible(@Param("broadcastId") long broadcastId, @Param("cutoff") Instant cutoff,
+                                        Limit limit);
+
+    /** {@code before}보다 작은 ID의 페이지(CH-D012). null 파라미터 타입 추론을 피하려고 최신 페이지와 메서드를 나눈다. */
+    @Query("select m from ChatMessage m where m.broadcastId = :broadcastId and m.id < :before and m.deletedAt is null"
+            + " and m.createdAt > :cutoff order by m.id desc")
+    List<ChatMessage> findVisibleBefore(@Param("broadcastId") long broadcastId, @Param("before") long before,
+                                        @Param("cutoff") Instant cutoff, Limit limit);
 }

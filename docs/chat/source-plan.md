@@ -29,7 +29,7 @@ Chat 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 기�
 | 3 | 4.4 메시지 수신 응답, 4.5 삭제 이벤트 | 4.4에는 형식 구분 필드가 없고 4.5에만 `type`이 있다 | 같은 구독 Destination(`/topic/chat/{broadcastId}`)으로 두 형식이 오지만 구분 방법이 정의돼 있지 않다. 형식은 [CH-U16](decisions.md#2-미결)에서 정한다 | 원문 4.2·4.4·4.5 |
 | 4 | "구현 우선순위 및 순서" 표의 "Issue" 열 | CH-W00과 CH-BE-xx·CH-FE-xx가 같은 열에 있다 | CH-W00은 작업 ID이고 CH-BE-xx·CH-FE-xx는 별칭이다. 작업 ID는 [CH-D003](decisions.md#1-확정-결정) | [docs/INDEX.md](../INDEX.md) 3장 |
 | 5 | "구현 우선순위 및 순서" CH-BE-04·CH-BE-06 완료 기준 | "Broadcast LIVE 상태 검증"(CH-BE-04)과 "상태별 채팅 작성 제어"(CH-BE-06)가 같은 판정을 나눠 가진다 | 상태별 일반 메시지 전송 차단은 CH-BE-04, CH-BE-06은 이벤트 소비·상태 알림·경쟁 검증이다 | [CH-D005](decisions.md#1-확정-결정) (1) |
-| 6 | "구현 우선순위 및 순서" CH-BE-03 완료 기준 "Caddy 연결 호환" | 연결 경로·선행이 없다 | 저장소에 STOMP 연결 POC 기록이 없어 실제 연결 확인을 CH-BE-03에 넣는다. 실기기 Caddy 설정(streaming Issue #134, main 미병합)에 WebSocket 경로가 없어 기존 접속 경로에 라우팅을 추가하는 작업이 필요하다 | [CH-D005](decisions.md#1-확정-결정) (2)·(3), [CH-U17](decisions.md#2-미결) |
+| 6 | "구현 우선순위 및 순서" CH-BE-03 완료 기준 "Caddy 연결 호환" | 연결 경로·선행이 없다 | 저장소에 STOMP 연결 POC 기록이 없어 실제 연결 확인을 CH-BE-03에 넣는다. 실기기 Caddy 설정(streaming Issue #134, PR #137로 main 병합)에 WebSocket 경로가 없어 기존 접속 경로에 라우팅을 추가하는 작업이 필요하다 | [CH-D005](decisions.md#1-확정-결정) (2)·(3), [CH-U17](decisions.md#2-미결) |
 
 ### 기존 확정 정책과 다른 원문 서술
 
@@ -49,6 +49,8 @@ Chat 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 기�
 | 3장 `chat_messages`의 `source_donation_id`·UNIQUE(source_donation_id), `message_type` TEXT/SYSTEM/DONATION, "시스템 메시지는 sender_id NULL 가능" | 초기 스키마에는 후원 전용 컬럼이 없고 유형은 TEXT만이며 `sender_id`·`client_message_id`는 NOT NULL이다. 다른 유형은 그 기능의 Issue가 Flyway로 추가한다([CH-D010](decisions.md#1-확정-결정)) |
 | 3장 "메시지 ID 및 방송 ID 인덱스", 11장 메시지 순서 | 같은 방송 저장은 ID 발급 전 방송별 잠금으로 직렬화해 messageId 순서와 커밋 순서를 같게 하고, messageId는 직접 삽입하지 않는다([CH-D008](decisions.md#1-확정-결정)) |
 | C-03 "메시지 최대 300자"·"빈 메시지 거부", 3장 멱등 UNIQUE | 입력 규칙은 [CH-D006](decisions.md#1-확정-결정), 같은 키 재전송 판정은 [CH-D007](decisions.md#1-확정-결정)이다 |
+| C-08·11장 READY "조회 차단 또는 빈 기록 반환", 11장 "방송 삭제" | READY 방송은 200 빈 목록, 없는 방송·삭제된 방송은 404다. 삭제된 방송의 구독·메시지 정리는 CH-BE-03·CH-BE-06·CH-BE-10이 정한다([CH-D011](decisions.md#1-확정-결정)) |
+| C-05 "기본 30건"·"커서 기반 페이지네이션"·"만료·논리 삭제 메시지 제외", 5.3 "물리 삭제 전 조회에서 만료 메시지 제외", 4.4 `senderNickname` | 커서·크기·응답 형식은 [CH-D012](decisions.md#1-확정-결정), 만료 판정 기준과 보관기간 설정은 [CH-D013](decisions.md#1-확정-결정), 기록 조회의 닉네임 일괄 조회와 실패 처리는 [CH-D014](decisions.md#1-확정-결정)다 |
 
 ---
 

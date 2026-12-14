@@ -1,0 +1,63 @@
+package com.yhs.livestreaming.chat.in;
+
+import com.yhs.livestreaming.chat.app.ChatHistoryService;
+import com.yhs.livestreaming.chat.in.dto.ChatHistoryResponse;
+import com.yhs.livestreaming.global.error.CommonErrorCode;
+import org.springframework.beans.propertyeditors.CustomNumberEditor;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.WebDataBinder;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.InitBinder;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
+/**
+ * 채팅 기록 조회 REST(CH-W03). 공개 경로는 GET 숫자 방송 ID뿐이다({@link ChatPublicEndpoints}).
+ */
+@RestController
+@RequestMapping("/api/v1/broadcasts/{broadcastId:\\d+}/chats")
+public class ApiV1ChatController implements ApiV1ChatSpec {
+
+    private final ChatHistoryService history;
+
+    ApiV1ChatController(ChatHistoryService history) {
+        this.history = history;
+    }
+
+    /**
+     * {@code before}·{@code size}의 빈 값·공백 값을 생략과 구분해 400으로 보낸다. 생략은 그대로 null이다. 이유와 근거는 module.md 2장
+     * "기록 조회" 절.
+     */
+    @InitBinder({"before", "size"})
+    void rejectEmptyNumbers(WebDataBinder binder) {
+        binder.registerCustomEditor(Long.class, new CustomNumberEditor(Long.class, false));
+        binder.registerCustomEditor(Integer.class, new CustomNumberEditor(Integer.class, false));
+    }
+
+    @Override
+    @GetMapping
+    public ResponseEntity<ChatHistoryResponse> getHistory(@PathVariable long broadcastId,
+                                                          @RequestParam(required = false) Long before,
+                                                          @RequestParam(required = false) Integer size) {
+        return ResponseEntity.ok(ChatHistoryResponse.from(history.findHistory(broadcastId, before, size)));
+    }
+
+    /**
+     * 숫자가 아니거나 범위를 넘는 경로·쿼리 값(예: {@code before=abc})은 범위 밖 값과 같은 400 {@code COMMON_INVALID_INPUT}이다(CH-D012
+     * (2)). 전역 처리는 이 경우를 {@code COMMON_BAD_REQUEST}로 내므로 이 컨트롤러에서만 바꾼다(④ 설계 세부 Q1). 본문은 공통 형식(ProblemDetail
+     * + code, G-D003)이고 형제 컨트롤러의 지역 처리기와 같은 방식으로 만든다(global 내부 처리기는 공개 API가 아니다). detail에는 어느
+     * 값이 틀렸는지(파라미터 이름)만 담고 입력 값은 되돌려 쓰지 않는다.
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        CommonErrorCode error = CommonErrorCode.INVALID_INPUT;
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(error.status(), ex.getName() + " 값은 범위 안의 정수여야 합니다.");
+        body.setProperty("code", error.code());
+        return ResponseEntity.status(error.status()).body(body);
+    }
+}

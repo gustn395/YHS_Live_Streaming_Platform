@@ -35,7 +35,7 @@
 | 필요 | 담당 | 시점 | 상태 |
 | --- | --- | --- | --- |
 | `DonationCompletedEvent` 공개 계약 | Donation | CH-BE-12 착수 전 | 없음(Donation 미구현, [PROGRESS.md](PROGRESS.md) 2장 차단 요소) |
-| 실기기 Caddy 허용 목록에 WebSocket 경로 라우팅 추가(기존 접속 경로, Chat 전용 인프라 없음) | 변경은 Chat(CH-BE-03), 설정 파일은 Streaming 인프라(streaming Issue #134에서 작업 중, main 미병합) | Issue #134 병합 뒤 CH-BE-03 | 대기([CH-D005](decisions.md#1-확정-결정) (3), [CH-U17](decisions.md#2-미결)) |
+| 실기기 Caddy 허용 목록에 WebSocket 경로 라우팅 추가(기존 접속 경로, Chat 전용 인프라 없음) | 변경은 Chat(CH-BE-03), 설정 파일은 Streaming 인프라(`infrastructure/caddy/Caddyfile.device`, streaming Issue #134 작업이 PR #137로 main 병합) | CH-BE-03 | 대기([CH-D005](decisions.md#1-확정-결정) (3), [CH-U17](decisions.md#2-미결)) |
 | Vite 개발 프록시 WebSocket 연결 | Chat(CH-FE-01), 파일은 frontend | CH-FE-01 | 대기([CH-U17](decisions.md#2-미결)) |
 | Broadcast 이벤트 유실 허용 범위 표시([BC-U06](../broadcast/decisions.md#2-미결) Chat 몫) | Chat(결정), broadcast decisions 행 갱신 | CH-BE-06 | 대기([CH-U19](decisions.md#2-미결)) |
 | Member 탈퇴·닉네임 변경 알림 | — | — | 불필요(닉네임을 저장하지 않음, [CH-D009](decisions.md#1-확정-결정)) |
@@ -44,9 +44,9 @@
 
 확정 계약은 구현 때 Swagger Spec(`ApiV1ChatSpec`, Tag Chat)과 이 표에 적는다. 오류 형식은 [G-D003](../policy.md#3-공통-결정-이력)이다.
 
-| Method | 경로 | 원안 권한 | 결정 시점 |
+| Method | 경로 | 원안 권한 | 계약·결정 시점 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/broadcasts/{id}/chats` | 공개 | CH-BE-02([CH-U01](decisions.md#2-미결)·[CH-U02](decisions.md#2-미결)), 누락 복구 조회는 CH-BE-08([CH-U09](decisions.md#2-미결)) |
+| GET | `/api/v1/broadcasts/{id}/chats` | 공개 | 확정(CH-BE-02): 상태별 응답 [CH-D011](decisions.md#1-확정-결정), `before`·`size` 커서와 응답 형식 [CH-D012](decisions.md#1-확정-결정), 만료 제외 [CH-D013](decisions.md#1-확정-결정), 닉네임 [CH-D014](decisions.md#1-확정-결정). 누락 복구 조회(`after`)는 CH-BE-08([CH-U09](decisions.md#2-미결)) |
 | DELETE | `/api/v1/broadcasts/{id}/chats/{messageId}` | 작성자·방송 소유자, Access 쿠키 + CSRF | CH-BE-07([CH-U10](decisions.md#2-미결)) |
 
 ### 1.5 WebSocket/STOMP
@@ -55,19 +55,25 @@
 
 ## 2. As-Is
 
-2026-12-13 CH-W02(CH-BE-01, Issue #139) 코드 기준. REST·STOMP·저장 유스케이스는 아직 없다(`in` 패키지 없음).
+2026-12-14 CH-W03(CH-BE-02, Issue #146) 코드 기준. 기록 조회 REST가 있고, STOMP·저장 유스케이스는 아직 없다.
 
-- 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), 테스트용
+- 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`(공개 계약만), springdoc, 테스트용
   data-jpa-test·Testcontainers PostgreSQL·Flyway(streaming과 같은 묶음).
 - domain: `MessageContent`(본문 입력 규칙의 유일한 구현, [CH-D006](decisions.md#1-확정-결정). 생성자 직접 호출도 같은 검사),
   `InvalidMessageContentException`(사유 CONTROL_CHARACTER·MALFORMED_SURROGATE·BLANK·TOO_LONG·NOT_NORMALIZED, 오류 코드 연결은
   CH-BE-04), `MessageType`(TEXT), `RetryMatch`(SAME·CONFLICT), `ChatMessage` Entity(`text(...)` 생성, `matchRetry`([CH-D007](decisions.md#1-확정-결정)),
   `visibleContent()`는 논리 삭제면 빈 값. 논리 삭제 동작은 CH-BE-07). 생성 시각은 호출자가 `Instant`로 넘기고 마이크로초로 자른다(Entity는
   Clock에 의존하지 않는다). `BaseTimeEntity`를 쓰지 않아 `updated_at`이 없다.
-- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findById`). 모듈 안에서만 쓰며 공개 API가 아니다.
-- out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`. 설계 세부는 아래 "저장 잠금".
-- 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), PostgreSQL(`ChatMessageSchemaConstraintTest`·
-  `ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`). 실행 결과는 [regression-log.md](regression-log.md).
+- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findById`·`findHistory`). 모듈 안에서만 쓰며 공개 API가 아니다.
+  `ChatHistoryService`(기록 조회, 아래 "기록 조회"), `ChatHistoryPage`·`ChatHistoryItem`, `ChatErrorCode`(BROADCAST_NOT_FOUND),
+  `ChatRetentionProperties`(`chat.retention.period`, 기본 30일, 0 이하 기동 실패, [CH-D013](decisions.md#1-확정-결정)).
+- in: `ApiV1ChatController`·`ApiV1ChatSpec`(Tag Chat)·`dto`(`ChatHistoryResponse`·`ChatMessageResponse`), `ChatPublicEndpoints`
+  (`GET /api/v1/broadcasts/{id:\d+}/chats`만 공개).
+- out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`. 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
+  before 유무로 JPQL 메서드 2개(`findLatestVisible`·`findVisibleBefore`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
+- 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`),
+  PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`),
+  app 통합(`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). 실행 결과는 [regression-log.md](regression-log.md).
 
 **저장 잠금([CH-D008](decisions.md#1-확정-결정), CH-BE-01 ④ 설계 세부)**
 
@@ -83,13 +89,33 @@
 - 다른 방송으로 같은 키가 동시에 오면 방송 잠금은 막지 못하고 `uk_chat_messages_sender_client_message` 위반이 난다. UNIQUE 제약을 마지막
   방어선으로 두고 멱등 키 전용 잠금은 두지 않는다. 위반의 충돌 오류 변환과 트랜잭션 롤백은 CH-BE-04(CH-W05)가 처리하고 CH-T016으로 검증한다.
 
+**기록 조회([CH-D011](decisions.md#1-확정-결정)~[CH-D014](decisions.md#1-확정-결정), CH-BE-02 ④ 설계 세부)**
+
+- 판정 순서: 파라미터 검증(size 1~100·before 1 이상, 위반 400) → `findStatus`(없음·삭제 404, READY는 메시지·시각을 읽지 않고 빈 목록) →
+  만료 기준 시각 계산 → size+1건 조회 → 반환할 메시지의 senderId 중복 제거 뒤 닉네임 일괄 조회. 잘못된 입력이면 방송을 조회하지 않는다.
+- 형식 오류(`before=abc`, 경로·쿼리의 long 범위 초과 등 `MethodArgumentTypeMismatchException`)는 `ApiV1ChatController`의 지역 처리기가
+  400 `COMMON_INVALID_INPUT`으로 바꾼다. 본문은 공통 형식(ProblemDetail + code, [G-D003](../policy.md#3-공통-결정-이력))이고 broadcast
+  지역 처리기와 같은 방식으로 만든다(global `GlobalExceptionHandler`는 공개 API가 아니라 쓰지 않는다, CH-BE-02 S6 반영). detail에는 파라미터
+  이름만 담는다. 전역 처리는 이 경우를 `COMMON_BAD_REQUEST`로 내며, 다른 모듈과의 차이는 별도 Issue로 다루지 않는다(사용자 결정, 2026-12-14).
+- `before=`·`size=`처럼 값이 비었거나 공백뿐인 파라미터는 생략이 아니라 400 `COMMON_INVALID_INPUT`이다(사용자 지시, CodeRabbit 리뷰
+  반영 조건 2026-12-14. CH-D012 (2)의 "형식 오류"를 이렇게 적용한다). 기본 변환은 빈 값을 null로 바꾸고 공백 값도 결국 null이 되어
+  생략과 구분하지 못하므로, `ApiV1ChatController`의 `@InitBinder({"before", "size"})`가 빈 값을 거부하는 `CustomNumberEditor`를 등록해
+  위 지역 처리기로 보낸다. 파라미터 타입(`Long`·`Integer`)과 Swagger 정수 계약, 서비스 범위 검증은 그대로이고, 생략하면 null(최신
+  페이지·기본 크기)이다.
+- 만료 기준 시각 = `clock.instant() − 보관기간`을 **뺀 뒤** 마이크로초로 자른 값이고, 요청마다 한 번 계산한다. `created_at`이 이보다 큰
+  것만 반환한다. 만료 물리 삭제(CH-BE-10)도 같은 계산·같은 설정을 쓴다.
+- 작성자를 찾지 못하면 `IllegalStateException`(broadcastId·senderId·messageId)을 던지고 전역 처리가 500 `COMMON_INTERNAL_ERROR`와 ERROR 로그를 낸다.
+
 ## 3. 공개 API
 
-- 해당 없음 (다른 모듈에 여는 계약 없음, 2026-12-13 CH-W02 기준)
+- 해당 없음 (다른 모듈에 여는 계약 없음, 2026-12-14 CH-W03 기준). REST 계약은 1.4와 Swagger Spec(`ApiV1ChatSpec`)이다.
 
 ## 4. 다른 모듈 의존
 
-- global(JPA 공통 설정)만 쓴다. member·broadcast 공개 계약은 쓰는 Issue(CH-BE-02·CH-BE-04 등)에서 더한다. 경계는 app `ModuleBoundaryTest`가 검사한다.
+- global: JPA 공통 설정, Clock, 오류 응답(`ErrorCode`·`CommonErrorCode`·`BusinessException`, 변환은 global 처리기가 한다), 공개 경로(`PublicEndpointContributor`).
+- broadcast: `BroadcastQueryApi.findStatus`(기록 조회의 상태 판정, CH-W03).
+- member: `MemberQueryApi.findAllByIds`(기록 조회의 닉네임, CH-W03).
+- 경계는 app `ModuleBoundaryTest`가 검사한다(app.api 밖 참조 금지).
 
 ## 5. 데이터 모델
 

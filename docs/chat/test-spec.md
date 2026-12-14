@@ -9,8 +9,8 @@
 값(오류 코드·형식·제한 알고리즘·주기 등)은 결정한 Issue가 이 표에 더한다. FE 화면 합격 기준의 원본은 [FE chat test-spec](../frontend/chat/test-spec.md)의
 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)). 테스트 클래스 이름은 구현할 때 3장에 더한다.
 
-이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적는다. 2026-12-13 기준
-CH-T001·CH-T016·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장).
+이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적는다. 2026-12-14 기준
+CH-W02 몫(CH-T001·CH-T016·CH-T037·CH-T046)과 CH-W03 몫(CH-T002~CH-T005·CH-T035·CH-T047·CH-T048)만 실행했고(CH-T037은 CH-W03에서 재실행) 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장).
 
 **정책 확정과 검증 완료는 다르다.** "근거" 열에 결정(`CH-D###`)만 남은 행은 합격 기준의 값이 정해졌다(정책 확정)는 뜻일 뿐이고, 검증 완료는
 [regression-log.md](regression-log.md)에 그 CH-T를 실제로 실행해 통과한 기록이 있을 때만이다. 집계는 2장에서 두 상태를 따로 센다.
@@ -18,10 +18,10 @@ CH-T001·CH-T016·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행�
 | ID | 요구사항 | 합격 기준 | 원문 | 근거 | 담당 |
 | --- | --- | --- | --- | --- | --- |
 | CH-T001 | 메시지 영속 모델 | 메시지는 방송 ID로 구분해 PostgreSQL에 저장되고 별도 채팅방 테이블이 없다. 일반 메시지는 작성자 ID가 필수다. 방송·회원 ID는 ID 참조이고 다른 모듈 Entity에 의존하지 않는다. 결정 값으로 검증한다: 본문 입력 규칙(제어 문자·짝 없는 surrogate는 공백 제거 전 거부, 공백 제거 뒤 빈 값 거부, 코드 포인트 300 이하), 같은 회원·clientMessageId의 같은 방송·본문은 기존 한 건·다르면 거부·논리 삭제된 메시지는 되살리지 않음, 유형은 TEXT만이고 작성자 ID·clientMessageId NOT NULL, 닉네임 컬럼 없음, messageId는 직접 삽입할 수 없음. 도메인 규칙은 단위 테스트, 스키마 제약은 실제 PostgreSQL로 검증한다 | C-01, 3장, CH-BE-01 완료 기준 | CH-D002, CH-D006, CH-D007, CH-D009, CH-D010 | CH-W02 |
-| CH-T002 | 기록 조회 | 비로그인으로 방송의 이전 메시지를 조회한다. 기본 30건이고 커서로 다음 페이지를 조회하며 같은 커서는 같은 결과 순서를 준다 | C-05, CHAT-05, 10장 | CH-D008 | CH-W03 |
-| CH-T003 | 조회 제외 대상 | 논리 삭제된 메시지의 본문과 보관기간(30일)이 지난 메시지는 일반 조회에 나오지 않는다(물리 삭제 전 포함) | C-05, C-06, 5.3 | — | CH-W03, CH-W08, CH-W11 |
+| CH-T002 | 기록 조회 | 비로그인으로 방송의 이전 메시지를 messageId 내림차순으로 조회한다. 기본 30건, size 1~100이고 범위 밖·형식 오류(size, before. 빈 값 `before=`·`size=` 포함, 생략은 기본값)는 400이다. nextCursor(`before`)로 다음 페이지를 조회한다. 같은 커서는 조회 대상 데이터가 같을 때 같은 결과를 준다. 페이지 조회 사이에 새 메시지가 저장돼도, 기존 조회 대상에 삭제·만료 등 변동이 없으면 before 탐색에 중복·누락이 없다. size+1 경계: 남은 건수가 size와 같을 때와 size+1일 때, 삭제·만료 메시지가 섞여 있을 때 모두 hasNext가 맞고, nextCursor는 hasNext=true일 때만 마지막 반환 항목의 messageId이며 false면 null이다 | C-05, CHAT-05, 10장 | CH-D008, CH-D012 | CH-W03 |
+| CH-T003 | 조회 제외 대상 | 논리 삭제된 메시지의 본문과 보관기간(기본 30일)이 지난 메시지는 일반 조회에 나오지 않는다(물리 삭제 전 포함). CH-W03 몫: 논리 삭제 메시지는 행 전체가 빠지고, 만료 경계는 마이크로초 단위로 기준 시각(요청 시각 − 보관기간) 직후(1µs 뒤)에 생성된 메시지는 나오고, 정확히 기준 시각과 그 직전(1µs 앞)에 생성된 메시지는 나오지 않는다 | C-05, C-06, 5.3 | CH-D012, CH-D013 | CH-W03, CH-W08, CH-W11 |
 | CH-T004 | 방송별 격리 | 한 방송의 기록 조회·구독에 다른 방송의 메시지·알림이 섞이지 않는다 | C-04, CHAT-04 | — | CH-W03, CH-W05, CH-W12 |
-| CH-T005 | 방송 상태별 조회 | LIVE·INTERRUPTED·ENDED 방송의 기록을 조회한다. READY·없는 방송·삭제된 방송은 결정한 기준대로 응답한다 | C-08, 11장 | CH-U01, CH-U02 | CH-W03 |
+| CH-T005 | 방송 상태별 조회 | LIVE·INTERRUPTED·ENDED 방송의 기록을 조회한다. READY 방송은 메시지를 조회하지 않고 200 빈 목록(hasNext=false, nextCursor=null)을 준다. 없는 방송과 논리 삭제된 방송은 모두 404 `BROADCAST_NOT_FOUND`다 | C-08, 11장 | CH-D011 | CH-W03 |
 | CH-T006 | 비로그인 구독·구독 정리 | 로그인하지 않은 사용자가 WebSocket에 연결해 방송 채팅을 구독한다. 구독을 해제하거나 연결이 끊기면 서버의 구독이 정리된다 | C-02, CHAT-02 | CH-U03 | CH-W04 |
 | CH-T007 | 비로그인 전송 거부 | 로그인하지 않은 연결의 메시지 전송은 거부되고 저장·전파되지 않는다 | C-03, CHAT-03, 5.1 | CH-U03 | CH-W04 |
 | CH-T008 | 발신자 위조 차단 | 작성자는 서버가 인증한 회원으로만 정해지고, 요청 본문의 발신자 값은 쓰이지 않는다 | C-03, 5.1 | CH-U03 | CH-W04, CH-W05 |
@@ -51,7 +51,7 @@ CH-T001·CH-T016·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행�
 | CH-T032 | XSS 안전 | 메시지 본문을 실행 가능한 코드로 해석하지 않고 그대로 저장·전달한다. 화면 렌더링은 CH-T040(FE-T105) | 5.2, CHAT-19 | — | CH-W05 |
 | CH-T033 | 동시 다수 사용자 | 여러 사용자가 동시에 전송·삭제·구독해도 저장·전파·삭제 결과가 일관된다 | CHAT-20, 11장 | CH-U15 | CH-W12 |
 | CH-T034 | 부하 측정 | 동시 접속·구독·전송의 처리량·지연·오류율·자원 사용량을 결정한 기준으로 측정하고 기록한다. 같은 방송 저장 잠금의 대기·처리량을 포함한다([CH-D008](decisions.md#1-확정-결정) (8)) | 9장, 11장, CH-BE-11 완료 기준 | CH-U15 | CH-W12 |
-| CH-T035 | REST 명세 일치 | REST 응답·오류가 Swagger Spec과 일치한다 | CHAT-21, 4.6, 10장 | G-D003 | CH-W03, CH-W08, CH-W12 |
+| CH-T035 | REST 명세 일치 | REST 응답·오류가 Swagger Spec과 일치한다. CH-W03 몫은 기록 조회의 200·400·404·500 | CHAT-21, 4.6, 10장 | G-D003 | CH-W03, CH-W08, CH-W12 |
 | CH-T036 | STOMP 계약 일치 | 실제 STOMP 동작이 [stomp-protocol.md](stomp-protocol.md)와 일치한다 | CHAT-22, 4.6, 10장 | CH-D001 | CH-W04, CH-W12 |
 | CH-T037 | 모듈 경계 | Chat은 member·broadcast의 공개 패키지만 참조하고, 다른 모듈은 Chat 내부를 참조하지 않는다 | 6장, 11장 | G-D015 | CH-W02, CH-W12 |
 | CH-T038 | 장애 복구 | 연결 단절·전파 실패·서버 재시작 뒤에도 저장된 메시지를 조회로 복구한다 | CH-BE-11 완료 기준 | CH-U09 | CH-W12 |
@@ -63,18 +63,20 @@ CH-T001·CH-T016·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행�
 | CH-T044 | 통합 E2E(FE 추적) | [FE-T109](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | 10장, CH-FE-05 완료 기준 | — | CH-FE-05 |
 | CH-T045 | 후원 메시지 화면(FE 추적) | [FE-T110](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-09 | CH-D004 | CH-FE-06 |
 | CH-T046 | 같은 방송 저장 직렬화 | 같은 방송의 메시지 저장은 ID 발급 전에 방송별 잠금을 얻어, 동시에 저장해도 messageId 순서와 커밋 순서가 같다. 다른 방송의 저장은 서로 기다리지 않고, 잠금 키가 다른 모듈의 advisory lock과 겹치지 않는다. 실제 PostgreSQL 통합 테스트로 검증한다(잠금 대기·처리량 측정은 CH-T034) | 11장, CH-BE-01 완료 기준 | CH-D008 | CH-W02, CH-W12 |
+| CH-T047 | 기록 조회 닉네임 일괄 조회 | 실제 반환하는 메시지의 senderId만 중복 제거해 회원 일괄 조회를 한 번 부르고, 빈 페이지면 부르지 않는다. size=100에서 101건을 읽어도 일괄 조회 인자는 100개 이하다. 작성자를 찾지 못하면 500 `COMMON_INTERNAL_ERROR`와 ERROR 로그(broadcastId·senderId)다 | 4.4, C-05 | CH-D009, CH-D014 | CH-W03 |
+| CH-T048 | 보관기간 설정 검증 | 보관기간 설정이 0이거나 음수이면 애플리케이션이 시작되지 않는다. 설정하지 않으면 30일이다 | 5.3 | CH-D013 | CH-W03 |
 
 ## 2. 집계
 
-2026-12-13 CH-BE-01(Issue #139) 정책 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-14 CH-BE-02(Issue #146) 정책 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| CH-T 전체 | 46 (BE 합격 기준 39, FE 추적 7) |
-| 정책 확정(근거의 미결이 CH-BE-01에서 모두 결정됨) | 5 (CH-T001·CH-T002·CH-T015·CH-T016·CH-T046) |
-| 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음) | 1 (CH-T001) |
-| 일부 담당 몫만 통과(최종 검증 작업 남음) | 3 (CH-T016: CH-W02 저장소 몫 통과, CH-W05 남음, 최종 CH-W12 / CH-T037·CH-T046: CH-W02 몫 통과, 최종 CH-W12) |
-| 미실행 | 42 |
+| CH-T 전체 | 48 (BE 합격 기준 41, FE 추적 7) |
+| 정책 확정(근거의 미결이 CH-BE-02까지 모두 결정됨) | 9 (CH-T001·CH-T002·CH-T003·CH-T005·CH-T015·CH-T016·CH-T046·CH-T047·CH-T048) |
+| 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음) | 5 (CH-T001·CH-T002·CH-T005·CH-T047·CH-T048) |
+| 일부 담당 몫만 통과(최종 검증 작업 남음) | 6 (CH-T016: CH-W02 저장소 몫 통과, CH-W05 남음, 최종 CH-W12 / CH-T037: CH-W02 몫 통과(CH-W03에서 broadcast·member 공개 계약 참조 추가 뒤 재실행 통과), 최종 CH-W12 / CH-T046: CH-W02 몫 통과, 최종 CH-W12 / CH-T003: CH-W03 몫 통과, CH-W08·CH-W11 남음 / CH-T004: CH-W03 조회 몫 통과, CH-W05·CH-W12 남음 / CH-T035: CH-W03 조회 몫 통과, CH-W08·CH-W12 남음) |
+| 미실행 | 37 |
 | 원문 기능 요구사항 C-01~C-12 | 12/12 추적 |
 | 원문 테스트 명세 CHAT-01~CHAT-22 | 22/22 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |
@@ -89,3 +91,10 @@ CH-T001·CH-T016·CH-T037·CH-T046의 CH-W02 몫만 실행했고 나머지 행�
 | [CH-T037](#1-요구사항과-합격-기준) | app `architecture.ModuleBoundaryTest`(CH-W02 몫: chat이 다른 모듈 내부를 참조하지 않음) |
 | [CH-T046](#1-요구사항과-합격-기준) | `chat.out.ChatMessageAppendLockIntegrationTest`, `chat.out.ChatMessageLockKeyTest` |
 | [CH-T016](#1-요구사항과-합격-기준) | (CH-W02 저장소 몫, CH-W05 남음, 최종 검증은 CH-W12) `chat.out.ChatMessageAppendLockIntegrationTest#sameKeyRetryOnSameBroadcastReturnsExistingAfterLock` |
+| [CH-T002](#1-요구사항과-합격-기준) | `chat.app.ChatHistoryServiceTest`, `chat.out.ChatMessageHistoryQueryTest`, app `chat.ChatHistoryApiIntegrationTest` |
+| [CH-T003](#1-요구사항과-합격-기준) | (CH-W03 몫, CH-W08·CH-W11 남음) `chat.out.ChatMessageHistoryQueryTest`, app `chat.ChatHistoryApiIntegrationTest#deletedAndExpiredMessagesAreExcluded` |
+| [CH-T004](#1-요구사항과-합격-기준) | (조회 몫, CH-W05·CH-W12 남음) `chat.out.ChatMessageHistoryQueryTest#doesNotMixOtherBroadcast`, app `chat.ChatHistoryApiIntegrationTest#otherBroadcastMessagesDoNotMix` |
+| [CH-T005](#1-요구사항과-합격-기준) | `chat.app.ChatHistoryServiceTest`, app `chat.ChatHistoryApiIntegrationTest` |
+| [CH-T035](#1-요구사항과-합격-기준) | (CH-W03 조회 몫, CH-W08·CH-W12 남음) app `chat.ChatOpenApiIntegrationTest`, `chat.ChatHistoryApiIntegrationTest` |
+| [CH-T047](#1-요구사항과-합격-기준) | `chat.app.ChatHistoryServiceTest`, app `chat.ChatHistoryApiIntegrationTest#missingSenderIsInternalErrorWithLog` |
+| [CH-T048](#1-요구사항과-합격-기준) | `chat.app.ChatRetentionPropertiesTest` |

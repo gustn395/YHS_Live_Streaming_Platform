@@ -1,6 +1,8 @@
 package com.yhs.livestreaming.chat.app;
 
 import com.yhs.livestreaming.chat.domain.ChatMessage;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -26,4 +28,11 @@ public interface ChatMessageRepository {
     Optional<ChatMessage> findBySenderAndClientMessageId(long senderId, UUID clientMessageId);
 
     Optional<ChatMessage> findById(long id);
+
+    /**
+     * 기록 조회 한 페이지(CH-D012·CH-D013). 방송의 메시지 중 논리 삭제되지 않았고 {@code created_at > expiryCutoff}인 것을 messageId
+     * 내림차순으로 최대 {@code limit}건 돌려준다. {@code beforeMessageId}가 있으면 그보다 작은 ID만 본다. 제외 조건은 DB가 거른 뒤
+     * limit을 적용하므로, 호출자는 size+1을 넘겨 다음 페이지 유무를 판단한다.
+     */
+    List<ChatMessage> findHistory(long broadcastId, Long beforeMessageId, Instant expiryCutoff, int limit);
 }

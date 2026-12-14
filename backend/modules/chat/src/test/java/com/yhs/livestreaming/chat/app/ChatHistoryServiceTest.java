@@ -1,0 +1,392 @@
+package com.yhs.livestreaming.chat.app;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
+import com.yhs.livestreaming.broadcast.app.api.LiveBroadcast;
+import com.yhs.livestreaming.broadcast.app.api.PublishAllowance;
+import com.yhs.livestreaming.chat.domain.ChatMessage;
+import com.yhs.livestreaming.chat.domain.MessageContent;
+import com.yhs.livestreaming.chat.domain.MessageType;
+import com.yhs.livestreaming.global.error.BusinessException;
+import com.yhs.livestreaming.global.error.CommonErrorCode;
+import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
+import com.yhs.livestreaming.member.app.api.MemberQueryApi;
+import com.yhs.livestreaming.member.app.api.MemberSummary;
+import java.lang.reflect.Field;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/**
+ * 기록 조회 유스케이스(CH-D011~CH-D014). 방송 상태별 응답(CH-T005), 파라미터 검증과 순서, size+1·hasNext·nextCursor 경계(CH-T002),
+ * 만료 기준 시각 1회 계산·마이크로초 절삭(CH-D013), 닉네임 일괄 조회(CH-T047). 저장소 쿼리 자체는 PostgreSQL 테스트
+ * ({@code ChatMessageHistoryQueryTest})가 검증한다.
+ */
+class ChatHistoryServiceTest {
+
+    private static final long BROADCAST = 10L;
+    private static final Instant NOW = Instant.parse("2026-12-14T00:00:00.123456789Z");
+    private static final Instant CREATED = Instant.parse("2026-12-13T00:00:00Z");
+
+    private final FakeMessages messages = new FakeMessages();
+    private final FakeBroadcasts broadcasts = new FakeBroadcasts();
+    private final FakeMembers members = new FakeMembers();
+    private final CountingClock clock = new CountingClock(NOW);
+
+    private ChatHistoryService service(Duration retention) {
+        return new ChatHistoryService(messages, broadcasts, members, new ChatRetentionProperties(retention), clock);
+    }
+
+    private ChatHistoryService service() {
+        return service(null);
+    }
+
+    private static ChatMessage message(long id, long senderId) {
+        ChatMessage message = ChatMessage.text(BROADCAST, senderId, UUID.randomUUID(), MessageContent.of("본문" + id), CREATED);
+        try {
+            Field field = ChatMessage.class.getDeclaredField("id");
+            field.setAccessible(true);
+            field.set(message, id);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        return message;
+    }
+
+    /** 내림차순 ID {@code from}, from-1, ... 로 count건. 작성자는 모두 다르다(senderId = 1000 + id). */
+    private void stubRows(long from, int count) {
+        for (int i = 0; i < count; i++) {
+            long id = from - i;
+            messages.rows.add(message(id, 1000 + id));
+            members.add(1000 + id, "닉" + id);
+        }
+    }
+
+    private static void assertBusiness(Runnable call, String code) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.errorCode().code()).isEqualTo(code));
+    }
+
+    // ---- 방송 상태(CH-D011, CH-T005)
+
+    @Test
+    void readyReturnsEmptyPageWithoutReadingMessages() {
+        broadcasts.state = BroadcastState.READY;
+        stubRows(5, 3);
+
+        ChatHistoryPage page = service().findHistory(BROADCAST, null, null);
+
+        assertThat(page.items()).isEmpty();
+        assertThat(page.hasNext()).isFalse();
+        assertThat(page.nextCursor()).isNull();
+        assertThat(messages.calls).isZero();
+        assertThat(members.calls).isZero();
+    }
+
+    @Test
+    void missingOrDeletedBroadcastIsNotFound() {
+        broadcasts.state = null;
+
+        assertBusiness(() -> service().findHistory(BROADCAST, null, null), "BROADCAST_NOT_FOUND");
+        assertThat(messages.calls).isZero();
+        assertThat(ChatErrorCode.BROADCAST_NOT_FOUND.status().value()).isEqualTo(404);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BroadcastState.class, names = {"LIVE", "INTERRUPTED", "ENDED"})
+    void readableStatesReturnHistory(BroadcastState state) {
+        broadcasts.state = state;
+        stubRows(5, 2);
+
+        ChatHistoryPage page = service().findHistory(BROADCAST, null, null);
+
+        assertThat(page.items()).extracting(ChatHistoryItem::messageId).containsExactly(5L, 4L);
+    }
+
+    // ---- 파라미터(CH-D012 (1)(2), ④ 설계 세부 Q2: 검증이 먼저다)
+
+    @ParameterizedTest
+    @CsvSource(value = {"0,", "101,", "-1,", ",0", ",-5", "30,0"})
+    void invalidSizeOrBeforeIsRejectedBeforeBroadcastLookup(Integer size, Long before) {
+        assertBusiness(() -> service().findHistory(BROADCAST, before, size), CommonErrorCode.INVALID_INPUT.code());
+        assertThat(broadcasts.calls).isZero();
+        assertThat(messages.calls).isZero();
+    }
+
+    @Test
+    void invalidInputIsRejectedEvenForReadyBroadcast() {
+        broadcasts.state = BroadcastState.READY;
+
+        assertBusiness(() -> service().findHistory(BROADCAST, null, 0), CommonErrorCode.INVALID_INPUT.code());
+        assertThat(broadcasts.calls).isZero();
+    }
+
+    @Test
+    void defaultSizeIsThirtyAndReadsOneMore() {
+        service().findHistory(BROADCAST, null, null);
+
+        assertThat(messages.lastLimit).isEqualTo(31);
+        assertThat(messages.lastBefore).isNull();
+    }
+
+    @Test
+    void beforeAndSizeArePassedToQuery() {
+        service().findHistory(BROADCAST, 77L, 100);
+
+        assertThat(messages.lastBefore).isEqualTo(77L);
+        assertThat(messages.lastLimit).isEqualTo(101);
+        assertThat(messages.lastBroadcastId).isEqualTo(BROADCAST);
+    }
+
+    // ---- size+1 경계(CH-D012 (3)(4), CH-T002)
+
+    @Test
+    void moreThanSizeMeansNextPageWithLastReturnedIdAsCursor() {
+        stubRows(10, 4);
+
+        ChatHistoryPage page = service().findHistory(BROADCAST, null, 3);
+
+        assertThat(page.items()).extracting(ChatHistoryItem::messageId).containsExactly(10L, 9L, 8L);
+        assertThat(page.hasNext()).isTrue();
+        assertThat(page.nextCursor()).isEqualTo(8L);
+    }
+
+    @Test
+    void exactlySizeMeansNoNextPage() {
+        stubRows(10, 3);
+
+        ChatHistoryPage page = service().findHistory(BROADCAST, null, 3);
+
+        assertThat(page.items()).hasSize(3);
+        assertThat(page.hasNext()).isFalse();
+        assertThat(page.nextCursor()).isNull();
+    }
+
+    @Test
+    void emptyPageHasNoCursorAndSkipsMemberLookup() {
+        ChatHistoryPage page = service().findHistory(BROADCAST, 5L, null);
+
+        assertThat(page.items()).isEmpty();
+        assertThat(page.hasNext()).isFalse();
+        assertThat(page.nextCursor()).isNull();
+        assertThat(members.calls).isZero();
+    }
+
+    @Test
+    void itemCarriesMessageFields() {
+        stubRows(7, 1);
+
+        ChatHistoryItem item = service().findHistory(BROADCAST, null, null).items().get(0);
+
+        assertThat(item).isEqualTo(new ChatHistoryItem(7L, BROADCAST, 1007L, "닉7", MessageType.TEXT, "본문7", CREATED));
+    }
+
+    // ---- 만료 기준 시각(CH-D013 (2), ④ 설계 세부)
+
+    @Test
+    void cutoffIsComputedOnceFromClockMinusRetention() {
+        service().findHistory(BROADCAST, null, null);
+
+        assertThat(messages.lastCutoff).isEqualTo(Instant.parse("2026-11-14T00:00:00.123456Z"));
+        assertThat(clock.calls).isEqualTo(1);
+    }
+
+    @Test
+    void cutoffIsTruncatedAfterSubtractingRetention() {
+        clock.now = Instant.parse("2026-12-14T00:00:00.000000999Z");
+
+        service(Duration.ofNanos(500)).findHistory(BROADCAST, null, null);
+
+        // 뺀 뒤 자르면 .000000499 → .000000. 먼저 자르고 빼면 하루 전 59.9999995가 되어 다르다
+        assertThat(messages.lastCutoff).isEqualTo(Instant.parse("2026-12-14T00:00:00Z"));
+    }
+
+    @Test
+    void readyDoesNotReadClock() {
+        broadcasts.state = BroadcastState.READY;
+
+        service().findHistory(BROADCAST, null, null);
+
+        assertThat(clock.calls).isZero();
+    }
+
+    // ---- 닉네임(CH-D014, CH-T047)
+
+    @Test
+    void nicknamesAreLookedUpOnceForDistinctReturnedSenders() {
+        messages.rows.add(message(9, 1));
+        messages.rows.add(message(8, 2));
+        messages.rows.add(message(7, 1));
+        members.add(1, "가");
+        members.add(2, "나");
+
+        ChatHistoryPage page = service().findHistory(BROADCAST, null, null);
+
+        assertThat(members.calls).isEqualTo(1);
+        assertThat(members.lastIds).containsExactlyInAnyOrder(1L, 2L).hasSize(2);
+        assertThat(page.items()).extracting(ChatHistoryItem::senderNickname).containsExactly("가", "나", "가");
+    }
+
+    @Test
+    void maxSizeLooksUpAtMostBatchLimitExcludingExtraRow() {
+        stubRows(1000, 101);
+
+        ChatHistoryPage page = service().findHistory(BROADCAST, null, 100);
+
+        assertThat(page.items()).hasSize(100);
+        assertThat(members.lastIds).hasSize(MemberQueryApi.MAX_BATCH_SIZE).doesNotContain(1000L + 900L);
+    }
+
+    @Test
+    void missingSenderFailsWithBroadcastAndSenderInMessage() {
+        messages.rows.add(message(9, 55));
+
+        assertThatThrownBy(() -> service().findHistory(BROADCAST, null, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("broadcastId=" + BROADCAST)
+                .hasMessageContaining("senderId=55");
+    }
+
+    // ---- Fake
+
+    private static final class FakeMessages implements ChatMessageRepository {
+        final List<ChatMessage> rows = new ArrayList<>();
+        int calls;
+        long lastBroadcastId;
+        Long lastBefore;
+        Instant lastCutoff;
+        int lastLimit;
+
+        @Override
+        public List<ChatMessage> findHistory(long broadcastId, Long beforeMessageId, Instant expiryCutoff, int limit) {
+            calls++;
+            lastBroadcastId = broadcastId;
+            lastBefore = beforeMessageId;
+            lastCutoff = expiryCutoff;
+            lastLimit = limit;
+            return List.copyOf(rows.subList(0, Math.min(limit, rows.size())));
+        }
+
+        @Override
+        public ChatMessage append(ChatMessage message) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void lockBroadcast(long broadcastId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<ChatMessage> findBySenderAndClientMessageId(long senderId, UUID clientMessageId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<ChatMessage> findById(long id) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    private static final class FakeBroadcasts implements BroadcastQueryApi {
+        BroadcastState state = BroadcastState.LIVE;
+        int calls;
+
+        @Override
+        public Optional<BroadcastStatusView> findStatus(long broadcastId) {
+            calls++;
+            return state == null ? Optional.empty()
+                    : Optional.of(new BroadcastStatusView(broadcastId, 1L, state, null, "0".repeat(32)));
+        }
+
+        @Override
+        public Optional<BroadcastStatusView> findStatusByStreamPathId(String streamPathId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public PublishAllowance checkPublishAllowance(long broadcastId, long memberId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<LiveBroadcast> findLiveBroadcasts(long afterBroadcastId, int limit) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /** 실제 계약처럼 100개를 넘기면 예외이고, 없는 ID는 결과에서 빠진다. */
+    private static final class FakeMembers implements MemberQueryApi {
+        final Map<Long, String> nicknames = new HashMap<>();
+        int calls;
+        List<Long> lastIds = List.of();
+
+        void add(long memberId, String nickname) {
+            nicknames.put(memberId, nickname);
+        }
+
+        @Override
+        public List<MemberSummary> findAllByIds(Collection<Long> memberIds) {
+            calls++;
+            if (memberIds.size() > MAX_BATCH_SIZE) {
+                throw new IllegalArgumentException("too many ids: " + memberIds.size());
+            }
+            lastIds = List.copyOf(memberIds);
+            return new LinkedHashSet<>(memberIds).stream().filter(nicknames::containsKey)
+                    .map(id -> new MemberSummary(id, nicknames.get(id), "USER", MemberAccountStatus.ACTIVE)).toList();
+        }
+
+        @Override
+        public Optional<MemberSummary> findById(long memberId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean isActive(long memberId) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    private static final class CountingClock extends Clock {
+        Instant now;
+        int calls;
+
+        CountingClock(Instant now) {
+            this.now = now;
+        }
+
+        @Override
+        public Instant instant() {
+            calls++;
+            return now;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+    }
+}
