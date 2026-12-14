@@ -18,7 +18,7 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 
 /**
  * 실시간 채팅 WebSocket/STOMP 구성(CH-D015~CH-D017, stomp-protocol 1·2장). 연결 경로는 {@code /ws/chat} 하나이고 SockJS는 쓰지 않는다.
- * Simple Broker가 {@code /topic}을, 애플리케이션이 {@code /app}을 맡는다.
+ * Simple Broker가 {@code /topic}·{@code /queue}를, 애플리케이션이 {@code /app}을 맡는다. 개인 오류는 {@code /user/queue/errors}다.
  *
  * <p>보안은 Spring Security 메시징({@link EnableWebSocketSecurity})을 쓴다. 인바운드 채널 순서는 SecurityContext → CSRF → 인가다.
  * CSRF는 기본 XOR 비교 대신 원값 비교({@link CsrfChannelInterceptor})로 바꾼다. FE는 {@code XSRF-TOKEN} 쿠키 원값을 CONNECT
@@ -50,8 +50,10 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
-        registry.enableSimpleBroker("/topic");
+        // /queue는 개인 오류(/user/queue/errors → 세션별 /queue/errors-user{세션}, CH-D022)만 쓴다. selector 헤더 필터는 쓰지 않는다
+        registry.enableSimpleBroker("/topic", "/queue").setSelectorHeaderName(null);
         registry.setApplicationDestinationPrefixes("/app");
+        registry.setUserDestinationPrefix("/user");
     }
 
     /** Spring Security 메시징이 이 이름의 빈으로 기본 XOR CSRF 인터셉터를 바꾼다(CH-BE-03 ④ 설계 세부 Q2=a). */

@@ -4,7 +4,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 [module.md](module.md) 1장과 Swagger Spec, 결정 이유는 [decisions.md](decisions.md), 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
 
-연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 메시지 처리기·Topic 전파·개인 오류 큐는 CH-W05다.
+연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 전송 처리·Topic 전파·개인 오류는 CH-BE-04([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정))에서 정했고 CH-W05(#153)에서 구현한다.
 값이 "원안"인 항목은 확정 계약이 아니며 그 항목을 구현하는 Issue가 정한다([CH-D002](decisions.md#1-확정-결정)).
 
 ## 1. 구성
@@ -12,9 +12,9 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 | 항목 | 값 | 상태 |
 | --- | --- | --- |
 | 연결 Endpoint | `/ws/chat`(순수 WebSocket, SockJS 없음) | 확정 ([CH-D015](decisions.md#1-확정-결정) (1)) |
-| 발신 Destination | `/app/chat/{broadcastId}/send` | 확정 ([CH-D017](decisions.md#1-확정-결정) (2)). 처리기는 CH-BE-04 |
+| 발신 Destination | `/app/chat/{broadcastId}/send` | 확정 ([CH-D017](decisions.md#1-확정-결정) (2)). 처리는 3.2절 |
 | 구독 Destination | `/topic/chat/{broadcastId}` | 확정 ([CH-D017](decisions.md#1-확정-결정) (1)) |
-| 개인 오류 Destination | `/user/queue/errors`(업무 오류 전용) | 계약 유지 ([CH-D016](decisions.md#1-확정-결정) (4)). 구독 허용·전파는 CH-BE-04 |
+| 개인 오류 Destination | `/user/queue/errors`(업무 오류 전용, 보낸 연결 하나에만) | 확정 ([CH-D016](decisions.md#1-확정-결정) (4), [CH-D022](decisions.md#1-확정-결정)). 형식은 4장 |
 | 브로커 | Spring Simple Broker(단일 인스턴스 전제, [G-D016](../policy.md#3-공통-결정-이력)) | 원안 |
 
 `broadcastId`는 1 이상 정수다.
@@ -49,7 +49,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 | 명령 | 허용 조건 | 비고 |
 | --- | --- | --- |
 | CONNECT | `X-XSRF-TOKEN` 헤더의 CSRF 토큰이 유효(비로그인 연결 포함) | `XSRF-TOKEN` 쿠키의 원값을 그대로 보낸다(XOR 마스킹 값 아님). 서버는 핸드셰이크 때 받은 토큰과 원값으로 비교한다. CONNECT가 성공하지 않은 연결의 다른 프레임은 거부(`AUTH_ACCESS_DENIED`) |
-| SUBSCRIBE | Destination이 `/topic/chat/{broadcastId}`이고 그 방송이 있음(상태 무관) | 없는 방송·삭제된 방송은 같은 방식으로 거부. `/user/**`는 CH-BE-04 전까지 거부 |
+| SUBSCRIBE | Destination이 `/topic/chat/{broadcastId}`이고 그 방송이 있음(상태 무관), 또는 로그인 연결의 `/user/queue/errors` | 없는 방송·삭제된 방송은 같은 방식으로 거부. 비로그인 연결의 `/user/queue/errors`와 그 밖의 `/user/**`는 거부([CH-D022](decisions.md#1-확정-결정) (5)) |
 | SEND | Destination이 `/app/chat/{broadcastId}/send`이고 로그인 연결이며, 그 SEND 시점에 로그인 세션이 유효하고 현재 시각이 토큰 만료 시각 전 | 세션·만료 확인은 핸드셰이크 때 서버가 검증한 sessionId·memberId·만료 시각만 쓴다. 인증된 연결에 만료 시각 details가 없거나 타입이 다르면 거부(fail-closed) |
 | UNSUBSCRIBE·DISCONNECT, heartbeat | Destination 검사 없이 허용 | |
 | Destination이 없는 SEND·SUBSCRIBE, `/topic/**`로의 SEND, 그 밖의 Destination, 지원하지 않는 명령(ACK·NACK·BEGIN·COMMIT·ABORT 등) | 거부 | |
@@ -59,7 +59,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 ## 3. 메시지 형식
 
 원안은 [source-plan.md](source-plan.md) 4.3(전송 요청)·4.4(수신)·4.5(삭제 이벤트)다. 이미 정한 것: 본문 입력 규칙 [CH-D006](decisions.md#1-확정-결정), clientMessageId 멱등 판정 [CH-D007](decisions.md#1-확정-결정), 닉네임은 표시할 때 조회 [CH-D009](decisions.md#1-확정-결정), messageId 순서는 DB 커밋 순서이며 전파 순서가 아님 [CH-D008](decisions.md#1-확정-결정). 후원 필드는 [CH-U14](decisions.md#2-미결).
-전송 요청(4.3)의 필드 세부와 오류는 CH-BE-04가 정한다.
+전송 요청은 3.2절, 오류는 4장이다.
 
 ### 3.1 확정 형식
 
@@ -77,13 +77,27 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 - 그 밖의 type(방송 상태 알림 등)의 이름과 data는 그 기능의 Issue가 이 표에 더한다.
 - 클라이언트는 모르는 type을 무시한다.
 
+### 3.2 전송 요청과 처리
+
+`/app/chat/{broadcastId}/send`의 본문([CH-D023](decisions.md#1-확정-결정) (1)):
+
+```json
+{ "clientMessageId": "<UUID>", "content": "<본문>" }
+```
+
+- 모르는 필드는 무시한다. JSON 파싱 실패, clientMessageId 누락·UUID 아님, content 누락은 개인 오류 `COMMON_INVALID_INPUT`이고 연결은 유지된다.
+- 작성자는 핸드셰이크에서 서버가 인증한 회원이다. 본문·헤더의 발신자 값은 쓰지 않는다([CH-D016](decisions.md#1-확정-결정) (1)).
+- 처리 순서: SEND 재검증([CH-D016](decisions.md#1-확정-결정)) → 요청 형식·본문 규칙([CH-D006](decisions.md#1-확정-결정), 멱등 비교에 정규화한 본문을 쓴다) → 저장 트랜잭션에서 방송별 저장 잠금(대기 한도 [CH-D021](decisions.md#1-확정-결정)) → 멱등 조회([CH-D007](decisions.md#1-확정-결정)) → 방송 존재·LIVE 판정([CH-D020](decisions.md#1-확정-결정), 판정 시점에 커밋된 상태 기준) → 저장 → 커밋 뒤 `CHAT_MESSAGE` 전파.
+- 같은 회원·같은 clientMessageId·같은 방송·같은 본문의 재전송은 저장·재전파·오류 없이 끝난다(조용한 성공). 방송 상태가 바뀐 뒤나 원본이 논리 삭제된 뒤에도 같고, 삭제된 본문은 다시 내보내지 않는다([CH-D023](decisions.md#1-확정-결정) (2)·(3)).
+- 저장 성공을 보낸 사람에게 따로 알리지 않는다. 보낸 사람도 구독 중이면 Topic의 `CHAT_MESSAGE`로 받는다. 커밋 뒤 전파가 실패하면 저장 실패로 알리지 않고, 클라이언트는 기록 조회로 복구한다([CH-D024](decisions.md#1-확정-결정)).
+
 ## 4. 오류
 
 | 구분 | 전달 | 연결 | 내용 |
 | --- | --- | --- | --- |
 | 핸드셰이크 거부(Origin) | HTTP 403 | 성립 안 함 | — |
 | 인증·인가 실패와 예상하지 못한 처리 오류 | STOMP ERROR 프레임 | 서버가 끊는다 | `message` 헤더에 아래 code만 담고 본문은 비운다. 예외 메시지·Stack Trace·인증 정보 등 내부 데이터·구현 정보는 담지 않는다([CH-D016](decisions.md#1-확정-결정) (3)) |
-| 업무 오류(입력·방송 상태·전송 제한 등) | 개인 오류 Destination `/user/queue/errors` | 유지 | CH-BE-04가 형식·code를 정한다 |
+| 업무 오류(입력·방송 상태·멱등 충돌·잠금 대기 초과, 전송 제한은 CH-BE-05) | 개인 오류 Destination `/user/queue/errors`, 보낸 연결 하나에만 | 유지 | 아래 개인 오류 형식([CH-D022](decisions.md#1-확정-결정)) |
 
 ERROR 프레임 code(global 오류 코드와 같은 의미로 재사용, [G-D003](../policy.md#3-공통-결정-이력)):
 
@@ -93,7 +107,23 @@ ERROR 프레임 code(global 오류 코드와 같은 의미로 재사용, [G-D003
 | `AUTH_SESSION_STORE_UNAVAILABLE` | SEND 재검증 중 세션 저장소 장애 |
 | `AUTH_CSRF_INVALID` | CONNECT의 CSRF 토큰 없음·불일치 |
 | `AUTH_ACCESS_DENIED` | 허용 밖 Destination·명령, Destination 없는 SEND·SUBSCRIBE, CONNECT 전 프레임, 없는 방송·삭제된 방송 구독 |
-| `COMMON_INTERNAL_ERROR` | 위에 해당하지 않는 예상하지 못한 내부 오류 |
+| `COMMON_INTERNAL_ERROR` | 위에 해당하지 않는 예상하지 못한 내부 오류(전송 처리 중 포함, 커밋 뒤 전파 실패는 제외 [CH-D024](decisions.md#1-확정-결정)) |
+
+개인 오류 형식([CH-D022](decisions.md#1-확정-결정)):
+
+```json
+{ "code": "<code>", "clientMessageId": "<UUID 또는 null>" }
+```
+
+| code | 경우 |
+| --- | --- |
+| `COMMON_INVALID_INPUT` | 요청 형식 오류, 본문 규칙([CH-D006](decisions.md#1-확정-결정)) 위반 |
+| `BROADCAST_NOT_FOUND` | 없는 방송·삭제된 방송(구분하지 않음) |
+| `CHAT_BROADCAST_NOT_LIVE` | READY·INTERRUPTED·ENDED 방송 |
+| `CHAT_MESSAGE_ID_CONFLICT` | 같은 clientMessageId에 다른 방송·본문, 다른 방송 동시 전송의 멱등 키 제약 위반 |
+| `CHAT_SEND_BUSY` | 저장 잠금 대기 한도 초과(롤백 뒤, 다시 보내도 됨) |
+
+clientMessageId를 읽지 못했으면 null이다. 내부 예외 메시지·SQL·Stack Trace·인증 정보는 담지 않는다.
 
 ## 5. 경로 연결
 

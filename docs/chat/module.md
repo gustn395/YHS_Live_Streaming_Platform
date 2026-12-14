@@ -53,7 +53,7 @@
 
 ### 1.5 WebSocket/STOMP
 
-계약 원본은 [stomp-protocol.md](stomp-protocol.md)다. 연결 인증·출처 검증은 [CH-D015](decisions.md#1-확정-결정), 연결 중 재검증·오류 구분은 [CH-D016](decisions.md#1-확정-결정), Destination 인가는 [CH-D017](decisions.md#1-확정-결정), Topic 형식은 [CH-D018](decisions.md#1-확정-결정), 경로·검증은 [CH-D019](decisions.md#1-확정-결정)다. CH-BE-03은 인가 계층까지이고 SEND 처리기·저장·전파는 CH-BE-04다. 구성 요소 배치는 2장 As-Is "WebSocket 연결·인증·인가"에 있다.
+계약 원본은 [stomp-protocol.md](stomp-protocol.md)다. 연결 인증·출처 검증은 [CH-D015](decisions.md#1-확정-결정), 연결 중 재검증·오류 구분은 [CH-D016](decisions.md#1-확정-결정), Destination 인가는 [CH-D017](decisions.md#1-확정-결정), Topic 형식은 [CH-D018](decisions.md#1-확정-결정), 경로·검증은 [CH-D019](decisions.md#1-확정-결정)다. CH-BE-03은 인가 계층까지이고 SEND 처리기·저장·전파는 CH-BE-04다. CH-BE-04의 상태 판정은 [CH-D020](decisions.md#1-확정-결정), 저장 잠금 대기 한도는 [CH-D021](decisions.md#1-확정-결정), 개인 오류는 [CH-D022](decisions.md#1-확정-결정), 전송 요청 처리는 [CH-D023](decisions.md#1-확정-결정), 커밋 뒤 전파 실패는 [CH-D024](decisions.md#1-확정-결정)이고 처리 순서는 [stomp-protocol.md](stomp-protocol.md) 3.2절이다. 구성 요소 배치는 2장 As-Is "WebSocket 연결·인증·인가"에 있다.
 
 설계 세부(CH-BE-03 ④, 2026-12-14):
 
@@ -63,8 +63,8 @@
 
 ## 2. As-Is
 
-2026-12-14 CH-W04(CH-BE-03, Issue #149) 코드 기준. 기록 조회 REST와 WebSocket/STOMP 연결·인증·인가가 있고, SEND 처리기·저장 유스케이스·
-Topic 전파는 아직 없다(CH-BE-04).
+2026-12-14 CH-W05(CH-BE-04, Issue #153) 코드 기준. 기록 조회 REST, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
+오류)이 있다. 관리 기능·이벤트 소비·접속자 수는 아직 없다(CH-BE-05 이후).
 
 - 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`(공개 계약만), springdoc,
   `spring-boot-starter-websocket`·`spring-security-messaging`(CH-BE-03), 테스트용 data-jpa-test·Testcontainers PostgreSQL·Flyway(streaming과 같은 묶음).
@@ -74,25 +74,30 @@ Topic 전파는 아직 없다(CH-BE-04).
   `visibleContent()`는 논리 삭제면 빈 값. 논리 삭제 동작은 CH-BE-07). 생성 시각은 호출자가 `Instant`로 넘기고 마이크로초로 자른다(Entity는
   Clock에 의존하지 않는다). `BaseTimeEntity`를 쓰지 않아 `updated_at`이 없다.
 - app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findById`·`findHistory`). 모듈 안에서만 쓰며 공개 API가 아니다.
-  `ChatHistoryService`(기록 조회, 아래 "기록 조회"), `ChatHistoryPage`·`ChatHistoryItem`, `ChatErrorCode`(BROADCAST_NOT_FOUND),
+  `ChatHistoryService`(기록 조회, 아래 "기록 조회"), `ChatHistoryPage`·`ChatHistoryItem`(생성은 `ChatHistoryItem.of(메시지, 닉네임)` 하나로 기록 조회·전파가 같은 필드를 쓴다), `ChatErrorCode`(BROADCAST_NOT_FOUND·
+  BROADCAST_NOT_LIVE·MESSAGE_ID_CONFLICT·SEND_BUSY, 뒤의 셋은 STOMP 개인 오류 code로만 쓴다),
+  메시지 전송(아래 "메시지 전송": `ChatSendService`·`ChatSendCommand`·`ChatSendResult`·`ChatSendRejectedException`, 발행 포트
+  `ChatMessagePublisher`, 저장소 포트 예외 `ChatMessageLockTimeoutException`·`ChatMessageIdConflictException`, `ChatMessageProperties`),
   `ChatRetentionProperties`(`chat.retention.period`, 기본 30일, 0 이하 기동 실패, [CH-D013](decisions.md#1-확정-결정)),
   `ChatSubscriptionService`(구독 대상 확인: `findStatus`가 있으면 구독 가능, 상태 무관, [CH-D017](decisions.md#1-확정-결정) (1)).
 - in: `ApiV1ChatController`·`ApiV1ChatSpec`(Tag Chat)·`dto`(`ChatHistoryResponse`·`ChatMessageResponse`), `ChatPublicEndpoints`
   (`GET /api/v1/broadcasts/{id:\d+}/chats`와 WebSocket 핸드셰이크 `GET /ws/chat`만 공개).
-- in/websocket: 아래 "WebSocket 연결·인증·인가".
-- out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`. 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
+- in/websocket: 아래 "WebSocket 연결·인증·인가"와 "메시지 전송"(`ChatSendController`·`ChatSendRequest`·`ChatPersonalErrorSender`).
+- out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`, Topic 발행 `StompChatMessagePublisher`. 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
   before 유무로 JPQL 메서드 2개(`findLatestVisible`·`findVisibleBefore`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
-- 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`),
-  PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`),
+- 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`·
+  `ChatSendServiceTest`·`ChatMessagePropertiesTest`),
+  PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`·
+  `ChatMessageSendFailureIntegrationTest`·`ChatMessageConcurrentConflictIntegrationTest`),
   app 통합(`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
   `ChatOriginHandshakeInterceptorTest`·`ChatMessageAuthorizationManagerTest`·`ChatSendAuthenticationCheckTest`·`ChatStompErrorHandlerTest`),
-  app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`,
-  클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
+  app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`·
+  `chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
 
 **WebSocket 연결·인증·인가([CH-D015](decisions.md#1-확정-결정)~[CH-D017](decisions.md#1-확정-결정), CH-BE-03 ④ 설계 세부)**
 
 - `ChatWebSocketConfig`: `@EnableWebSocketMessageBroker`·`@EnableWebSocketSecurity`. 엔드포인트 `/ws/chat`(SockJS 없음), Simple Broker
-  `/topic`, 애플리케이션 접두어 `/app`. 오류 처리기는 `ChatStompErrorHandler`. `csrfChannelInterceptor` 빈(원값 비교 `CsrfChannelInterceptor`)으로
+  `/topic`·`/queue`(selector 헤더 필터 끔), 애플리케이션 접두어 `/app`, 사용자 Destination 접두어 `/user`. 오류 처리기는 `ChatStompErrorHandler`. `csrfChannelInterceptor` 빈(원값 비교 `CsrfChannelInterceptor`)으로
   Spring Security 기본 XOR 인터셉터를 바꾸고, `AuthorizationManager<Message<?>>` 빈으로 인가 규칙을 넣는다. 인바운드 채널 순서는 Spring Security가
   정한 SecurityContext → CSRF → 인가 그대로다(통합 테스트로 확인). HTTP CSRF 구성은 바꾸지 않았다.
 - 설정: `ChatWebSocketProperties`(`chat.websocket.allowed-origins` = 필수 환경변수 `CHAT_WEBSOCKET_ALLOWED_ORIGINS`, test 프로필은
@@ -101,8 +106,8 @@ Topic 전파는 아직 없다(CH-BE-04).
   [media-protocol.md](../streaming/media-protocol.md) 5.1·streaming `.env.example` 안내, 변수 설명 [backend/README.md](../../backend/README.md) 4장.
 - `ChatOriginHandshakeInterceptor`: Origin 헤더가 정확히 하나이고 그 값이 (설정 때 정규화한) 목록에 글자 그대로 있을 때만 통과, 아니면 403(들어온 값은 정규화하지 않으므로 대소문자·기본 port만 다른 값도 거부). Spring 기본 Origin 검사에도 같은 목록을 넣는다(우리 인터셉터 뒤에 실행).
 - `ChatMessageAuthorizationManager`: CONNECT는 허용하고 세션 속성에 "CONNECT 통과"를 표시한다(CSRF 인터셉터 뒤에 실행되므로 CSRF를 통과한
-  CONNECT만 표시된다). DISCONNECT·heartbeat는 바로 허용, 그 밖은 표시가 있을 때만. SUBSCRIBE는 `/topic/chat/{1 이상 정수}` + `ChatSubscriptionService`,
-  SEND는 `/app/chat/{1 이상 정수}/send` + `ChatSendAuthenticationCheck`, UNSUBSCRIBE는 허용, 나머지(ACK·NACK·BEGIN·COMMIT·ABORT, `/user/**` 등)는 거부.
+  CONNECT만 표시된다). DISCONNECT·heartbeat는 바로 허용, 그 밖은 표시가 있을 때만. SUBSCRIBE는 `/topic/chat/{1 이상 정수}` + `ChatSubscriptionService`
+  또는 정확히 `/user/queue/errors`이고 principal이 `AuthenticatedMember`인 로그인 연결([CH-D022](decisions.md#1-확정-결정) (5)), SEND는 `/app/chat/{1 이상 정수}/send` + `ChatSendAuthenticationCheck`, UNSUBSCRIBE는 허용, 나머지(ACK·NACK·BEGIN·COMMIT·ABORT, 개인 오류 큐 밖의 `/user/**` 등)는 거부.
   거부는 `ChatStompRejectedException(ErrorCode)`로 끝낸다. CONNECT 통과 표시 판정 `connected(headers)`는 ERROR 처리기도 같이 쓴다.
 - `ChatSendAuthenticationCheck`: principal `AuthenticatedMember`와 details `AccessTokenExpiry`가 아니면 실패, `clock.instant() ≥ expiresAt`이면
   실패(세션 저장소를 부르지 않음), `LoginSessionVerifier`가 ACTIVE가 아니면 실패. 저장소 장애 예외는 그대로 올린다.
@@ -120,12 +125,36 @@ Topic 전파는 아직 없다(CH-BE-04).
 - 키는 int4 2개 형태다. classid는 `0x43484154`(ASCII "CHAT")이고, objid는 방송 ID의 상위·하위 32비트 XOR이다(int 범위 안의 양수는 그대로).
   bigint 1개 키 공간(member 관리 변경 고정 키 등)과 겹치지 않는다. int4 2개 형태를 새로 쓰는 모듈은 이 classid와 다른 값을 써야 한다.
   접혀서 키가 같아진 두 방송은 서로 기다릴 뿐 데이터가 섞이거나 순서 보장이 깨지지 않는다.
-- 잠금 대기 시간 한도(`lock_timeout`)는 두지 않았다. CH-BE-04(CH-W05)에서 저장 트랜잭션·오류 형식과 함께 정하고 CH-BE-11에서 대기·처리량을 잰다.
+- 잠금 대기 한도([CH-D021](decisions.md#1-확정-결정)): `lockBroadcast`는 잠금 전에 `select set_config('lock_timeout', '<ms>ms', true)`(= `SET LOCAL`)로
+  이 트랜잭션의 한도를 정한다. 값은 `ChatMessageProperties.lockTimeoutMillis()`(`chat.message.lock-timeout`, 기본 2초, 밀리초 올림, 0 이하·overflow·
+  2147483647ms 초과는 기동 실패)이고 어댑터의 `@EnableConfigurationProperties`가 등록한다. 잠금·INSERT 예외의 원인 사슬에 SQLSTATE 55P03이 있으면
+  `ChatMessageLockTimeoutException`으로 바꾼다. 같은 멱등 키를 커밋하지 않은 다른 방송 트랜잭션의 UNIQUE 인덱스 대기도 같은 한도로 끝난다.
+  대기·처리량 측정은 CH-BE-11.
 - 멱등 판정 순서(CH-BE-01 S6 리뷰 반영): 호출자는 같은 트랜잭션에서 `lockBroadcast` → `findBySenderAndClientMessageId` → `matchRetry` →
   없을 때만 `append`를 부른다. 같은 방송의 동시 재전송은 늦은 쪽이 잠금을 기다린 뒤 먼저 커밋된 행을 보므로 기존 한 건이 된다. `append` 안의
   잠금 재획득은 같은 세션이라 막히지 않는다.
 - 다른 방송으로 같은 키가 동시에 오면 방송 잠금은 막지 못하고 `uk_chat_messages_sender_client_message` 위반이 난다. UNIQUE 제약을 마지막
-  방어선으로 두고 멱등 키 전용 잠금은 두지 않는다. 위반의 충돌 오류 변환과 트랜잭션 롤백은 CH-BE-04(CH-W05)가 처리하고 CH-T016으로 검증한다.
+  방어선으로 두고 멱등 키 전용 잠금은 두지 않는다. 어댑터는 SQLSTATE 23505이고 Hibernate가 알려 준 제약 이름이 `uk_chat_messages_sender_client_message`일
+  때만 `ChatMessageIdConflictException`으로 바꾸고, 다른 제약 위반·DB 오류는 그대로 던진다([CH-D022](decisions.md#1-확정-결정) (3)).
+
+**메시지 전송([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정), CH-BE-04 ④ 설계 세부 DQ1~DQ3)**
+
+- `ChatSendController`(`@MessageMapping("/chat/{broadcastId}/send")`): 인가 재검증 뒤 실행된다. 작성자는 `Principal`(`Authentication`)의
+  `AuthenticatedMember`에서만 정한다. 요청이 비었거나 clientMessageId가 없으면 개인 `COMMON_INVALID_INPUT`(id null). 본문 변환 실패
+  (`MessageConversionException`, JSON 오류·UUID 아님)도 개인 `COMMON_INVALID_INPUT`(id null)이고 본문을 다시 해석하지 않는다. 업무 실패
+  (`ChatSendRejectedException`)는 개인 오류(code, clientMessageId). 그 밖의 예외는 `ChatStompErrorHandler.codeFromCause`로 code를 정해
+  ERROR 프레임을 `clientOutboundChannel`로 보내고(연결 종료는 Spring), 내부 오류면 예외 종류만 ERROR 로그로 남긴다.
+- `ChatSendRequest`: `{clientMessageId(UUID), content}`, `@JsonIgnoreProperties(ignoreUnknown = true)`(이 DTO만).
+- `ChatPersonalErrorSender`: `convertAndSendToUser(sessionId, "/queue/errors", {code, clientMessageId}, simpSessionId=sessionId)`. 사용자 이름 인자와
+  `simpSessionId`가 같으면 `DefaultUserDestinationResolver`가 그 세션 하나(`/queue/errors-user{sessionId}`)로 보낸다(DQ1, spring-messaging 7.0.11
+  바이트코드와 app 통합 테스트로 확인). Principal 이름은 `AuthenticatedMember` record 문자열이라 memberId로는 대상을 찾을 수 없다.
+- `ChatSendService`(DQ3): 이미 트랜잭션 안에서 부르면 `IllegalTransactionStateException`. 본문을 먼저 `MessageContent.of`로 정규화·검증(위반은
+  `COMMON_INVALID_INPUT`, 저장소를 부르지 않음)한 뒤 `TransactionTemplate`으로 잠금 → 멱등 조회(같으면 조용한 성공 `DUPLICATE`, 다르면
+  `CHAT_MESSAGE_ID_CONFLICT`) → `findStatus`(없음·삭제 `BROADCAST_NOT_FOUND`, LIVE 아님 `CHAT_BROADCAST_NOT_LIVE`) → `append`(`clock.instant()`).
+  잠금 초과·멱등 키 제약 위반은 롤백 뒤 `CHAT_SEND_BUSY`(WARN, broadcastId만)·`CHAT_MESSAGE_ID_CONFLICT`. 커밋 뒤 닉네임을 `MemberQueryApi.findById`로
+  찾아 `ChatMessagePublisher`로 보낸다. 닉네임 없음·발행 실패는 `SENT`로 끝내고 WARN 1건(broadcastId·messageId만, 예외 미첨부)을 남긴다.
+- `StompChatMessagePublisher`: `/topic/chat/{broadcastId}`에 `{type: "CHAT_MESSAGE", data: ChatHistoryItem}`(기록 조회 항목과 같은 필드,
+  createdAt ISO-8601 UTC 마이크로초).
 
 **기록 조회([CH-D011](decisions.md#1-확정-결정)~[CH-D014](decisions.md#1-확정-결정), CH-BE-02 ④ 설계 세부)**
 

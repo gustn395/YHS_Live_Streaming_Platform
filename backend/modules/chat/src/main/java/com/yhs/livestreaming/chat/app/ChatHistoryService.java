@@ -108,9 +108,6 @@ public class ChatHistoryService {
                     + ", senderId=" + message.getSenderId() + ", messageId=" + message.getId());
         }
         // 조회 조건이 논리 삭제를 빼므로 본문은 항상 있다. 그래도 삭제 본문을 내보내지 않는 규칙(CH-D007 (3))을 거친다
-        String content = message.visibleContent().orElseThrow(() -> new IllegalStateException(
-                "deleted chat message in history: messageId=" + message.getId()));
-        return new ChatHistoryItem(message.getId(), message.getBroadcastId(), message.getSenderId(), nickname,
-                message.getMessageType(), content, message.getCreatedAt());
+        return ChatHistoryItem.of(message, nickname);
     }
 }

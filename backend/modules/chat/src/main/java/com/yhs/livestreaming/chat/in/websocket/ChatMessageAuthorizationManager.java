@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.chat.in.websocket;
 
 import com.yhs.livestreaming.chat.app.ChatSubscriptionService;
+import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -24,9 +25,10 @@ import org.springframework.security.core.Authentication;
  *         CONNECT에만 붙는다.</li>
  *     <li>DISCONNECT·heartbeat: Destination 검사 없이 허용한다.</li>
  *     <li>그 밖의 프레임은 CONNECT 통과 뒤에만 받는다. UNSUBSCRIBE는 Destination 검사 없이 허용한다.</li>
- *     <li>SUBSCRIBE: {@code /topic/chat/{id}}(1 이상 정수)이고 방송이 있을 때만. 비로그인 연결도 된다.</li>
+ *     <li>SUBSCRIBE: {@code /topic/chat/{id}}(1 이상 정수)이고 방송이 있을 때만. 비로그인 연결도 된다. 개인 오류 큐
+ *         {@code /user/queue/errors}는 로그인 연결만(CH-D022 (5)).</li>
  *     <li>SEND: {@code /app/chat/{id}/send}이고 로그인 연결이며 재검증({@link ChatSendAuthenticationCheck})을 통과할 때만.</li>
- *     <li>Destination 없는 SEND·SUBSCRIBE, {@code /user/**}(CH-BE-04 전), 지원하지 않는 명령(ACK·NACK·BEGIN·COMMIT·ABORT)은
+ *     <li>Destination 없는 SEND·SUBSCRIBE, 개인 오류 큐 밖의 {@code /user/**}, 지원하지 않는 명령(ACK·NACK·BEGIN·COMMIT·ABORT)은
  *         거부한다.</li>
  * </ul>
  *
@@ -38,6 +40,8 @@ class ChatMessageAuthorizationManager implements AuthorizationManager<Message<?>
 
     private static final Pattern TOPIC = Pattern.compile("/topic/chat/([1-9][0-9]{0,18})");
     private static final Pattern SEND = Pattern.compile("/app/chat/([1-9][0-9]{0,18})/send");
+    /** 개인 오류 큐(CH-D022 (5)). 정확히 이 경로만 허용하고 다른 {@code /user/**}는 거부한다. */
+    static final String PERSONAL_ERRORS = "/user/queue/errors";
     private static final AuthorizationDecision GRANTED = new AuthorizationDecision(true);
 
     private final ChatSubscriptionService subscriptions;
@@ -70,6 +74,12 @@ class ChatMessageAuthorizationManager implements AuthorizationManager<Message<?>
             return GRANTED;
         }
         if (type == SimpMessageType.SUBSCRIBE) {
+            if (PERSONAL_ERRORS.equals(destination)) {
+                if (!loggedIn(authentication.get())) {
+                    throw denied();
+                }
+                return GRANTED;
+            }
             long broadcastId = broadcastId(TOPIC, destination).orElseThrow(ChatMessageAuthorizationManager::denied);
             if (!subscriptions.isSubscribable(broadcastId)) {
                 throw denied();
@@ -103,6 +113,12 @@ class ChatMessageAuthorizationManager implements AuthorizationManager<Message<?>
     static boolean connected(MessageHeaders headers) {
         Map<String, Object> session = SimpMessageHeaderAccessor.getSessionAttributes(headers);
         return session != null && Boolean.TRUE.equals(session.get(CONNECTED_ATTRIBUTE));
+    }
+
+    /** 핸드셰이크에서 서버가 검증한 로그인 연결이다. 개인 오류 큐 구독에만 쓴다(재검증은 SEND마다 한다). */
+    private static boolean loggedIn(Authentication authentication) {
+        return authentication != null && authentication.isAuthenticated()
+                && authentication.getPrincipal() instanceof AuthenticatedMember;
     }
 
     private static ChatStompRejectedException denied() {
