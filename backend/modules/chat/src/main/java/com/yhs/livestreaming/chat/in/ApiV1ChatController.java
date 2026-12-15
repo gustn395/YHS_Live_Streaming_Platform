@@ -1,12 +1,16 @@
 package com.yhs.livestreaming.chat.in;
 
+import com.yhs.livestreaming.chat.app.ChatDeleteService;
 import com.yhs.livestreaming.chat.app.ChatHistoryService;
 import com.yhs.livestreaming.chat.in.dto.ChatHistoryResponse;
+import com.yhs.livestreaming.global.auth.AuthenticatedMember;
+import com.yhs.livestreaming.global.auth.CurrentMember;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
 import org.springframework.beans.propertyeditors.CustomNumberEditor;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.WebDataBinder;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.InitBinder;
@@ -17,16 +21,19 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
- * 채팅 기록 조회 REST(CH-W03). 공개 경로는 GET 숫자 방송 ID뿐이다({@link ChatPublicEndpoints}).
+ * 채팅 기록 조회(CH-W03)와 메시지 삭제(CH-W08) REST. 공개 경로는 GET 숫자 방송 ID뿐이고({@link ChatPublicEndpoints}), 삭제는 global 보안
+ * 체인이 인증·CSRF를 먼저 검사한다(G-D004, G-D014). 지우는 회원은 인증 주체에서만 꺼낸다.
  */
 @RestController
 @RequestMapping("/api/v1/broadcasts/{broadcastId:\\d+}/chats")
 public class ApiV1ChatController implements ApiV1ChatSpec {
 
     private final ChatHistoryService history;
+    private final ChatDeleteService deletion;
 
-    ApiV1ChatController(ChatHistoryService history) {
+    ApiV1ChatController(ChatHistoryService history, ChatDeleteService deletion) {
         this.history = history;
+        this.deletion = deletion;
     }
 
     /**
@@ -45,6 +52,14 @@ public class ApiV1ChatController implements ApiV1ChatSpec {
                                                           @RequestParam(required = false) Long before,
                                                           @RequestParam(required = false) Integer size) {
         return ResponseEntity.ok(ChatHistoryResponse.from(history.findHistory(broadcastId, before, size)));
+    }
+
+    @Override
+    @DeleteMapping("/{messageId:\\d+}")
+    public ResponseEntity<Void> delete(@PathVariable long broadcastId, @PathVariable long messageId,
+                                       @CurrentMember AuthenticatedMember me) {
+        deletion.delete(broadcastId, messageId, me.memberId());
+        return ResponseEntity.noContent().build();
     }
 
     /**

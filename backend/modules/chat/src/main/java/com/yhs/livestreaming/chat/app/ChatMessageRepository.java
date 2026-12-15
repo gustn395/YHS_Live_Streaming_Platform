@@ -30,6 +30,14 @@ public interface ChatMessageRepository {
     Optional<ChatMessage> findById(long id);
 
     /**
+     * 그 방송의 아직 삭제되지 않은 메시지에만 삭제 시각을 기록한다(CH-D034). 호출자 트랜잭션 안에서만 부른다(없으면 예외). 동시에 불러도
+     * 하나만 참을 받고 최초 시각이 유지된다. 이미 읽어 둔 {@link ChatMessage}의 삭제 시각은 갱신되지 않으므로 결과는 반환값으로만 판단한다.
+     *
+     * @return 이 호출이 삭제했으면 참, 바꾼 행이 없으면 거짓
+     */
+    boolean markDeleted(long broadcastId, long messageId, Instant deletedAt);
+
+    /**
      * 기록 조회 한 페이지(CH-D012·CH-D013). 방송의 메시지 중 논리 삭제되지 않았고 {@code created_at > expiryCutoff}인 것을 messageId
      * 내림차순으로 최대 {@code limit}건 돌려준다. {@code beforeMessageId}가 있으면 그보다 작은 ID만 본다. 제외 조건은 DB가 거른 뒤
      * limit을 적용하므로, 호출자는 size+1을 넘겨 다음 페이지 유무를 판단한다.

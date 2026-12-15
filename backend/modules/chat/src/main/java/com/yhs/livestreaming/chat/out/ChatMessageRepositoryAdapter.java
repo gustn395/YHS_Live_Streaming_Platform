@@ -81,6 +81,12 @@ public class ChatMessageRepositoryAdapter implements ChatMessageRepository {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean markDeleted(long broadcastId, long messageId, Instant deletedAt) {
+        return jpa.markDeleted(broadcastId, messageId, deletedAt) == 1;
+    }
+
+    @Override
     public List<ChatMessage> findHistory(long broadcastId, Long beforeMessageId, Instant expiryCutoff, int limit) {
         Limit max = Limit.of(limit);
         return beforeMessageId == null
