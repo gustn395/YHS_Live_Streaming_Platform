@@ -11,9 +11,12 @@ import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
 import { ReconnectCountdown } from '../../features/broadcast/ReconnectCountdown';
 import { DETAIL_POLL_MS } from '../../features/broadcast/useBroadcastDetail';
 import { startPlayback, type MediaConnectionState, type PlaybackOptions, type SessionCleanup } from '../../features/streaming/mediaConnection';
+import { CHAT_TEXT } from '../../features/chat/chatText';
 import { VIEWER_TEXT, WATCH_TEXT } from '../../features/streaming/watchText';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createFakeLocks } from '../../test/fakeLocks';
+import { chatMessage } from '../../test/chatHarness';
+import { FakeWebSocket, stompFrame } from '../../test/fakeStompSocket';
 import { server } from '../../test/msw/server';
 import { apiClient } from '../apiClient';
 import { AppProviders } from '../AppProviders';
@@ -64,6 +67,8 @@ let maxActive = 0;
 let playbackCalls: string[] = [];
 /** 시청자 수 요청(방송 ID). */
 let viewerCalls: string[] = [];
+/** 채팅 기록 요청(방송 ID). */
+let chatCalls: string[] = [];
 let closes: ReturnType<typeof vi.fn<() => Promise<SessionCleanup>>>[] = [];
 const play = vi.fn<() => Promise<void>>();
 
@@ -130,7 +135,12 @@ beforeEach(() => {
   maxActive = 0;
   playbackCalls = [];
   viewerCalls = [];
+  chatCalls = [];
   closes = [];
+  // 채팅 연결(FE-D142)은 가짜 소켓으로 바꾼다. 채팅을 다루지 않는 테스트에서는 열리지 않은 채로 둔다
+  FakeWebSocket.instances = [];
+  vi.stubGlobal('WebSocket', FakeWebSocket);
+  document.cookie = 'XSRF-TOKEN=test-token; path=/';
   play.mockReset().mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(play);
   start.mockReset().mockImplementation(() => {
@@ -148,6 +158,10 @@ beforeEach(() => {
       viewerCalls.push(String(params.id));
       return HttpResponse.json({ broadcastId: Number(params.id), viewerCount: 3 });
     }),
+    http.get('*/api/v1/broadcasts/:id/chats', ({ params }) => {
+      chatCalls.push(String(params.id));
+      return HttpResponse.json({ items: [], nextCursor: null, hasNext: false });
+    }),
   );
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date(at('10:06:00')));
@@ -155,6 +169,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
 });
@@ -1302,5 +1317,83 @@ describe('시청자 수 (FE-T102)', () => {
     expect(screen.queryByText(T.notFound)).toBeNull();
     expect(start).toHaveBeenCalledTimes(1);
     expect(closes[0]).not.toHaveBeenCalled();
+  });
+});
+
+describe('채팅 패널 (FE-T105, FE-D147)', () => {
+  const C = CHAT_TEXT;
+  const panel = () => screen.queryByRole('region', { name: C.title });
+  async function connect(socket: FakeWebSocket) {
+    await act(async () => {
+      socket.open();
+      socket.receive(stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }));
+    });
+    await settle();
+  }
+
+  it.each([
+    ['READY', {}],
+    ['LIVE', live],
+    ['INTERRUPTED', interrupted('10:08:00')],
+    ['ENDED', ended],
+  ])('%s 방송도 비로그인으로 구독하고 기록을 조회한다', async (_status, over) => {
+    onDetail(() => HttpResponse.json(body(5, over)));
+    renderApp('/broadcasts/5');
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await connect(FakeWebSocket.instances[0]!);
+    expect(FakeWebSocket.instances[0]!.headersOf('SUBSCRIBE').destination).toBe('/topic/chat/5');
+    await waitFor(() => expect(chatCalls).toEqual(['5']));
+    expect(await screen.findByText(C.empty)).toBeInTheDocument();
+  });
+
+  it('시청자 수 아래, 방송 정보 위에 있다', async () => {
+    onDetail(() => HttpResponse.json(body(5, live)));
+    renderApp('/broadcasts/5');
+    const viewers = await screen.findByText(VIEWER_TEXT.count(3));
+    const info = screen.getByText('설명 5');
+    expect(viewers.compareDocumentPosition(panel()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(panel()!.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('상세 갱신과 상태 변화에도 연결을 유지하고, 404면 패널을 없애고 연결을 정리한다', async () => {
+    onDetail((n) => (n === 1 ? HttpResponse.json(body(5, live)) : n === 2 ? HttpResponse.json(body(5, ended)) : notFound()));
+    const { user } = renderApp('/broadcasts/5');
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0]!;
+    await connect(socket);
+    await user.click(screen.getByRole('button', { name: T.refresh }));
+    await untilIdle();
+    expect(calls).toHaveLength(2);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(socket.commands()).not.toContain('UNSUBSCRIBE');
+
+    await user.click(screen.getByRole('button', { name: T.refresh }));
+    expect(await screen.findByText(T.notFound)).toBeInTheDocument();
+    expect(panel()).toBeNull();
+    expect(socket.commands()).toContain('UNSUBSCRIBE');
+  });
+
+  it('방송을 바꾸면 이전 연결을 정리하고, 이전 방송의 늦은 기록 응답은 섞이지 않는다', async () => {
+    const slow = deferred();
+    server.use(
+      http.get('*/api/v1/broadcasts/:id/chats', ({ params }) =>
+        params.id === '5'
+          ? slow.promise
+          : HttpResponse.json({ items: [chatMessage(20, { broadcastId: 6, content: '여섯 번째 방송 채팅' })], nextCursor: null, hasNext: false }),
+      ),
+    );
+    onDetail((_n, id) => HttpResponse.json(body(Number(id), live)));
+    const { router } = renderApp('/broadcasts/5');
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await connect(FakeWebSocket.instances[0]!);
+
+    await act(() => router.navigate('/broadcasts/6'));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+    expect(FakeWebSocket.instances[0]!.commands()).toContain('UNSUBSCRIBE');
+    await connect(FakeWebSocket.instances[1]!);
+    slow.resolve(HttpResponse.json({ items: [chatMessage(10, { broadcastId: 5, content: '다섯 번째 방송 채팅' })], nextCursor: null, hasNext: false }));
+    expect(await screen.findByText('여섯 번째 방송 채팅')).toBeInTheDocument();
+    await settle();
+    expect(screen.queryByText('다섯 번째 방송 채팅')).toBeNull();
   });
 });

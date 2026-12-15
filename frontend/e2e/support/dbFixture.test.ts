@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyBroadcastState, type DockerResult, type DockerRunner } from './dbFixture';
+import { applyBroadcastState, insertChatHistory, type DockerResult, type DockerRunner } from './dbFixture';
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: spawnMock }));
@@ -130,6 +130,37 @@ describe('applyBroadcastState', () => {
     const failure = applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'LIVE' }, run);
     await expect(failure).rejects.toThrow(/Fixture 결과 불명\(종료 코드 2\).*server closed.*down -v/s);
     await expect(failure).rejects.not.toThrow('롤백됨');
+  });
+});
+
+// E2E-21 이전 기록 준비(FE-D153 (2)). 대상 확인·실행·실패 구분은 applyBroadcastState와 같은 경로를 쓴다.
+describe('insertChatHistory', () => {
+  it('확인한 컨테이너에서 값은 psql 변수로만, SQL은 상수로 보낸다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await insertChatHistory({ broadcastId: 11, senderId: 7, count: 35 }, run);
+    expect(calls[1]?.args).toEqual([
+      'exec', '-i', CONTAINER_ID,
+      'psql', '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-U', 'yhs', '-d', 'yhs',
+      '-v', 'broadcast_id=11', '-v', 'sender_id=7', '-v', 'message_count=35',
+      '-f', '-',
+    ]);
+    expect(calls[1]?.input).toContain(":'message_count'");
+    expect(calls[1]?.input).not.toContain('35');
+  });
+
+  it.each([
+    ['방송 ID', { broadcastId: 0, senderId: 7, count: 1 }],
+    ['회원 ID', { broadcastId: 11, senderId: -1, count: 1 }],
+    ['메시지 수', { broadcastId: 11, senderId: 7, count: 1.5 }],
+  ])('%s가 양의 안전 정수가 아니면 docker를 부르지 않는다', async (_label, target) => {
+    const { run, calls } = recorder([]);
+    await expect(insertChatHistory(target, run)).rejects.toThrow('양의 안전 정수');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('psql 스크립트 오류면 롤백됐다고 실패한다', async () => {
+    const { run } = recorder([ONE_CONTAINER, { code: 3, stdout: '', stderr: 'ERROR:  Fixture 대상 방송 없음\n' }]);
+    await expect(insertChatHistory({ broadcastId: 11, senderId: 7, count: 1 }, run)).rejects.toThrow(/롤백됨.*대상 방송 없음/s);
   });
 });
 

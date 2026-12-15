@@ -7,7 +7,7 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
 | 구성 요소 | 설계 요지 | 근거 |
 | --- | --- | --- |
 | 공개 방송 목록 (BC-FE-01) | 공개 `/broadcasts`(인증 초기화를 기다리지 않음, 첫 화면·로그인 뒤 홈·앱 Header 링크). URL 쿼리(`keyword`, 1부터 `page`)가 조회 조건의 원본, 제출할 때 검색, 이동은 push·정규화는 replace. 상태 배지 글자·제목·닉네임·시작 시각, 수동 새로고침. 검색어는 Java strip 기준 검사, `none` 범위, 자동 재시도 없음, 늦은 응답 무시. 조회 중에는 마지막 성공 목록을 busy로 유지, 끝 버튼은 `aria-disabled`, 오류 때 포커스 이동 | [FE-D093](decisions.md#1-확정-결정)~[FE-D096](decisions.md#1-확정-결정), [FE-D098](decisions.md#1-확정-결정) |
-| 공개 방송 상세 (BC-FE-02) | 공개 `/broadcasts/:id`(인증 초기화 대기 없음, 유효한 숫자 id만 요청), 목록 제목 링크·목록 복귀 링크. 상태 배지 글자 4종과 상태별 시각. 시청 영역은 [FE streaming module 2.4](../streaming/module.md#24-시청-플레이어st-fe-04-fe-w19-issue-122)가 원본이다. READY·LIVE·INTERRUPTED 5초 polling(완료 뒤 예약·중첩 없음·탭 숨김 중단·ENDED 중지·실패 뒤 자동 재요청 없음)과 수동 새로고침. 재연결 남은 시간은 `reconnectDeadlineAt`−`Date.now()`(1초 갱신, 마감 절대 시각 병기), 0초 뒤 INTERRUPTED 유지·마감당 1회 조회. 404·갱신 실패 처리, 이탈·ID 변경 때 정리 | [FE-D100](../decisions.md#1-확정-결정)~[FE-D104](decisions.md#1-확정-결정) |
+| 공개 방송 상세 (BC-FE-02) | 공개 `/broadcasts/:id`(인증 초기화 대기 없음, 유효한 숫자 id만 요청), 목록 제목 링크·목록 복귀 링크. 상태 배지 글자 4종과 상태별 시각. 시청 영역은 [FE streaming module 2.4](../streaming/module.md#24-시청-플레이어st-fe-04-fe-w19-issue-122)가 원본이다. 채팅 패널(시청자 수 아래·방송 정보 위)은 [FE chat module 1.2](../chat/module.md#12-채팅-패널-ch-fe-02)가 원본이다(CH-FE-02 #158). READY·LIVE·INTERRUPTED 5초 polling(완료 뒤 예약·중첩 없음·탭 숨김 중단·ENDED 중지·실패 뒤 자동 재요청 없음)과 수동 새로고침. 재연결 남은 시간은 `reconnectDeadlineAt`−`Date.now()`(1초 갱신, 마감 절대 시각 병기), 0초 뒤 INTERRUPTED 유지·마감당 1회 조회. 404·갱신 실패 처리, 이탈·ID 변경 때 정리 | [FE-D100](../decisions.md#1-확정-결정)~[FE-D104](decisions.md#1-확정-결정) |
 
 ## 2. As-Is
 
