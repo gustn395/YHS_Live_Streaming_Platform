@@ -16,7 +16,8 @@ const lines = () => within(log()).queryAllByRole('listitem');
 const texts = () => lines().map((li) => li.querySelector('[data-part="content"]')!.textContent);
 const bottom = () => lines().length * LINE - VIEW;
 const button = (name: string) => screen.queryByRole('button', { name });
-const notices = () => screen.getAllByRole('status').map((el) => el.textContent);
+/** 연결 종료와 조회 실패 안내(그 아래 삭제·전송 안내는 ChatComposer.test.tsx). */
+const notices = () => screen.getAllByRole('status').slice(0, 2).map((el) => el.textContent);
 
 function scrollTo(top: number) {
   log().scrollTop = top;
@@ -25,7 +26,7 @@ function scrollTo(top: number) {
 const descending = (from: number, count: number) => Array.from({ length: count }, (_, i) => from - i);
 
 async function open(ids = descending(120, 20), older = true) {
-  render(<ChatPanel client={chat.client} broadcastId={7} />, { wrapper: chat.wrapper });
+  render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" />, { wrapper: chat.wrapper });
   await act(() => vi.advanceTimersByTimeAsync(0));
   await chat.connect();
   await chat.calls[0]!.resolve(historyPage(ids, older));
@@ -72,7 +73,7 @@ describe('메시지 표시 (FE-D152)', () => {
   });
 
   it('첫 조회 중에는 불러오는 중을, 메시지가 없으면 빈 안내를 보인다', async () => {
-    render(<ChatPanel client={chat.client} broadcastId={7} />, { wrapper: chat.wrapper });
+    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" />, { wrapper: chat.wrapper });
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(log()).toHaveTextContent(T.loading);
     await chat.connect();
@@ -204,7 +205,7 @@ describe('실패 안내 (FE-D151·FE-D152)', () => {
   });
 
   it('최신 조회가 실패하면 연결과 따로 안내하고 다시 시도한다', async () => {
-    render(<ChatPanel client={chat.client} broadcastId={7} />, { wrapper: chat.wrapper });
+    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" />, { wrapper: chat.wrapper });
     await act(() => vi.advanceTimersByTimeAsync(0));
     await chat.connect();
     await chat.calls[0]!.reject();
@@ -232,7 +233,7 @@ describe('실패 안내 (FE-D151·FE-D152)', () => {
   });
 
   it('최신 조회 실패를 안내하는 중에도 이전 기록 조회 실패를 안내한다', async () => {
-    render(<ChatPanel client={chat.client} broadcastId={7} />, { wrapper: chat.wrapper });
+    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" />, { wrapper: chat.wrapper });
     await act(() => vi.advanceTimersByTimeAsync(HISTORY_WAIT_MS));
     await chat.calls[0]!.resolve(historyPage([2, 1], true));
     await chat.connect();

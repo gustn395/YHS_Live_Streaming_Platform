@@ -85,3 +85,66 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+.composer {
+  margin-top: var(--space-2);
+}
+
+.inputRow {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* flex 항목이 320px에서 버튼을 밀어내지 않게 줄어들 수 있게 한다(FE-D028) */
+.input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+}
+
+.input:focus-visible,
+.lineButton:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  margin: var(--space-1) 0;
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.lineButton {
+  min-width: 44px;
+  min-height: 32px;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-brand);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.lineButton[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

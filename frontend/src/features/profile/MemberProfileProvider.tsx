@@ -18,7 +18,7 @@ interface ActiveRequest {
 }
 
 /**
- * 앱 레이아웃 범위의 공유 회원 프로필(FE-D056). 인증 Provider와 principal에는 아무것도 저장하지 않고, 인증 종료는
+ * 감싼 범위가 공유하는 회원 프로필. 앱 레이아웃(FE-D056)과 방송 상세의 채팅 패널(FE-D159 (6))이 각각 감싼다. 인증 Provider와 principal에는 아무것도 저장하지 않고, 인증 종료는
  * `reportSessionEnd`로 알리기만 한다(FE-D057 (3)). 프로필은 이 컴포넌트의 메모리에만 있다.
  */
 export function MemberProfileProvider({ client, children }: { client: ApiClient; children: ReactNode }) {

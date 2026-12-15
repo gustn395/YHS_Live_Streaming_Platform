@@ -1,7 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { fetchChatHistory } from './chatApi';
-import { addLiveMessage, EMPTY_CHAT_LOG, mergeLatestPage, mergeOlderPage, trimChatLog, type ChatLog } from './chatLog';
+import { fetchChatHistory, type ChatMessage } from './chatApi';
+import {
+  addConfirmedMessage,
+  addLiveMessage,
+  EMPTY_CHAT_LOG,
+  mergeLatestPage,
+  mergeOlderPage,
+  removeMessage,
+  trimChatLog,
+  type ChatLog,
+} from './chatLog';
+import type { ChatSendChannel, ChatSendListener } from './useChatComposer';
 import { useChatConnection, type ChatConnectionView } from './useChatConnection';
 
 /** 구독을 기다리는 한도. 넘으면 기록부터 보인다(FE-D148 (2)). */
@@ -10,6 +20,12 @@ export const HISTORY_WAIT_MS = 3_000;
 export interface ChatLogView {
   log: ChatLog;
   connection: ChatConnectionView;
+  /** 로그인 연결이면 true, 읽기 전용이면 false, 연결하기 전이면 null(FE-D159). */
+  member: boolean | null;
+  /** 입력 영역이 쓰는 전송 통로. */
+  channel: ChatSendChannel;
+  /** 삭제된 메시지를 목록에서 없애고 다시 보이지 않게 한다(FE-D160). */
+  remove: (messageId: number) => void;
   /** 최신 페이지 조회. 첫 조회 전에는 loading이다. */
   latest: 'loading' | 'idle' | 'failed';
   /** 이전 기록 조회. */
@@ -35,10 +51,29 @@ export function useChatLog(client: ApiClient, broadcastId: number): ChatLogView 
   const olderRef = useRef<AbortController | null>(null);
   const requestedRef = useRef(false);
 
-  const connection = useChatConnection(client, broadcastId, (event) => {
-    // 삭제 알림 반영은 CH-FE-03이다
-    if (event.type === 'CHAT_MESSAGE') setLog((current) => addLiveMessage(current, event.message));
+  const listenerRef = useRef<ChatSendListener | null>(null);
+  const remove = useCallback((messageId: number) => setLog((current) => removeMessage(current, messageId)), []);
+  const { view: connection, member, send } = useChatConnection(client, broadcastId, {
+    onEvent: (event) => {
+      if (event.type === 'MESSAGE_DELETED') {
+        remove(event.messageId);
+        return;
+      }
+      listenerRef.current?.onMessage(event.message);
+      setLog((current) => addLiveMessage(current, event.message));
+    },
+    onSendError: (error) => listenerRef.current?.onSendError(error),
   });
+
+  const listen = useCallback((listener: ChatSendListener) => {
+    listenerRef.current = listener;
+    return () => {
+      if (listenerRef.current === listener) listenerRef.current = null;
+    };
+  }, []);
+  const addConfirmed = useCallback((message: ChatMessage) => setLog((current) => addConfirmedMessage(current, message)), []);
+  const { maxSeen } = log;
+  const channel = useMemo(() => ({ send, listen, maxSeen, addConfirmed }), [send, listen, maxSeen, addConfirmed]);
 
   const loadLatest = useCallback(() => {
     latestRef.current?.abort();
@@ -108,5 +143,5 @@ export function useChatLog(client: ApiClient, broadcastId: number): ChatLogView 
 
   const trim = useCallback(() => setLog(trimChatLog), []);
 
-  return { log, connection, latest, older, retryLatest, loadOlder, trim };
+  return { log, connection, member, channel, remove, latest, older, retryLatest, loadOlder, trim };
 }

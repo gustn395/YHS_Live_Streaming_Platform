@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createApiClient } from '../../shared/api/apiClient';
 import { isApiError } from '../../shared/api/apiError';
 import { server } from '../../test/msw/server';
-import { fetchChatHistory } from './chatApi';
+import { deleteChatMessage, fetchChatHistory } from './chatApi';
 
 // FE-T104: 기록 조회는 공통 REST Client로 부르고(FE-D007) 응답 형식은 CH-D012 (4)다.
 const ITEM = {
@@ -79,5 +79,46 @@ describe('fetchChatHistory', () => {
     );
 
     expect(await failureOf(fetchChatHistory(createApiClient(), 10))).toMatchObject({ kind: 'http', status: 404 });
+  });
+});
+
+// FE-T106: 삭제 요청(FE-D160, CH-D034·CH-D035). 현재 인증에 의존하므로 session 범위다.
+describe('deleteChatMessage', () => {
+  function sessionClient() {
+    const client = createApiClient();
+    client.attachAuthBridge({ currentEpoch: () => 1, sessionSignal: () => new AbortController().signal, recoverSession: () => Promise.resolve('unavailable') });
+    return client;
+  }
+  const problem = (status: number, code: string) => () =>
+    HttpResponse.json({ status, code }, { status, headers: { 'Content-Type': 'application/problem+json' } });
+
+  it('CSRF 토큰을 싣고 DELETE하며, 204와 이미 없는 메시지(404)는 모두 성공이다', async () => {
+    document.cookie = 'XSRF-TOKEN=test-token; path=/';
+    let csrf: string | null = null;
+    server.use(
+      http.delete(`${CHATS}/:messageId`, ({ request, params }) => {
+        csrf = request.headers.get('X-XSRF-TOKEN');
+        return params.messageId === '1001' ? new HttpResponse(null, { status: 204 }) : problem(404, 'CHAT_MESSAGE_NOT_FOUND')();
+      }),
+    );
+    await expect(deleteChatMessage(sessionClient(), 10, 1001)).resolves.toBeUndefined();
+    expect(csrf).toBe('test-token');
+    await expect(deleteChatMessage(sessionClient(), 10, 1002)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    [404, 'BROADCAST_NOT_FOUND'],
+    [403, 'AUTH_ACCESS_DENIED'],
+    [500, 'COMMON_INTERNAL_ERROR'],
+  ])('%s %s는 실패다', async (status, code) => {
+    document.cookie = 'XSRF-TOKEN=test-token; path=/';
+    server.use(http.delete(`${CHATS}/:messageId`, problem(status, code)));
+    expect(await failureOf(deleteChatMessage(sessionClient(), 10, 1001))).toMatchObject({ kind: 'http', status, problem: { code } });
+  });
+
+  it('204가 아닌 2xx는 계약 위반으로 실패한다', async () => {
+    document.cookie = 'XSRF-TOKEN=test-token; path=/';
+    server.use(http.delete(`${CHATS}/:messageId`, () => HttpResponse.json({}, { status: 200 })));
+    expect(await failureOf(deleteChatMessage(sessionClient(), 10, 1001))).toMatchObject({ kind: 'invalid-response' });
   });
 });

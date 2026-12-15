@@ -75,3 +75,50 @@ GitHub 공개 API로 조회한 push 실행 결과다.
 | build(Commit 직전) | `npm run build` | 성공(exit 0). 500 kB 크기 경고는 그대로 |
 | 미실행 | — | 전체 Vitest(Chat 단위만 실행), 다른 E2E |
 | 남은 한계(이번 수정 전부터, 심각도 낮음) | 임시 확인 테스트(삭제함) | (1) 최신 조회가 실패한 채 실시간 메시지가 500건을 넘고 그 안에 늦게 전파된 작은 ID가 있으면 이전 기록 커서가 그 사이를 건너뛴다. 이때 보이는 "다시 시도"가 성공하면 커서가 새 페이지 값으로 바뀌어 회복된다. (2) 교체로 내린 기록과 같은 메시지가 뒤늦게 실시간으로 오면 "새 메시지" 버튼이 나올 수 있다 |
+
+### 2026-12-15 CH-FE-03(Issue #168) 메시지 작성·삭제·오류 처리 — 브랜치 `feature/168-frontend-chat-compose`, 기준 커밋 33841d3 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED·GREEN 목록·전송 함수 | `npx vitest run src/features/chat/chatSend.test.ts src/features/chat/chatLog.test.ts` | 새 함수 없음으로 10건과 `chatSend.test.ts` 파일 실패 → 구현 뒤 통과 |
+| RED·GREEN 연결·삭제 API | 같은 폴더의 `chatConnection`·`chatApi` 테스트 | 새 9건 실패(함수 없음) → 통과 |
+| RED·GREEN 회원 확인 Hook | `npx vitest run src/features/chat/useChatConnection.test.tsx` | 12건 실패(반환 형태 변경과 확인 대기·읽기 전용 구분 없음) → 통과 |
+| RED·GREEN 작성·삭제 화면 | `npx vitest run src/features/chat/ChatComposer.test.tsx` | 상수만 둔 상태에서 49건 모두 실패(입력창·삭제 버튼 없음) → 통과 |
+| RED·GREEN 방송 상세 | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | `MemberProfileProvider`가 없어 실패 → 화면을 감싼 뒤 새 3건만 실패 |
+| S4 원인 | 위 3건 중 갱신 테스트를 `-t "만료됐으면"`으로 반복, 임시 로그(원복) | 테스트의 Refresh 응답이 계약과 달랐다(본문 없음, `accessTokenExpiresAt` 누락). 공통 절차가 결과 불명으로 처리해 읽기 전용으로 연결한 것은 정상 동작이다. 나머지 2건은 회원 불일치 테스트가 남긴 재인증 표시(브라우저 저장소)가 다음 테스트로 넘어간 것. 모두 테스트 코드 수정, 제품 코드 수정 없음 |
+| 검출력 확인(일부러 깨기, 원복) | 변형마다 `npx vitest run src/features/chat` | 20건 모두 실패로 잡음(삭제 ID 검사, 최대 ID 기준, 확인 조회 병합, `trim()`·UTF-16 길이, 재시도 ID, null 오류, ID 충돌, 이전 요청의 오류, 고치던 내용 보호, 정리, 회원 전환, 한글 조합, LIVE·읽기 전용·확인 대기 조건, 삭제 버튼 권한 등) |
+| 로컬 E2E(승인 범위: 채팅, 리뷰 반영 전 코드) | CH-FE-02와 같은 실행 조건(`vite preview` 4173), `npx playwright test --grep "E2E-(20\|21\|22)"` | 3건 통과(45.1s): E2E-20 21.4s, E2E-21 8.5s, E2E-22 11.3s. 끝난 뒤 프로세스 종료, 컨테이너는 중지(삭제하지 않음) |
+| 비로그인 SEND 차단(Backend 기존 테스트) | `:app:test --tests '*ChatWebSocketIntegrationTest' --tests '*ChatMessageSendIntegrationTest'` | 34건·30건 통과. Backend 코드 변경 없음 |
+| 화면 확인 | preview + 흉내 낸 응답, 320px·1100px | 페이지·목록 가로 넘침 0(삭제 확인, 다시 보내기, 긴 본문, 비로그인 안내) |
+| S5(Phase 3 완료 전) | `npx eslint .`, `npx tsc -b --noEmit`, `npx vitest run` | 오류 0 / 0. 전체 Vitest 2001건은 3회 중 1회 통과, 2회는 1건씩 실패: `AuthProvider.test.tsx` "retry를 연달아 두 번"(이전에도 기록된 간헐 실패, 단독 6회는 모두 통과), `SignupForm.test.tsx` 5초 시간 초과. 둘 다 바꾸지 않은 파일이고 원인은 미확인 |
+| 리뷰 반영 RED·GREEN | `npx vitest run src/features/chat` | 새 테스트 5건이 모두 실패한 뒤 수정으로 통과: 같은 ID의 늦은 오류 뒤 도착한 메시지, 결과를 모르는 동안의 null 오류 안내, 초기화 실패 때 읽기 전용 연결, 확인 조회로 넣은 메시지 보존, 회원 전환 때 삭제 확인·실패 안내 폐기 |
+| 리뷰 반영 뒤 S5 | lint / typecheck / 채팅·방송 상세 / `npx vitest run --maxWorkers=4` | 0 / 0 / 305건 통과 / 1회차(마지막 수정 전)는 2005건 중 `eslintBoundaries.test.ts` 1건 5초 시간 초과, 2회차(수정 뒤)는 102파일 2006건 통과 |
+| 이전 세대의 삭제 응답 | `npx vitest run src/features/chat/ChatComposer.test.tsx` | 취소된 이전 회원의 삭제 응답이 새 회원의 확인 상태·안내를 바꾸지 않는 테스트 추가, 54건 통과. 취소 처리를 빼면 이 테스트만 실패(원복). 응답을 `canceled`로 버리는 것은 기존 `apiClient.session.test.ts`가 검증한다 |
+| 로컬 E2E 재실행(리뷰 반영 뒤) | 위와 같은 조건과 명령. 이전 `yhs-e2e` 컨테이너 3개는 승인 뒤 삭제 | 3건 통과(40.5s): E2E-20 22.3s, E2E-21 6.2s, E2E-22 8.8s. 끝난 뒤 컨테이너는 중지 |
+| Commit 직전 build | `npm run build` | 종료 코드 0(`check-dist` 가안 표지 없음). 500kB 초과 청크 경고 있음 |
+| main 병합본 검증(#167 1bb4bef 반영, 기능 커밋 8b79c8f) | lint / typecheck / 채팅·프로필·방송 상세 Vitest / `npm run build` / Backend 채팅 통합 테스트 2개 클래스 / E2E-20~22 | 0 / 0 / 356건 통과 / 0 / 34건·30건 통과 / 3건 통과(36.2s). 충돌은 `docs/chat/PROGRESS.md`의 이웃한 행 하나였고 양쪽 내용을 보존했다. 전체 Vitest는 병합본에서 다시 실행하지 않았다(#167은 frontend를 바꾸지 않음) |
+| 범위 밖 간헐 실패 | — | `AuthProvider`·`SignupForm`·`eslintBoundaries` 테스트의 간헐 실패는 원인 미확정. 사용자 결정으로 추가 재현·수정을 하지 않았고 CI 작업자 수·시간 제한도 바꾸지 않았다 |
+| 미실행 | — | 로컬 Full E2E 22건(④ 승인 범위는 위 3건), 실제 모바일 기기의 한글 입력기, GitHub CI(PR 이후) |
+
+### 2026-12-15 CH-FE-03 PR 리뷰 반영(CodeRabbit 5건, 모두 수용) — 기준 커밋 229d932 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED·GREEN 삭제 ID·포커스·재시도 오류 | `npx vitest run src/features/chat` | 새 10건 중 6건 실패(삭제 알림만 받은 ID의 기준 반영 2건, 인증 복원 때 포커스 이동, 결과 미확정 재시도의 개인 오류 3건: 타이머 대기 중·조회 진행 중·끝내 찾지 못함) → 수정 뒤 모두 통과. 나머지 4건은 기존 동작을 지키는 확인이라 처음부터 통과 |
+| 공백 제거 | 위와 같음 | 결과가 같아야 하는 변경이라 실패하는 기능 테스트는 없다. BMP 전체 문자의 결과가 수정 전후 같은 테스트로 통과. 일회성 확인: 가운데 공백 2만·4만 자에서 기존 445ms·2124ms, 수정 뒤 1ms 미만 |
+| RED·GREEN 가입 제한 | 로컬 Backend에 가입 API 호출 | 기본 제한에서 22회 중 201 20건·429 2건 → `MEMBER_LIMITS_SIGNUP_MAX=100`으로 다시 기동하면 같은 창에서 201 |
+| 로컬 Full E2E(1회, 마지막 수정 전 코드) | `vite preview` 4173, HIBP·OIDC 스텁, `npx playwright test` | **22건 통과(5.3분)**. HIBP `ok` 24·`unexpected` 0, OIDC authorization 3·denied 1·token 2·jwks 2·`unexpected` 0. 이전 실행의 컨테이너를 지우지 않고 다시 시작해 DB에 이전 테스트 데이터가 남은 상태였다(test-spec 3장의 `down -v`와 다른 점). 끝난 뒤 컨테이너는 중지 |
+| lint·typecheck·전체 Vitest | `npx eslint .`, `npx tsc -b --noEmit`, `npx vitest run --maxWorkers=4` | 0 / 0 / 102파일 2017건 통과 |
+| 자체 리뷰(S6) 반영 RED·GREEN | `npx vitest run src/features/chat/chatLog.test.ts` | 기록을 받기 전에 삭제 알림으로 안 ID가 처음 생기는 기준에 빠지는 결함 1건 실패 → 수정 뒤 통과 |
+| 최종 코드 검증 | `npx eslint .`, `npx tsc -b --noEmit`, `npx vitest run --maxWorkers=4`, `npm run build` | 0 / 0 / 102파일 2018건 통과 / 0(500kB 초과 청크 경고). 마지막 수정(기준이 처음 생길 때 삭제 ID 포함)과 그 테스트가 이 실행에 들어 있다. 위 Full E2E는 이 수정 전 코드의 결과이고 다시 실행하지 않았다(사용자 결정) |
+| 남은 한계 | — | 기록도 실시간 메시지도 받기 전에는 삭제 알림만으로 기준을 만들지 않는다(오래된 ID의 삭제로 조회 추정이 열리는 것을 막음). 이 상태에서 보낸 전송은 삭제된 같은 문구의 메시지가 늦게 오면 성공으로 볼 수 있다. Full E2E의 로그인 28회·OTP 27회 안팎은 기본 제한 30회에 가깝다 |
+| 미실행 | — | 실제 모바일 기기의 한글 입력기, GitHub CI(Push 이후) |
+
+### 2026-12-15 CH-FE-03 PR 리뷰 반영(CodeRabbit 2차 2건: 수용 1, 제외 1) — 기준 커밋 3c93173 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED·GREEN 늦은 성공의 복원 데이터 | `npx vitest run src/features/chat` | 고치는 동안 늦게 성공하면 보낸 내용을 보관하지 않는 결함([FE-D156](decisions.md#1-확정-결정) (1)) 1건 실패 → 수정 뒤 통과. 작성 중인 내용은 그대로 둔다 |
+| 제외: 삭제된 ID의 메시지를 전송 판정에 전달하지 않기 | 제안을 임시 적용하고 위 명령 실행(원복) | 화면에 다시 보이지 않는 것([FE-D160](decisions.md#1-확정-결정) (4))과 저장 성공 추정([FE-D155](decisions.md#1-확정-결정) (2))은 별개다. 내 메시지의 삭제 알림이 먼저 와도 저장된 것이므로 성공이고, 거르면 조회로도 찾을 수 없어 결과 불명이 된다. 이 동작을 지키는 테스트를 더했고 제안을 적용하면 실패한다. 전송 전에 안 삭제 ID는 `maxSeen` 기준으로 제외된다(기준이 없는 동안의 한계는 위 1차 반영 표의 "남은 한계") |
+| 최종 검증 | `npx eslint .`, `npx tsc -b --noEmit`, 채팅·방송 상세 Vitest, `npx vitest run --maxWorkers=4`, `npm run build` | 0 / 0 / 319건 통과 / 102파일 2020건 통과 / 0(500kB 초과 청크 경고) |
+| 미실행 | — | Full E2E(사용자 결정으로 다시 실행하지 않음. 위 22건은 이 수정 전 코드의 결과), 실제 모바일 기기의 한글 입력기, GitHub CI(Push 이후) |

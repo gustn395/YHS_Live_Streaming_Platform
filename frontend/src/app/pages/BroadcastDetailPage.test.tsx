@@ -6,6 +6,7 @@ import { createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthAdapter } from '../../features/auth/authAdapter';
 import { createMemberAuthAdapter } from '../../features/auth/memberAuthAdapter';
+import { safeRedirect } from '../../features/auth/safeRedirect';
 import { unavailableAuthAdapter } from '../../features/auth/unavailableAuthAdapter';
 import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
 import { ReconnectCountdown } from '../../features/broadcast/ReconnectCountdown';
@@ -1395,5 +1396,123 @@ describe('채팅 패널 (FE-T105, FE-D147)', () => {
     expect(await screen.findByText('여섯 번째 방송 채팅')).toBeInTheDocument();
     await settle();
     expect(screen.queryByText('다섯 번째 방송 채팅')).toBeNull();
+  });
+
+  it('비로그인은 이 방송으로 돌아오는 로그인 링크를 보고, 그 주소는 기존 검증을 통과한다', async () => {
+    onDetail(() => HttpResponse.json(body(5, live)));
+    const { router, user } = renderApp('/broadcasts/5?from=list');
+    const link = await screen.findByRole('link', { name: C.login });
+    const href = new URL(link.getAttribute('href')!, window.location.origin);
+    expect(href.pathname).toBe('/login');
+    expect(safeRedirect(href.searchParams.get('from'), window.location.origin)).toBe('/broadcasts/5?from=list');
+    await user.click(link);
+    expect(location(router)).toBe('/login?from=%2Fbroadcasts%2F5%3Ffrom%3Dlist');
+  });
+
+  // FE-T106·FE-D159: 실제 인증 어댑터·공통 Client·MemberProfileProvider로 연결 전 확인을 본다
+  describe('로그인 상태', () => {
+    const profile = (memberId = 7) =>
+      HttpResponse.json({ memberId, accountType: 'LOCAL', username: 'u', email: 'u@example.com', emailVerified: true, nickname: '닉', role: 'USER', accountStatus: 'ACTIVE' });
+    const unauthenticated = () => HttpResponse.json({ status: 401, code: 'AUTH_UNAUTHENTICATED' }, { status: 401, headers: PROBLEM });
+    // 회원 불일치는 재인증 필요 표시를 브라우저 저장소에 남긴다(FE-D049). 다음 테스트로 넘기지 않는다
+    afterEach(() => {
+      sessionStorage.clear();
+      localStorage.clear();
+    });
+    const queue = (socket: FakeWebSocket) => socket.sent.some((frame) => frame.includes('destination:/user/queue/errors'));
+
+    /** 로그인 상태로 `/app`에 있다가 방송 상세로 간다. 그 뒤의 `/me` 응답을 next가 정한다(n은 1부터). */
+    async function openLoggedIn(next: (n: number) => Response | Promise<Response>) {
+      let armed = false;
+      const counts = { me: 0, refresh: 0 };
+      server.use(
+        http.get(ME, () => {
+          if (!armed) return profile();
+          counts.me += 1;
+          return next(counts.me);
+        }),
+        http.post(REFRESH, () => {
+          counts.refresh += 1;
+          return HttpResponse.json({ memberId: 7, role: 'USER', accessTokenExpiresAt: at('10:21:00') });
+        }),
+      );
+      onDetail((_n, id) => HttpResponse.json(body(Number(id), live)));
+      const fake = createFakeBroadcastChannelClass();
+      const adapter = createMemberAuthAdapter({ client: apiClient, locks: createFakeLocks() as unknown as LockManager, Channel: fake.Channel });
+      const app = renderApp('/app', adapter);
+      expect(await screen.findByText('닉')).toBeInTheDocument();
+      await settle();
+      armed = true;
+      await act(() => app.router.navigate('/broadcasts/5'));
+      return { ...app, counts };
+    }
+
+    it('회원 확인이 끝난 뒤 로그인 연결을 열고, LIVE면 입력할 수 있다', async () => {
+      const slow = deferred();
+      const { counts } = await openLoggedIn(() => slow.promise);
+      await screen.findByRole('textbox', { name: C.input });
+      await settle();
+      expect(FakeWebSocket.instances).toHaveLength(0);
+      slow.resolve(profile());
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      await connect(FakeWebSocket.instances[0]!);
+      expect(queue(FakeWebSocket.instances[0]!)).toBe(true);
+      expect(counts).toEqual({ me: 1, refresh: 0 });
+      expect(screen.queryByText(C.connecting)).toBeNull();
+    });
+
+    it('만료됐으면 공통 절차로 한 번 갱신한 뒤 로그인 연결을 연다', async () => {
+      const { counts } = await openLoggedIn((n) => (n <= 2 ? unauthenticated() : profile()));
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      await connect(FakeWebSocket.instances[0]!);
+      expect(counts.refresh).toBe(1);
+      expect(queue(FakeWebSocket.instances[0]!)).toBe(true);
+    });
+
+    it('일시적 오류면 로그인 상태를 유지하고 읽기 전용으로 연결한다', async () => {
+      const { counts } = await openLoggedIn(serverError);
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      await connect(FakeWebSocket.instances[0]!);
+      expect(queue(FakeWebSocket.instances[0]!)).toBe(false);
+      expect(await screen.findByText(C.readOnly)).toBeInTheDocument();
+      expect(screen.queryByText(C.loginRequired)).toBeNull();
+      expect(counts.refresh).toBe(0);
+    });
+
+    it('다른 회원으로 바뀌었으면 기존 정책대로 인증을 끝내고 비로그인으로 연결한다', async () => {
+      await openLoggedIn(() => profile(8));
+      expect(await screen.findByText(C.loginRequired)).toBeInTheDocument();
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      await connect(FakeWebSocket.instances[0]!);
+      expect(queue(FakeWebSocket.instances[0]!)).toBe(false);
+    });
+
+    it('확인 중에 방송을 바꾸면 이전 확인 응답으로 연결하지 않는다', async () => {
+      const slow = deferred();
+      const { router } = await openLoggedIn((n) => (n === 1 ? slow.promise : profile()));
+      await screen.findByRole('textbox', { name: C.input });
+      await act(() => router.navigate('/broadcasts/6'));
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      await connect(FakeWebSocket.instances[0]!);
+      slow.resolve(profile());
+      await settle();
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(FakeWebSocket.instances[0]!.headersOf('SUBSCRIBE').destination).toBe('/topic/chat/6');
+    });
+
+    it('방송 소유자는 다른 회원 메시지의 삭제 버튼을 본다', async () => {
+      server.use(
+        http.get('*/api/v1/broadcasts/:id/chats', () => HttpResponse.json({ items: [chatMessage(20, { broadcastId: 5 })], nextCursor: null, hasNext: false })),
+      );
+      await openLoggedIn(() => profile());
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      await connect(FakeWebSocket.instances[0]!);
+      expect(await screen.findByText('메시지 20')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: C.deleteLabel('시청자') })).toBeNull();
+
+      onDetail(() => HttpResponse.json(body(5, { ...live, ownerId: 7 })));
+      await advance(DETAIL_POLL_MS);
+      expect(await screen.findByRole('button', { name: C.deleteLabel('시청자') })).toBeInTheDocument();
+    });
   });
 });

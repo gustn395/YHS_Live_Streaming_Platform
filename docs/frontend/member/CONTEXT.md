@@ -32,4 +32,4 @@ FE member 모듈 화면의 역할·유스케이스·용어다. 액터와 공통 
 | --- | --- |
 | OTP 확인 화면 상태 | OTP 확인을 기다리는 동안 `/login/otp` 화면만 가진 값(만료 시각·재발송 대기 등). 전역 인증 상태가 아니고 계정 상태 PENDING과도 다르다. 서버 쪽 대기 상태는 member의 OTP Challenge([CONTEXT](../../member/CONTEXT.md#4-모듈-용어))다 |
 | 내 정보 화면 | 로그인한 사용자가 자기 회원 프로필을 보고 닉네임을 고치는 `/app/me` 화면([FE-D055](../decisions.md#1-확정-결정), [FE-D058](decisions.md#1-확정-결정)) |
-| 회원 프로필 | 화면에 보여 주는 회원 정보(닉네임·이메일·로그인 방식 등). 서버가 원본이고 앱 레이아웃 범위에만 있다. 인증 판단에 쓰는 principal(`memberId`·`role`)과 다르며 전역 인증 상태에 넣지 않는다([FE-D056](decisions.md#1-확정-결정), [FE-D057](decisions.md#1-확정-결정)) |
+| 회원 프로필 | 화면에 보여 주는 회원 정보(닉네임·이메일·로그인 방식 등). 서버가 원본이고 앱 레이아웃 범위와 방송 상세의 채팅 패널 범위([FE-D159](../chat/decisions.md#1-확정-결정))에만 있다. 인증 판단에 쓰는 principal(`memberId`·`role`)과 다르며 전역 인증 상태에 넣지 않는다([FE-D056](decisions.md#1-확정-결정), [FE-D057](decisions.md#1-확정-결정)) |
