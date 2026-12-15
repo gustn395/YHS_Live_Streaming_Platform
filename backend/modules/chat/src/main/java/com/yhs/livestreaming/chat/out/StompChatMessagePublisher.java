@@ -22,10 +22,6 @@ class StompChatMessagePublisher implements ChatMessagePublisher {
 
     @Override
     public void publish(ChatHistoryItem message) {
-        messaging.convertAndSend("/topic/chat/" + message.broadcastId(), new ChatEvent(TYPE, message));
-    }
-
-    /** 이벤트 봉투 {@code {type, data}}(stomp-protocol 3장). */
-    record ChatEvent(String type, ChatHistoryItem data) {
+        messaging.convertAndSend(ChatTopicEvent.destination(message.broadcastId()), new ChatTopicEvent(TYPE, message));
     }
 }

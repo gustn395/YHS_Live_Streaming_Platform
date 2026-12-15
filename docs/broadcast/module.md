@@ -40,7 +40,7 @@
   - 명시적 종료: 세션이 아니라 소유자와 상태로 판정하고 회원 ACTIVE는 보지 않는다([BC-D060](decisions.md#1-확정-결정)).
     Resumed·Ended 이벤트 필드는 [BC-D061](decisions.md#1-확정-결정).
 - 수정·삭제: [BC-D028~BC-D030](decisions.md#1-확정-결정)에 따라 app 서비스에서 삭제 제외 조회·소유권·상태를 판정한다. 수정 DTO의 제목 필수·설명 삭제 의미를 Spec에 명시하고 성공 본문은 없다. 경쟁은 기존 `@Version`으로 판정한다.
-- 이벤트: Started·Interrupted·Resumed·Ended·Deleted. 발행·소비 방식은 [G-D019](../policy.md#3-공통-결정-이력), 필드는 [BC-T014](test-spec.md#1-요구사항과-합격-기준)를 따른다. BC-W03에서 Deleted부터 구현하며 실제 소비자는 해당 모듈 작업에서 연결한다. [BC-U06](decisions.md#2-미결)은 미결로 유지한다.
+- 이벤트: Started·Interrupted·Resumed·Ended·Deleted. 발행·소비 방식은 [G-D019](../policy.md#3-공통-결정-이력), 필드는 [BC-T014](test-spec.md#1-요구사항과-합격-기준)를 따른다. BC-W03에서 Deleted부터 구현하며 실제 소비자는 해당 모듈 작업에서 연결한다. [BC-U06](decisions.md#2-미결)은 Chat 몫만 확정됐고 다른 소비자 몫은 미결이다.
 - 화면: React는 공개 목록·상세, JSP(`/manage/broadcasts/**`)는 방송 관리([BC-D003](decisions.md#1-확정-결정)). JSP 기반은 [BC-D004](decisions.md#1-확정-결정). 관리 화면 경로 보안 처리는 [G-D021](../policy.md#3-공통-결정-이력), 화면 흐름·오류 화면·실행 검증은 [BC-D035~BC-D037](decisions.md#1-확정-결정).
 - 관리 화면 방송 등록·내 방송 목록(BC-W06): `GET /manage/broadcasts`(내 방송 목록)·`GET /manage/broadcasts/new`(등록 폼)·`POST /manage/broadcasts`(등록). 생성·조회는 REST와 같은 app 서비스와 입력 규칙을 쓰고 ownerId는 인증 주체에서 정한다. 폼 검증 실패·PRG·중복 클릭 방지·목록 페이징·표시는 [BC-D038~BC-D041](decisions.md#1-확정-결정), React 진입 링크는 [FE-D099](../frontend/decisions.md#1-확정-결정), READY 방송의 스튜디오 링크는 [BC-D074](decisions.md#1-확정-결정).
 - 관리 화면 방송 수정·삭제(BC-W07): `GET·POST /manage/broadcasts/{id}/edit`(수정 폼·수정)·`POST /manage/broadcasts/{id}/delete`(논리 삭제). REST와 같은 app 서비스·판정 순서(삭제 제외 조회 → 소유권 → 상태)를 쓰고, GET 수정 화면도 소유권을 판정한다. 잘못된 `{id}`는 Controller에서 404로 처리한다. 폼·PRG·삭제 확인·409 오류 화면은 [BC-D042~BC-D044](decisions.md#1-확정-결정).
@@ -73,7 +73,7 @@
   `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`·`PublicBroadcastResponse`·`PublicBroadcastPageResponse`,
   `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
   `BroadcastOpenApiConfig`(생성·수정·삭제의 쿠키·CSRF 요구를 하나로 합침). Controller의 지역 예외 처리기가 `OptimisticLockingFailureException`을 409로 변환한다.
-- 공개 이벤트: `app.api.BroadcastDeletedEvent`(불변 record). 서비스의 삭제 트랜잭션 안에서 발행한다. 실제 업무 소비자는 아직 없고 테스트 소비자는 `AFTER_COMMIT`을 사용한다(G-D019·BC-U06).
+- 공개 이벤트: `app.api.BroadcastDeletedEvent`(불변 record). 서비스의 삭제 트랜잭션 안에서 발행한다. 실제 업무 소비자는 chat의 상태·삭제 알림이고([CH-D032](../chat/decisions.md#1-확정-결정), #161) 테스트 소비자도 `AFTER_COMMIT`을 사용한다(G-D019·BC-U06).
 - Streaming 연계 공개 계약(BC-W08, Issue #79, PR #81): 계약 타입은 3장 "다른 모듈용 공개 계약" 표. 대사 포트 구현체는 streaming `StreamActivityLookup`(ST-W08, [ST-D017](../streaming/decisions.md#1-확정-결정)), 호출은 BC-W10 기동 대사(아래 항목).
   구현은 app `BroadcastLifecycleService`([BC-D050](decisions.md#1-확정-결정)~[BC-D058](decisions.md#1-확정-결정)):
   전이 명령은 `@Transactional(propagation = NEVER)` 안에서 `TransactionOperations`(Spring Boot 기본 `TransactionTemplate` Bean)로 트랜잭션을 열고,
@@ -177,7 +177,7 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 
 ## 4. 다른 모듈 의존
 
-To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broadcast → global(인증 주체·공개 경로·오류 응답·Clock)과 broadcast → member(`MemberQueryApi.findById`). BC-W08(Issue #79, PR #81)에서 `MemberQueryApi.isActive` 사용과 streaming용 공개 계약(3장)을 더했다. 계약의 실제 호출자(streaming)와 다른 모듈의 이벤트 소비는 구현 전이다.
+To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broadcast → global(인증 주체·공개 경로·오류 응답·Clock)과 broadcast → member(`MemberQueryApi.findById`). BC-W08(Issue #79, PR #81)에서 `MemberQueryApi.isActive` 사용과 streaming용 공개 계약(3장)을 더했다. 계약은 streaming이 호출하고, 이벤트는 chat이 소비한다(#161). 그 밖의 모듈의 이벤트 소비는 구현 전이다.
 
 | 방향 | 내용 |
 | --- | --- |
