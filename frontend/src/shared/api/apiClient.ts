@@ -56,6 +56,11 @@ export interface ApiClient {
   request<T = unknown>(request: ApiRequest, parse?: ResponseParser<T>): Promise<T>;
   /** 브리지는 하나만 붙는다. 돌려준 함수로 해제한다. */
   attachAuthBridge(bridge: AuthBridge): () => void;
+  /**
+   * 공통 Client 밖의 연결(채팅 STOMP CONNECT)이 실을 CSRF 토큰(FE-D140). 상태 변경 요청과 같은 소스를 쓴다: 쿠키를 다시 읽고,
+   * 없으면 `/csrf`를 single-flight로 부른다. 호출하는 쪽은 값을 저장하지 않고 연결마다 다시 부른다. 실패는 ApiError로 reject한다.
+   */
+  obtainCsrfToken(signal?: AbortSignal): Promise<string>;
 }
 
 
@@ -156,6 +161,10 @@ export function createApiClient(): ApiClient {
 
     request<T>(request: ApiRequest, parse?: ResponseParser<T>): Promise<T> {
       return send(request, parse, false);
+    },
+
+    obtainCsrfToken(signal?: AbortSignal): Promise<string> {
+      return csrf.obtain(signal);
     },
   };
 

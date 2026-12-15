@@ -286,6 +286,7 @@ describe('인증 확인 절차 실패·결과 불명(FE-T044)', () => {
   ])('Refresh가 ApiError가 아닌 %s로 끝나면 %s', async (_name, thrown, expected) => {
     const client: ApiClient = {
       attachAuthBridge: () => () => undefined,
+      obtainCsrfToken: () => Promise.reject(new Error('쓰지 않는다')),
       request: (req) => {
         if (req.path === '/v1/members/me') return Promise.reject(new ApiError({ kind: 'http', status: 401, problem: { code: 'AUTH_UNAUTHENTICATED', fieldErrors: [] } }));
         return Promise.reject(thrown);
@@ -301,6 +302,7 @@ describe('인증 확인 절차 실패·결과 불명(FE-T044)', () => {
     let calls = 0;
     const client: ApiClient = {
       attachAuthBridge: () => () => undefined,
+      obtainCsrfToken: () => Promise.reject(new Error('쓰지 않는다')),
       request: () => {
         calls += 1;
         return Promise.resolve({ memberId: 7, role: 'USER' } as never);

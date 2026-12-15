@@ -36,9 +36,9 @@
 | 필요 | 담당 | 시점 | 상태 |
 | --- | --- | --- | --- |
 | `DonationCompletedEvent` 공개 계약 | Donation | CH-BE-12 착수 전 | 없음(Donation 미구현, [PROGRESS.md](PROGRESS.md) 2장 차단 요소) |
-| 실기기 Caddy 허용 목록에 WebSocket 경로 라우팅 추가(기존 접속 경로, Chat 전용 인프라 없음) | 변경은 Chat(CH-BE-03), 설정 파일은 Streaming 인프라(`infrastructure/caddy/Caddyfile.device`, streaming Issue #134 작업이 PR #137로 main 병합) | CH-BE-03 | 반영(#149, 미병합): `/ws/chat` 하나만 Spring으로, smoke에 Upgrade·CONNECT 검사([CH-D019](decisions.md#1-확정-결정)) |
-| global 인증 결과 details에 검증된 토큰 만료 시각 추가(`AuthenticatedMember` 불변) | 결정은 공통([G-D023](../policy.md#3-공통-결정-이력)), 변경은 Chat(CH-BE-03), 파일은 global 인증 필터 | CH-BE-03 | 반영(#149, 미병합): `AccessTokenExpiry` |
-| Vite 개발 프록시 WebSocket 연결 | Chat(CH-FE-01), 파일은 frontend | CH-FE-01 | 대기([CH-U17](decisions.md#2-미결) 남은 몫) |
+| 실기기 Caddy 허용 목록에 WebSocket 경로 라우팅 추가(기존 접속 경로, Chat 전용 인프라 없음) | 변경은 Chat(CH-BE-03), 설정 파일은 Streaming 인프라(`infrastructure/caddy/Caddyfile.device`, streaming Issue #134 작업이 PR #137로 main 병합) | CH-BE-03 | 반영(#149, PR #152): `/ws/chat` 하나만 Spring으로, smoke에 Upgrade·CONNECT 검사([CH-D019](decisions.md#1-확정-결정)) |
+| global 인증 결과 details에 검증된 토큰 만료 시각 추가(`AuthenticatedMember` 불변) | 결정은 공통([G-D023](../policy.md#3-공통-결정-이력)), 변경은 Chat(CH-BE-03), 파일은 global 인증 필터 | CH-BE-03 | 반영(#149, PR #152): `AccessTokenExpiry` |
+| Vite 개발 프록시 WebSocket 연결 | Chat(CH-FE-01), 파일은 frontend | CH-FE-01 | 구현(#154, 커밋 전): `frontend/vite.config.ts` 정규식 키 `'^/ws/chat$'`, `/ws/chat` 정확한 경로만, 확인은 frontend chat E2E-20([FE-D145](../frontend/chat/decisions.md#1-확정-결정), CH-U17 확정) |
 | Broadcast 이벤트 유실 허용 범위 표시([BC-U06](../broadcast/decisions.md#2-미결) Chat 몫) | Chat(결정), broadcast decisions 행 갱신 | CH-BE-06 | 대기([CH-U19](decisions.md#2-미결)) |
 | Member 탈퇴·닉네임 변경 알림 | — | — | 불필요(닉네임을 저장하지 않음, [CH-D009](decisions.md#1-확정-결정)) |
 

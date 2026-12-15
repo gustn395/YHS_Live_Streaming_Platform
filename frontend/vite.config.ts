@@ -22,6 +22,8 @@ export default defineConfig(({ mode }) => {
         '/api': { target: env.FRONTEND_API_PROXY_TARGET || DEFAULT_API_PROXY_TARGET },
         '/live/': mediaProxy(env.FRONTEND_MEDIA_PROXY_TARGET),
         '^/manage(?:[/?]|$)': { target: env.FRONTEND_API_PROXY_TARGET || DEFAULT_API_PROXY_TARGET },
+        // 채팅 WebSocket: 경로가 정확히 /ws/chat인 요청만 넘기고 Origin은 바꾸지 않는다(FE-D145, 실기기 Caddy와 같은 노출 범위)
+        '^/ws/chat$': { target: env.FRONTEND_API_PROXY_TARGET || DEFAULT_API_PROXY_TARGET, ws: true },
       },
     },
     test: {
