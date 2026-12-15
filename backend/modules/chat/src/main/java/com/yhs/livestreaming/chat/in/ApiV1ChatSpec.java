@@ -30,10 +30,13 @@ public interface ApiV1ChatSpec {
                     + "다음 요청의 before로 넘기면 더 오래된 페이지를 받는다. 논리 삭제된 메시지와 보관기간(기본 30일)이 지난 메시지는 "
                     + "나오지 않는다. LIVE·INTERRUPTED·ENDED 방송은 기록을, READY 방송은 빈 목록을 준다. 같은 커서는 조회 대상 "
                     + "데이터가 같을 때 같은 결과를 준다. 페이지 사이에 새 메시지가 저장돼도 더 오래된 방향 조회에는 중복·누락이 없지만, "
-                    + "기존 메시지가 삭제·만료되면 결과가 달라질 수 있다.")
+                    + "기존 메시지가 삭제·만료되면 결과가 달라질 수 있다. after를 주면 그 messageId보다 큰 메시지를 오름차순으로 "
+                    + "돌려주고, 이때 nextCursor는 다음 요청의 after로 넘긴다(재연결 뒤 누락 복구). 여러 페이지는 한 시점의 "
+                    + "스냅샷이 아니며 messageId는 방송 안에서 연속하지 않는다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "채팅 기록 한 페이지"),
-            @ApiResponse(responseCode = "400", description = "size·before 범위 밖 또는 숫자가 아님. code=COMMON_INVALID_INPUT",
+            @ApiResponse(responseCode = "400", description = "size·before·after가 범위 밖·빈 값·숫자가 아님, 또는 "
+                    + "before와 after를 함께 씀. code=COMMON_INVALID_INPUT",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
@@ -45,6 +48,9 @@ public interface ApiV1ChatSpec {
             @Parameter(description = "방송 ID", example = "10") long broadcastId,
             @Parameter(description = "이 messageId보다 작은(더 오래된) 메시지만(선택, 1 이상). 없으면 최신부터", example = "1001")
             Long before,
+            @Parameter(description = "이 messageId보다 큰(더 새로운) 메시지만 오름차순으로(선택, 0 이상). before와 함께 쓸 수 없다. "
+                    + "가장 큰 messageId 이상이면 빈 목록", example = "1001")
+            Long after,
             @Parameter(description = "페이지 크기(1~100, 기본 30)", example = "30") Integer size);
 
     // 두 요구사항은 애너테이션만으로는 "또는"으로 나가므로 ChatOpenApiConfig가 "쿠키 그리고 CSRF" 하나로 합친다

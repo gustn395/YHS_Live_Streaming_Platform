@@ -125,6 +125,15 @@ public final class RawStompClient implements WebSocket.Listener {
         return send("SUBSCRIBE", headers, null);
     }
 
+    /** {@code receipt} 헤더를 실은 SUBSCRIBE(CH-D041). 값은 그대로 쓰므로 STOMP 이스케이프는 호출자가 한다. */
+    public RawStompClient subscribeWithReceipt(String id, String destination, String receipt) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("id", id);
+        headers.put("destination", destination);
+        headers.put("receipt", receipt);
+        return send("SUBSCRIBE", headers, null);
+    }
+
     public RawStompClient sendTo(String destination, String body) {
         Map<String, String> headers = new LinkedHashMap<>();
         if (destination != null) {

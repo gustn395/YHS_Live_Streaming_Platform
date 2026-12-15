@@ -9,6 +9,7 @@ import com.yhs.livestreaming.global.error.CommonErrorCode;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
 import com.yhs.livestreaming.member.app.api.MemberSummary;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 채팅 기록 조회(CH-D011~CH-D014). 순서: 파라미터 검증(400) → 방송 상태(404·READY 빈 목록) → 만료 기준 시각 1회 계산 → size+1건 조회 →
+ * 채팅 기록 조회(CH-D011~CH-D014, 이후 방향은 CH-D040). 순서: 파라미터 검증(400) → 방송 상태(404·READY 빈 목록) → 만료 기준 시각 1회 계산 → size+1건 조회 →
  * 반환할 메시지의 작성자 닉네임 일괄 조회. 비로그인으로 부를 수 있다.
  */
 @Service
@@ -54,7 +55,38 @@ public class ChatHistoryService {
      */
     @Transactional(readOnly = true)
     public ChatHistoryPage findHistory(long broadcastId, Long beforeMessageId, Integer size) {
-        int pageSize = validate(beforeMessageId, size);
+        if (beforeMessageId != null && beforeMessageId < 1) {
+            throw new BusinessException(CommonErrorCode.INVALID_INPUT, "before는 1 이상이어야 합니다.");
+        }
+        return page(broadcastId, size,
+                (cutoff, limit) -> messages.findHistory(broadcastId, beforeMessageId, cutoff, limit));
+    }
+
+    /**
+     * 이후 방향 한 페이지를 오름차순으로 돌려준다(CH-D040). 범위·상태별 응답·제외 조건·닉네임은 {@link #findHistory}와 같다. 여러
+     * 페이지는 하나의 DB 스냅샷이 아니므로 페이지 사이에 저장·삭제된 메시지는 다음 페이지에만 반영된다.
+     *
+     * @param afterMessageId 이 ID보다 큰 메시지만. 0 이상이며 가장 큰 ID 이상이면 빈 페이지다
+     * @param size           1~100, 없으면 30
+     * @throws BusinessException {@link #findHistory}와 같다
+     * @throws IllegalStateException {@link #findHistory}와 같다
+     */
+    @Transactional(readOnly = true)
+    public ChatHistoryPage findHistoryAfter(long broadcastId, long afterMessageId, Integer size) {
+        if (afterMessageId < 0) {
+            throw new BusinessException(CommonErrorCode.INVALID_INPUT, "after는 0 이상이어야 합니다.");
+        }
+        return page(broadcastId, size,
+                (cutoff, limit) -> messages.findHistoryAfter(broadcastId, afterMessageId, cutoff, limit));
+    }
+
+    /** 방향별 저장소 조회. 만료 기준 시각과 읽을 건수(size+1)를 받는다. */
+    private interface PageQuery {
+        List<ChatMessage> find(Instant expiryCutoff, int limit);
+    }
+
+    private ChatHistoryPage page(long broadcastId, Integer size, PageQuery query) {
+        int pageSize = validSize(size);
         BroadcastStatusView broadcast = broadcasts.findStatus(broadcastId)
                 .orElseThrow(() -> new BusinessException(ChatErrorCode.BROADCAST_NOT_FOUND,
                         ChatErrorCode.BROADCAST_NOT_FOUND.detail()));
@@ -62,8 +94,7 @@ public class ChatHistoryService {
             // READY는 전송이 막혀 메시지가 없다(CH-D011 (2)). 메시지·시각을 읽지 않는다
             return ChatHistoryPage.empty();
         }
-        List<ChatMessage> found = messages.findHistory(broadcastId, beforeMessageId,
-                retention.expiryCutoff(clock.instant()), pageSize + 1);
+        List<ChatMessage> found = query.find(retention.expiryCutoff(clock.instant()), pageSize + 1);
         boolean hasNext = found.size() > pageSize;
         List<ChatMessage> page = hasNext ? found.subList(0, pageSize) : found;
         if (page.isEmpty()) {
@@ -75,11 +106,10 @@ public class ChatHistoryService {
         return new ChatHistoryPage(items, nextCursor, hasNext);
     }
 
-    private static int validate(Long beforeMessageId, Integer size) {
+    private static int validSize(Integer size) {
         int pageSize = size == null ? DEFAULT_SIZE : size;
-        if (pageSize < 1 || pageSize > MAX_SIZE || (beforeMessageId != null && beforeMessageId < 1)) {
-            throw new BusinessException(CommonErrorCode.INVALID_INPUT,
-                    "크기는 1~" + MAX_SIZE + ", before는 1 이상이어야 합니다.");
+        if (pageSize < 1 || pageSize > MAX_SIZE) {
+            throw new BusinessException(CommonErrorCode.INVALID_INPUT, "크기는 1~" + MAX_SIZE + "이어야 합니다.");
         }
         return pageSize;
     }

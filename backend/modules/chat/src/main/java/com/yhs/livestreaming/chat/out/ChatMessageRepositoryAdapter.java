@@ -94,6 +94,11 @@ public class ChatMessageRepositoryAdapter implements ChatMessageRepository {
                 : jpa.findVisibleBefore(broadcastId, beforeMessageId, expiryCutoff, max);
     }
 
+    @Override
+    public List<ChatMessage> findHistoryAfter(long broadcastId, long afterMessageId, Instant expiryCutoff, int limit) {
+        return jpa.findVisibleAfter(broadcastId, afterMessageId, expiryCutoff, Limit.of(limit));
+    }
+
     private static <T> T translated(Supplier<T> work) {
         try {
             return work.get();

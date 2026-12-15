@@ -35,4 +35,4 @@ chat 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](../../.
 
 ## 6. 미정 규칙 상태
 
-- 미결과 결정할 Issue는 [docs/chat/decisions.md](../../../docs/chat/decisions.md) 2장(CH-U01~CH-U19)이 원본이다. 작업 시작 전 그 Issue의 미결 행을 확인한다.
+- 미결과 결정할 Issue는 [docs/chat/decisions.md](../../../docs/chat/decisions.md) 2장이 원본이다. 작업 시작 전 그 Issue의 미결 행을 확인한다.

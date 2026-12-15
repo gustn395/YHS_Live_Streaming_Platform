@@ -5,6 +5,7 @@ import com.yhs.livestreaming.chat.app.ChatHistoryService;
 import com.yhs.livestreaming.chat.in.dto.ChatHistoryResponse;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.CurrentMember;
+import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
 import org.springframework.beans.propertyeditors.CustomNumberEditor;
 import org.springframework.http.ProblemDetail;
@@ -37,10 +38,10 @@ public class ApiV1ChatController implements ApiV1ChatSpec {
     }
 
     /**
-     * {@code before}·{@code size}의 빈 값·공백 값을 생략과 구분해 400으로 보낸다. 생략은 그대로 null이다. 이유와 근거는 module.md 2장
+     * {@code before}·{@code after}·{@code size}의 빈 값·공백 값을 생략과 구분해 400으로 보낸다. 생략은 그대로 null이다. 이유와 근거는 module.md 2장
      * "기록 조회" 절.
      */
-    @InitBinder({"before", "size"})
+    @InitBinder({"before", "after", "size"})
     void rejectEmptyNumbers(WebDataBinder binder) {
         binder.registerCustomEditor(Long.class, new CustomNumberEditor(Long.class, false));
         binder.registerCustomEditor(Integer.class, new CustomNumberEditor(Integer.class, false));
@@ -50,7 +51,14 @@ public class ApiV1ChatController implements ApiV1ChatSpec {
     @GetMapping
     public ResponseEntity<ChatHistoryResponse> getHistory(@PathVariable long broadcastId,
                                                           @RequestParam(required = false) Long before,
+                                                          @RequestParam(required = false) Long after,
                                                           @RequestParam(required = false) Integer size) {
+        if (after != null) {
+            if (before != null) { // 두 방향을 함께 쓰는 조회는 없다(CH-D040). 방송 조회보다 먼저 거절한다
+                throw new BusinessException(CommonErrorCode.INVALID_INPUT, "before와 after는 함께 쓸 수 없습니다.");
+            }
+            return ResponseEntity.ok(ChatHistoryResponse.from(history.findHistoryAfter(broadcastId, after, size)));
+        }
         return ResponseEntity.ok(ChatHistoryResponse.from(history.findHistory(broadcastId, before, size)));
     }
 
