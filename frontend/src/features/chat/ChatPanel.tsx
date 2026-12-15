@@ -26,15 +26,24 @@ const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLine
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const previousRef = useRef(deletion);
+  /** 취소·삭제를 눌러 확인을 닫는 중이다. 누른 버튼이 사라지므로 포커스를 삭제 버튼으로 돌려준다. */
+  const closingRef = useRef(false);
 
-  // 버튼이 바뀌는 동안 키보드 위치를 지킨다: 확인을 열면 안전한 쪽(취소)으로, 닫으면 삭제 버튼으로 간다
+  // 버튼이 바뀌는 동안 키보드 위치를 지킨다: 확인을 열면 안전한 쪽(취소)으로, 눌러서 닫으면 삭제 버튼으로 간다
   useLayoutEffect(() => {
     const previous = previousRef.current;
     previousRef.current = deletion;
     if (previous === deletion) return;
+    const closing = closingRef.current;
+    closingRef.current = false;
     if (deletion === 'confirming') cancelRef.current?.focus({ preventScroll: true });
-    else if (document.activeElement === document.body) deleteRef.current?.focus({ preventScroll: true });
+    else if (closing && document.activeElement === document.body) deleteRef.current?.focus({ preventScroll: true });
   }, [deletion]);
+
+  const close = (action: () => void) => {
+    closingRef.current = true;
+    action();
+  };
 
   return (
     <li className={styles.message} data-message-id={message.messageId}>
@@ -58,10 +67,10 @@ const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLine
       {deletion === 'confirming' && (
         <span role="group" aria-label={CHAT_TEXT.deleteConfirm} className={styles.confirm}>
           <span>{CHAT_TEXT.deleteConfirm}</span>
-          <button ref={cancelRef} type="button" className={styles.lineButton} onClick={actions.cancel}>
+          <button ref={cancelRef} type="button" className={styles.lineButton} onClick={() => close(actions.cancel)}>
             {CHAT_TEXT.deleteCancel}
           </button>
-          <button type="button" className={styles.lineButton} onClick={() => actions.confirm(message.messageId)}>
+          <button type="button" className={styles.lineButton} onClick={() => close(() => actions.confirm(message.messageId))}>
             {CHAT_TEXT.delete}
           </button>
         </span>

@@ -28,6 +28,18 @@ describe('앞뒤 공백 제거: 서버의 Java String.strip()과 같은 문자�
   });
 });
 
+describe('앞뒤 공백 제거의 문자 집합', () => {
+  it('BMP 전체에서 Java Character.isWhitespace와 같은 문자만 지운다', () => {
+    // Java 문서의 정의: SPACE·LINE·PARAGRAPH SEPARATOR 중 줄바꿈 없는 공백(U+00A0·U+2007·U+202F)을 뺀 것과 U+0009~U+000D·U+001C~U+001F
+    const control = (code: number) => (code >= 0x09 && code <= 0x0d) || (code >= 0x1c && code <= 0x1f);
+    const javaWhitespace = (c: string) => (/[\p{Zs}\p{Zl}\p{Zp}]/u.test(c) && !/[\u00a0\u2007\u202f]/.test(c)) || control(c.charCodeAt(0));
+    const wrong = Array.from({ length: 0x10000 }, (_, code) => String.fromCharCode(code)).filter(
+      (c) => stripContent(`${c}가${c}나${c}`) !== (javaWhitespace(c) ? `가${c}나` : `${c}가${c}나${c}`),
+    );
+    expect(wrong).toEqual([]);
+  });
+});
+
 describe('글자 수는 코드 포인트로 센다', () => {
   it.each([
     ['빈 문자열', '', 0],

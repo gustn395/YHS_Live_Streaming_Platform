@@ -78,6 +78,8 @@ jobs:
       BACKEND_PORT: '18080'
       # E2E에는 MediaMTX가 없고 E2E-18은 송출 세션 없이 DB에 LIVE 방송을 만든다. 대사(ST-D040)가 그 방송을 중단하지 않게 끈다
       STREAMING_RECONCILIATION_ENABLED: 'false'
+      # E2E만 늘린다: FULL은 한 IP에서 가입 제한의 운영 기본값(MB-D027)보다 많이 가입한다. 운영 기본값은 그대로다
+      MEMBER_LIMITS_SIGNUP_MAX: '100'
       SERVER_ADDRESS: 127.0.0.1
       AUTH_JWT_KEY_ID: e2e-ci
       MEMBER_OTP_HMAC_KEY_ID: e2e-ci

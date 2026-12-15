@@ -8,9 +8,16 @@ export const CHAT_CONTENT_MAX = 300;
  * 서버가 저장한 본문과 달라지므로 쓰지 않는다. 채팅 본문에만 쓴다.
  */
 const JAVA_SPACE = '\\t-\\r\\u001c-\\u0020\\u1680\\u2000-\\u2006\\u2008-\\u200a\\u2028\\u2029\\u205f\\u3000';
-const EDGE_SPACES = new RegExp(`^[${JAVA_SPACE}]+|[${JAVA_SPACE}]+$`, 'g');
+const SPACE = new RegExp(`[${JAVA_SPACE}]`);
 
-export const stripContent = (raw: string): string => raw.replace(EDGE_SPACES, '');
+/** 양 끝에서 한 번씩만 훑는다. 정규식 `[공백]+$`는 가운데의 긴 공백에서 길이의 제곱만큼 걸린다. */
+export function stripContent(raw: string): string {
+  let start = 0;
+  let end = raw.length;
+  while (start < end && SPACE.test(raw.charAt(start))) start += 1;
+  while (end > start && SPACE.test(raw.charAt(end - 1))) end -= 1;
+  return raw.slice(start, end);
+}
 
 /** 코드 포인트 수. 화면에 보이는 글자 수와 다를 수 있다(결합 이모지). */
 export const contentLength = (content: string): number => [...content].length;

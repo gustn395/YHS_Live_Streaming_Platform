@@ -187,6 +187,79 @@ describe('전송과 결과 판정 (FE-D155)', () => {
     expect(notices()).not.toContain(SEND_ERROR_TEXT.CHAT_SEND_BUSY);
   });
 
+  /** 첫 전송의 결과를 확인하지 못한 채 같은 ID로 다시 보낸다. */
+  async function resendUnknown() {
+    await open();
+    await send('안녕');
+    await wait(SEND_RESULT_WAIT_MS);
+    await chat.calls[1]!.reject();
+    press(T.resend);
+  }
+  const retryError = () => chat.sendError('COMMON_TOO_MANY_REQUESTS', chat.sent()[0]!.clientMessageId);
+  const tooMany = SEND_ERROR_TEXT.COMMON_TOO_MANY_REQUESTS;
+
+  it('결과 미확정 재시도의 타이머 대기 중 개인 오류가 와도 예정된 조회로 첫 전송의 저장을 확인한다', async () => {
+    await resendUnknown();
+    await wait(SEND_RESULT_WAIT_MS - 1);
+    await retryError();
+    expect(notices()).toContain(tooMany);
+    expect(chat.calls).toHaveLength(2);
+    await wait(1);
+    expect(chat.calls).toHaveLength(3);
+    await chat.calls[2]!.resolve({ ...historyPage([]), items: [chatMessage(11, { content: '안녕' })] });
+    expect(input()).toHaveValue('');
+    expect(notices()).not.toContain(tooMany);
+    expect(chat.sent()).toHaveLength(2);
+  });
+
+  it('결과 미확정 재시도의 조회 진행 중 개인 오류가 와도 조회를 중단하지 않는다', async () => {
+    await resendUnknown();
+    await wait(SEND_RESULT_WAIT_MS);
+    await retryError();
+    expect(notices()).toContain(tooMany);
+    expect(chat.calls[2]!.signal.aborted).toBe(false);
+    await chat.calls[2]!.resolve({ ...historyPage([]), items: [chatMessage(11, { content: '안녕' })] });
+    expect(input()).toHaveValue('');
+    expect(chat.sent()).toHaveLength(2);
+  });
+
+  it('결과 미확정 재시도에서 끝내 찾지 못하면 오류와 결과 불명을 함께 안내하고, 그 다음 재시도도 미확정으로 다룬다', async () => {
+    await resendUnknown();
+    await retryError();
+    await wait(SEND_RESULT_WAIT_MS);
+    await chat.calls[2]!.resolve(historyPage([10, 9]));
+    expect(notices()).toContain(`${tooMany} ${T.unknownResult}`);
+    expect(chat.sent()).toHaveLength(2);
+    // 확인이 끝난 뒤 늦게 온 오류도 저장 여부를 확정하지 않는다
+    await retryError();
+    expect(notices()).toContain(`${tooMany} ${T.unknownResult}`);
+    press(T.resend);
+    expect(chat.sent()[2]).toEqual(chat.sent()[0]);
+    await retryError();
+    await wait(SEND_RESULT_WAIT_MS);
+    expect(chat.calls).toHaveLength(4);
+  });
+
+  it('결과 미확정 재시도라도 ID 충돌은 바로 확정하고 조회하지 않는다', async () => {
+    await resendUnknown();
+    await chat.sendError('CHAT_MESSAGE_ID_CONFLICT', chat.sent()[0]!.clientMessageId);
+    expect(notices()).toContain(SEND_ERROR_TEXT.CHAT_MESSAGE_ID_CONFLICT);
+    await wait(60_000);
+    expect(chat.calls).toHaveLength(2);
+    press(T.send);
+    expect(chat.sent()[2]!.clientMessageId).not.toBe(chat.sent()[0]!.clientMessageId);
+  });
+
+  it('삭제 알림으로만 안 메시지가 늦게 와도 새 전송의 성공으로 보지 않는다', async () => {
+    await open();
+    await chat.deleted(50);
+    await send('안녕');
+    await echo(50, '안녕');
+    expect(input()).toHaveValue('안녕');
+    await echo(51, '안녕');
+    expect(input()).toHaveValue('');
+  });
+
   it('이전 전송의 타이머·오류·늦은 조회 응답은 새 전송을 바꾸지 않는다', async () => {
     await open();
     await send('첫째');
@@ -463,6 +536,26 @@ describe('메시지 삭제 (FE-D160)', () => {
     press(T.deleteCancel);
     expect(chat.deletes).toHaveLength(0);
     expect(deleteButtons()[0]).toHaveFocus();
+  });
+
+  it('삭제를 확정해도 포커스가 삭제 버튼 자리에 남는다', async () => {
+    await open(undefined, mixed);
+    await confirmDelete();
+    expect(button(T.deleting)).toHaveFocus();
+  });
+
+  it('인증이 복원돼 삭제 버튼이 새로 보여도 포커스를 가져가지 않는다', async () => {
+    await open(undefined, mixed);
+    const restored = chat.auth.state;
+    chat.auth.state = { status: 'unauthenticated', epoch: 2, reason: 'sessionLost' };
+    await rerender();
+    expect(deleteButtons()).toHaveLength(0);
+    (document.activeElement as HTMLElement).blur();
+    expect(document.body).toHaveFocus();
+    chat.auth.state = { ...restored, epoch: 3 };
+    await rerender();
+    expect(deleteButtons()).toHaveLength(1);
+    expect(document.body).toHaveFocus();
   });
 
   async function confirmDelete() {

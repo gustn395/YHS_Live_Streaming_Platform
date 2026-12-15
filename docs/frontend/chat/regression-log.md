@@ -99,3 +99,17 @@ GitHub 공개 API로 조회한 push 실행 결과다.
 | main 병합본 검증(#167 1bb4bef 반영, 기능 커밋 8b79c8f) | lint / typecheck / 채팅·프로필·방송 상세 Vitest / `npm run build` / Backend 채팅 통합 테스트 2개 클래스 / E2E-20~22 | 0 / 0 / 356건 통과 / 0 / 34건·30건 통과 / 3건 통과(36.2s). 충돌은 `docs/chat/PROGRESS.md`의 이웃한 행 하나였고 양쪽 내용을 보존했다. 전체 Vitest는 병합본에서 다시 실행하지 않았다(#167은 frontend를 바꾸지 않음) |
 | 범위 밖 간헐 실패 | — | `AuthProvider`·`SignupForm`·`eslintBoundaries` 테스트의 간헐 실패는 원인 미확정. 사용자 결정으로 추가 재현·수정을 하지 않았고 CI 작업자 수·시간 제한도 바꾸지 않았다 |
 | 미실행 | — | 로컬 Full E2E 22건(④ 승인 범위는 위 3건), 실제 모바일 기기의 한글 입력기, GitHub CI(PR 이후) |
+
+### 2026-12-15 CH-FE-03 PR 리뷰 반영(CodeRabbit 5건, 모두 수용) — 기준 커밋 229d932 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED·GREEN 삭제 ID·포커스·재시도 오류 | `npx vitest run src/features/chat` | 새 10건 중 6건 실패(삭제 알림만 받은 ID의 기준 반영 2건, 인증 복원 때 포커스 이동, 결과 미확정 재시도의 개인 오류 3건: 타이머 대기 중·조회 진행 중·끝내 찾지 못함) → 수정 뒤 모두 통과. 나머지 4건은 기존 동작을 지키는 확인이라 처음부터 통과 |
+| 공백 제거 | 위와 같음 | 결과가 같아야 하는 변경이라 실패하는 기능 테스트는 없다. BMP 전체 문자의 결과가 수정 전후 같은 테스트로 통과. 일회성 확인: 가운데 공백 2만·4만 자에서 기존 445ms·2124ms, 수정 뒤 1ms 미만 |
+| RED·GREEN 가입 제한 | 로컬 Backend에 가입 API 호출 | 기본 제한에서 22회 중 201 20건·429 2건 → `MEMBER_LIMITS_SIGNUP_MAX=100`으로 다시 기동하면 같은 창에서 201 |
+| 로컬 Full E2E(1회, 마지막 수정 전 코드) | `vite preview` 4173, HIBP·OIDC 스텁, `npx playwright test` | **22건 통과(5.3분)**. HIBP `ok` 24·`unexpected` 0, OIDC authorization 3·denied 1·token 2·jwks 2·`unexpected` 0. 이전 실행의 컨테이너를 지우지 않고 다시 시작해 DB에 이전 테스트 데이터가 남은 상태였다(test-spec 3장의 `down -v`와 다른 점). 끝난 뒤 컨테이너는 중지 |
+| lint·typecheck·전체 Vitest | `npx eslint .`, `npx tsc -b --noEmit`, `npx vitest run --maxWorkers=4` | 0 / 0 / 102파일 2017건 통과 |
+| 자체 리뷰(S6) 반영 RED·GREEN | `npx vitest run src/features/chat/chatLog.test.ts` | 기록을 받기 전에 삭제 알림으로 안 ID가 처음 생기는 기준에 빠지는 결함 1건 실패 → 수정 뒤 통과 |
+| 최종 코드 검증 | `npx eslint .`, `npx tsc -b --noEmit`, `npx vitest run --maxWorkers=4`, `npm run build` | 0 / 0 / 102파일 2018건 통과 / 0(500kB 초과 청크 경고). 마지막 수정(기준이 처음 생길 때 삭제 ID 포함)과 그 테스트가 이 실행에 들어 있다. 위 Full E2E는 이 수정 전 코드의 결과이고 다시 실행하지 않았다(사용자 결정) |
+| 남은 한계 | — | 기록도 실시간 메시지도 받기 전에는 삭제 알림만으로 기준을 만들지 않는다(오래된 ID의 삭제로 조회 추정이 열리는 것을 막음). 이 상태에서 보낸 전송은 삭제된 같은 문구의 메시지가 늦게 오면 성공으로 볼 수 있다. Full E2E의 로그인 28회·OTP 27회 안팎은 기본 제한 30회에 가깝다 |
+| 미실행 | — | 실제 모바일 기기의 한글 입력기, GitHub CI(Push 이후) |

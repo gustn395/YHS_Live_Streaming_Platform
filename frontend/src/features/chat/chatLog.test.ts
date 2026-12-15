@@ -220,6 +220,25 @@ describe('전송 기준이 되는 최대 messageId (FE-D155 (2))', () => {
   });
 });
 
+describe('삭제 알림과 전송 기준 (FE-D155 (2))', () => {
+  it('알림으로만 안 더 큰 ID도 기준에 넣되 커서·조회 구간·메시지는 바꾸지 않는다', () => {
+    const before = mergeLatestPage(EMPTY_CHAT_LOG, page([10, 20], true));
+    expect(removeMessage(before, 50)).toEqual({ ...before, deletedIds: new Set([50]), maxSeen: 50 });
+    expect(removeMessage(before, 5).maxSeen).toBe(20);
+  });
+
+  it('기록도 실시간 메시지도 받기 전이면 기준을 만들지 않는다', () => {
+    expect(removeMessage(EMPTY_CHAT_LOG, 5).maxSeen).toBeNull();
+  });
+
+  it('기준이 처음 생길 때 그 전에 삭제 알림으로 안 ID도 넣는다', () => {
+    const deleted = removeMessage(EMPTY_CHAT_LOG, 50);
+    const log = mergeLatestPage(deleted, page([10, 20], true));
+    expect(log).toMatchObject({ maxSeen: 50, cursor: 10, historyNewest: 20 });
+    expect(addLiveMessage(deleted, message(30)).maxSeen).toBe(50);
+  });
+});
+
 describe('결과 확인 조회에서 찾은 메시지 (FE-D155 (4))', () => {
   it('그 메시지만 넣고 커서·조회 구간·실시간 기록을 바꾸지 않는다', () => {
     const before = addLiveMessage(mergeLatestPage(EMPTY_CHAT_LOG, page([10, 20], true)), message(25));

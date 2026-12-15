@@ -105,7 +105,7 @@ FE chat 모듈(chat Backend 계약을 쓰는 화면)의 설계·현재 상태다
 - 회원 확인([FE-D159](decisions.md#1-확정-결정)): `BroadcastDetailPage`가 `ChatPanel`을 기존 `MemberProfileProvider`로 감싼다. 로그인 상태면 이 Provider의 프로필 조회(session 범위)가 끝난 뒤 연결하고, 성공하면 로그인 연결,
   실패하면 읽기 전용 연결이다. 401 갱신은 공통 Client, 회원 불일치·정지 계정의 인증 종료는 Provider가 그대로 처리하며 chat에는 인증 처리 코드가 없다. 인증 초기화가 일시 오류로 끝났을 때도 읽기 전용으로 연결한다. 연결 방식은 방송마다 한 번만 정하고 그 뒤의 인증 변화로 다시 열지 않는다.
 - 전송 함수(`chatSend.ts`): `stripContent`는 서버의 Java `String.strip()`과 같은 문자만 지운다(U+00A0·U+2007·U+202F·U+FEFF는 남는다). `contentLength`는 코드 포인트 수다. 성공 추정은 `isSentMessage`(실시간)·`findSentMessage`(조회, 기준이 없으면 찾지 않음)다.
-- 작성(`useChatComposer.ts`, `ChatComposer.tsx`): 전송 한 번이 `Flight` 객체 하나이고 타이머·조회 응답은 그 객체가 현재 요청일 때만 반영한다([FE-D155](decisions.md#1-확정-결정) (6)). 기준은 `ChatLog.maxSeen`이며 삭제·보관 제한으로 작아지지 않는다.
+- 작성(`useChatComposer.ts`, `ChatComposer.tsx`): 전송 한 번이 `Flight` 객체 하나이고 타이머·조회 응답은 그 객체가 현재 요청일 때만 반영한다([FE-D155](decisions.md#1-확정-결정) (6)). 기준은 `ChatLog.maxSeen`이며 삭제·보관 제한으로 작아지지 않고, 삭제 알림으로 안 더 큰 ID도 넣는다(아직 null이면 그대로 두고, 기준이 처음 생길 때 넣는다). `Flight.unsure`는 앞선 전송의 저장 여부를 모르는 재시도이며, 그동안의 개인 오류는 안내만 하고 타이머·조회를 유지한다(ID 충돌 제외).
   5초(`SEND_RESULT_WAIT_MS`) 뒤 조회에서 찾으면 그 메시지 한 건만 `addConfirmedMessage`로 넣고 커서·`historyNewest`·`liveIds`는 바꾸지 않는다. 결과를 기다리는 동안 입력창은 `readOnly`다.
   같은 ID로 다시 보내면 첫 요청의 늦은 오류와 재시도의 오류를 구분할 수 없다. 그래서 거부 안내 뒤에도 기준에 맞는 메시지가 도착하면 성공으로 본다.
   입력 영역은 인증 세대와 회원 ID를 `key`로 써서, 바뀌면 입력 내용·복구 데이터·타이머가 함께 사라진다([FE-D156](decisions.md#1-확정-결정) (3)).

@@ -19,7 +19,7 @@ export interface ChatSendListener {
 export interface ChatSendChannel {
   send: (content: string, clientMessageId: string) => boolean;
   listen: (listener: ChatSendListener) => () => void;
-  /** 지금까지 받은 가장 큰 messageId(ChatLog.maxSeen). */
+  /** 지금까지 알게 된 가장 큰 messageId(ChatLog.maxSeen). */
   maxSeen: number | null;
   /** 결과 확인 조회에서 찾은 메시지를 목록에 더한다. */
   addConfirmed: (message: ChatMessage) => void;
@@ -34,6 +34,10 @@ interface Flight {
   raw: string;
   /** waiting: 결과를 기다림, unknown: 확인하지 못함, rejected: 서버가 거부했거나 보내지 못함. */
   phase: 'waiting' | 'unknown' | 'rejected';
+  /** 같은 ID의 앞선 전송이 저장됐는지 확인하지 못했다. 개인 오류가 와도 저장되지 않았다고 볼 수 없다(FE-D155 (6)). */
+  readonly unsure: boolean;
+  /** 저장 여부를 확정하지 못한 채 받은 개인 오류의 안내. 결과를 확인하지 못하면 함께 보인다. */
+  errorText?: string;
   timer?: ReturnType<typeof setTimeout>;
   readonly abort: AbortController;
 }
@@ -114,13 +118,21 @@ export function useChatComposer(client: ApiClient, broadcastId: number, senderId
         onSendError: ({ code, clientMessageId }) => {
           const flight = flightRef.current;
           if (flight === null || flight.phase === 'rejected') return;
+          const progress = flight.phase === 'waiting' ? CHAT_TEXT.checkingResult : CHAT_TEXT.unknownResult;
           if (clientMessageId === null) {
             // 어느 전송의 오류인지 알 수 없다. 안내만 하고 결과 확인을 계속한다
-            setNotice(`${CHAT_TEXT.unmatchedError} ${flight.phase === 'waiting' ? CHAT_TEXT.checkingResult : CHAT_TEXT.unknownResult}`);
+            setNotice(`${CHAT_TEXT.unmatchedError} ${progress}`);
             return;
           }
           if (clientMessageId !== flight.attempt.clientMessageId) return;
-          settle(flight, 'rejected', SEND_ERROR_TEXT[code] ?? CHAT_TEXT.sendFailed);
+          const errorText = SEND_ERROR_TEXT[code] ?? CHAT_TEXT.sendFailed;
+          // ID 충돌은 그 ID로 다른 내용이 저장됐다는 뜻이라 미확정이어도 확정한다
+          if (flight.unsure && code !== CHAT_MESSAGE_ID_CONFLICT) {
+            flight.errorText = errorText;
+            setNotice(`${errorText} ${progress}`);
+            return;
+          }
+          settle(flight, 'rejected', errorText);
           if (code === CHAT_MESSAGE_ID_CONFLICT) {
             // 같은 ID로는 계속 거부된다. 사용자가 다시 보낼 때 새 ID를 만든다
             flightRef.current = null;
@@ -140,19 +152,20 @@ export function useChatComposer(client: ApiClient, broadcastId: number, senderId
   );
 
   const confirm = (flight: Flight) => {
+    const giveUp = () => settle(flight, 'unknown', [flight.errorText, CHAT_TEXT.unknownResult].filter(Boolean).join(' '));
     fetchChatHistory(client, broadcastId, {}, flight.abort.signal).then(
       (page) => {
         if (flightRef.current !== flight || flight.phase !== 'waiting') return;
         const found = findSentMessage(page, flight.attempt);
         if (found === null) {
-          settle(flight, 'unknown', CHAT_TEXT.unknownResult);
+          giveUp();
           return;
         }
         addConfirmed(found);
         succeed(flight);
       },
       () => {
-        if (flightRef.current === flight && flight.phase === 'waiting') settle(flight, 'unknown', CHAT_TEXT.unknownResult);
+        if (flightRef.current === flight && flight.phase === 'waiting') giveUp();
       },
     );
   };
@@ -167,9 +180,10 @@ export function useChatComposer(client: ApiClient, broadcastId: number, senderId
     const previous = flightRef.current;
     if (!sendable || previous?.phase === 'waiting') return;
     stop();
-    const attempt =
-      previous?.attempt.content === content ? previous.attempt : { clientMessageId: crypto.randomUUID(), content, senderId, baseline: maxSeen };
-    const flight: Flight = { attempt, raw: text, phase: 'waiting', abort: new AbortController() };
+    const same = previous?.attempt.content === content ? previous : null;
+    const attempt = same?.attempt ?? { clientMessageId: crypto.randomUUID(), content, senderId, baseline: maxSeen };
+    const unsure = same !== null && (same.unsure || same.phase === 'unknown');
+    const flight: Flight = { attempt, raw: text, phase: 'waiting', unsure, abort: new AbortController() };
     flightRef.current = flight;
     setRestorable(null);
     setSentContent(content);
