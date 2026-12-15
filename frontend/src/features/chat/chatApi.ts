@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../shared/api/apiClient';
+import { isApiError } from '../../shared/api/apiError';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
 
 /** 메시지 유형(CH-D010). 지금은 TEXT만 있다. */
@@ -72,4 +73,21 @@ export function fetchChatHistory(client: ApiClient, broadcastId: number, query: 
     },
     (data, status) => parseHistory(data, status, broadcastId),
   );
+}
+
+const CHAT_MESSAGE_NOT_FOUND = 'CHAT_MESSAGE_NOT_FOUND';
+
+/**
+ * 메시지 삭제(`DELETE /api/v1/broadcasts/{id}/chats/{messageId}`). 작성자·방송 소유자인지는 서버가 판정한다(CH-D035). 이미 없는 메시지는
+ * 원하는 결과이므로 성공으로 본다(FE-D160 (2)).
+ */
+export async function deleteChatMessage(client: ApiClient, broadcastId: number, messageId: number): Promise<void> {
+  try {
+    await client.request({ method: 'delete', path: `/v1/broadcasts/${broadcastId}/chats/${messageId}`, authScope: 'session' }, (_data, status) => {
+      if (status !== 204) throw new Error('메시지 삭제 응답 상태 오류');
+    });
+  } catch (error) {
+    if (isApiError(error) && error.failure.kind === 'http' && error.failure.status === 404 && error.failure.problem?.code === CHAT_MESSAGE_NOT_FOUND) return;
+    throw error;
+  }
 }

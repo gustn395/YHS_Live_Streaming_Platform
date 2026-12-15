@@ -5,11 +5,13 @@ import { readBroadcastId } from '../../features/broadcast/detailId';
 import { listPathFromState } from '../../features/broadcast/listQuery';
 import { useBroadcastDetail } from '../../features/broadcast/useBroadcastDetail';
 import { ChatPanel } from '../../features/chat/ChatPanel';
+import { MemberProfileProvider } from '../../features/profile/MemberProfileProvider';
 import { ViewerCount } from '../../features/streaming/ViewerCount';
 import { WatchPlayer } from '../../features/streaming/WatchPlayer';
 import formStyles from '../../shared/ui/AuthForm.module.css';
 import { apiClient } from '../apiClient';
 import styles from './BroadcastListPage.module.css';
+import { loginPath } from './loginFlowState';
 
 /**
  * 공개 방송 상세(FE-D101~FE-D104). 인증 초기화를 기다리지 않는 공개 경로다. 요청할 수 없는 id는 조회하지 않고 찾을 수 없음을 보이며,
@@ -42,6 +44,7 @@ function RequestButton({ busy, onClick, children }: { busy: boolean; onClick: ()
 }
 
 function DetailSection({ id }: { id: number }) {
+  const { pathname, search, hash } = useLocation();
   const { view, busy, changedStatus, refresh, checking, checkStatus } = useBroadcastDetail(apiClient, id);
   const statusText =
     view.kind === 'loading'
@@ -82,7 +85,16 @@ function DetailSection({ id }: { id: number }) {
           {/* 시청자 수는 상세 갱신과 따로 조회한다. stale이어도 마지막 상태가 LIVE·INTERRUPTED면 계속한다(FE-D134 (4)) */}
           <ViewerCount client={apiClient} broadcastId={id} status={view.broadcast.status} />
           {/* 네 방송 상태 모두 구독한다. 상세 갱신과 무관하게 연결을 유지한다(FE-D147) */}
-          <ChatPanel client={apiClient} broadcastId={id} />
+          {/* 로그인 상태면 이 Provider가 회원을 확인한 뒤 채팅이 연결한다(FE-D159). 실패 처리와 인증 종료도 이 Provider의 것을 그대로 쓴다 */}
+          <MemberProfileProvider client={apiClient}>
+            <ChatPanel
+              client={apiClient}
+              broadcastId={id}
+              ownerId={view.broadcast.ownerId}
+              status={view.broadcast.status}
+              loginHref={loginPath(pathname + search + hash)}
+            />
+          </MemberProfileProvider>
           <BroadcastDetailBody broadcast={view.broadcast} autoRefresh={!view.stale} />
         </article>
       )}

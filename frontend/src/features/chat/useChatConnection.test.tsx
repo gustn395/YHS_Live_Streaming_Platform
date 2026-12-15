@@ -6,6 +6,8 @@ import { FakeWebSocket, stompFrame } from '../../test/fakeStompSocket';
 import { AuthContext, type AuthContextValue } from '../auth/authContext';
 import type { AuthState } from '../auth/authState';
 import type { ChatTopicEvent } from './chatTopic';
+import { MemberProfileContext, type MemberProfileContextValue } from '../profile/memberProfileContext';
+import type { ChatSendError } from './chatSend';
 import { useChatConnection } from './useChatConnection';
 
 // FE-T104·FE-D142: 방송 화면이 연결 하나를 소유한다. 방송 전환·이탈 때 정리하고, 인증 세대가 바뀌면 닫되 새로 열지 않는다.
@@ -20,17 +22,28 @@ const anonymous: AuthState<unknown> = { status: 'unauthenticated', epoch: 0, rea
 
 function setup(initial: { broadcastId: number; auth: AuthState<unknown> }) {
   let auth = initial.auth;
+  let profile: MemberProfileContextValue['status'] = 'loading';
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <AuthContext.Provider value={{ state: auth } as AuthContextValue}>{children}</AuthContext.Provider>
+    <AuthContext.Provider value={{ state: auth } as AuthContextValue}>
+      <MemberProfileContext value={{ status: profile } as MemberProfileContextValue}>{children}</MemberProfileContext>
+    </AuthContext.Provider>
   );
   const events: ChatTopicEvent[] = [];
-  const hook = renderHook(({ broadcastId }) => useChatConnection(client, broadcastId, (event) => events.push(event)), {
+  const errors: ChatSendError[] = [];
+  const handlers = { onEvent: (event: ChatTopicEvent) => events.push(event), onSendError: (error: ChatSendError) => errors.push(error) };
+  const hook = renderHook(({ broadcastId }) => useChatConnection(client, broadcastId, handlers), {
     wrapper,
     initialProps: { broadcastId: initial.broadcastId },
   });
   return {
     ...hook,
     events,
+    errors,
+    setProfile(next: MemberProfileContextValue['status'], nextAuth = auth) {
+      auth = nextAuth;
+      profile = next;
+      hook.rerender({ broadcastId: initial.broadcastId });
+    },
     setAuth(next: AuthState<unknown>, broadcastId = initial.broadcastId) {
       auth = next;
       hook.rerender({ broadcastId });
@@ -65,13 +78,13 @@ afterEach(() => {
 describe('useChatConnection', () => {
   it('방송 하나에 연결 하나를 열고 상태를 돌려준다', async () => {
     const { result } = setup({ broadcastId: 10, auth: anonymous });
-    expect(result.current).toEqual({ status: 'connecting' });
+    expect(result.current.view).toEqual({ status: 'connecting' });
 
     const [ws] = await sockets(1);
     connect(ws!);
 
     expect(ws!.headersOf('SUBSCRIBE').destination).toBe('/topic/chat/10');
-    expect(result.current).toEqual({ status: 'connected' });
+    expect(result.current.view).toEqual({ status: 'connected' });
   });
 
   it('방송이 바뀌면 이전 연결을 정리하고 새 방송으로 연결 하나를 연다', async () => {
@@ -106,7 +119,7 @@ describe('useChatConnection', () => {
     await settle();
 
     expect(ws!.commands()).toContain('DISCONNECT');
-    expect(result.current).toEqual({ status: 'ended', cause: 'auth-changed' });
+    expect(result.current.view).toEqual({ status: 'ended', cause: 'auth-changed' });
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
@@ -120,7 +133,7 @@ describe('useChatConnection', () => {
 
     expect(ws!.commands()).not.toContain('SUBSCRIBE');
     expect(ws!.readyState).not.toBe(FakeWebSocket.OPEN);
-    expect(result.current).toEqual({ status: 'ended', cause: 'auth-changed' });
+    expect(result.current.view).toEqual({ status: 'ended', cause: 'auth-changed' });
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
@@ -129,12 +142,12 @@ describe('useChatConnection', () => {
     const [ws] = await sockets(1);
     connect(ws!);
     act(() => ws!.receive(stompFrame('ERROR', { message: 'AUTH_ACCESS_DENIED' })));
-    expect(result.current).toEqual({ status: 'ended', cause: 'server-error', code: 'AUTH_ACCESS_DENIED' });
+    expect(result.current.view).toEqual({ status: 'ended', cause: 'server-error', code: 'AUTH_ACCESS_DENIED' });
 
     setAuth({ status: 'authenticated', epoch: 1, principal: {} });
     await settle();
 
-    expect(result.current).toEqual({ status: 'ended', cause: 'server-error', code: 'AUTH_ACCESS_DENIED' });
+    expect(result.current.view).toEqual({ status: 'ended', cause: 'server-error', code: 'AUTH_ACCESS_DENIED' });
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
@@ -148,7 +161,7 @@ describe('useChatConnection', () => {
     await settle();
 
     expect(ws!.commands()).not.toContain('DISCONNECT');
-    expect(result.current).toEqual({ status: 'connected' });
+    expect(result.current.view).toEqual({ status: 'connected' });
   });
 
   it('세대 변경으로 닫힌 뒤 방송이 바뀌면 새 연결을 연다(방송 전환과 구분)', async () => {
@@ -174,7 +187,7 @@ describe('useChatConnection', () => {
     await settle();
 
     expect(FakeWebSocket.instances).toHaveLength(2);
-    expect(result.current).toEqual({ status: 'connected' });
+    expect(result.current.view).toEqual({ status: 'connected' });
   });
 
   it('인증 초기화 중에는 연결하지 않고, 끝나면(세대가 올라도) 연결 하나를 연다', async () => {
@@ -188,7 +201,7 @@ describe('useChatConnection', () => {
     await settle();
 
     expect(FakeWebSocket.instances).toHaveLength(1);
-    expect(result.current).toEqual({ status: 'connected' });
+    expect(result.current.view).toEqual({ status: 'connected' });
   });
 
   it('받은 Topic 이벤트를 마지막에 넘긴 콜백으로 전달한다', async () => {
@@ -200,5 +213,80 @@ describe('useChatConnection', () => {
     act(() => ws!.receive(stompFrame('MESSAGE', { destination: '/topic/chat/10', subscription: 'sub-0', 'message-id': 'm' }, JSON.stringify({ type: 'CHAT_MESSAGE', data }))));
 
     expect(events).toEqual([{ type: 'CHAT_MESSAGE', message: data }]);
+  });
+});
+
+// FE-T106·FE-D159: 로그인 상태면 회원 확인(MemberProfileProvider)이 끝난 뒤에 연결하고, 확인된 회원만 로그인 연결을 쓴다.
+describe('연결 전 회원 확인', () => {
+  const member: AuthState<unknown> = { status: 'authenticated', epoch: 1, principal: { memberId: 3, role: 'USER' } };
+  const queueSubscribed = (ws: FakeWebSocket) => ws.sent.some((frame) => frame.includes('destination:/user/queue/errors'));
+
+  it('확인하는 동안 연결하지 않고, 확인되면 로그인 연결을 열어 보낼 수 있다', async () => {
+    const { result, setProfile, errors } = setup({ broadcastId: 10, auth: member });
+    await settle();
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(result.current.member).toBeNull();
+
+    setProfile('ready');
+    const [ws] = await sockets(1);
+    connect(ws!);
+
+    expect(queueSubscribed(ws!)).toBe(true);
+    expect(result.current.member).toBe(true);
+    expect(result.current.send('안녕', 'id-1')).toBe(true);
+    const id = /id:(.*)/.exec(ws!.sent.find((f) => f.includes('/user/queue/errors'))!)![1]!;
+    act(() => ws!.receive(stompFrame('MESSAGE', { destination: '/user/queue/errors', subscription: id, 'message-id': 'm' }, '{"code":"A","clientMessageId":"id-1"}')));
+    expect(errors).toEqual([{ code: 'A', clientMessageId: 'id-1' }]);
+  });
+
+  it('일시적 오류로 확인하지 못하면 읽기 전용으로 연결한다', async () => {
+    const { result, setProfile } = setup({ broadcastId: 10, auth: member });
+    setProfile('error');
+    const [ws] = await sockets(1);
+    connect(ws!);
+
+    expect(queueSubscribed(ws!)).toBe(false);
+    expect(result.current.member).toBe(false);
+    expect(result.current.send('안녕', 'id-1')).toBe(false);
+    expect(ws!.commands()).not.toContain('SEND');
+  });
+
+  it('확인 중 세션이 끝나면 읽기 전용으로 연결 하나만 연다', async () => {
+    const { result, setProfile } = setup({ broadcastId: 10, auth: member });
+    await settle();
+    setProfile('loading', { status: 'unauthenticated', epoch: 2, reason: 'initial' });
+    const [ws] = await sockets(1);
+    connect(ws!);
+    await settle();
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(queueSubscribed(ws!)).toBe(false);
+    expect(result.current.view).toEqual({ status: 'connected' });
+  });
+
+  it('연결한 뒤의 회원 확인 상태 변화는 연결을 바꾸지 않는다', async () => {
+    const { setProfile } = setup({ broadcastId: 10, auth: member });
+    setProfile('ready');
+    const [ws] = await sockets(1);
+    connect(ws!);
+    setProfile('loading');
+    setProfile('error');
+    await settle();
+
+    expect(ws!.commands()).not.toContain('DISCONNECT');
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('비로그인이 로그인해도 닫기만 하고 다시 열지 않는다(재연결은 CH-FE-04)', async () => {
+    const { result, setProfile } = setup({ broadcastId: 10, auth: anonymous });
+    const [ws] = await sockets(1);
+    connect(ws!);
+    setProfile('loading', member);
+    setProfile('ready', member);
+    await settle();
+
+    expect(result.current.view).toEqual({ status: 'ended', cause: 'auth-changed' });
+    expect(result.current.send('안녕', 'id-1')).toBe(false);
+    expect(FakeWebSocket.instances).toHaveLength(1);
   });
 });

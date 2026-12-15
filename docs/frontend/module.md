@@ -235,6 +235,6 @@ member Backend 계약(인증 화면·내 정보·회원가입) 의존은 [member
 
 - 서버 데이터 모델은 없다. 클라이언트 전역 상태는 인증 상태 `AuthState<P>` 하나이고, 운영 principal `P`는 `AuthPrincipal`(`memberId`·`role`)이다
   ([FE-D050](decisions.md#1-확정-결정)).
-- 회원 프로필(`MemberProfile`)은 전역 상태가 아니라 앱 레이아웃 범위 Context의 메모리 값이고, 브라우저 저장소에 저장하지 않는다([FE-D056](member/decisions.md#1-확정-결정)).
+- 회원 프로필(`MemberProfile`)은 전역 상태가 아니라 앱 레이아웃 범위(방송 상세는 채팅 패널 범위, [FE-D159](chat/decisions.md#1-확정-결정)) Context의 메모리 값이고, 브라우저 저장소에 저장하지 않는다([FE-D056](member/decisions.md#1-확정-결정)).
 - 브라우저 저장소의 인증 표시(값은 고정 문자열, Token·회원 정보 없음): sessionStorage `yhs.auth.reauthRequired`(재인증 필요, 탭별, [FE-D049](decisions.md#1-확정-결정)),
   localStorage `yhs.auth.refreshState`(Refresh 진행 중·결과 불명, 같은 출처 탭 공유, [FE-D048](decisions.md#1-확정-결정) (5)). 2장 As-Is의 `authMarkers.ts` 참조.

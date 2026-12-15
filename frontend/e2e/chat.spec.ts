@@ -331,3 +331,68 @@ test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 �
     await anonymous.close();
   }
 });
+
+/**
+ * E2E-22 채팅 작성·삭제(FE-T106, FE-D161). 두 회원이 서로 다른 브라우저에서 제품 화면만으로 보내고 받고 지운다.
+ * 오류 code·순서 역전·복원은 Vitest(ChatComposer.test.tsx)가 확인한다.
+ */
+test('E2E-22 로그인 회원이 채팅을 보내고, 작성자와 방송 소유자가 지우면 두 화면에서 사라진다', async ({ page: owner, browser }) => {
+  await logInToApp(owner);
+  const ownerId = await owner.evaluate(async () => ((await (await fetch('/api/v1/members/me')).json()) as { memberId: number }).memberId);
+  const broadcastId = await createReadyBroadcast(owner, `E2E-CH-${randomBytes(4).toString('hex')}`);
+  await applyBroadcastState({ broadcastId, ownerId, state: 'LIVE' });
+
+  const viewerContext = await browser.newContext();
+  try {
+    const viewer = await viewerContext.newPage();
+    await logInToApp(viewer);
+    const ownerFrames = recordChatFrames(owner);
+    const viewerFrames = recordChatFrames(viewer);
+    const line = (page: Page, text: string) => page.getByRole('log').getByRole('listitem').filter({ has: page.getByText(text, { exact: true }) });
+
+    for (const [page, frames] of [
+      [owner, ownerFrames],
+      [viewer, viewerFrames],
+    ] as const) {
+      await page.goto(`/broadcasts/${broadcastId}`);
+      // 로그인 연결: 개인 오류 큐와 Topic을 모두 구독했다
+      await expect
+        .poll(() => frames.sent.filter((f) => command(f) === 'SUBSCRIBE').map((f) => header(f, 'destination')))
+        .toEqual(['/user/queue/errors', `/topic/chat/${broadcastId}`]);
+      await expect(page.getByText('채팅에 연결하고 있습니다.')).toHaveCount(0);
+    }
+
+    const write = async (text: string) => {
+      const input = viewer.getByRole('textbox', { name: '채팅 입력' });
+      await input.fill(`  ${text} `);
+      await input.press('Enter');
+      // 내 메시지가 돌아와 성공으로 추정되면 입력창이 빈다
+      await expect(input).toHaveValue('');
+      await expect(line(viewer, text)).toHaveCount(1);
+      await expect(line(owner, text)).toHaveCount(1);
+    };
+
+    await test.step('제품 화면에서 보내면 다른 브라우저에 실시간으로 한 번 나타난다', async () => {
+      await write('작성자가 지울 채팅');
+      await write('소유자가 지울 채팅');
+      expect(viewerFrames.sent.map(command).filter((c) => c === 'SEND')).toHaveLength(2);
+    });
+
+    const remove = async (page: Page, text: string) => {
+      await line(page, text).getByRole('button', { name: /의 채팅 삭제$/ }).click();
+      await line(page, text).getByRole('button', { name: '삭제', exact: true }).click();
+      for (const each of [viewer, owner]) await expect(line(each, text)).toHaveCount(0);
+    };
+
+    await test.step('작성자가 자기 메시지를 지운다', () => remove(viewer, '작성자가 지울 채팅'));
+    await test.step('방송 소유자가 다른 회원의 메시지를 지운다', () => remove(owner, '소유자가 지울 채팅'));
+
+    await test.step('새로고침해도 지운 메시지는 보이지 않고, 연결은 거부되지 않았다', async () => {
+      expect([...ownerFrames.received, ...viewerFrames.received].map(command)).not.toContain('ERROR');
+      await viewer.reload();
+      await expect(viewer.getByText('아직 채팅이 없습니다.')).toBeVisible();
+    });
+  } finally {
+    await viewerContext.close();
+  }
+});
