@@ -56,6 +56,11 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 
 거부는 4장의 ERROR 프레임과 연결 종료다. SEND하지 않는 연결은 연결 중에 다시 검증하지 않는다.
 
+**heartbeat** ([CH-D046](decisions.md#1-확정-결정))
+
+- 서버는 송신·수신 모두 10초(설정값)를 제시하고 STOMP 규칙대로 CONNECT의 `heart-beat`와 협상한다.
+- 협상한 연결에서 클라이언트 신호가 끊기면 서버가 연결을 정리한다. 클라이언트가 `0,0`을 보내거나 헤더를 보내지 않으면 heartbeat 없이 동작한다.
+
 **구독 등록 확인(RECEIPT)** ([CH-D041](decisions.md#1-확정-결정))
 
 - `/topic/chat/{broadcastId}` SUBSCRIBE에 `receipt` 헤더를 실으면, 브로커가 그 구독을 등록한 뒤 요청한 세션에만 RECEIPT 프레임을 한 번 보낸다. `receipt-id`는 요청한 `receipt` 값과 같다.

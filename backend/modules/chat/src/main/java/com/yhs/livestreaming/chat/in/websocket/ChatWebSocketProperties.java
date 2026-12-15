@@ -4,6 +4,7 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -16,9 +17,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * <p>항목은 {@code http}·{@code https} scheme + host + 선택적 port만 허용한다. path(끝의 {@code /} 포함)·query·fragment·
  * userinfo, 와일드카드·패턴({@code *}), {@code null}, 형식 오류가 하나라도 있거나 목록이 비면 기동에 실패한다. 값은 브라우저가 보내는
  * {@code Origin} 헤더 형식(소문자 scheme·host, IPv6는 압축형, 기본 port 생략)으로 정규화해 정확히 일치 비교에 쓴다.
+ *
+ * <p>{@code heartbeat-interval}은 브로커가 보내고 받는 STOMP heartbeat 간격이다(CH-D046 (3), 기본 10초). 1ms 미만이면 기동에 실패한다.
  */
 @ConfigurationProperties("chat.websocket")
-public record ChatWebSocketProperties(List<String> allowedOrigins) {
+public record ChatWebSocketProperties(List<String> allowedOrigins, Duration heartbeatInterval) {
 
     public ChatWebSocketProperties {
         if (allowedOrigins == null || allowedOrigins.isEmpty()) {
@@ -29,6 +32,11 @@ public record ChatWebSocketProperties(List<String> allowedOrigins) {
                         "chat.websocket.allowed-origins 항목 형식이 잘못됐다: " + value)))
                 .distinct()
                 .toList();
+        heartbeatInterval = heartbeatInterval == null ? Duration.ofSeconds(10) : heartbeatInterval;
+        if (heartbeatInterval.toMillis() < 1) {
+            throw new IllegalArgumentException("chat.websocket.heartbeat-interval은 1ms 이상이어야 한다: "
+                    + heartbeatInterval);
+        }
     }
 
     /**

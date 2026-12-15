@@ -19,7 +19,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 class ChatOriginHandshakeInterceptorTest {
 
     private final ChatOriginHandshakeInterceptor interceptor = new ChatOriginHandshakeInterceptor(
-            new ChatWebSocketProperties(List.of("https://app.example.com", "http://localhost:5173")));
+            new ChatWebSocketProperties(List.of("https://app.example.com", "http://localhost:5173"), null));
 
     private final MockHttpServletResponse servletResponse = new MockHttpServletResponse();
 

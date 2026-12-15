@@ -106,14 +106,25 @@ public final class RawStompClient implements WebSocket.Listener {
 
     /** CONNECT(STOMP 1.2, heartbeat 없음). {@code csrfToken}이 null이면 CSRF 헤더를 보내지 않는다. */
     public RawStompClient connect(String csrfToken) {
+        return connect(csrfToken, "0,0");
+    }
+
+    /** {@code heart-beat} 헤더 값을 정해 CONNECT한다. 이 클라이언트는 heartbeat를 실제로 보내지 않는다. */
+    public RawStompClient connect(String csrfToken, String heartBeat) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("accept-version", "1.2");
         headers.put("host", "localhost");
-        headers.put("heart-beat", "0,0");
+        headers.put("heart-beat", heartBeat);
         if (csrfToken != null) {
             headers.put("X-XSRF-TOKEN", csrfToken);
         }
         return send("CONNECT", headers, null);
+    }
+
+    /** 클라이언트 heartbeat(빈 줄) 하나를 보낸다. */
+    public RawStompClient sendHeartbeat() {
+        socket.sendText("\n", true).join();
+        return this;
     }
 
     public RawStompClient subscribe(String id, String destination) {

@@ -1,15 +1,20 @@
 package com.yhs.livestreaming.chat.in.websocket;
 
+import com.yhs.livestreaming.chat.app.ChatPresenceService;
 import com.yhs.livestreaming.chat.app.ChatSubscriptionService;
 import com.yhs.livestreaming.global.auth.LoginSessionVerifier;
 import java.time.Clock;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.messaging.simp.config.SimpleBrokerRegistration;
 import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.annotation.web.socket.EnableWebSocketSecurity;
 import org.springframework.security.messaging.web.csrf.CsrfChannelInterceptor;
@@ -35,9 +40,15 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     static final String ENDPOINT = "/ws/chat";
 
     private final ChatWebSocketProperties properties;
+    private final ChatPresenceService presence;
+    private final TaskScheduler brokerScheduler;
 
-    ChatWebSocketConfig(ChatWebSocketProperties properties) {
+    /** {@code messageBrokerTaskScheduler}는 이 설정을 모아 만드는 프레임워크 구성이 등록하므로 순환을 피하려고 늦게 찾는다. */
+    ChatWebSocketConfig(ChatWebSocketProperties properties, ChatPresenceService presence,
+                        @Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler brokerScheduler) {
         this.properties = properties;
+        this.presence = presence;
+        this.brokerScheduler = brokerScheduler;
     }
 
     @Override
@@ -52,15 +63,19 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
         // /queue는 개인 오류(/user/queue/errors → 세션별 /queue/errors-user{세션}, CH-D022)만 쓴다. selector 헤더 필터는 쓰지 않는다
-        registry.enableSimpleBroker("/topic", "/queue").setSelectorHeaderName(null);
+        SimpleBrokerRegistration simpleBroker = registry.enableSimpleBroker("/topic", "/queue");
+        simpleBroker.setSelectorHeaderName(null);
+        // DISCONNECT 없이 사라진 연결을 알아내려고 heartbeat를 협상한다(CH-D046 (3)). 0,0으로 연결한 클라이언트에는 적용되지 않는다
+        long heartbeat = properties.heartbeatInterval().toMillis();
+        simpleBroker.setHeartbeatValue(new long[] {heartbeat, heartbeat}).setTaskScheduler(brokerScheduler);
         registry.setApplicationDestinationPrefixes("/app");
         registry.setUserDestinationPrefix("/user");
     }
 
-    /** 구독 등록 확인(CH-D041). 보안 인터셉터와의 순서에 기대지 않는다. 인가에서 거부된 SUBSCRIBE도 ID 이력에 적힐 수 있지만 그 연결은 끊긴다. */
+    /** 구독 등록 확인(CH-D041)과 접속 집계(CH-D044). 보안 인터셉터와의 순서에 기대지 않는다. 인가에서 거부된 SUBSCRIBE도 ID 이력에 적힐 수 있지만 그 연결은 끊긴다. */
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
-        registration.interceptors(new ChatSubscriptionReceiptInterceptor());
+        registration.interceptors(new ChatSubscriptionReceiptInterceptor(), new ChatPresenceInterceptor(presence));
     }
 
     /** Spring Security 메시징이 이 이름의 빈으로 기본 XOR CSRF 인터셉터를 바꾼다(CH-BE-03 ④ 설계 세부 Q2=a). */
