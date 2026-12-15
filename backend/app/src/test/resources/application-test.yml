@@ -53,6 +53,15 @@ chat:
   websocket:
     # 테스트용 WebSocket 허용 출처(CH-D015 (3)). 다른 테스트 출처(https://app.test)와 같다. 같은 출처(http://localhost:<port>)는 넣지 않는다.
     allowed-origins: https://app.test
+  # 회원 단위 전송 제한(CH-D025). 운영 기본값이면 한 회원이 빠르게 여러 건 보내는 기존 통합 테스트가 걸리므로 넉넉히
+  # 둔다(CH-BE-05 ④ DQ2). 전송 제한 통합 테스트는 자기 값을 직접 넣고, 기본값은 ChatRateLimitPropertiesTest가 확인한다.
+  rate-limit:
+    short:
+      limit: 1000
+      window: 1s
+    long:
+      limit: 10000
+      window: 10s
 streaming:
   # 테스트에서는 대사를 자동으로 돌리지 않는다(ST-D039 (1)). 서비스는 테스트가 직접 호출한다.
   reconciliation:

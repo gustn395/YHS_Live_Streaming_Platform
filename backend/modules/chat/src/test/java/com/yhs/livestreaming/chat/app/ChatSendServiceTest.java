@@ -47,8 +47,9 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * 메시지 전송 유스케이스(CH-D020~CH-D024). 저장소·방송·회원·발행 포트는 대역이고, 트랜잭션 관리자는 시작·커밋·롤백을 기록해 저장소 호출·
- * 전파와 같은 순서 목록에 남긴다. 그래서 "잠금 → 멱등 조회 → 상태 판정 → 저장 → 커밋 → 전파"와 "롤백 뒤에는 전파 없음"을 순서로 확인한다.
+ * 메시지 전송 유스케이스(CH-D020~CH-D027). 저장소·방송·회원·발행·전송 제한 포트는 대역이고, 트랜잭션 관리자는 시작·커밋·롤백을 기록해
+ * 저장소 호출·전파와 같은 순서 목록에 남긴다. 그래서 "전송 제한 → 잠금 → 멱등 조회 → 상태 판정 → 저장 → 커밋 → 전파"와 "롤백 뒤에는
+ * 전파 없음"을 순서로 확인한다.
  * 실제 PostgreSQL 잠금·제약은 out 통합 테스트, 실제 연결은 app 통합 테스트가 맡는다.
  */
 class ChatSendServiceTest {
@@ -68,8 +69,9 @@ class ChatSendServiceTest {
         published.add(item);
     };
     private final PlatformTransactionManager transactions = new RecordingTransactionManager(events);
-    private final ChatSendService service = new ChatSendService(repository, broadcasts, members, publisher, transactions,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+    private final RecordingRateLimiter limiter = new RecordingRateLimiter(events);
+    private final ChatSendService service = new ChatSendService(repository, broadcasts, members, publisher, limiter,
+            transactions, Clock.fixed(NOW, ZoneOffset.UTC));
 
     private ListAppender<ILoggingEvent> logs;
 
@@ -138,7 +140,7 @@ class ChatSendServiceTest {
         ChatSendResult result = service.send(command("  안녕하세요!  "));
 
         assertThat(result).isEqualTo(ChatSendResult.SENT);
-        assertThat(events).containsExactly("begin", "lock", "find", "status", "append", "commit", "publish");
+        assertThat(events).containsExactly("limit", "begin", "lock", "find", "status", "append", "commit", "publish");
         ChatHistoryItem item = published.get(0);
         assertThat(item).isEqualTo(new ChatHistoryItem(1001L, BROADCAST, SENDER, "시청자01", MessageType.TEXT, "안녕하세요!",
                 Instant.parse("2026-12-14T10:00:00.123456Z")));
@@ -160,7 +162,7 @@ class ChatSendServiceTest {
         willThrow(new IllegalStateException("db down")).given(repository).append(any());
 
         assertThatThrownBy(() -> service.send(command("hi"))).isInstanceOf(IllegalStateException.class);
-        assertThat(events).containsExactly("begin", "lock", "find", "status", "rollback");
+        assertThat(events).containsExactly("limit", "begin", "lock", "find", "status", "rollback");
     }
 
     // ---- 커밋 뒤 전파 실패 (CH-T014, CH-D024) ----
@@ -170,7 +172,7 @@ class ChatSendServiceTest {
         ChatMessagePublisher failing = item -> {
             throw new IllegalStateException("broker failed for 비밀본문");
         };
-        ChatSendService withFailingPublisher = new ChatSendService(repository, broadcasts, members, failing,
+        ChatSendService withFailingPublisher = new ChatSendService(repository, broadcasts, members, failing, limiter,
                 transactions, Clock.fixed(NOW, ZoneOffset.UTC));
 
         ChatSendResult result = withFailingPublisher.send(command("비밀본문"));
@@ -231,7 +233,7 @@ class ChatSendServiceTest {
         }).given(broadcasts).findStatus(BROADCAST);
 
         assertRejected(command("hi"), "CHAT_BROADCAST_NOT_LIVE");
-        assertThat(events).containsExactly("begin", "lock", "find", "status", "rollback");
+        assertThat(events).containsExactly("limit", "begin", "lock", "find", "status", "rollback");
     }
 
     @Test
@@ -242,7 +244,7 @@ class ChatSendServiceTest {
         }).given(broadcasts).findStatus(BROADCAST);
 
         assertRejected(command("hi"), "BROADCAST_NOT_FOUND");
-        assertThat(events).containsExactly("begin", "lock", "find", "status", "rollback");
+        assertThat(events).containsExactly("limit", "begin", "lock", "find", "status", "rollback");
     }
 
     // ---- 멱등 (CH-T016, CH-D023) ----
@@ -255,7 +257,7 @@ class ChatSendServiceTest {
         ChatSendResult result = service.send(command("  hi "));
 
         assertThat(result).isEqualTo(ChatSendResult.DUPLICATE);
-        assertThat(events).containsExactly("begin", "lock", "find", "commit");
+        assertThat(events).containsExactly("limit", "begin", "lock", "find", "commit");
         assertThat(published).isEmpty();
     }
 
@@ -274,7 +276,7 @@ class ChatSendServiceTest {
         givenExisting(stored(BROADCAST, "hi"));
 
         assertRejected(command("bye"), "CHAT_MESSAGE_ID_CONFLICT");
-        assertThat(events).containsExactly("begin", "lock", "find", "rollback");
+        assertThat(events).containsExactly("limit", "begin", "lock", "find", "rollback");
     }
 
     @Test
@@ -302,7 +304,7 @@ class ChatSendServiceTest {
         }).given(repository).lockBroadcast(BROADCAST);
 
         assertRejected(command("hi"), "CHAT_SEND_BUSY");
-        assertThat(events).containsExactly("begin", "lock", "rollback");
+        assertThat(events).containsExactly("limit", "begin", "lock", "rollback");
         assertThat(logs.list).singleElement().satisfies(event -> {
             assertThat(event.getLevel()).isEqualTo(Level.WARN);
             assertThat(event.getFormattedMessage()).contains("broadcastId=7").doesNotContain("hi");
@@ -323,6 +325,112 @@ class ChatSendServiceTest {
         assertThat(ChatErrorCode.MESSAGE_ID_CONFLICT.code()).isEqualTo("CHAT_MESSAGE_ID_CONFLICT");
         assertThat(ChatErrorCode.SEND_BUSY.code()).isEqualTo("CHAT_SEND_BUSY");
         assertThat(CommonErrorCode.INVALID_INPUT.code()).isEqualTo("COMMON_INVALID_INPUT");
+    }
+
+    // ---- 전송 제한 (CH-T020, CH-D025~CH-D027) ----
+
+    @Test
+    void rateLimitIsCheckedOnceForTheSenderOutsideAnyTransactionBeforeTheStorageLock() {
+        service.send(command("hi"));
+
+        assertThat(limiter.memberIds).containsExactly(SENDER);
+        assertThat(limiter.transactionActiveAtCall).containsExactly(false);
+        assertThat(events.indexOf("limit")).isLessThan(events.indexOf("begin"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   ", "줄\n바꿈", "\uD800"})
+    void invalidContentIsNotCounted(String content) {
+        assertRejected(command(content), "COMMON_INVALID_INPUT");
+        assertThat(limiter.memberIds).isEmpty();
+    }
+
+    @Test
+    void overLimitIsTooManyRequestsWithoutStorageAccessOrPublish() {
+        limiter.decision = false;
+
+        assertRejected(command("hi"), "COMMON_TOO_MANY_REQUESTS");
+        assertThat(events).containsExactly("limit");
+        assertThat(published).isEmpty();
+    }
+
+    @Test
+    void sameRetryOverLimitIsTooManyRequestsNotSilentSuccess() {
+        givenExisting(stored(BROADCAST, "hi"));
+        limiter.decision = false;
+
+        assertRejected(command("hi"), "COMMON_TOO_MANY_REQUESTS");
+        assertThat(events).containsExactly("limit");
+    }
+
+    @Test
+    void sameRetryWithinLimitIsCountedAndThenSilentSuccess() {
+        givenExisting(stored(BROADCAST, "hi"));
+
+        assertThat(service.send(command("hi"))).isEqualTo(ChatSendResult.DUPLICATE);
+        assertThat(limiter.memberIds).containsExactly(SENDER);
+    }
+
+    @Test
+    void failuresAfterPassingTheLimitDoNotRefundIt() {
+        willAnswer(call -> {
+            events.add("status");
+            return Optional.of(status(BroadcastState.ENDED));
+        }).given(broadcasts).findStatus(BROADCAST);
+        assertRejected(command("hi"), "CHAT_BROADCAST_NOT_LIVE");
+
+        willThrow(new ChatMessageLockTimeoutException()).given(repository).lockBroadcast(BROADCAST);
+        assertRejected(command("hi"), "CHAT_SEND_BUSY");
+
+        // 포트에는 차감 복구 연산이 없다. 실패마다 한 번씩만 불렸고 다른 호출은 없다
+        assertThat(limiter.memberIds).containsExactly(SENDER, SENDER);
+    }
+
+    @Test
+    void unavailableLimiterIsFailClosedOnceWithoutRetryAndLogsOnlyTrackingInfo() {
+        limiter.failure = new ChatSendRateLimitUnavailableException("org.example.RedisDown");
+
+        assertRejected(command("비밀본문"), "COMMON_RATE_LIMIT_UNAVAILABLE");
+
+        assertThat(limiter.memberIds).containsExactly(SENDER); // 자동 재호출 없음
+        assertThat(events).containsExactly("limit");
+        assertThat(logs.list).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getFormattedMessage()).contains("memberId=42").contains("broadcastId=7")
+                    .contains("org.example.RedisDown").doesNotContain("비밀본문").doesNotContain(KEY.toString());
+            assertThat(event.getThrowableProxy()).isNull();
+        });
+    }
+
+    @Test
+    void rateLimitErrorCodesReuseGlobalCodes() {
+        assertThat(CommonErrorCode.TOO_MANY_REQUESTS.code()).isEqualTo("COMMON_TOO_MANY_REQUESTS");
+        assertThat(CommonErrorCode.RATE_LIMIT_UNAVAILABLE.code()).isEqualTo("COMMON_RATE_LIMIT_UNAVAILABLE");
+    }
+
+    /** 전송 제한 포트 대역. 호출 회원·호출 때 트랜잭션 활성 여부를 남기고, 정한 결과를 돌려준다. */
+    private static final class RecordingRateLimiter implements ChatSendRateLimiter {
+
+        private final List<String> events;
+        private final List<Long> memberIds = new ArrayList<>();
+        private final List<Boolean> transactionActiveAtCall = new ArrayList<>();
+        private boolean decision = true;
+        private ChatSendRateLimitUnavailableException failure;
+
+        RecordingRateLimiter(List<String> events) {
+            this.events = events;
+        }
+
+        @Override
+        public boolean tryAcquire(long memberId) {
+            events.add("limit");
+            memberIds.add(memberId);
+            transactionActiveAtCall.add(TransactionSynchronizationManager.isActualTransactionActive());
+            if (failure != null) {
+                throw failure;
+            }
+            return decision;
+        }
     }
 
     /** 시작·커밋·롤백을 순서 목록에 남기는 트랜잭션 관리자 대역. 커밋 전에 롤백 표시가 있으면 롤백으로 기록한다. */

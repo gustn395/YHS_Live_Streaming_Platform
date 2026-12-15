@@ -60,5 +60,7 @@ GitHub 공개 API로 조회한 push 실행 결과다.
 | S6 반영 뒤 전체 | `npx vitest run`, `npx eslint .`, `npx tsc -b --noEmit` | 1회차 **1건 실패**(1887건 통과): `app/pages/StudioPage.test.tsx` "종료가 실패했지만 상태 확인이 ENDED면 모두 정리한다". 2·3회차 100파일 1888건 통과. 이 파일만 단독 실행해도 3회 중 1회 같은 테스트가 실패했고, Studio·streaming 코드는 이번에 바꾸지 않았다. 위 main CI 기록과 같은 간헐 실패(원인 미확정, 별도 Issue)다. lint·typecheck 오류 0 |
 | S6 반영 뒤 로컬 E2E | 환경 초기화·재기동(같은 실행 조건) 뒤 같은 4건 | 4건 통과(40.3s): E2E-17 13.0s, E2E-18 5.9s, E2E-20 13.4s, E2E-21 5.1s(맨 아래에서 이전 채팅 보기, 목록 상자가 움직이지 않는 확인 추가). 320px·1100px 가로 넘침 0 재확인 |
 | build(Commit 직전) | `npm run build` | 성공(exit 0), `check-dist: 가안 표지 없음`. JS 556.25 kB로 500 kB 크기 경고 |
+| main 병합(#157 전송 제한, 80682da) | 9d1a2c9에 `origin/main`을 merge commit으로 병합 | 충돌 0. `docs/chat/PROGRESS.md`는 CH-W06 행과 CH-FE-01·02·04 행이 모두 남음. FE 코드 변경이 없어 위 lint·typecheck·Vitest·build 결과를 그대로 쓴다 |
+| 병합 뒤 로컬 E2E | 병합한 Backend로 새로 빌드, 환경 초기화 뒤 `npx playwright test --grep "E2E-(20\|21)"` | 2건 통과(26.2s): E2E-20 19.6s, E2E-21 5.1s. E2E-21의 전송은 2건뿐이라 기본 제한(1초 2건·10초 10건)을 넘지 않는다 |
 | 미실행 | — | 로컬 Full 21건(사용자 승인으로 위 4건만 실행, CI 범위는 그대로), GitHub CI(PR 이후) |
 | E2E-20 한계 | — | Topic 메시지 도착 미검증은 E2E-21로 해소. 보내는 쪽은 테스트 안의 STOMP 클라이언트이며 작성 화면은 CH-FE-03 |

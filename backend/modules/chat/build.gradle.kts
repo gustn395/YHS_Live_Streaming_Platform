@@ -17,6 +17,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-websocket")
     // STOMP 메시지 인가·CONNECT CSRF(Spring Security 메시징, CH-D015 (4)·CH-D017). 버전은 Spring Boot BOM이 정한다
     implementation("org.springframework.security:spring-security-messaging")
+    // 회원 단위 전송 제한(CH-D025, Redis ZSET + Lua). member와 같은 Redis 연결을 쓴다. 버전은 Spring Boot BOM이 정한다
+    implementation("org.springframework.boot:spring-boot-starter-data-redis")
 
     // 영속성 테스트: Testcontainers PostgreSQL + Flyway 마이그레이션(G-D009). streaming과 같은 묶음이다
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")

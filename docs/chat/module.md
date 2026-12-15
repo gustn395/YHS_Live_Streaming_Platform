@@ -53,7 +53,7 @@
 
 ### 1.5 WebSocket/STOMP
 
-계약 원본은 [stomp-protocol.md](stomp-protocol.md)다. 연결 인증·출처 검증은 [CH-D015](decisions.md#1-확정-결정), 연결 중 재검증·오류 구분은 [CH-D016](decisions.md#1-확정-결정), Destination 인가는 [CH-D017](decisions.md#1-확정-결정), Topic 형식은 [CH-D018](decisions.md#1-확정-결정), 경로·검증은 [CH-D019](decisions.md#1-확정-결정)다. CH-BE-03은 인가 계층까지이고 SEND 처리기·저장·전파는 CH-BE-04다. CH-BE-04의 상태 판정은 [CH-D020](decisions.md#1-확정-결정), 저장 잠금 대기 한도는 [CH-D021](decisions.md#1-확정-결정), 개인 오류는 [CH-D022](decisions.md#1-확정-결정), 전송 요청 처리는 [CH-D023](decisions.md#1-확정-결정), 커밋 뒤 전파 실패는 [CH-D024](decisions.md#1-확정-결정)이고 처리 순서는 [stomp-protocol.md](stomp-protocol.md) 3.2절이다. 구성 요소 배치는 2장 As-Is "WebSocket 연결·인증·인가"에 있다.
+계약 원본은 [stomp-protocol.md](stomp-protocol.md)다. 연결 인증·출처 검증은 [CH-D015](decisions.md#1-확정-결정), 연결 중 재검증·오류 구분은 [CH-D016](decisions.md#1-확정-결정), Destination 인가는 [CH-D017](decisions.md#1-확정-결정), Topic 형식은 [CH-D018](decisions.md#1-확정-결정), 경로·검증은 [CH-D019](decisions.md#1-확정-결정)다. CH-BE-03은 인가 계층까지이고 SEND 처리기·저장·전파는 CH-BE-04다. CH-BE-04의 상태 판정은 [CH-D020](decisions.md#1-확정-결정), 저장 잠금 대기 한도는 [CH-D021](decisions.md#1-확정-결정), 개인 오류는 [CH-D022](decisions.md#1-확정-결정), 전송 요청 처리는 [CH-D023](decisions.md#1-확정-결정), 커밋 뒤 전파 실패는 [CH-D024](decisions.md#1-확정-결정)이고 처리 순서는 [stomp-protocol.md](stomp-protocol.md) 3.2절이다. CH-BE-05의 전송 제한 방식·설정은 [CH-D025](decisions.md#1-확정-결정), 검사 위치·차감은 [CH-D026](decisions.md#1-확정-결정), 초과·확인 불가 응답은 [CH-D027](decisions.md#1-확정-결정)이다. 구성 요소 배치는 2장 As-Is "WebSocket 연결·인증·인가"에 있다.
 
 설계 세부(CH-BE-03 ④, 2026-12-14):
 
@@ -63,11 +63,11 @@
 
 ## 2. As-Is
 
-2026-12-14 CH-W05(CH-BE-04, Issue #153) 코드 기준. 기록 조회 REST, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
-오류)이 있다. 관리 기능·이벤트 소비·접속자 수는 아직 없다(CH-BE-05 이후).
+2026-12-15 CH-W06(CH-BE-05, Issue #157) 코드 기준. 기록 조회 REST, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
+오류), 회원 단위 전송 제한(Redis)이 있다. 관리 기능·이벤트 소비·접속자 수는 아직 없다(CH-BE-06 이후).
 
 - 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`(공개 계약만), springdoc,
-  `spring-boot-starter-websocket`·`spring-security-messaging`(CH-BE-03), 테스트용 data-jpa-test·Testcontainers PostgreSQL·Flyway(streaming과 같은 묶음).
+  `spring-boot-starter-websocket`·`spring-security-messaging`(CH-BE-03), `spring-boot-starter-data-redis`(전송 제한 CH-BE-05, member와 같은 Redis 연결), 테스트용 data-jpa-test·Testcontainers PostgreSQL·Flyway(streaming과 같은 묶음).
 - domain: `MessageContent`(본문 입력 규칙의 유일한 구현, [CH-D006](decisions.md#1-확정-결정). 생성자 직접 호출도 같은 검사),
   `InvalidMessageContentException`(사유 CONTROL_CHARACTER·MALFORMED_SURROGATE·BLANK·TOO_LONG·NOT_NORMALIZED, 오류 코드 연결은
   CH-BE-04), `MessageType`(TEXT), `RetryMatch`(SAME·CONFLICT), `ChatMessage` Entity(`text(...)` 생성, `matchRetry`([CH-D007](decisions.md#1-확정-결정)),
@@ -78,21 +78,22 @@
   BROADCAST_NOT_LIVE·MESSAGE_ID_CONFLICT·SEND_BUSY, 뒤의 셋은 STOMP 개인 오류 code로만 쓴다),
   메시지 전송(아래 "메시지 전송": `ChatSendService`·`ChatSendCommand`·`ChatSendResult`·`ChatSendRejectedException`, 발행 포트
   `ChatMessagePublisher`, 저장소 포트 예외 `ChatMessageLockTimeoutException`·`ChatMessageIdConflictException`, `ChatMessageProperties`),
+  전송 제한(아래 "전송 제한": 포트 `ChatSendRateLimiter`·`ChatSendRateLimitUnavailableException`, `ChatRateLimitProperties`),
   `ChatRetentionProperties`(`chat.retention.period`, 기본 30일, 0 이하 기동 실패, [CH-D013](decisions.md#1-확정-결정)),
   `ChatSubscriptionService`(구독 대상 확인: `findStatus`가 있으면 구독 가능, 상태 무관, [CH-D017](decisions.md#1-확정-결정) (1)).
 - in: `ApiV1ChatController`·`ApiV1ChatSpec`(Tag Chat)·`dto`(`ChatHistoryResponse`·`ChatMessageResponse`), `ChatPublicEndpoints`
   (`GET /api/v1/broadcasts/{id:\d+}/chats`와 WebSocket 핸드셰이크 `GET /ws/chat`만 공개).
 - in/websocket: 아래 "WebSocket 연결·인증·인가"와 "메시지 전송"(`ChatSendController`·`ChatSendRequest`·`ChatPersonalErrorSender`).
-- out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`, Topic 발행 `StompChatMessagePublisher`. 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
+- out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`, Topic 발행 `StompChatMessagePublisher`, 전송 제한 `RedisChatSendRateLimiter`(Lua `resources/redis/chat/send_rate_limit.lua`). 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
   before 유무로 JPQL 메서드 2개(`findLatestVisible`·`findVisibleBefore`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
 - 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`·
-  `ChatSendServiceTest`·`ChatMessagePropertiesTest`),
+  `ChatSendServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`), out 단위(`RedisChatSendRateLimiterTest`), Redis(`RedisChatSendRateLimitScriptTest`),
   PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`·
   `ChatMessageSendFailureIntegrationTest`·`ChatMessageConcurrentConflictIntegrationTest`),
   app 통합(`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
   `ChatOriginHandshakeInterceptorTest`·`ChatMessageAuthorizationManagerTest`·`ChatSendAuthenticationCheckTest`·`ChatStompErrorHandlerTest`),
   app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`·
-  `chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
+  `chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`·`chat.ChatSendRateLimitIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
 
 **WebSocket 연결·인증·인가([CH-D015](decisions.md#1-확정-결정)~[CH-D017](decisions.md#1-확정-결정), CH-BE-03 ④ 설계 세부)**
 
@@ -149,12 +150,29 @@
   `simpSessionId`가 같으면 `DefaultUserDestinationResolver`가 그 세션 하나(`/queue/errors-user{sessionId}`)로 보낸다(DQ1, spring-messaging 7.0.11
   바이트코드와 app 통합 테스트로 확인). Principal 이름은 `AuthenticatedMember` record 문자열이라 memberId로는 대상을 찾을 수 없다.
 - `ChatSendService`(DQ3): 이미 트랜잭션 안에서 부르면 `IllegalTransactionStateException`. 본문을 먼저 `MessageContent.of`로 정규화·검증(위반은
-  `COMMON_INVALID_INPUT`, 저장소를 부르지 않음)한 뒤 `TransactionTemplate`으로 잠금 → 멱등 조회(같으면 조용한 성공 `DUPLICATE`, 다르면
+  `COMMON_INVALID_INPUT`, 저장소·전송 제한을 부르지 않음)하고, 전송 제한(아래)을 통과한 뒤 `TransactionTemplate`으로 잠금 → 멱등 조회(같으면 조용한 성공 `DUPLICATE`, 다르면
   `CHAT_MESSAGE_ID_CONFLICT`) → `findStatus`(없음·삭제 `BROADCAST_NOT_FOUND`, LIVE 아님 `CHAT_BROADCAST_NOT_LIVE`) → `append`(`clock.instant()`).
   잠금 초과·멱등 키 제약 위반은 롤백 뒤 `CHAT_SEND_BUSY`(WARN, broadcastId만)·`CHAT_MESSAGE_ID_CONFLICT`. 커밋 뒤 닉네임을 `MemberQueryApi.findById`로
   찾아 `ChatMessagePublisher`로 보낸다. 닉네임 없음·발행 실패는 `SENT`로 끝내고 WARN 1건(broadcastId·messageId만, 예외 미첨부)을 남긴다.
 - `StompChatMessagePublisher`: `/topic/chat/{broadcastId}`에 `{type: "CHAT_MESSAGE", data: ChatHistoryItem}`(기록 조회 항목과 같은 필드,
   createdAt ISO-8601 UTC 마이크로초).
+
+**전송 제한([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정), CH-BE-05 ④ 설계 세부 DQ1·DQ2)**
+
+- `ChatSendService.acquireSendQuota`: 본문 검증 뒤, 트랜잭션·저장 잠금 전에 `ChatSendRateLimiter.tryAcquire(senderId)`를 한 번 부른다. false면
+  `COMMON_TOO_MANY_REQUESTS`, `ChatSendRateLimitUnavailableException`이면 WARN 1건(memberId·broadcastId·실패 종류, 예외 미첨부) 뒤
+  `COMMON_RATE_LIMIT_UNAVAILABLE`. 둘 다 `ChatSendRejectedException`이라 컨트롤러가 개인 오류로 보낸다(연결 유지). 재호출·차감 복구 연산은 없다.
+- `ChatSendRateLimiter`(app 포트): `tryAcquire(long memberId)` 하나이고 시각 인자가 없다.
+- `ChatRateLimitProperties`(`chat.rate-limit.short`·`long`의 `limit`·`window`, Java 예약어라 `@Name`으로 바인딩): 비어 있으면 2건/1초·10건/10초. 창은
+  마이크로초로 자르며 0 이하·변환 뒤 0·overflow·2^53µs(Lua·ZSET double 정밀도) 초과·변환 뒤 짧은 창 ≥ 긴 창은 기동 실패. TTL은 긴 창을
+  밀리초로 올린 값. 등록은 어댑터의 `@EnableConfigurationProperties`. test 프로필은 넉넉한 값(1000건/1초·10000건/10초, DQ2).
+- `RedisChatSendRateLimiter`: 키 `chat:send-rate:{memberId}`, 항목 값은 시도마다 `UUID.randomUUID()`. Lua 인자는 시도 ID·짧은 창(한도·µs)·
+  긴 창(한도·µs)·TTL(ms)·고정 시각이고 운영은 고정 시각을 빈 문자열로 보내 Redis `TIME`을 쓴다(고정 시각은 테스트의 스크립트 직접 실행만, DQ1).
+  Redis 호출의 런타임 예외(`DataAccessException`으로 바뀌지 않는 클라이언트 오류 포함)는 예외 클래스 이름만, null·List가 아님·길이 2 아님·Long 아님·0/1 아님은 형식 오류로 `ChatSendRateLimitUnavailableException`.
+  Redis 명령 타임아웃은 공통 `spring.data.redis.timeout`(`MEMBER_REDIS_TIMEOUT`, 기본 2초)이다.
+- Lua: 점수 = Unix µs. `ZREMRANGEBYSCORE -inf (now − 긴 창)`(경계 정확 항목 제거, 거부 때도 실행) → `ZCARD`(긴 창) → `ZCOUNT (now − 짧은 창 +inf`
+  → 두 창 모두 한도 미만이면 `ZADD`·`PEXPIRE`. 거부면 기록·TTL 연장 없음. Redis에 넘기는 수는 `%.0f`로 만든다(Lua 5.1 `tostring`은 14자리라 µs
+  점수의 정밀도를 잃는다).
 
 **기록 조회([CH-D011](decisions.md#1-확정-결정)~[CH-D014](decisions.md#1-확정-결정), CH-BE-02 ④ 설계 세부)**
 
@@ -183,6 +201,7 @@
   인증(`AuthenticatedMember`·`AccessTokenExpiry`·`LoginSessionVerifier`·`LoginSessionStatus`·`LoginSessionStoreUnavailableException`, CH-W04).
 - broadcast: `BroadcastQueryApi.findStatus`(기록 조회의 상태 판정 CH-W03, 구독 대상 확인 CH-W04).
 - member: `MemberQueryApi.findAllByIds`(기록 조회의 닉네임, CH-W03).
+- Redis: 전송 제한 키 `chat:send-rate:{memberId}`(CH-W06). 연결 설정(`spring.data.redis.*`)은 member와 함께 쓰고 chat 전용 설정은 없다.
 - 경계는 app `ModuleBoundaryTest`가 검사한다(app.api 밖 참조 금지).
 
 ## 5. 데이터 모델
