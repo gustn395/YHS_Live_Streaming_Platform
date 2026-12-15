@@ -4,7 +4,7 @@
 
 ## 1. 작업 상태
 
-작업 ID 구성은 [CH-D003](decisions.md#1-확정-결정), Issue 구성은 [CH-D004](decisions.md#1-확정-결정)(문서 1·BE 12·FE 6, 합계 19개, 아래 기존 작업 CH-W01 제외),
+작업 ID 구성은 [CH-D003](decisions.md#1-확정-결정), Issue 구성은 [CH-D004](decisions.md#1-확정-결정)·[CH-D033](decisions.md#1-확정-결정)(문서 1·BE 12·FE 7, 합계 20개, 아래 기존 작업 CH-W01 제외),
 경계 보정은 [CH-D005](decisions.md#1-확정-결정)다. "선행"은 그 Issue를 Merge하기 전에 main에 있어야 하는 작업이다. "원안"은
 [source-plan.md](source-plan.md) "구현 우선순위 및 순서" 표의 별칭이고, 완료 기준의 "원안 기준"은 그 표의 같은 별칭 행 완료 기준이다. 합격 기준은
 [test-spec.md](test-spec.md)의 CH-T(FE 화면은 [FE chat test-spec](../frontend/chat/test-spec.md)의 FE-T)이고, 각 작업의 미결은 [decisions.md](decisions.md) 2장의
@@ -37,16 +37,17 @@
 ### Frontend (React)
 
 React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W##`을 받는다([FE-D091](../frontend/decisions.md#1-확정-결정) (2)). 상태 원본은
-[FE chat PROGRESS](../frontend/chat/PROGRESS.md)이고, 이 표는 계획(선행·완료 기준)과 FE-W 링크만 둔다. FE 문서 위치는 [FE-D137](../frontend/decisions.md#1-확정-결정).
+[FE chat PROGRESS](../frontend/chat/PROGRESS.md)이고(CH-FE-07만 [FE streaming PROGRESS](../frontend/streaming/PROGRESS.md), [CH-D033](decisions.md#1-확정-결정)), 이 표는 계획(선행·완료 기준)과 FE-W 링크만 둔다. FE 문서 위치는 [FE-D137](../frontend/decisions.md#1-확정-결정).
 
 | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
 | CH-FE-01 | CH-FE-01 | 채팅 REST·WebSocket/STOMP 기반 | CH-W03, CH-W04 | 원안 기준 + Vite 개발 프록시 WebSocket 연결([CH-D005](decisions.md#1-확정-결정) (3)). 메시지 타입은 Topic 봉투 형식([CH-D018](decisions.md#1-확정-결정))과 [stomp-protocol.md](stomp-protocol.md) 3.1절. 확정 규칙: CSRF 토큰 획득 [FE-D140](../frontend/decisions.md#1-확정-결정), 라이브러리·연결 수명·재연결·형식 오류·Vite 프록시·검증 [FE-D141](../frontend/chat/decisions.md#1-확정-결정)~[FE-D146](../frontend/chat/decisions.md#1-확정-결정), 합격 기준 FE-T104(CH-T039). CH-BE-03에서 넘어온 호스트 Caddy 방식·다른 기기 실측은 CH-FE-05로 다시 넘김([CH-D019](decisions.md#1-확정-결정) (2)). 결정: CH-U17(Vite) 확정 | #154 | 완료(PR #156, [FE-W23](../frontend/chat/PROGRESS.md#1-작업-상태)) |
-| CH-FE-02 | CH-FE-02 | 실시간 채팅 UI·이전 기록 | CH-FE-01, CH-W05 | 원안 기준. 방송 상세 채팅 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정), CH-W01 대체 몫). 확정 규칙 [FE-D147](../frontend/chat/decisions.md#1-확정-결정)~[FE-D153](../frontend/chat/decisions.md#1-확정-결정), 합격 기준 FE-T105(CH-T040) | #158 | 진행 중([FE-W24](../frontend/chat/PROGRESS.md#1-작업-상태)) |
+| CH-FE-02 | CH-FE-02 | 실시간 채팅 UI·이전 기록 | CH-FE-01, CH-W05 | 원안 기준. 방송 상세 채팅 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정), CH-W01 대체 몫). 확정 규칙 [FE-D147](../frontend/chat/decisions.md#1-확정-결정)~[FE-D153](../frontend/chat/decisions.md#1-확정-결정), 합격 기준 FE-T105(CH-T040) | #158 | 완료(PR #160, [FE-W24](../frontend/chat/PROGRESS.md#1-작업-상태)) |
 | CH-FE-03 | CH-FE-03 | 메시지 작성·삭제·오류 처리 | CH-FE-02, CH-W06, CH-W08 | 원안 기준 + 삭제된 메시지 재표시 방지와 삭제 ID 보관·초기화 세부 결정([CH-D038](decisions.md#1-확정-결정)) | — | 대기 |
 | CH-FE-04 | CH-FE-04 | 방송 상태 연동·자동 재연결·누락 복구 | CH-FE-01~CH-FE-03, CH-W07, CH-W09 | 원안 기준. CH-W01 대체 몫(중단 중 채팅 정지). 결정: CH-U18(FE 몫, frontend 협의), ENDED 방송에서 채팅 연결을 유지할지 재검토([FE-D147](../frontend/chat/decisions.md#1-확정-결정) (3)). 복구는 [CH-D041](decisions.md#1-확정-결정)~[CH-D043](decisions.md#1-확정-결정) 계약을 따르며, 화면의 `connected`(SUBSCRIBE를 보낸 상태, [FE-D148](../frontend/chat/decisions.md#1-확정-결정))와 RECEIPT 수신(구독 등록 완료)을 구분한다. CH-BE-08이 넘긴 결정: RECEIPT 대기 실패 처리, 화면에 메시지가 없을 때의 복구 시작, 복구 중단 기준(건수·페이지 수·시간 등) | — | 대기 |
 | CH-FE-05 | CH-FE-05 | 채팅 접속자 수·Chat 통합 E2E | CH-FE-01~CH-FE-04, CH-W10~CH-W12 | 원안 기준. 호스트 Caddy 방식과 다른 기기에서 `/ws/chat` Upgrade·STOMP CONNECT 실측(CH-BE-03 → CH-FE-01 → 이 작업, [CH-D019](decisions.md#1-확정-결정) (2), CH-T012). 끝나면 Chat 독립 완료([CH-D004](decisions.md#1-확정-결정)) | — | 대기 |
 | CH-FE-06 | CH-FE-06 | 후원 메시지 UI(후속 연동) | CH-FE-02, CH-W13 | 원안 기준 | — | 대기(차단) |
+| CH-FE-07 | — | StudioPage 종료 테스트 간헐 실패의 원인 확정·안정화([CH-D033](decisions.md#1-확정-결정)) | 없음 | 실패를 재현해 원인 확정(재현하지 못하면 원인 미확정으로 기록하고 [FE-D154](../frontend/streaming/decisions.md#1-확정-결정) (5)의 예방적 수정), 같은 파일 재연결 테스트의 날짜 의존 결함(`/2999/`) 수정, 같은 패턴 테스트별 수정·제외 판정, `StudioPage.test.tsx` 단독 20회 연속·전체 Vitest 3회 연속·lint·typecheck 통과, 원인과 실행 결과를 [FE streaming regression-log](../frontend/streaming/regression-log.md)에 기록, Merge 뒤 main Frontend CI 통과. 판정·수정 원칙 [FE-D154](../frontend/streaming/decisions.md#1-확정-결정), 합격 기준 FE-T101 | #162 | 진행 중([FE-W25](../frontend/streaming/PROGRESS.md#1-작업-상태)) |
 
 ## 2. 차단 요소
 

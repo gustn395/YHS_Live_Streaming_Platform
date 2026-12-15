@@ -1,6 +1,6 @@
 # frontend/chat — PROGRESS
 
-FE chat 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별칭 CH-FE-01~06, 선행·완료 기준)은 [chat PROGRESS](../../chat/PROGRESS.md) "Frontend" 표이고,
+FE chat 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별칭 CH-FE-01~06, 선행·완료 기준. CH-FE-07의 상태는 [FE streaming PROGRESS](../streaming/PROGRESS.md#1-작업-상태)의 FE-W25)은 [chat PROGRESS](../../chat/PROGRESS.md) "Frontend" 표이고,
 `FE-W##`는 착수 순서대로 받아([공통 PROGRESS](../PROGRESS.md) 1장) 1장에 행을 더한다([FE-D091](../decisions.md#1-확정-결정) (2)). 작성 규칙: [docs/INDEX.md 4장](../../INDEX.md#4-작성-규칙)
 
 ## 1. 작업 상태
@@ -8,7 +8,7 @@ FE chat 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별
 | ID | 작업 | Issue | 상태 |
 | --- | --- | --- | --- |
 | FE-W23 | CH-FE-01 채팅 REST·WebSocket/STOMP 통신 기반(화면 없음, FE-D140~FE-D146) | #154 | 완료(#156) |
-| FE-W24 | CH-FE-02 실시간 채팅 패널·이전 기록 조회(FE-D147~FE-D153) | #158 | 진행 중 |
+| FE-W24 | CH-FE-02 실시간 채팅 패널·이전 기록 조회(FE-D147~FE-D153) | #158 | 완료(#160) |
 
 ## 2. 차단 요소
 
