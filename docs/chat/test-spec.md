@@ -9,9 +9,9 @@
 값(오류 코드·형식·제한 알고리즘·주기 등)은 결정한 Issue가 이 표에 더한다. FE 화면 합격 기준의 원본은 [FE chat test-spec](../frontend/chat/test-spec.md)의
 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)). 테스트 클래스 이름은 구현할 때 3장에 더한다.
 
-이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적는다. 2026-12-14 기준
+이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적는다. 2026-12-15 기준
 CH-W02 몫(CH-T001·CH-T016·CH-T037·CH-T046), CH-W03 몫(CH-T002~CH-T005·CH-T035·CH-T047·CH-T048), CH-W04 몫(CH-T006~CH-T012·CH-T026·CH-T036),
-CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049)만 실행했고(CH-T037은 CH-W03에서 재실행) 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장). CH-T012의 호스트 Caddy 방식·다른 기기 실측은 미실행이고 CH-FE-01 몫이다.
+CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049), CH-W06 몫(CH-T020)만 실행했고(CH-T037은 CH-W03에서 재실행) 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장). CH-T012의 호스트 Caddy 방식·다른 기기 실측은 미실행이고 CH-FE-01 몫이다.
 
 **정책 확정과 검증 완료는 다르다.** "근거" 열에 결정(`CH-D###`)만 남은 행은 합격 기준의 값이 정해졌다(정책 확정)는 뜻일 뿐이고, 검증 완료는
 [regression-log.md](regression-log.md)에 그 CH-T를 실제로 실행해 통과한 기록이 있을 때만이다. 집계는 2장에서 두 상태를 따로 센다.
@@ -37,7 +37,7 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | CH-T017 | 상태별 전송 차단 | READY·INTERRUPTED·ENDED 방송으로의 일반 메시지 전송은 거부되고 저장·전파되지 않는다. 판정은 방송별 저장 잠금을 얻은 뒤의 방송 상태 조회 결과다. READY·INTERRUPTED·ENDED는 개인 오류 `CHAT_BROADCAST_NOT_LIVE`, 없는 방송과 논리 삭제된 방송은 구분 없이 `BROADCAST_NOT_FOUND`다 | C-08, CHAT-09, CHAT-11, 4.7, 7장, 10장 | CH-D005 (1), BC-D015, [CH-D020](decisions.md#1-확정-결정), [CH-D022](decisions.md#1-확정-결정) | CH-W05 |
 | CH-T018 | LIVE 복구 뒤 전송 | INTERRUPTED에서 LIVE로 복구된 방송에 다시 메시지를 보낼 수 있다 | C-08, CHAT-10, 10장 | — | CH-W05, CH-W07 |
 | CH-T019 | 개인 오류 응답 | 전송 실패 사유는 서버가 관리하는 WebSocket 세션 ID 기준으로 보낸 연결 하나에만 `/user/queue/errors`의 `{code, clientMessageId}`로 전달된다. 같은 회원·같은 로그인 세션의 다른 연결과 다른 회원 연결에는 가지 않는다. 클라이언트가 보낸 사용자 이름·세션 ID 헤더는 대상 결정에 쓰이지 않는다. 내부 예외 메시지·SQL·Stack Trace·인증 정보를 담지 않는다. 예상하지 못한 내부 오류는 개인 오류가 아니라 ERROR 프레임 `COMMON_INTERNAL_ERROR`와 연결 종료다(커밋 뒤 전파 실패는 제외, CH-T014) | 4.2, 5.2 | [CH-D016](decisions.md#1-확정-결정) (4), [CH-D022](decisions.md#1-확정-결정) | CH-W05 |
-| CH-T020 | 전송 제한 | 회원별 초당 2건·10초당 10건을 넘는 전송은 저장·전파되지 않는다. 동시 요청·여러 연결·시간 경계에서도 넘을 수 없고 제한값은 설정으로 바꾼다. Redis 장애 때는 결정한 기준대로 처리한다 | C-07, CHAT-12 | CH-U08 | CH-W06, CH-W12 |
+| CH-T020 | 전송 제한 | (1) 회원별 초당 2건·10초당 10건을 넘는 전송은 저장·전파되지 않고 보낸 연결에만 개인 오류 `COMMON_TOO_MANY_REQUESTS`가 가며 연결은 유지된다. (2) 창 구간은 (now − window, now]이고 경계 직전·정확·직후에서 한도를 넘지 않는다. (3) 동시 요청·같은 회원 여러 연결·여러 방송 합산에서도 넘을 수 없고, 같은 시각 동시 요청이 서로의 항목을 덮어쓰지 않는다(항목은 서버가 만든 시도별 UUID). 한 회원의 소진은 다른 회원에게 영향이 없다. (4) 허용된 요청은 키 TTL을 설정하고 이후 요청이 없으면 키가 자연 만료된다. 거부된 요청은 항목 추가·TTL 연장을 하지 않고, 항목 수는 설정된 long.limit을 넘지 않는다. (5) 요청 형식 오류와 본문 검증 실패([CH-D006](decisions.md#1-확정-결정))는 차감하지 않고, 멱등 재전송·방송 상태 거부는 차감하며, 제한 통과 뒤 저장 실패(멱등 충돌·잠금 초과·롤백)에도 차감을 되돌리지 않는다. 제한을 넘은 멱등 재전송은 제한 초과다. (6) 전송 제한 Redis 호출 때 저장 트랜잭션과 방송별 저장 잠금이 활성화되어 있지 않다. (7) SEND 재검증은 통과하고 전송 제한 Redis 호출만 실패하거나 null·예상 밖 값을 돌려주면 저장·전파 없이 개인 오류 `COMMON_RATE_LIMIT_UNAVAILABLE`, 연결 유지, 자동 재호출 없음이고 WARN 로그에 본문·쿠키·토큰·세션 ID·Redis 원본 명령·예외 메시지가 없다. (8) 로그아웃·연결 종료 때 제한 키를 지우지 않는다. (9) limit·window 0 이하, 시간 단위 변환 뒤 0·overflow, 변환 뒤 short window가 long window보다 작지 않은 설정은 기동 실패이고, 기본값이 아닌 설정값이 실제 제한에 적용된다 | C-07, CHAT-12 | [CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정) | CH-W06, CH-W12 |
 | CH-T021 | 방송 상태 이벤트 처리 | 방송 시작·중단·복구·종료·삭제 이벤트를 커밋 뒤 받아 그 방송 구독자에게 상태를 실시간 전파한다(알림 형식과 방송 상세 polling과의 관계는 결정 값). 이벤트가 늦거나 빠져도 전송 판정은 현재 방송 상태를 따른다 | 7장, CH-BE-06 완료 기준 | G-D019, CH-U18, CH-U19 | CH-W07 |
 | CH-T022 | 상태 전환 경쟁 | 방송 상태 전환과 메시지 전송이 겹쳐도 결정한 허용 기준(판정 시점에 커밋된 상태가 LIVE면 허용)을 지킨다(실제 PostgreSQL). CH-W05 몫: 전환 커밋이 상태 판정보다 앞서면 거부되고, 판정 뒤에 커밋되면 그 메시지는 저장된다. 두 순서를 동기화 장치로 고정해 결정적으로 검증하고 sleep에 기대지 않는다 | 11장, CH-BE-06 완료 기준 | [CH-D020](decisions.md#1-확정-결정) | CH-W05, CH-W07, CH-W12 |
 | CH-T023 | 삭제 권한 | 작성자와 그 방송 소유자는 메시지를 지울 수 있고, 다른 회원은 403이다. 다른 방송의 메시지는 지울 수 없다 | C-06, CHAT-06, CHAT-07, CHAT-08 | G-D003, CH-U10 | CH-W08 |
@@ -70,15 +70,15 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 
 ## 2. 집계
 
-2026-12-14 CH-BE-04(Issue #153) 실행 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-15 CH-BE-05(Issue #157) 실행 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
 | CH-T 전체 | 49 (BE 합격 기준 42, FE 추적 7) |
-| 정책 확정(근거의 미결이 CH-BE-04까지 모두 결정됨) | 23 (CH-T001·CH-T002·CH-T003·CH-T005~CH-T017·CH-T019·CH-T022·CH-T026·CH-T046·CH-T047·CH-T048·CH-T049) |
+| 정책 확정(근거의 미결이 CH-BE-05까지 모두 결정됨) | 24 (CH-T001·CH-T002·CH-T003·CH-T005~CH-T017·CH-T019·CH-T020·CH-T022·CH-T026·CH-T046·CH-T047·CH-T048·CH-T049) |
 | 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음) | 17 (CH-T001·CH-T002·CH-T005·CH-T006·CH-T007·CH-T008·CH-T009·CH-T010·CH-T013·CH-T014·CH-T015·CH-T017·CH-T019·CH-T032·CH-T047·CH-T048·CH-T049) |
-| 일부 담당 몫만 통과(최종 검증 작업 남음) | 12 (CH-T016: CH-W02 저장소 몫·CH-W05 몫 통과, 최종 CH-W12 / CH-T037: CH-W02 몫 통과(CH-W03에서 broadcast·member 공개 계약 참조 추가 뒤 재실행 통과), 최종 CH-W12 / CH-T046: CH-W02 몫 통과, 최종 CH-W12 / CH-T003: CH-W03 몫 통과, CH-W08·CH-W11 남음 / CH-T004: CH-W03 조회 몫·CH-W05 전파 몫 통과, CH-W12 남음 / CH-T035: CH-W03 조회 몫 통과, CH-W08·CH-W12 남음 / CH-T011: CH-W04 몫 통과, 최종 CH-W12 / CH-T012: CH-W04 몫(실기기는 컨테이너 Caddy 방식 smoke)·CH-W05 전송 몫 통과, CH-FE-01 호스트 Caddy·다른 기기 남음 / CH-T026: CH-W04 몫 통과, CH-W09 남음 / CH-T036: CH-W04 몫 통과, 최종 CH-W12 / CH-T018: CH-W05 몫 통과, CH-W07 남음 / CH-T022: CH-W05 몫 통과, CH-W07·CH-W12 남음) |
-| 미실행 | 20 |
+| 일부 담당 몫만 통과(최종 검증 작업 남음) | 13 (CH-T020: CH-W06 몫 통과, 최종 CH-W12 / CH-T016: CH-W02 저장소 몫·CH-W05 몫 통과, 최종 CH-W12 / CH-T037: CH-W02 몫 통과(CH-W03에서 broadcast·member 공개 계약 참조 추가 뒤 재실행 통과), 최종 CH-W12 / CH-T046: CH-W02 몫 통과, 최종 CH-W12 / CH-T003: CH-W03 몫 통과, CH-W08·CH-W11 남음 / CH-T004: CH-W03 조회 몫·CH-W05 전파 몫 통과, CH-W12 남음 / CH-T035: CH-W03 조회 몫 통과, CH-W08·CH-W12 남음 / CH-T011: CH-W04 몫 통과, 최종 CH-W12 / CH-T012: CH-W04 몫(실기기는 컨테이너 Caddy 방식 smoke)·CH-W05 전송 몫 통과, CH-FE-01 호스트 Caddy·다른 기기 남음 / CH-T026: CH-W04 몫 통과, CH-W09 남음 / CH-T036: CH-W04 몫 통과, 최종 CH-W12 / CH-T018: CH-W05 몫 통과, CH-W07 남음 / CH-T022: CH-W05 몫 통과, CH-W07·CH-W12 남음) |
+| 미실행 | 19 |
 | 원문 기능 요구사항 C-01~C-12 | 12/12 추적 |
 | 원문 테스트 명세 CHAT-01~CHAT-22 | 22/22 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |
@@ -114,6 +114,7 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | [CH-T017](#1-요구사항과-합격-기준) | `chat.app.ChatSendServiceTest`(잠금 뒤 판정·롤백), app `chat.ChatMessageSendIntegrationTest`(READY·INTERRUPTED·ENDED, 없음·삭제) |
 | [CH-T018](#1-요구사항과-합격-기준) | (CH-W05 몫, CH-W07 남음) app `chat.ChatMessageSendIntegrationTest#sendingWorksAgainAfterInterruptedBroadcastResumes` |
 | [CH-T019](#1-요구사항과-합격-기준) | app `chat.ChatMessageSendIntegrationTest#personalErrorGoesOnlyToTheSendingConnection`(같은 회원·같은 로그인 세션 다른 연결, 다른 회원, 위조 헤더), `#unexpectedInternalErrorIsErrorFrameAndClose` |
+| [CH-T020](#1-요구사항과-합격-기준) | (CH-W06 몫, 최종 CH-W12) `chat.app.ChatRateLimitPropertiesTest`(설정 검증·환경변수 바인딩), `chat.app.ChatSendServiceTest`(순서·차감·응답·로그), `chat.out.RedisChatSendRateLimiterTest`(인자·fail-closed·시각 인자 없음), `chat.out.RedisChatSendRateLimitScriptTest`(실제 Redis: 경계·덮어쓰기·TTL·동시 요청), app `chat.ChatSendRateLimitIntegrationTest`(실제 STOMP: 초과·합산·차감·로그아웃·트랜잭션 밖·Redis 실패) |
 | [CH-T022](#1-요구사항과-합격-기준) | (CH-W05 몫, CH-W07·CH-W12 남음) app `chat.ChatSendStateRaceIntegrationTest`(판정 전·후 전환, latch) |
 | [CH-T032](#1-요구사항과-합격-기준) | app `chat.ChatMessageSendIntegrationTest#scriptLikeContentIsStoredAndPropagatedVerbatim` |
 | [CH-T049](#1-요구사항과-합격-기준) | `chat.app.ChatMessagePropertiesTest`, `chat.app.ChatSendServiceTest`, `chat.out.ChatMessageSendFailureIntegrationTest`(잠금·UNIQUE 대기 초과, SET LOCAL, 해제 뒤 재시도), app `chat.ChatMessageSendIntegrationTest#lockWaitBeyondLimitIsBusyAndSameKeyRetryAfterReleaseSucceeds` |
