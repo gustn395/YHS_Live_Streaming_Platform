@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.Message;
+import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.security.authorization.AuthorizationManager;
@@ -54,6 +55,12 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
         registry.enableSimpleBroker("/topic", "/queue").setSelectorHeaderName(null);
         registry.setApplicationDestinationPrefixes("/app");
         registry.setUserDestinationPrefix("/user");
+    }
+
+    /** 구독 등록 확인(CH-D041). 보안 인터셉터와의 순서에 기대지 않는다. 인가에서 거부된 SUBSCRIBE도 ID 이력에 적힐 수 있지만 그 연결은 끊긴다. */
+    @Override
+    public void configureClientInboundChannel(ChannelRegistration registration) {
+        registration.interceptors(new ChatSubscriptionReceiptInterceptor());
     }
 
     /** Spring Security 메시징이 이 이름의 빈으로 기본 XOR CSRF 인터셉터를 바꾼다(CH-BE-03 ④ 설계 세부 Q2=a). */

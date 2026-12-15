@@ -43,4 +43,10 @@ public interface ChatMessageRepository {
      * limit을 적용하므로, 호출자는 size+1을 넘겨 다음 페이지 유무를 판단한다.
      */
     List<ChatMessage> findHistory(long broadcastId, Long beforeMessageId, Instant expiryCutoff, int limit);
+
+    /**
+     * 이후 방향 기록 조회 한 페이지(CH-D040). 제외 조건과 limit 적용 순서는 {@link #findHistory}와 같고, {@code afterMessageId}보다 큰
+     * ID를 messageId 오름차순으로 돌려준다.
+     */
+    List<ChatMessage> findHistoryAfter(long broadcastId, long afterMessageId, Instant expiryCutoff, int limit);
 }

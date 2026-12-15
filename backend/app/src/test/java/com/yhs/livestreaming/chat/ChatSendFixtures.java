@@ -1,12 +1,21 @@
 package com.yhs.livestreaming.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 
 import com.jayway.jsonpath.JsonPath;
+import com.yhs.livestreaming.chat.app.ChatSendResult;
+import com.yhs.livestreaming.chat.app.ChatSendService;
 import com.yhs.livestreaming.global.auth.AuthCookieNames;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
 import com.yhs.livestreaming.member.app.session.NewLoginSession;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.Message;
@@ -28,7 +38,7 @@ import testsupport.RawStompClient;
 import testsupport.RawStompClient.Frame;
 
 /**
- * 메시지 전송 app 통합 테스트(CH-BE-04)의 준비·연결·단언 도구. 회원·방송은 SQL로 넣고, 로그인 연결은 실제 Access 쿠키와 Redis 로그인 세션으로
+ * 채팅 app 통합 테스트(메시지 전송 CH-BE-04부터)의 준비·연결·기록 조회·단언 도구. 회원·방송은 SQL로 넣고, 로그인 연결은 실제 Access 쿠키와 Redis 로그인 세션으로
  * 만든다. 테스트가 끝나면 {@link #cleanUp()}으로 연결·데이터를 지운다.
  */
 final class ChatSendFixtures {
@@ -288,6 +298,32 @@ final class ChatSendFixtures {
         return out.append('"').toString();
     }
 
+    /** 실제 포트로 기록을 조회한다. {@code accessToken}이 null이면 비로그인이다. 200이 아니면 실패한다. */
+    static String history(int port, long broadcastId, String query, String accessToken) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/v1/broadcasts/" + broadcastId + "/chats" + query));
+        if (accessToken != null) {
+            request.header("Cookie", AuthCookieNames.ACCESS_TOKEN + "=" + accessToken);
+        }
+        HttpResponse<String> response = HttpClient.newHttpClient().send(request.build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        assertThat(response.statusCode()).isEqualTo(200);
+        return response.body();
+    }
+
+    static List<Long> messageIds(String historyBody) {
+        List<Number> ids = JsonPath.read(historyBody, "$.items[*].messageId");
+        return ids.stream().map(Number::longValue).toList();
+    }
+
+    /** 다음 프레임이 요청한 {@code receipt}의 RECEIPT다(CH-D041). */
+    static void assertReceipt(RawStompClient client, String receipt) {
+        Frame frame = client.next();
+        assertThat(frame.command()).isEqualTo("RECEIPT");
+        assertThat(frame.header("receipt-id")).isEqualTo(receipt);
+        assertThat(frame.body()).isEmpty();
+    }
+
     static void send(RawStompClient client, long broadcastId, String body) {
         client.sendTo("/app/chat/" + broadcastId + "/send", body);
     }
@@ -369,6 +405,22 @@ final class ChatSendFixtures {
         Object id = JsonPath.read(frame.body(), "$.clientMessageId");
         assertThat(id).isEqualTo(clientMessageId == null ? null : clientMessageId.toString());
         assertThat(frame.body()).doesNotContain("Exception").doesNotContain("SQL").doesNotContain("at com.");
+    }
+
+    /** 이 호출 뒤 처음 끝나는 전송 처리({@link ChatSendService#send}) 한 건의 결과나 예외로 완료된다. {@code sends}는 spy다. */
+    static CompletableFuture<ChatSendResult> nextSendResult(ChatSendService sends) {
+        CompletableFuture<ChatSendResult> result = new CompletableFuture<>();
+        doAnswer(call -> {
+            try {
+                ChatSendResult sent = (ChatSendResult) call.callRealMethod();
+                result.complete(sent);
+                return sent;
+            } catch (Throwable failure) {
+                result.completeExceptionally(failure);
+                throw failure;
+            }
+        }).when(sends).send(any());
+        return result;
     }
 
     static void assertNothing(RawStompClient client) {

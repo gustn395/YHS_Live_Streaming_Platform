@@ -4,9 +4,9 @@ import static com.yhs.livestreaming.chat.ChatSendFixtures.assertChatMessage;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertMessageDeleted;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertNothing;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.body;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.nextSendResult;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.send;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.reset;
@@ -182,22 +182,6 @@ class ChatMessageDeleteIntegrationTest {
         }
     }
 
-    /** 이 호출 뒤 처음 끝나는 전송 처리({@link ChatSendService#send}) 한 건의 결과나 예외로 완료된다. */
-    private CompletableFuture<ChatSendResult> nextSendResult() {
-        CompletableFuture<ChatSendResult> result = new CompletableFuture<>();
-        doAnswer(call -> {
-            try {
-                ChatSendResult sent = (ChatSendResult) call.callRealMethod();
-                result.complete(sent);
-                return sent;
-            } catch (Throwable failure) {
-                result.completeExceptionally(failure);
-                throw failure;
-            }
-        }).when(sends).send(any());
-        return result;
-    }
-
     /** 메시지 행의 잠금을 기다리는 UPDATE가 {@code expected}개가 될 때까지 기다린다. */
     private void awaitRowLockWaiters(int expected) throws InterruptedException {
         long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
@@ -327,7 +311,7 @@ class ChatMessageDeleteIntegrationTest {
         Instant first = deletedAt(message);
 
         assertNoContent(delete(token, broadcast, message)); // 반복 삭제
-        CompletableFuture<ChatSendResult> retried = nextSendResult();
+        CompletableFuture<ChatSendResult> retried = nextSendResult(sends);
         send(me, broadcast, body(key, "지울 본문")); // 같은 키 재전송. 성공하면 응답이 없어 처리 완료를 따로 기다린다
         assertThat(retried.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(ChatSendResult.DUPLICATE);
 

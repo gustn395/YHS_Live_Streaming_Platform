@@ -48,12 +48,12 @@
 
 | Method | 경로 | 원안 권한 | 계약·결정 시점 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/broadcasts/{id}/chats` | 공개 | 확정(CH-BE-02): 상태별 응답 [CH-D011](decisions.md#1-확정-결정), `before`·`size` 커서와 응답 형식 [CH-D012](decisions.md#1-확정-결정), 만료 제외 [CH-D013](decisions.md#1-확정-결정), 닉네임 [CH-D014](decisions.md#1-확정-결정). 누락 복구 조회(`after`)는 CH-BE-08([CH-U09](decisions.md#2-미결)) |
+| GET | `/api/v1/broadcasts/{id}/chats` | 공개 | 확정(CH-BE-02): 상태별 응답 [CH-D011](decisions.md#1-확정-결정), `before`·`size` 커서와 응답 형식 [CH-D012](decisions.md#1-확정-결정), 만료 제외 [CH-D013](decisions.md#1-확정-결정), 닉네임 [CH-D014](decisions.md#1-확정-결정). 이후 방향 조회 `after`는 [CH-D040](decisions.md#1-확정-결정)(CH-BE-08) |
 | DELETE | `/api/v1/broadcasts/{id}/chats/{messageId}` | 작성자·방송 소유자, Access 쿠키 + CSRF | 확정(CH-BE-07): 성공 204(본문 없음). 반복·동시 삭제 [CH-D034](decisions.md#1-확정-결정), 판정 순서·404·403 [CH-D035](decisions.md#1-확정-결정), 유형 범위 [CH-D036](decisions.md#1-확정-결정), 삭제 알림 [CH-D037](decisions.md#1-확정-결정)·[CH-D038](decisions.md#1-확정-결정), 삭제자 미기록 [CH-D039](decisions.md#1-확정-결정) |
 
 ### 1.5 WebSocket/STOMP
 
-계약 원본은 [stomp-protocol.md](stomp-protocol.md)다. 연결 인증·출처 검증은 [CH-D015](decisions.md#1-확정-결정), 연결 중 재검증·오류 구분은 [CH-D016](decisions.md#1-확정-결정), Destination 인가는 [CH-D017](decisions.md#1-확정-결정), Topic 형식은 [CH-D018](decisions.md#1-확정-결정), 경로·검증은 [CH-D019](decisions.md#1-확정-결정)다. CH-BE-03은 인가 계층까지이고 SEND 처리기·저장·전파는 CH-BE-04다. CH-BE-04의 상태 판정은 [CH-D020](decisions.md#1-확정-결정), 저장 잠금 대기 한도는 [CH-D021](decisions.md#1-확정-결정), 개인 오류는 [CH-D022](decisions.md#1-확정-결정), 전송 요청 처리는 [CH-D023](decisions.md#1-확정-결정), 커밋 뒤 전파 실패는 [CH-D024](decisions.md#1-확정-결정)이고 처리 순서는 [stomp-protocol.md](stomp-protocol.md) 3.2절이다. CH-BE-05의 전송 제한 방식·설정은 [CH-D025](decisions.md#1-확정-결정), 검사 위치·차감은 [CH-D026](decisions.md#1-확정-결정), 초과·확인 불가 응답은 [CH-D027](decisions.md#1-확정-결정)이다. CH-BE-06의 방송 상태 알림 형식은 [CH-D028](decisions.md#1-확정-결정), 값과 순서는 [CH-D029](decisions.md#1-확정-결정), 삭제 알림은 [CH-D030](decisions.md#1-확정-결정), 삭제된 방송의 메시지는 [CH-D031](decisions.md#1-확정-결정), 유실과 실패 격리는 [CH-D032](decisions.md#1-확정-결정)다. 구성 요소 배치는 2장 As-Is "WebSocket 연결·인증·인가"·"방송 상태 알림"에 있다.
+계약 원본은 [stomp-protocol.md](stomp-protocol.md)다. 연결 인증·출처 검증은 [CH-D015](decisions.md#1-확정-결정), 연결 중 재검증·오류 구분은 [CH-D016](decisions.md#1-확정-결정), Destination 인가는 [CH-D017](decisions.md#1-확정-결정), Topic 형식은 [CH-D018](decisions.md#1-확정-결정), 경로·검증은 [CH-D019](decisions.md#1-확정-결정)다. CH-BE-03은 인가 계층까지이고 SEND 처리기·저장·전파는 CH-BE-04다. CH-BE-04의 상태 판정은 [CH-D020](decisions.md#1-확정-결정), 저장 잠금 대기 한도는 [CH-D021](decisions.md#1-확정-결정), 개인 오류는 [CH-D022](decisions.md#1-확정-결정), 전송 요청 처리는 [CH-D023](decisions.md#1-확정-결정), 커밋 뒤 전파 실패는 [CH-D024](decisions.md#1-확정-결정)이고 처리 순서는 [stomp-protocol.md](stomp-protocol.md) 3.2절이다. CH-BE-05의 전송 제한 방식·설정은 [CH-D025](decisions.md#1-확정-결정), 검사 위치·차감은 [CH-D026](decisions.md#1-확정-결정), 초과·확인 불가 응답은 [CH-D027](decisions.md#1-확정-결정)이다. CH-BE-06의 방송 상태 알림 형식은 [CH-D028](decisions.md#1-확정-결정), 값과 순서는 [CH-D029](decisions.md#1-확정-결정), 삭제 알림은 [CH-D030](decisions.md#1-확정-결정), 삭제된 방송의 메시지는 [CH-D031](decisions.md#1-확정-결정), 유실과 실패 격리는 [CH-D032](decisions.md#1-확정-결정)다. CH-BE-08의 구독 등록 확인(RECEIPT)은 [CH-D041](decisions.md#1-확정-결정), 클라이언트의 복구·삭제 보정 계약은 [CH-D042](decisions.md#1-확정-결정), 복구 범위와 한계는 [CH-D043](decisions.md#1-확정-결정)이다. 구성 요소 배치는 2장 As-Is "WebSocket 연결·인증·인가"·"방송 상태 알림"에 있다.
 
 설계 세부(CH-BE-03 ④, 2026-12-14):
 
@@ -63,7 +63,7 @@
 
 ## 2. As-Is
 
-2026-12-15 CH-W08(CH-BE-07, Issue #164) 코드 기준. 기록 조회 REST, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
+2026-12-15 CH-W09(CH-BE-08, Issue #167) 코드 기준. 기록 조회 REST(이전·이후 방향), 채팅 Topic 구독 등록 확인, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
 오류), 회원 단위 전송 제한(Redis), 방송 이벤트 소비와 상태·삭제 알림, 메시지 논리 삭제와 삭제 알림이 있다. 접속자 수·만료 물리 삭제는 아직 없다(CH-BE-09·CH-BE-10).
 
 - 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`(공개 계약만), springdoc,
@@ -73,7 +73,7 @@
   CH-BE-04), `MessageType`(TEXT), `RetryMatch`(SAME·CONFLICT), `ChatMessage` Entity(`text(...)` 생성, `matchRetry`([CH-D007](decisions.md#1-확정-결정)),
   `visibleContent()`는 논리 삭제면 빈 값, `canBeDeletedBy`는 유형별 삭제 권한 판정). 생성 시각은 호출자가 `Instant`로 넘기고 마이크로초로 자른다(Entity는
   Clock에 의존하지 않는다). `BaseTimeEntity`를 쓰지 않아 `updated_at`이 없다.
-- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findById`·`markDeleted`·`findHistory`). 모듈 안에서만 쓰며 공개 API가 아니다.
+- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findById`·`markDeleted`·`findHistory`·`findHistoryAfter`). 모듈 안에서만 쓰며 공개 API가 아니다.
   `ChatHistoryService`(기록 조회, 아래 "기록 조회"), `ChatHistoryPage`·`ChatHistoryItem`(생성은 `ChatHistoryItem.of(메시지, 닉네임)` 하나로 기록 조회·전파가 같은 필드를 쓴다), `ChatErrorCode`(BROADCAST_NOT_FOUND·MESSAGE_NOT_FOUND·
   BROADCAST_NOT_LIVE·MESSAGE_ID_CONFLICT·SEND_BUSY, 뒤의 셋은 STOMP 개인 오류 code로만 쓴다),
   메시지 전송(아래 "메시지 전송": `ChatSendService`·`ChatSendCommand`·`ChatSendResult`·`ChatSendRejectedException`, 발행 포트
@@ -85,15 +85,15 @@
   (`GET /api/v1/broadcasts/{id:\d+}/chats`와 WebSocket 핸드셰이크 `GET /ws/chat`만 공개), `ChatBroadcastEventListener`(방송 이벤트 소비), `ChatOpenApiConfig`(삭제 Spec의 보안 요구사항을 "쿠키 그리고 CSRF"로 합침).
 - in/websocket: 아래 "WebSocket 연결·인증·인가"와 "메시지 전송"(`ChatSendController`·`ChatSendRequest`·`ChatPersonalErrorSender`).
 - out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`, Topic 발행 `StompChatMessagePublisher`·`StompChatBroadcastNoticePublisher`·`StompChatDeletionPublisher`(봉투 `ChatTopicEvent`), 전송 제한 `RedisChatSendRateLimiter`(Lua `resources/redis/chat/send_rate_limit.lua`). 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
-  before 유무로 JPQL 메서드 2개(`findLatestVisible`·`findVisibleBefore`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
+  방향별 JPQL 메서드 3개(`findLatestVisible`·`findVisibleBefore`, 오름차순 `findVisibleAfter`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
 - 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`·
   `ChatSendServiceTest`·`ChatDeleteServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`), in 단위(`ChatBroadcastEventListenerTest`), out 단위(`RedisChatSendRateLimiterTest`), Redis(`RedisChatSendRateLimitScriptTest`),
   PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`·
   `ChatMessageSendFailureIntegrationTest`·`ChatMessageConcurrentConflictIntegrationTest`),
   app 통합(`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
-  `ChatOriginHandshakeInterceptorTest`·`ChatMessageAuthorizationManagerTest`·`ChatSendAuthenticationCheckTest`·`ChatStompErrorHandlerTest`),
+  `ChatOriginHandshakeInterceptorTest`·`ChatMessageAuthorizationManagerTest`·`ChatSendAuthenticationCheckTest`·`ChatStompErrorHandlerTest`·`ChatSubscriptionReceiptInterceptorTest`),
   app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`·
-  `chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`·`chat.ChatSendRateLimitIntegrationTest`·`chat.ChatBroadcastEventIntegrationTest`·`chat.ChatMessageDeleteIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
+  `chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`·`chat.ChatSendRateLimitIntegrationTest`·`chat.ChatBroadcastEventIntegrationTest`·`chat.ChatMessageDeleteIntegrationTest`·`chat.ChatReconnectRecoveryIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
 
 **WebSocket 연결·인증·인가([CH-D015](decisions.md#1-확정-결정)~[CH-D017](decisions.md#1-확정-결정), CH-BE-03 ④ 설계 세부)**
 
@@ -118,6 +118,22 @@
   `IllegalStateException`으로 막으므로(S4 확인), "CONNECT 통과 표시가 없는 세션의 CONNECT 아닌 프레임"이면 `AUTH_ACCESS_DENIED`로 바꾼다(예외 메시지는 보지 않는다).
   브로커·서버가 만든 ERROR(`handleErrorMessageToClient`)도 다시 만든다: 알려진 공통 code면 그 code만, 아니면 `COMMON_INTERNAL_ERROR`, 본문·다른 헤더는 버린다.
   ERROR 프레임을 보낸 뒤 연결 종료(1002)는 Spring이 한다.
+
+**구독 등록 확인([CH-D041](decisions.md#1-확정-결정), CH-BE-08)**
+
+- `ChatSubscriptionReceiptInterceptor`(`ExecutorChannelInterceptor`, `ChatWebSocketConfig`가 인바운드 채널에 등록): `SimpleBrokerMessageHandler`가
+  SUBSCRIBE를 예외 없이 처리한 뒤, 그 브로커의 구독 registry에 요청한 WebSocket 세션 ID·구독 ID가 그 Destination으로 있을 때만
+  `clientOutboundChannel`로 RECEIPT를 보낸다. 처리 완료만으로 판단하지 않는 이유는 브로커가 멈춰 있거나 구독 ID가 이미 쓰이면 예외 없이
+  무시하기 때문이다. `receipt` 헤더가 없거나 채팅 Topic이 아니면 registry를 조회하지 않는다.
+- 구독 ID는 연결마다 처음 쓴 한 번만 확인한다([CH-D041](decisions.md#1-확정-결정) (5)). Spring registry(spring-messaging 7.0.11)는 이미 쓰는 ID의 새 구독을
+  등록하지 않으면서도 그 Destination의 조회 캐시가 있으면 캐시에는 넣고, 인바운드 처리 순서가 보장되지 않아 늦게 처리된 UNSUBSCRIBE가 확인한
+  구독을 지울 수 있기 때문이다. `receipt` 유무와 Destination에 관계없이 ID 사용을 프레임이 인바운드 채널에 들어올 때(`preSend`) 세션 속성의
+  `SubscriptionIdHistory`에 적는다. 개인 오류 큐는 다른 처리기(`UserDestinationMessageHandler`)가 등록하므로 브로커 작업 직전에 적으면 늦다.
+- `SubscriptionIdHistory`는 상한([CH-D041](decisions.md#1-확정-결정) (6)) 확인·기록·비활성화와 "확인 가능 판정 + RECEIPT 발행"을 같은 잠금으로 묶는다.
+  그래서 비활성화되거나 ID가 다시 쓰인 뒤에는 먼저 처리를 시작한 구독에도 확인이 나가지 않는다. 비활성화하면 ID를 비우고 상태만 남긴다.
+- 이력은 세션 속성에만 있다. 정적 보관이나 종료 이벤트 처리가 없으므로, 연결이 정상·비정상으로 끝나거나 종료 뒤에 구독 처리가 이어져도 세션과
+  함께 회수된다(통합 테스트로 확인). 종료 뒤 처리된 구독이 Spring registry에 남는 것은 이 작업 전부터 있던 브로커 동작이다.
+- 확인 1건마다 그 방송의 구독 목록을 한 번 조회한다. 비용 측정은 CH-BE-11이다. 브로커 스레드·순서 설정은 바꾸지 않았다.
 
 **저장 잠금([CH-D008](decisions.md#1-확정-결정), CH-BE-01 ④ 설계 세부)**
 
@@ -198,19 +214,21 @@
 
 **기록 조회([CH-D011](decisions.md#1-확정-결정)~[CH-D014](decisions.md#1-확정-결정), CH-BE-02 ④ 설계 세부)**
 
-- 판정 순서: 파라미터 검증(size 1~100·before 1 이상, 위반 400) → `findStatus`(없음·삭제 404, READY는 메시지·시각을 읽지 않고 빈 목록) →
+- 판정 순서: 파라미터 검증(size 1~100·before 1 이상·after 0 이상·둘을 함께 쓰지 않음, 위반 400) → `findStatus`(없음·삭제 404, READY는 메시지·시각을 읽지 않고 빈 목록) →
   만료 기준 시각 계산 → size+1건 조회 → 반환할 메시지의 senderId 중복 제거 뒤 닉네임 일괄 조회. 잘못된 입력이면 방송을 조회하지 않는다.
 - 형식 오류(`before=abc`, 경로·쿼리의 long 범위 초과 등 `MethodArgumentTypeMismatchException`)는 `ApiV1ChatController`의 지역 처리기가
   400 `COMMON_INVALID_INPUT`으로 바꾼다. 본문은 공통 형식(ProblemDetail + code, [G-D003](../policy.md#3-공통-결정-이력))이고 broadcast
   지역 처리기와 같은 방식으로 만든다(global `GlobalExceptionHandler`는 공개 API가 아니라 쓰지 않는다, CH-BE-02 S6 반영). detail에는 파라미터
   이름만 담는다. 전역 처리는 이 경우를 `COMMON_BAD_REQUEST`로 내며, 다른 모듈과의 차이는 별도 Issue로 다루지 않는다(사용자 결정, 2026-12-14).
-- `before=`·`size=`처럼 값이 비었거나 공백뿐인 파라미터는 생략이 아니라 400 `COMMON_INVALID_INPUT`이다(사용자 지시, CodeRabbit 리뷰
+- `before=`·`after=`·`size=`처럼 값이 비었거나 공백뿐인 파라미터는 생략이 아니라 400 `COMMON_INVALID_INPUT`이다(사용자 지시, CodeRabbit 리뷰
   반영 조건 2026-12-14. CH-D012 (2)의 "형식 오류"를 이렇게 적용한다). 기본 변환은 빈 값을 null로 바꾸고 공백 값도 결국 null이 되어
-  생략과 구분하지 못하므로, `ApiV1ChatController`의 `@InitBinder({"before", "size"})`가 빈 값을 거부하는 `CustomNumberEditor`를 등록해
+  생략과 구분하지 못하므로, `ApiV1ChatController`의 `@InitBinder({"before", "after", "size"})`가 빈 값을 거부하는 `CustomNumberEditor`를 등록해
   위 지역 처리기로 보낸다. 파라미터 타입(`Long`·`Integer`)과 Swagger 정수 계약, 서비스 범위 검증은 그대로이고, 생략하면 null(최신
   페이지·기본 크기)이다.
 - 만료 기준 시각 = `clock.instant() − 보관기간`을 **뺀 뒤** 마이크로초로 자른 값이고, 요청마다 한 번 계산한다. `created_at`이 이보다 큰
   것만 반환한다. 계산은 `ChatRetentionProperties.expiryCutoff`에 있고 메시지 삭제도 쓴다. 만료 물리 삭제(CH-BE-10)도 같은 계산·같은 설정을 쓴다.
+- 이후 방향([CH-D040](decisions.md#1-확정-결정)): `ChatHistoryService.findHistoryAfter`가 정렬·커서 방향만 다르고 나머지 처리(상태 판정·만료·size+1·닉네임)를
+  `findHistory`와 같이 쓴다. 스키마·인덱스 변경은 없다(`(broadcast_id, id)`를 쓴다).
 - 작성자를 찾지 못하면 `IllegalStateException`(broadcastId·senderId·messageId)을 던지고 전역 처리가 500 `COMMON_INTERNAL_ERROR`와 ERROR 로그를 낸다.
 
 ## 3. 공개 API

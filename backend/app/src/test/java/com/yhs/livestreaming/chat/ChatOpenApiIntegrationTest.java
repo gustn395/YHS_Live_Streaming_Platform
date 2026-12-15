@@ -40,7 +40,7 @@ class ChatOpenApiIntegrationTest {
                 .andExpect(jsonPath(HISTORY + ".tags[0]").value("Chat"))
                 .andExpect(jsonPath(HISTORY + ".security").doesNotExist())
                 .andExpect(jsonPath(HISTORY + ".parameters[*].name",
-                        Matchers.containsInAnyOrder("broadcastId", "before", "size")))
+                        Matchers.containsInAnyOrder("broadcastId", "before", "after", "size")))
                 .andExpect(jsonPath(HISTORY + ".responses['200']").exists())
                 .andExpect(jsonPath(HISTORY + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
                 .andExpect(jsonPath(HISTORY + ".responses['400'].description",

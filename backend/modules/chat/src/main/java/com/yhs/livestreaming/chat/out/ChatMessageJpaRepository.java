@@ -46,4 +46,10 @@ interface ChatMessageJpaRepository extends JpaRepository<ChatMessage, Long> {
             + " and m.createdAt > :cutoff order by m.id desc")
     List<ChatMessage> findVisibleBefore(@Param("broadcastId") long broadcastId, @Param("before") long before,
                                         @Param("cutoff") Instant cutoff, Limit limit);
+
+    /** {@code after}보다 큰 ID의 페이지를 오름차순으로(CH-D040). 제외 조건과 인덱스는 위와 같다. */
+    @Query("select m from ChatMessage m where m.broadcastId = :broadcastId and m.id > :after and m.deletedAt is null"
+            + " and m.createdAt > :cutoff order by m.id asc")
+    List<ChatMessage> findVisibleAfter(@Param("broadcastId") long broadcastId, @Param("after") long after,
+                                       @Param("cutoff") Instant cutoff, Limit limit);
 }

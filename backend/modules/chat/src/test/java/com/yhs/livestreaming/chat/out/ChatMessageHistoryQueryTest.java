@@ -27,7 +27,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * 기록 조회 쿼리(CH-D012·CH-D013): messageId 내림차순, before 미만, 논리 삭제·만료 제외를 DB 조건으로 거른 뒤 limit, 방송 격리,
- * 만료 경계(마이크로초), 페이지 사이 새 메시지. CH-T002·CH-T003(CH-W03 몫)·CH-T004(조회 몫). 실제 PostgreSQL로 검증한다.
+ * 만료 경계(마이크로초), 페이지 사이 새 메시지. 이후 방향 조회(CH-D040, CH-T025)는 오름차순·after 초과를 본다. CH-T002·CH-T003(CH-W03 몫)·CH-T004(조회 몫). 실제 PostgreSQL로 검증한다.
  */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -79,6 +79,10 @@ class ChatMessageHistoryQueryTest {
 
     private List<Long> history(Long before, int limit) {
         return repository.findHistory(BROADCAST, before, CUTOFF, limit).stream().map(ChatMessage::getId).toList();
+    }
+
+    private List<Long> historyAfter(long after, int limit) {
+        return repository.findHistoryAfter(BROADCAST, after, CUTOFF, limit).stream().map(ChatMessage::getId).toList();
     }
 
     @Test
@@ -147,5 +151,30 @@ class ChatMessageHistoryQueryTest {
         walked.addAll(second);
         assertThat(walked).containsExactly(ids.get(4), ids.get(3), ids.get(2), ids.get(1), ids.get(0))
                 .doesNotContain(arrived);
+    }
+
+    // ---- 이후 방향(CH-D040, CH-T025)
+
+    @Test
+    void afterIsExclusiveAndOldestFirstUpToLimit() {
+        List<Long> ids = appendMany(BROADCAST, 5);
+
+        assertThat(historyAfter(ids.get(0), 3)).containsExactly(ids.get(1), ids.get(2), ids.get(3));
+        assertThat(historyAfter(0, 10)).containsExactlyElementsOf(ids);
+        assertThat(historyAfter(ids.get(4), 10)).isEmpty();
+        assertThat(historyAfter(Long.MAX_VALUE, 10)).isEmpty();
+    }
+
+    @Test
+    void afterExcludesDeletedExpiredAndOtherBroadcastBeforeApplyingLimit() {
+        long start = append(BROADCAST, FRESH);
+        markDeleted(append(BROADCAST, FRESH));
+        append(BROADCAST, CUTOFF); // 정확히 기준 시각이면 만료
+        append(OTHER_BROADCAST, FRESH);
+        long boundary = append(BROADCAST, CUTOFF.plus(1, ChronoUnit.MICROS));
+        long last = append(BROADCAST, FRESH);
+
+        // 제외 대상 3건이 사이에 있어도 limit 2에 유효 행 두 건이 들어온다
+        assertThat(historyAfter(start, 2)).containsExactly(boundary, last);
     }
 }
