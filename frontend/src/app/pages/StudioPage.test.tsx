@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { StrictMode } from 'react';
 import { createMemoryRouter } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { LOGOUT_TEXT } from '../../features/auth/logoutText';
 import { createMemberAuthAdapter } from '../../features/auth/memberAuthAdapter';
 import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
@@ -72,6 +72,8 @@ let csrf = 0;
 
 const emit = (state: MediaConnectionState) => act(() => (publishMock.mock.calls.at(-1)?.[0] as PublishOptions).onStateChange(state));
 const allEnded = (stream: FakeMediaStream) => stream.tracks.every((t) => t.readyState === 'ended');
+/** 조회 응답으로 종료가 확인되면 정리는 화면 문구가 바뀐 뒤 effect에서 실행된다. 문구가 아니라 정리 자체를 기다린다(FE-D154). */
+const released = (stream: FakeMediaStream) => waitFor(() => expect(allEnded(stream)).toBe(true));
 const button = (name: string) => screen.getByRole('button', { name });
 const dialog = () => screen.queryByRole('alertdialog');
 
@@ -381,8 +383,8 @@ describe('서버 상태', () => {
     respondDetail = () => HttpResponse.json(detail('ENDED'));
     await poll();
     expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    await released(stream);
     expect(close).toHaveBeenCalledTimes(1);
-    expect(allEnded(stream)).toBe(true);
     expect(FakeAudioContext.all.every((c) => c.state === 'closed')).toBe(true);
     expect(screen.queryByRole('button', { name: T.start })).toBeNull();
   });
@@ -426,7 +428,7 @@ describe('캡처하는 동안의 상태 조회(FE-D118)', () => {
     respondDetail = () => HttpResponse.json(detail('ENDED'));
     await passInterval();
     expect(await screen.findByText(T.ended)).toBeInTheDocument();
-    expect(allEnded(stream)).toBe(true);
+    await released(stream);
   });
 
   it('탭이 가려져 있어도 ENDED를 알아내고 정리한 뒤 조회를 멈춘다', async () => {
@@ -435,7 +437,7 @@ describe('캡처하는 동안의 상태 조회(FE-D118)', () => {
     respondDetail = () => HttpResponse.json(detail('ENDED'));
     await passInterval();
     expect(await screen.findByText(T.ended)).toBeInTheDocument();
-    expect(allEnded(stream)).toBe(true);
+    await released(stream);
     const before = detailCalls;
     await passInterval();
     expect(detailCalls).toBe(before);
@@ -856,8 +858,8 @@ describe('카메라 방송(FE-T096)', () => {
     respondDetail = () => HttpResponse.json(detail('ENDED'));
     await poll();
     expect(await screen.findByText(T.ended)).toBeInTheDocument();
+    await released(stream);
     expect(close).toHaveBeenCalledTimes(1);
-    expect(allEnded(stream)).toBe(true);
   });
 });
 
@@ -879,10 +881,13 @@ describe('재연결', () => {
   });
 
   it('INTERRUPTED면 남은 시간과 함께 다시 연결하고, 여러 번 눌러도 요청과 연결은 하나다', async () => {
+    // 남은 시간의 분(511742999분)에도 마감 연도 2999가 들어가는 시각으로 고정한다
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T08:03:42Z') });
+    onTestFinished(() => void vi.useRealTimers());
     const { user, stream } = await interrupted();
     respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
     await poll();
-    expect(await screen.findByText(/2999/)).toBeInTheDocument();
+    expect(await screen.findByText(/2999/, { selector: 'time' })).toBeInTheDocument();
     await user.dblClick(button(T.reconnect));
     await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
     expect(reconnectCalls).toBe(1);
@@ -1087,7 +1092,7 @@ describe('방송 종료', () => {
     respondDetail = () => HttpResponse.json(detail('ENDED'));
     await confirmEnd(user);
     expect(await screen.findByText(T.ended)).toBeInTheDocument();
-    expect(allEnded(stream)).toBe(true);
+    await released(stream);
     expect(stopCalls).toBe(1);
     // 확인된 ENDED가 앞선 종료 실패 안내를 대신한다
     expect(screen.queryByText(new RegExp(T.endFailed))).toBeNull();
@@ -1144,7 +1149,7 @@ describe('방송 종료', () => {
     respondDetail = () => problem(404, 'BROADCAST_NOT_FOUND');
     await confirmEnd(user);
     expect(await screen.findByText(BROADCAST_DETAIL_TEXT.notFound)).toBeInTheDocument();
-    expect(allEnded(stream)).toBe(true);
+    await released(stream);
   });
 
   it('재연결 중에 종료하면 재연결만 취소하고 늦은 재연결 응답으로 연결하지 않는다', async () => {

@@ -1,6 +1,6 @@
 # frontend/streaming — PROGRESS
 
-FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별칭 ST-FE-01~07, 선행·완료 기준)은 [streaming PROGRESS](../../streaming/PROGRESS.md) "Frontend" 표이고,
+FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별칭 ST-FE-01~07, 선행·완료 기준)은 [streaming PROGRESS](../../streaming/PROGRESS.md) "Frontend" 표이고(CH-FE-07의 계획은 [chat PROGRESS](../../chat/PROGRESS.md) "Frontend" 표, [CH-D033](../../chat/decisions.md#1-확정-결정)),
 `FE-W##`는 착수 순서대로 받아([공통 PROGRESS](../PROGRESS.md) 1장) 1장에 행을 더한다([FE-D091](../decisions.md#1-확정-결정) (2)). 작성 규칙: [docs/INDEX.md 4장](../../INDEX.md#4-작성-규칙)
 
 ## 1. 작업 상태
@@ -14,6 +14,7 @@ FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계�
 | FE-W20 | ST-FE-05 재연결·종료 UI(FE-D129~FE-D132, JSP 링크 BC-D076) | #126 | 완료(#128) |
 | FE-W21 | ST-FE-06 시청자 수 표시(FE-D133~FE-D136) | #130 | 완료(#133) |
 | FE-W22 | ST-FE-07 통합·실기기 E2E와 외부망 WebRTC 실측(FE-D138, 구성·순서 ST-D057) | #144 | 진행 중(자동화 E2E·LAN 실기기·외부망 FE-T103 실측 끝, TURN 불필요. 미검증: LAN C4 송출 측 Wi-Fi 단절, 기기 쪽 ICE 후보 쌍. [regression-log](regression-log.md)) |
+| FE-W25 | CH-FE-07 StudioPage 종료 테스트 간헐 실패의 원인 확정·안정화(FE-D154, 계획 [CH-D033](../../chat/decisions.md#1-확정-결정)) | #162 | 진행 중(원인 미확정, 예방적 수정. main Frontend CI 미확인. [regression-log](regression-log.md)) |
 
 ## 2. 차단 요소
 
