@@ -1,8 +1,12 @@
 package com.yhs.livestreaming.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 
 import com.jayway.jsonpath.JsonPath;
+import com.yhs.livestreaming.chat.app.ChatSendResult;
+import com.yhs.livestreaming.chat.app.ChatSendService;
 import com.yhs.livestreaming.global.auth.AuthCookieNames;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
@@ -21,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.Message;
@@ -400,6 +405,22 @@ final class ChatSendFixtures {
         Object id = JsonPath.read(frame.body(), "$.clientMessageId");
         assertThat(id).isEqualTo(clientMessageId == null ? null : clientMessageId.toString());
         assertThat(frame.body()).doesNotContain("Exception").doesNotContain("SQL").doesNotContain("at com.");
+    }
+
+    /** 이 호출 뒤 처음 끝나는 전송 처리({@link ChatSendService#send}) 한 건의 결과나 예외로 완료된다. {@code sends}는 spy다. */
+    static CompletableFuture<ChatSendResult> nextSendResult(ChatSendService sends) {
+        CompletableFuture<ChatSendResult> result = new CompletableFuture<>();
+        doAnswer(call -> {
+            try {
+                ChatSendResult sent = (ChatSendResult) call.callRealMethod();
+                result.complete(sent);
+                return sent;
+            } catch (Throwable failure) {
+                result.completeExceptionally(failure);
+                throw failure;
+            }
+        }).when(sends).send(any());
+        return result;
     }
 
     static void assertNothing(RawStompClient client) {

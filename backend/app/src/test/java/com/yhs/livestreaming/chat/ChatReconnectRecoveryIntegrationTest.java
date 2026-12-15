@@ -6,13 +6,16 @@ import static com.yhs.livestreaming.chat.ChatSendFixtures.assertNothing;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertReceipt;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.body;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.messageIds;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.nextSendResult;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.send;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.reset;
 
 import com.jayway.jsonpath.JsonPath;
+import com.yhs.livestreaming.chat.app.ChatSendResult;
+import com.yhs.livestreaming.chat.app.ChatSendService;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
@@ -22,9 +25,11 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -84,6 +89,9 @@ class ChatReconnectRecoveryIntegrationTest {
     @MockitoSpyBean
     private MemberQueryApi members;
 
+    @MockitoSpyBean
+    private ChatSendService sends;
+
     private ChatSendFixtures f;
     private final ReceiptRecorder sentReceipts = new ReceiptRecorder();
 
@@ -96,7 +104,7 @@ class ChatReconnectRecoveryIntegrationTest {
     @AfterEach
     void cleanUp() {
         outbound().removeInterceptor(sentReceipts);
-        reset(members);
+        reset(members, sends);
         f.cleanUp();
         redis.delete(redis.keys("auth:*"));
     }
@@ -404,10 +412,21 @@ class ChatReconnectRecoveryIntegrationTest {
         long broadcast = f.liveBroadcast();
         RawStompClient sender = f.memberReady(f.accessToken(f.member("rc04")), broadcast);
         long first = sendAndReceive(sender, broadcast, "전파됨");
-        doThrow(new IllegalStateException("member lookup failed")).when(members).findById(anyLong());
-        send(sender, broadcast, body(UUID.randomUUID(), "전파 실패"));
-        assertNothing(sender);
-        reset(members);
+        AtomicInteger failedLookups = new AtomicInteger();
+        doAnswer(call -> {
+            failedLookups.incrementAndGet();
+            throw new IllegalStateException("member lookup failed");
+        }).when(members).findById(anyLong());
+        CompletableFuture<ChatSendResult> handled = nextSendResult(sends);
+        try {
+            send(sender, broadcast, body(UUID.randomUUID(), "전파 실패"));
+            // 저장은 성공이다(CH-D024). 처리가 끝나기 전에 무수신을 보거나 spy를 되돌리면 이 메시지가 뒤늦게 전파될 수 있다
+            assertThat(handled.get(10, TimeUnit.SECONDS)).isEqualTo(ChatSendResult.SENT);
+            assertThat(failedLookups).hasValue(1);
+            assertNothing(sender);
+        } finally {
+            reset(members, sends);
+        }
         long last = sendAndReceive(sender, broadcast, "다시 전파됨");
 
         long lost = jdbc.queryForObject("SELECT id FROM chat_messages WHERE content = '전파 실패'", Long.class);
