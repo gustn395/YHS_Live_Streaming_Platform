@@ -3,6 +3,7 @@ import type { ApiClient } from '../../shared/api/apiClient';
 import { ApiError } from '../../shared/api/apiError';
 import { FakeWebSocket, stompFrame } from '../../test/fakeStompSocket';
 import { CHAT_CLOSE_TIMEOUT_MS, openChatConnection, type ChatConnectionState } from './chatConnection';
+import type { ChatSendError } from './chatSend';
 import type { ChatTopicEvent } from './chatTopic';
 
 // FE-T104: 연결·구독·정리(FE-D142), 재연결 없음(FE-D143), 형식 오류 버림(FE-D144), CSRF 토큰(FE-D140).
@@ -191,6 +192,72 @@ describe('정리', () => {
 
     expect(ws.commands()).not.toContain('SUBSCRIBE');
     expect(states).toEqual([{ status: 'connecting' }]);
+  });
+});
+
+// FE-T106: 로그인 연결만 개인 오류 큐를 구독하고 SEND한다(FE-D159 (3)).
+describe('로그인 연결', () => {
+  async function connectedMember() {
+    const { client } = tokenClient();
+    const errors: ChatSendError[] = [];
+    const states: ChatConnectionState[] = [];
+    const connection = openChatConnection({
+      client,
+      broadcastId: 10,
+      onEvent: () => {},
+      onStateChange: (state) => states.push(state),
+      onSendError: (error) => errors.push(error),
+    });
+    const ws = await socket();
+    const sentEarly = connection.send('이르다', 'id-0');
+    ws.open();
+    ws.receive(CONNECTED);
+    return { connection, ws, errors, states, sentEarly };
+  }
+  const subscriptions = (ws: FakeWebSocket) => ws.sent.filter((f) => f.startsWith('SUBSCRIBE\n')).map((f) => /destination:(.*)/.exec(f)![1]);
+
+  it('connected를 알리기 전에 개인 오류 큐와 Topic을 구독하고, 그 뒤에만 SEND한다', async () => {
+    const { connection, ws, sentEarly } = await connectedMember();
+    expect(sentEarly).toBe(false);
+    expect(subscriptions(ws)).toEqual(['/user/queue/errors', '/topic/chat/10']);
+
+    expect(connection.send('안녕', 'id-1')).toBe(true);
+
+    expect(ws.commands()).toEqual(['CONNECT', 'SUBSCRIBE', 'SUBSCRIBE', 'SEND']);
+    expect(ws.headersOf('SEND')).toMatchObject({ destination: '/app/chat/10/send', 'content-type': 'application/json' });
+    const body = ws.sent.at(-1)!.split('\n\n')[1]!.replace('\0', '');
+    expect(JSON.parse(body)).toEqual({ clientMessageId: 'id-1', content: '안녕' });
+  });
+
+  it('개인 오류를 넘기고 형식이 다르면 버린다', async () => {
+    const { ws, errors, connection } = await connectedMember();
+    const id = /id:(.*)/.exec(ws.sent.find((f) => f.includes('/user/queue/errors'))!)![1]!;
+    const receive = (body: string) => ws.receive(stompFrame('MESSAGE', { destination: '/user/queue/errors', subscription: id, 'message-id': 'm' }, body));
+    receive('{"code":"CHAT_SEND_BUSY","clientMessageId":"id-1"}');
+    receive('{"code":3}');
+    expect(errors).toEqual([{ code: 'CHAT_SEND_BUSY', clientMessageId: 'id-1' }]);
+
+    connection.close();
+    receive('{"code":"CHAT_SEND_BUSY","clientMessageId":"id-2"}');
+    expect(errors).toHaveLength(1);
+  });
+
+  it('끊기거나 닫은 뒤에는 SEND하지 않는다', async () => {
+    const lost = await connectedMember();
+    lost.ws.serverClose(1006);
+    expect(lost.connection.send('안녕', 'id-1')).toBe(false);
+    FakeWebSocket.instances = [];
+    const closed = await connectedMember();
+    closed.connection.close();
+    expect(closed.connection.send('안녕', 'id-1')).toBe(false);
+    expect([...lost.ws.commands(), ...closed.ws.commands()]).not.toContain('SEND');
+  });
+
+  it('읽기 전용 연결은 개인 오류 큐를 구독하지 않고 SEND도 하지 않는다', async () => {
+    const { connection, ws } = await connected();
+    expect(subscriptions(ws)).toEqual(['/topic/chat/10']);
+    expect(connection.send('안녕', 'id-1')).toBe(false);
+    expect(ws.commands()).toEqual(['CONNECT', 'SUBSCRIBE']);
   });
 });
 

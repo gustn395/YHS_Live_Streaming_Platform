@@ -1,16 +1,41 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
+import { principalMemberId } from '../auth/memberAuthApi';
+import { useAuth } from '../auth/useAuth';
+import type { BroadcastStatus } from '../broadcast/broadcastApi';
 import { BROADCAST_TIME_FORMAT } from '../broadcast/broadcastDisplay';
 import type { ChatMessage } from './chatApi';
+import { ChatInputArea } from './ChatComposer';
 import styles from './ChatPanel.module.css';
 import { CHAT_TEXT } from './chatText';
+import { useChatDelete, type ChatDelete } from './useChatDelete';
 import { useChatLog } from './useChatLog';
 
 /** 맨 아래로 보는 여유(px). 소수 배율에서 scrollTop이 끝값에 조금 못 미치는 것도 맨 아래다. */
 const BOTTOM_SLACK_PX = 24;
 
+interface ChatLineProps {
+  message: ChatMessage;
+  /** 삭제 조작의 상태. none이면 삭제할 수 없는 메시지다. */
+  deletion: 'none' | 'available' | 'confirming' | 'deleting';
+  actions: Pick<ChatDelete, 'ask' | 'cancel' | 'confirm'>;
+}
+
 /** 본문과 닉네임은 사용자가 쓴 값이다. React 텍스트로만 넣어 HTML로 해석하지 않는다(CHAT-19). */
-const ChatLine = memo(function ChatLine({ message }: { message: ChatMessage }) {
+const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLineProps) {
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const previousRef = useRef(deletion);
+
+  // 버튼이 바뀌는 동안 키보드 위치를 지킨다: 확인을 열면 안전한 쪽(취소)으로, 닫으면 삭제 버튼으로 간다
+  useLayoutEffect(() => {
+    const previous = previousRef.current;
+    previousRef.current = deletion;
+    if (previous === deletion) return;
+    if (deletion === 'confirming') cancelRef.current?.focus({ preventScroll: true });
+    else if (document.activeElement === document.body) deleteRef.current?.focus({ preventScroll: true });
+  }, [deletion]);
+
   return (
     <li className={styles.message} data-message-id={message.messageId}>
       <span className={styles.nickname}>{message.senderNickname}</span>
@@ -18,16 +43,58 @@ const ChatLine = memo(function ChatLine({ message }: { message: ChatMessage }) {
       <time className={styles.time} dateTime={message.createdAt}>
         {BROADCAST_TIME_FORMAT.format(new Date(message.createdAt))}
       </time>
+      {(deletion === 'available' || deletion === 'deleting') && (
+        <button
+          ref={deleteRef}
+          type="button"
+          className={styles.lineButton}
+          aria-label={deletion === 'deleting' ? CHAT_TEXT.deleting : CHAT_TEXT.deleteLabel(message.senderNickname)}
+          aria-disabled={deletion === 'deleting'}
+          onClick={() => deletion === 'available' && actions.ask(message.messageId)}
+        >
+          {deletion === 'deleting' ? CHAT_TEXT.deleting : CHAT_TEXT.delete}
+        </button>
+      )}
+      {deletion === 'confirming' && (
+        <span role="group" aria-label={CHAT_TEXT.deleteConfirm} className={styles.confirm}>
+          <span>{CHAT_TEXT.deleteConfirm}</span>
+          <button ref={cancelRef} type="button" className={styles.lineButton} onClick={actions.cancel}>
+            {CHAT_TEXT.deleteCancel}
+          </button>
+          <button type="button" className={styles.lineButton} onClick={() => actions.confirm(message.messageId)}>
+            {CHAT_TEXT.delete}
+          </button>
+        </span>
+      )}
     </li>
   );
 });
 
+export interface ChatPanelProps {
+  client: ApiClient;
+  broadcastId: number;
+  /** 방송 소유자. 소유자는 모든 메시지의 삭제 버튼을 본다(FE-D160 (1)). */
+  ownerId: number;
+  /** 방송 상세 조회의 상태(FE-D158 (3)). */
+  status: BroadcastStatus;
+  /** 로그인 뒤 이 화면으로 돌아오는 로그인 주소. */
+  loginHref: string;
+}
+
 /**
- * 방송 상세의 읽기 전용 채팅 패널(FE-D147~FE-D152). 방송이 바뀌면 화면이 key로 새로 마운트해 쓴다.
+ * 방송 상세의 채팅 패널(FE-D147~FE-D152, 작성·삭제 FE-D155~FE-D160). MemberProfileProvider 안에서 쓴다. 방송이 바뀌면 화면이 key로 새로 마운트해 쓴다.
  * 맨 아래를 볼 때만 새 메시지를 따라가고 보관 제한을 적용한다. 위를 볼 때는 화면에 보이던 첫 메시지의 위치를 유지한다.
  */
-export function ChatPanel({ client, broadcastId }: { client: ApiClient; broadcastId: number }) {
-  const { log, connection, latest, older, retryLatest, loadOlder, trim } = useChatLog(client, broadcastId);
+export function ChatPanel({ client, broadcastId, ownerId, status, loginHref }: ChatPanelProps) {
+  const { log, connection, member, channel, remove, latest, older, retryLatest, loadOlder, trim } = useChatLog(client, broadcastId);
+  const { state: auth } = useAuth();
+  const memberId = auth.status === 'authenticated' ? principalMemberId(auth.principal) : null;
+  const { confirming, deleting, failure, ask, cancel, confirm } = useChatDelete(client, broadcastId, `${auth.epoch}:${memberId}`, remove);
+  const actions = useMemo(() => ({ ask, cancel, confirm }), [ask, cancel, confirm]);
+  const deletionOf = ({ messageId, senderId }: ChatMessage): ChatLineProps['deletion'] => {
+    if (memberId === null || (memberId !== senderId && memberId !== ownerId)) return 'none';
+    return deleting.has(messageId) ? 'deleting' : confirming === messageId ? 'confirming' : 'available';
+  };
   const { messages } = log;
   const newest = messages.at(-1)?.messageId ?? 0;
   const hasOlder = log.cursor !== null;
@@ -112,12 +179,12 @@ export function ChatPanel({ client, broadcastId }: { client: ApiClient; broadcas
       </div>
       {/* 새 메시지는 자동으로 읽지 않는다(FE-D152 (2)). 키보드로 스크롤할 수 있게 포커스를 받는다 */}
       <div ref={logRef} className={styles.log} role="log" aria-live="off" aria-label={CHAT_TEXT.log} tabIndex={0} onScroll={onScroll}>
-        {messages.length === 0 && latest !== 'failed' && (
+        {messages.length === 0 && latest !== 'failed' && (latest === 'loading' || !hasOlder) && (
           <p className={styles.placeholder}>{latest === 'loading' ? CHAT_TEXT.loading : CHAT_TEXT.empty}</p>
         )}
         <ol className={styles.list}>
           {messages.map((message) => (
-            <ChatLine key={message.messageId} message={message} />
+            <ChatLine key={message.messageId} message={message} deletion={deletionOf(message)} actions={actions} />
           ))}
         </ol>
       </div>
@@ -138,6 +205,11 @@ export function ChatPanel({ client, broadcastId }: { client: ApiClient; broadcas
           {CHAT_TEXT.retry}
         </button>
       )}
+      {/* 요청이 실패했어도 삭제 알림으로 이미 사라졌으면 안내하지 않는다 */}
+      <p role="status" className={styles.notice}>
+        {failure !== null && !log.deletedIds.has(failure.messageId) ? failure.text : ''}
+      </p>
+      <ChatInputArea client={client} broadcastId={broadcastId} status={status} loginHref={loginHref} connection={connection} member={member} channel={channel} />
     </section>
   );
 }

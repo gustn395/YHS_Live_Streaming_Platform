@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatHistoryPage, ChatMessage } from './chatApi';
-import { addLiveMessage, CHAT_LOG_LIMIT, EMPTY_CHAT_LOG, mergeLatestPage, mergeOlderPage, trimChatLog, type ChatLog } from './chatLog';
+import {
+  addConfirmedMessage,
+  addLiveMessage,
+  CHAT_LOG_LIMIT,
+  EMPTY_CHAT_LOG,
+  mergeLatestPage,
+  mergeOlderPage,
+  removeMessage,
+  trimChatLog,
+  type ChatLog,
+} from './chatLog';
 
-// FE-T105: 메시지 순서·중복 제거·병합(FE-D148), 이전 기록(FE-D149), 보관 건수(FE-D150).
+// FE-T106: 삭제·전송 기준·결과 확인(FE-D155·FE-D160). FE-T105: 메시지 순서·중복 제거·병합(FE-D148), 이전 기록(FE-D149), 보관 건수(FE-D150).
 const message = (messageId: number, content = `메시지 ${messageId}`): ChatMessage => ({
   messageId,
   broadcastId: 7,
@@ -144,5 +154,89 @@ describe('보관 건수 (FE-D150)', () => {
     const log = trimChatLog(full);
     expect([...log.liveIds]).toEqual(range(3, 502));
     expect(mergeOlderPage(log, 3, page([1, 2], false)).liveIds.has(1)).toBe(false);
+  });
+});
+
+describe('삭제 (FE-D160)', () => {
+  it('삭제한 메시지를 목록에서 없애고, 늦은 실시간 메시지와 모든 기록 응답에서 다시 넣지 않는다', () => {
+    const first = removeMessage(mergeLatestPage(EMPTY_CHAT_LOG, page([10, 20, 30], true)), 20);
+    expect(ids(first)).toEqual([10, 30]);
+    expect(ids(addLiveMessage(first, message(20)))).toEqual([10, 30]);
+    expect(ids(mergeLatestPage(first, page([20, 30], true)))).toEqual([10, 30]);
+    expect(ids(addConfirmedMessage(first, message(20)))).toEqual([10, 30]);
+    expect(ids(mergeOlderPage(removeMessage(first, 5), 10, page([4, 5], false)))).toEqual([4, 10, 30]);
+  });
+
+  it('목록에 없는 메시지의 삭제도 기억하고, 두 번 지워도 같다', () => {
+    const log = removeMessage(EMPTY_CHAT_LOG, 7);
+    expect(ids(addLiveMessage(log, message(7)))).toEqual([]);
+    expect(removeMessage(log, 7)).toBe(log);
+  });
+
+  it('보관 제한으로 목록이 잘려도 삭제 ID를 잊지 않는다', () => {
+    let log = removeMessage(EMPTY_CHAT_LOG, 1);
+    for (const id of range(2, CHAT_LOG_LIMIT + 10)) log = addLiveMessage(log, message(id));
+    expect(ids(addLiveMessage(trimChatLog(log), message(1)))).not.toContain(1);
+  });
+
+  it('거른 뒤 표시할 메시지가 0건이어도 커서는 서버 응답을 따른다', () => {
+    const deleted = [30, 20].reduce(removeMessage, EMPTY_CHAT_LOG);
+    const latest = mergeLatestPage(deleted, page([20, 30], true));
+    expect(ids(latest)).toEqual([]);
+    expect(latest.cursor).toBe(20);
+    const older = mergeOlderPage([10, 11].reduce(removeMessage, latest), 20, page([10, 11], true));
+    expect(ids(older)).toEqual([]);
+    expect(older.cursor).toBe(10);
+  });
+
+  it('삭제 ID로 걸러도 다음 최신 페이지가 이어지는지는 거르기 전 응답으로 판단한다', () => {
+    const first = mergeLatestPage(removeMessage(EMPTY_CHAT_LOG, 30), page([10, 20, 30], true));
+    const log = mergeLatestPage(first, page([30, 40], true));
+    expect(ids(log)).toEqual([10, 20, 40]);
+    expect(log.cursor).toBe(10);
+  });
+});
+
+describe('전송 기준이 되는 최대 messageId (FE-D155 (2))', () => {
+  it('조회 전에는 없고, 빈 기록을 받으면 0이다', () => {
+    expect(EMPTY_CHAT_LOG.maxSeen).toBeNull();
+    expect(mergeLatestPage(EMPTY_CHAT_LOG, page([], false)).maxSeen).toBe(0);
+  });
+
+  it('삭제·보관 제한·늦은 메시지로 작아지지 않는다', () => {
+    let log = mergeLatestPage(EMPTY_CHAT_LOG, page([10, 900], false));
+    log = removeMessage(log, 900);
+    expect(log.maxSeen).toBe(900);
+    log = addLiveMessage(log, message(20));
+    expect(log.maxSeen).toBe(900);
+    for (const id of range(21, 21 + CHAT_LOG_LIMIT)) log = addLiveMessage(log, message(id));
+    expect(trimChatLog(log).maxSeen).toBe(900);
+  });
+
+  it('삭제돼 보이지 않는 메시지도 이미 아는 메시지다', () => {
+    const log = removeMessage(mergeLatestPage(EMPTY_CHAT_LOG, page([10], false)), 50);
+    expect(addLiveMessage(log, message(50)).maxSeen).toBe(50);
+    expect(mergeLatestPage(log, page([10, 50], false)).maxSeen).toBe(50);
+  });
+});
+
+describe('결과 확인 조회에서 찾은 메시지 (FE-D155 (4))', () => {
+  it('그 메시지만 넣고 커서·조회 구간·실시간 기록을 바꾸지 않는다', () => {
+    const before = addLiveMessage(mergeLatestPage(EMPTY_CHAT_LOG, page([10, 20], true)), message(25));
+    const log = addConfirmedMessage(before, message(40));
+    expect(ids(log)).toEqual([10, 20, 25, 40]);
+    expect(log).toEqual({ ...before, messages: log.messages, maxSeen: 40 });
+  });
+
+  it('그 메시지보다 먼저 읽힌 최신 페이지가 늦게 와서 목록을 교체해도 남는다', () => {
+    const first = mergeLatestPage(EMPTY_CHAT_LOG, page([10, 20], true));
+    const log = mergeLatestPage(addConfirmedMessage(first, message(90)), page([50, 60], true));
+    expect(ids(log)).toEqual([50, 60, 90]);
+    expect(log.cursor).toBe(50);
+  });
+
+  it('이미 있는 메시지면 목록을 그대로 둔다', () => {
+    const before = mergeLatestPage(EMPTY_CHAT_LOG, page([10, 20], true));
+    expect(addConfirmedMessage(before, message(20))).toBe(before);
   });
 });

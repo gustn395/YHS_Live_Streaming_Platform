@@ -1,6 +1,7 @@
 import { ActivationState, Client, type IFrame, type StompSubscription } from '@stomp/stompjs';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { CSRF_HEADER_NAME } from '../../shared/api/csrfToken';
+import { parseSendError, type ChatSendError } from './chatSend';
 import { parseTopicEvent, type ChatTopicEvent } from './chatTopic';
 
 /** 연결 경로(CH-D015 (1)). 개발·preview 서버는 Vite가 이 경로만 Backend로 넘긴다(FE-D145). */
@@ -25,9 +26,19 @@ export interface ChatConnectionOptions {
   broadcastId: number;
   onEvent: (event: ChatTopicEvent) => void;
   onStateChange: (state: ChatConnectionState) => void;
+  /**
+   * 주면 로그인 연결로 쓴다: 개인 오류 큐를 구독하고 `send`를 허용한다(FE-D159 (3)). 인증을 확인한 회원일 때만 준다. 비로그인 연결의 이
+   * 구독은 서버가 거부하고 연결을 끊는다(CH-D022 (5)).
+   */
+  onSendError?: (error: ChatSendError) => void;
 }
 
 export interface ChatConnection {
+  /**
+   * 메시지를 보낸다. 로그인 연결이 connected일 때만 보내고 보냈는지를 돌려준다. 보낸 것이 저장된 것은 아니다(CH-D024).
+   * 개인 오류 큐 구독은 먼저 요청하지만 서버 등록이 끝났는지는 알 수 없다(FE-D159 (5)).
+   */
+  send(content: string, clientMessageId: string): boolean;
   /** 정리한다. 여러 번 불러도 한 번만 정리하고, 그 뒤 콜백은 부르지 않는다(FE-D142 (4)). */
   close(): void;
 }
@@ -40,14 +51,14 @@ function endpointUrl(): string {
 
 /**
  * 방송 하나의 채팅 연결을 연다(FE-D142). 순서: 공통 Client로 CSRF 토큰 획득(FE-D140, 실패하면 WebSocket을 만들지 않음) →
- * `/ws/chat` 핸드셰이크 → CONNECT(`X-XSRF-TOKEN`) → `/topic/chat/{broadcastId}` 구독. 자동 재연결과 heartbeat는 끈다(FE-D143).
+ * `/ws/chat` 핸드셰이크 → CONNECT(`X-XSRF-TOKEN`) → 로그인 연결이면 `/user/queue/errors`, 이어서 `/topic/chat/{broadcastId}` 구독. 자동 재연결과 heartbeat는 끈다(FE-D143).
  */
-export function openChatConnection({ client, broadcastId, onEvent, onStateChange }: ChatConnectionOptions): ChatConnection {
+export function openChatConnection({ client, broadcastId, onEvent, onStateChange, onSendError }: ChatConnectionOptions): ChatConnection {
   const abort = new AbortController();
   let closed = false;
   let ended = false;
   let stomp: Client | null = null;
-  let subscription: StompSubscription | null = null;
+  let subscriptions: StompSubscription[] = [];
 
   const report = (state: ChatConnectionState) => {
     if (closed || ended) return;
@@ -71,11 +82,22 @@ export function openChatConnection({ client, broadcastId, onEvent, onStateChange
       debug: () => {},
       onConnect: () => {
         if (closed || ended || stomp === null) return;
-        subscription = stomp.subscribe(`/topic/chat/${broadcastId}`, (frame) => {
-          if (closed || ended) return;
-          const event = parseTopicEvent(frame.body, broadcastId);
-          if (event !== null) onEvent(event);
-        });
+        if (onSendError !== undefined) {
+          subscriptions.push(
+            stomp.subscribe('/user/queue/errors', (frame) => {
+              if (closed || ended) return;
+              const error = parseSendError(frame.body);
+              if (error !== null) onSendError(error);
+            }),
+          );
+        }
+        subscriptions.push(
+          stomp.subscribe(`/topic/chat/${broadcastId}`, (frame) => {
+            if (closed || ended) return;
+            const event = parseTopicEvent(frame.body, broadcastId);
+            if (event !== null) onEvent(event);
+          }),
+        );
         report({ status: 'connected' });
       },
       onStompError: (frame: IFrame) => {
@@ -97,13 +119,23 @@ export function openChatConnection({ client, broadcastId, onEvent, onStateChange
   );
 
   return {
+    send(content, clientMessageId) {
+      if (onSendError === undefined || closed || ended || subscriptions.length === 0 || stomp?.connected !== true) return false;
+      stomp.publish({
+        destination: `/app/chat/${broadcastId}/send`,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ clientMessageId, content }),
+      });
+      return true;
+    },
     close() {
       if (closed) return;
       closed = true;
       abort.abort();
       const current = stomp;
       if (current === null) return;
-      if (subscription !== null && current.connected) subscription.unsubscribe();
+      if (current.connected) for (const subscription of subscriptions) subscription.unsubscribe();
+      subscriptions = [];
       void current.deactivate();
       // 정상 종료가 끝나지 않아도 WebSocket을 남기지 않는다(라이브러리의 강제 종료).
       setTimeout(() => {
