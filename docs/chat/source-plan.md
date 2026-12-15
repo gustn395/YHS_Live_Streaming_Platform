@@ -13,7 +13,7 @@ Chat 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 기�
 - **추적**: 기능 요구사항 C-01~C-12, 테스트 명세 CHAT-01~CHAT-22, 10장 완료 기준은 [test-spec.md](test-spec.md)의 `CH-T###`(FE 화면은
   [FE chat test-spec](../frontend/chat/test-spec.md)의 `FE-T###`)로, 구현 순서는 [PROGRESS.md](PROGRESS.md)로 추적한다.
 - **Issue 안**: "구현 우선순위 및 순서"의 BE·FE 표는 기획 당시 초안이다. 확정 구성은 [CH-D003](decisions.md#1-확정-결정)~[CH-D005](decisions.md#1-확정-결정)와
-  [PROGRESS.md](PROGRESS.md)다. 별칭 번호(CH-BE-01~12·CH-FE-01~06)는 원안과 같고, 작업 ID(`CH-W##`)가 따로 붙는다.
+  [PROGRESS.md](PROGRESS.md)다. 별칭 번호(CH-BE-01~12·CH-FE-01~06)는 원안과 같고, 작업 ID(`CH-W##`)가 따로 붙는다. CH-FE-07은 원안에 없는 추가 작업이다([CH-D033](decisions.md#1-확정-결정)).
 - **11장 "상태" 열과 CH-U 번호**: 11장 표의 "확정"·"미확정"·"권장"·"계획" 표시는 기획 당시 표시다. 저장소의 결정 상태는 decisions.md가 원본이다.
   11장의 CH-U01~CH-U15는 [decisions.md](decisions.md) 2장의 같은 번호 행이다(CH-U16~CH-U19는 CH-W00 탐색에서 더했다).
 - **공개 저장소 검토**: 비밀 값·실제 개인정보·내부 주소가 없다(예시 UUID·예시 닉네임·예시 시각만 있음).
