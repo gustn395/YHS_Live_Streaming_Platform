@@ -304,6 +304,11 @@ class ChatHistoryServiceTest {
         public Optional<ChatMessage> findById(long id) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public boolean markDeleted(long broadcastId, long messageId, Instant deletedAt) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private static final class FakeBroadcasts implements BroadcastQueryApi {

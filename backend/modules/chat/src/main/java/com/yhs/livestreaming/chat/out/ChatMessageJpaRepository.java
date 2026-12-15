@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -24,6 +25,15 @@ interface ChatMessageJpaRepository extends JpaRepository<ChatMessage, Long> {
     /** 트랜잭션 범위 advisory lock(int4 2개 키). 트랜잭션이 끝나면(커밋·롤백) 풀린다. void 함수라 행 수로 감싼다. */
     @Query(value = "select count(*) from (select pg_advisory_xact_lock(:classId, :objectId)) l", nativeQuery = true)
     long acquireTransactionAdvisoryLock(@Param("classId") int classId, @Param("objectId") int objectId);
+
+    /**
+     * 조건부 논리 삭제(CH-D034). 동시 요청은 행 잠금에서 기다린 뒤 조건을 다시 평가하므로 하나만 1을 받는다. 벌크 갱신이라 영속성
+     * 컨텍스트를 거치지 않으며, 앞서 읽은 Entity가 남지 않도록 비운다.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update ChatMessage m set m.deletedAt = :deletedAt where m.id = :id and m.broadcastId = :broadcastId"
+            + " and m.deletedAt is null")
+    int markDeleted(@Param("broadcastId") long broadcastId, @Param("id") long id, @Param("deletedAt") Instant deletedAt);
 
     /** 최신 페이지(CH-D012). 논리 삭제·만료 제외를 DB가 거른 뒤 limit을 적용한다. 인덱스 (broadcast_id, id)를 쓴다. */
     @Query("select m from ChatMessage m where m.broadcastId = :broadcastId and m.deletedAt is null"

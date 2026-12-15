@@ -9,8 +9,6 @@ import com.yhs.livestreaming.global.error.CommonErrorCode;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
 import com.yhs.livestreaming.member.app.api.MemberSummary;
 import java.time.Clock;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -64,7 +62,8 @@ public class ChatHistoryService {
             // READY는 전송이 막혀 메시지가 없다(CH-D011 (2)). 메시지·시각을 읽지 않는다
             return ChatHistoryPage.empty();
         }
-        List<ChatMessage> found = messages.findHistory(broadcastId, beforeMessageId, expiryCutoff(), pageSize + 1);
+        List<ChatMessage> found = messages.findHistory(broadcastId, beforeMessageId,
+                retention.expiryCutoff(clock.instant()), pageSize + 1);
         boolean hasNext = found.size() > pageSize;
         List<ChatMessage> page = hasNext ? found.subList(0, pageSize) : found;
         if (page.isEmpty()) {
@@ -83,14 +82,6 @@ public class ChatHistoryService {
                     "크기는 1~" + MAX_SIZE + ", before는 1 이상이어야 합니다.");
         }
         return pageSize;
-    }
-
-    /**
-     * 만료 기준 시각(CH-D013 (2)). 요청마다 한 번만 계산하고, 보관기간을 뺀 최종 값을 DB 정밀도(마이크로초)로 자른다. 자르지 않으면
-     * JDBC 드라이버가 나노초를 반올림해 경계가 1µs 밀릴 수 있다. 만료 물리 삭제(CH-BE-10)도 같은 계산을 쓴다.
-     */
-    private Instant expiryCutoff() {
-        return clock.instant().minus(retention.period()).truncatedTo(ChronoUnit.MICROS);
     }
 
     /** 반환할 메시지(size+1로 더 읽은 1건 제외)의 작성자만 중복 없이 한 번 조회한다(CH-D014). 페이지 상한 100 = 일괄 조회 한도. */

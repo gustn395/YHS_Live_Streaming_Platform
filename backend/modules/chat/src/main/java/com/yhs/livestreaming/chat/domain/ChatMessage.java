@@ -22,7 +22,7 @@ import java.util.UUID;
  *   <li>닉네임은 저장하지 않는다. 표시할 때 member 공개 계약으로 조회한다(CH-D009).</li>
  *   <li>messageId는 DB가 발급하고(GENERATED ALWAYS IDENTITY) 이 클래스는 ID를 정하지 않는다. 저장 순서 보장은 저장소가 한다(CH-D008).</li>
  *   <li>생성 시각은 호출자가 global Clock에서 받아 넘기고 DB 정밀도(마이크로초)로 자른다. 이 클래스는 Clock에 의존하지 않는다.</li>
- *   <li>논리 삭제된 메시지의 본문은 {@link #visibleContent()}로 내보내지 않는다(CH-D007 (3)). 삭제 동작은 CH-BE-07(CH-U10)이 더한다.</li>
+ *   <li>논리 삭제된 메시지의 본문은 {@link #visibleContent()}로 내보내지 않는다(CH-D007 (3)). 삭제는 저장소의 조건부 갱신이 한다(CH-D034).</li>
  * </ul>
  */
 @Entity
@@ -90,6 +90,16 @@ public class ChatMessage {
     public RetryMatch matchRetry(long broadcastId, MessageContent content) {
         boolean same = this.broadcastId == broadcastId && this.content.equals(content.value());
         return same ? RetryMatch.SAME : RetryMatch.CONFLICT;
+    }
+
+    /**
+     * 이 회원이 지울 수 있는지 판정한다(CH-D035 (4)). TEXT는 작성자와 그 방송 소유자만 지울 수 있다. 다른 유형은 이 규칙을 물려받지
+     * 않으므로(CH-D036) {@code default}를 두지 않는다. 유형을 더하면 규칙을 정할 때까지 컴파일되지 않는다.
+     */
+    public boolean canBeDeletedBy(long memberId, long broadcastOwnerId) {
+        return switch (messageType) {
+            case TEXT -> memberId == senderId || memberId == broadcastOwnerId;
+        };
     }
 
     /** 밖으로 내보낼 수 있는 본문. 논리 삭제됐으면 비어 있다. */

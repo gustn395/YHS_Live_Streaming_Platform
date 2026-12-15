@@ -134,11 +134,15 @@ final class ChatSendFixtures {
 
     /** 로그인 세션(하루 유효)과 Access Token을 만든다. 같은 토큰으로 연 연결은 같은 로그인 세션이다. */
     String accessToken(long memberId) {
+        return accessToken(memberId, "USER");
+    }
+
+    String accessToken(long memberId, String role) {
         String sid = ("WsSend" + memberId + "Sid" + "x".repeat(48)).substring(0, 43);
         Instant expiresAt = Instant.now().plus(Duration.ofDays(1));
         // Refresh Token 해시는 세션마다 달라야 한다(같으면 뒤 세션 생성이 앞 세션과 충돌한다)
         sessions.create(new NewLoginSession(sid, memberId, "%064x".formatted(memberId), expiresAt));
-        return issuer.issue(memberId, "USER", sid, expiresAt).value();
+        return issuer.issue(memberId, role, sid, expiresAt).value();
     }
 
     // ---- 연결 ----
@@ -310,6 +314,18 @@ final class ChatSendFixtures {
     /** 방송 삭제 알림이다(CH-D030). data는 broadcastId·occurredAt 둘뿐이다. */
     static void assertDeletedNotice(Frame frame, long broadcastId, Instant occurredAt) {
         assertNotice(frame, broadcastId, DELETED, occurredAt, "broadcastId", "occurredAt");
+    }
+
+    /** 메시지 삭제 알림이다(CH-D018). data는 broadcastId·messageId 둘뿐이다. */
+    static void assertMessageDeleted(Frame frame, long broadcastId, long messageId) {
+        assertThat(frame.command()).isEqualTo("MESSAGE");
+        assertThat(frame.header("destination")).isEqualTo("/topic/chat/" + broadcastId);
+        Map<String, Object> envelope = JsonPath.read(frame.body(), "$");
+        assertThat(envelope).containsOnlyKeys("type", "data").containsEntry("type", "MESSAGE_DELETED");
+        Map<String, Object> data = JsonPath.read(frame.body(), "$.data");
+        assertThat(data).containsOnlyKeys("broadcastId", "messageId");
+        assertThat(((Number) data.get("broadcastId")).longValue()).isEqualTo(broadcastId);
+        assertThat(((Number) data.get("messageId")).longValue()).isEqualTo(messageId);
     }
 
     private static void assertNotice(Frame frame, long broadcastId, String type, Instant occurredAt,

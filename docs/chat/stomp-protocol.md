@@ -85,6 +85,14 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 - 삭제: `BROADCAST_DELETED`는 최종이다. 반영한 뒤 도착한 `BROADCAST_STATUS_CHANGED`는 `occurredAt`과 관계없이 무시한다. 서버는 연결·구독을 끊지 않는다([CH-D030](decisions.md#1-확정-결정)).
 - 전달: 유실될 수 있고 재전송하지 않는다. 종료 뒤의 삭제 알림이 유실되면 새로고침이나 이후 상세 조회 전까지 화면에 반영되지 않을 수 있다([CH-D032](decisions.md#1-확정-결정)).
 
+메시지 삭제 알림(`MESSAGE_DELETED`)의 계약:
+
+- 발행: 실제로 삭제한 요청만 커밋 뒤 1회 발행한다. 반복 삭제와 롤백된 삭제는 발행하지 않는다([CH-D034](decisions.md#1-확정-결정)·[CH-D037](decisions.md#1-확정-결정)). 1회는 발행 시도 기준이며 Exactly-once 수신 보장이 아니다.
+- 전달: 유실될 수 있고 재전송하지 않는다([CH-D037](decisions.md#1-확정-결정)). 놓친 화면의 보정은 CH-BE-08이 정한다([CH-U09](decisions.md#2-미결)).
+- 순서: 서버는 `CHAT_MESSAGE`와의 전파 순서를 보장하지 않는다. 삭제 알림이 같은 메시지의 `CHAT_MESSAGE`보다 먼저 올 수 있다([CH-D038](decisions.md#1-확정-결정)).
+- 화면 재표시 방지(클라이언트의 의무): 삭제 알림을 받은 messageId는 늦게 도착한 `CHAT_MESSAGE`로도, 지연된 REST 기록 응답으로도 다시 표시하지 않는다. 삭제 ID의 보관·초기화 세부는 CH-FE-03이 정한다([CH-D038](decisions.md#1-확정-결정)).
+- 네트워크 전송 차단은 보장하지 않는다: 위 의무와 다른 문제다. 전파 경쟁이나 삭제 전에 읽은 기록 응답으로 삭제된 본문이 클라이언트에 전송될 수 있다([CH-D038](decisions.md#1-확정-결정)).
+
 ### 3.2 전송 요청과 처리
 
 `/app/chat/{broadcastId}/send`의 본문([CH-D023](decisions.md#1-확정-결정) (1)):
