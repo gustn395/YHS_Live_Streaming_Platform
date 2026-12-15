@@ -4,7 +4,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 [module.md](module.md) 1장과 Swagger Spec, 결정 이유는 [decisions.md](decisions.md), 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
 
-연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 전송 처리·Topic 전파·개인 오류는 CH-BE-04([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정))에서 정했고 CH-W05(#153)에서 구현했다. 전송 제한은 CH-BE-05([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정))에서 정했고 CH-W06(#157)에서 구현했다.
+연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 전송 처리·Topic 전파·개인 오류는 CH-BE-04([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정))에서 정했고 CH-W05(#153)에서 구현했다. 전송 제한은 CH-BE-05([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정))에서 정했고 CH-W06(#157)에서 구현했다. 방송 상태·삭제 알림은 CH-BE-06([CH-D028](decisions.md#1-확정-결정)~[CH-D032](decisions.md#1-확정-결정))에서 정했고 CH-W07(#161)에서 구현했다.
 값이 "원안"인 항목은 확정 계약이 아니며 그 항목을 구현하는 Issue가 정한다([CH-D002](decisions.md#1-확정-결정)).
 
 ## 1. 구성
@@ -73,9 +73,17 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 | --- | --- | --- |
 | `CHAT_MESSAGE` | messageId·broadcastId·senderId·senderNickname·messageType·content·createdAt(원문 4.4, 기록 조회 항목과 같음 [CH-D012](decisions.md#1-확정-결정) (4)) | CH-BE-04 |
 | `MESSAGE_DELETED` | broadcastId·messageId(원문 4.5의 `type` 밖 필드) | CH-BE-07 |
+| `BROADCAST_STATUS_CHANGED` | broadcastId·status(`LIVE`·`INTERRUPTED`·`ENDED`)·occurredAt([CH-D028](decisions.md#1-확정-결정)) | CH-BE-06 |
+| `BROADCAST_DELETED` | broadcastId·occurredAt([CH-D030](decisions.md#1-확정-결정)) | CH-BE-06 |
 
-- 그 밖의 type(방송 상태 알림 등)의 이름과 data는 그 기능의 Issue가 이 표에 더한다.
+- 그 밖의 type의 이름과 data는 그 기능의 Issue가 이 표에 더한다.
 - 클라이언트는 모르는 type을 무시한다.
+
+방송 상태·삭제 알림의 계약:
+
+- 순서: 서버는 전파 순서를 보장하지 않는다. 클라이언트는 이미 반영한 것보다 `occurredAt`이 오래된 상태 알림을 무시한다. `occurredAt`은 순서 판정의 보조 정보이고 커밋 순서·단조 증가를 보장하지 않으며, 최종 상태 기준은 서버의 현재 상태다([CH-D029](decisions.md#1-확정-결정)). 동일 시각·시계 역행·REST 응답과의 경쟁 처리는 CH-FE-04가 정한다([CH-U18](decisions.md#2-미결)).
+- 삭제: `BROADCAST_DELETED`는 최종이다. 반영한 뒤 도착한 `BROADCAST_STATUS_CHANGED`는 `occurredAt`과 관계없이 무시한다. 서버는 연결·구독을 끊지 않는다([CH-D030](decisions.md#1-확정-결정)).
+- 전달: 유실될 수 있고 재전송하지 않는다. 종료 뒤의 삭제 알림이 유실되면 새로고침이나 이후 상세 조회 전까지 화면에 반영되지 않을 수 있다([CH-D032](decisions.md#1-확정-결정)).
 
 ### 3.2 전송 요청과 처리
 

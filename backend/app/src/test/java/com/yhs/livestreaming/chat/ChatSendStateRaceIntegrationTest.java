@@ -1,9 +1,14 @@
 package com.yhs.livestreaming.chat;
 
+import static com.yhs.livestreaming.chat.ChatSendFixtures.CHAT_MESSAGE;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.PERSONAL_ERROR;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.STATUS_CHANGED;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertChatMessage;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertNothing;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertPersonalError;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.assertStatusNotice;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.body;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.receiveByType;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.send;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -17,6 +22,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionResult;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -36,9 +42,10 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import testsupport.AppIntegrationTest;
 import testsupport.RawStompClient;
+import testsupport.RawStompClient.Frame;
 
 /**
- * CH-T022(CH-W05 몫, CH-D020): 방송 상태 전환과 메시지 저장 경쟁. 허용 기준은 "상태 판정 시점에 커밋된 상태가 LIVE"다. 상태 조회 공개
+ * CH-T022(CH-W05·CH-W07 몫, CH-D020, 상태 알림 소비자가 있는 상태): 방송 상태 전환과 메시지 저장 경쟁. 허용 기준은 "상태 판정 시점에 커밋된 상태가 LIVE"다. 상태 조회 공개
  * 계약을 감싼 대역이 판정 직전·직후에 멈춰 서고, 그사이 실제 상태 전환 명령(BroadcastTransitionApi.interrupt, 자기 트랜잭션 커밋)을 끼워 넣어
  * 두 순서를 결정적으로 만든다. 시간 지연(sleep)에 기대지 않는다. 판정은 채팅 저장 잠금을 얻은 뒤에 하므로 대역이 멈춘 동안 그 잠금을 쥐고
  * 있고, 상태 전환은 채팅 잠금을 기다리지 않는다(broadcast 계약 불변, CH-D020 (3)).
@@ -137,7 +144,10 @@ class ChatSendStateRaceIntegrationTest {
                 .isEqualTo(BroadcastTransitionResult.CHANGED);
         proceed.countDown();
 
-        assertPersonalError(me, "CHAT_BROADCAST_NOT_LIVE", key);
+        Map<String, Frame> received = receiveByType(me, 2);
+        assertPersonalError(received.get(PERSONAL_ERROR), "CHAT_BROADCAST_NOT_LIVE", key);
+        assertStatusNotice(received.get(STATUS_CHANGED), broadcast, "INTERRUPTED",
+                f.broadcastTime("interrupted_at", broadcast));
         assertThat(f.messageCount(broadcast)).isZero();
     }
 
@@ -160,7 +170,10 @@ class ChatSendStateRaceIntegrationTest {
                 .isEqualTo(BroadcastTransitionResult.CHANGED); // 채팅 잠금을 기다리지 않고 커밋된다
         proceed.countDown();
 
-        assertChatMessage(me, broadcast, "판정 뒤 전환");
+        Map<String, Frame> received = receiveByType(me, 2);
+        assertChatMessage(received.get(CHAT_MESSAGE), broadcast, "판정 뒤 전환");
+        assertStatusNotice(received.get(STATUS_CHANGED), broadcast, "INTERRUPTED",
+                f.broadcastTime("interrupted_at", broadcast));
         assertThat(f.messageCount(broadcast)).isEqualTo(1);
         reset(broadcasts);
         assertThat(broadcasts.findStatus(broadcast)).get().extracting(BroadcastStatusView::status)
