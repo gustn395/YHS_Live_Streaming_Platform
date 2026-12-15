@@ -1,12 +1,15 @@
 package com.yhs.livestreaming.chat.in;
 
 import com.yhs.livestreaming.chat.in.dto.ChatHistoryResponse;
+import com.yhs.livestreaming.global.auth.AuthenticatedMember;
+import com.yhs.livestreaming.global.openapi.OpenApiConfig;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
 
@@ -14,11 +17,13 @@ import org.springframework.http.ResponseEntity;
  * 채팅 REST API의 Swagger Spec(원문 4.6, G-D008). 컨트롤러가 이 인터페이스를 구현하고, 문서와 실제 응답이 같은지는 통합 테스트로
  * 확인한다. STOMP 계약은 여기에 두지 않는다(stomp-protocol.md, CH-D001).
  */
-@Tag(name = "Chat", description = "채팅 기록 조회")
+@Tag(name = "Chat", description = "채팅 기록 조회·메시지 삭제")
 public interface ApiV1ChatSpec {
 
     String PROBLEM_DETAIL_REF = "#/components/schemas/ProblemDetail";
     String PROBLEM_JSON = "application/problem+json";
+    String ACCESS_SCHEME = OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME;
+    String CSRF_SCHEME = OpenApiConfig.CSRF_HEADER_SCHEME;
 
     @Operation(summary = "채팅 기록 조회",
             description = "누구나 조회할 수 있다. 방송의 메시지를 messageId 내림차순(최신 먼저)으로 돌려주고, 응답의 nextCursor를 "
@@ -41,4 +46,30 @@ public interface ApiV1ChatSpec {
             @Parameter(description = "이 messageId보다 작은(더 오래된) 메시지만(선택, 1 이상). 없으면 최신부터", example = "1001")
             Long before,
             @Parameter(description = "페이지 크기(1~100, 기본 30)", example = "30") Integer size);
+
+    // 두 요구사항은 애너테이션만으로는 "또는"으로 나가므로 ChatOpenApiConfig가 "쿠키 그리고 CSRF" 하나로 합친다
+    @Operation(summary = "채팅 메시지 삭제",
+            description = "작성자와 그 방송 소유자만 지울 수 있다(관리자 역할만으로는 지울 수 없다). 논리 삭제이며 지운 메시지는 기록 조회에 "
+                    + "나오지 않는다. 방송이 종료된 뒤에도 지울 수 있다. 이미 지운 메시지를 다시 지워도 204이고 아무것도 바꾸지 "
+                    + "않는다. 실제로 지운 요청만 커밋 뒤 채팅 Topic에 MESSAGE_DELETED를 한 번 발행하며 수신은 보장하지 않는다.",
+            security = {@SecurityRequirement(name = ACCESS_SCHEME), @SecurityRequirement(name = CSRF_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "삭제 성공 또는 이미 삭제된 메시지", content = @Content),
+            @ApiResponse(responseCode = "400", description = "방송 ID·메시지 ID가 범위 밖. code=COMMON_INVALID_INPUT",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "작성자도 방송 소유자도 아님(AUTH_ACCESS_DENIED) 또는 CSRF "
+                    + "실패(AUTH_CSRF_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송(BROADCAST_NOT_FOUND), 없는 메시지·다른 "
+                    + "방송의 메시지·보관기간이 지난 메시지(CHAT_MESSAGE_NOT_FOUND)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "인증 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<Void> delete(
+            @Parameter(description = "방송 ID", example = "10") long broadcastId,
+            @Parameter(description = "지울 메시지 ID", example = "1001") long messageId,
+            @Parameter(hidden = true) AuthenticatedMember me);
 }

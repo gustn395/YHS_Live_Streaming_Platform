@@ -3,6 +3,7 @@ package com.yhs.livestreaming.chat.app;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -33,6 +34,13 @@ class ChatRetentionPropertiesTest {
                 "chat.retention.period=-1us"}) {
             runner.withPropertyValues(invalid).run(context -> assertThat(context).hasFailed());
         }
+    }
+
+    @Test
+    void expiryCutoffSubtractsPeriodAndTruncatesToMicros() { // CH-D013 (2): 조회와 삭제가 같은 계산을 쓴다
+        assertThat(new ChatRetentionProperties(Duration.ofDays(7))
+                .expiryCutoff(Instant.parse("2026-12-15T00:00:00.123456789Z")))
+                .isEqualTo(Instant.parse("2026-12-08T00:00:00.123456Z"));
     }
 
     @Configuration(proxyBeanMethods = false)

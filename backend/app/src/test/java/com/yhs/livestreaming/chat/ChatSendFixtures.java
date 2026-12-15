@@ -10,8 +10,10 @@ import com.yhs.livestreaming.member.app.session.NewLoginSession;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.ApplicationContext;
@@ -34,6 +36,11 @@ final class ChatSendFixtures {
     static final String ORIGIN = "https://app.test";
     static final int PROTOCOL_ERROR = 1002;
     static final String ERRORS = "/user/queue/errors";
+    static final String CHAT_MESSAGE = "CHAT_MESSAGE";
+    static final String STATUS_CHANGED = "BROADCAST_STATUS_CHANGED";
+    static final String DELETED = "BROADCAST_DELETED";
+    /** {@link #receiveByType}에서 개인 오류 큐로 온 프레임의 종류 이름(프로토콜의 type이 아니다). */
+    static final String PERSONAL_ERROR = "(personal error)";
     /** {@link #ERRORS} 구독이 브로커에 등록될 때 바뀌는 세션별 큐 이름의 접두사(뒤에 서버 WebSocket 세션 ID가 붙는다). */
     private static final String SESSION_ERROR_QUEUE_PREFIX = "/queue/errors-user";
 
@@ -106,6 +113,16 @@ final class ChatSendFixtures {
         jdbc.update("UPDATE broadcasts SET status = 'ENDED', ended_at = now() WHERE id = ?", broadcastId);
     }
 
+    /** 방송 행의 시각 열(마이크로초). */
+    Instant broadcastTime(String column, long broadcastId) {
+        return jdbc.queryForObject("SELECT " + column + " FROM broadcasts WHERE id = ?", java.sql.Timestamp.class,
+                broadcastId).toInstant();
+    }
+
+    String broadcastStatus(long broadcastId) {
+        return jdbc.queryForObject("SELECT status FROM broadcasts WHERE id = ?", String.class, broadcastId);
+    }
+
     long messageCount(long broadcastId) {
         return jdbc.queryForObject("SELECT count(*) FROM chat_messages WHERE broadcast_id = ?", Long.class,
                 broadcastId);
@@ -117,11 +134,15 @@ final class ChatSendFixtures {
 
     /** 로그인 세션(하루 유효)과 Access Token을 만든다. 같은 토큰으로 연 연결은 같은 로그인 세션이다. */
     String accessToken(long memberId) {
+        return accessToken(memberId, "USER");
+    }
+
+    String accessToken(long memberId, String role) {
         String sid = ("WsSend" + memberId + "Sid" + "x".repeat(48)).substring(0, 43);
         Instant expiresAt = Instant.now().plus(Duration.ofDays(1));
         // Refresh Token 해시는 세션마다 달라야 한다(같으면 뒤 세션 생성이 앞 세션과 충돌한다)
         sessions.create(new NewLoginSession(sid, memberId, "%064x".formatted(memberId), expiresAt));
-        return issuer.issue(memberId, "USER", sid, expiresAt).value();
+        return issuer.issue(memberId, role, sid, expiresAt).value();
     }
 
     // ---- 연결 ----
@@ -273,24 +294,81 @@ final class ChatSendFixtures {
 
     /** 다음 프레임이 그 방송 Topic의 CHAT_MESSAGE이고 본문이 {@code content}다. */
     static Frame assertChatMessage(RawStompClient client, long broadcastId, String content) {
-        Frame frame = client.next();
+        return assertChatMessage(client.next(), broadcastId, content);
+    }
+
+    static Frame assertChatMessage(Frame frame, long broadcastId, String content) {
         assertThat(frame.command()).isEqualTo("MESSAGE");
         assertThat(frame.header("destination")).isEqualTo("/topic/chat/" + broadcastId);
-        assertThat((String) JsonPath.read(frame.body(), "$.type")).isEqualTo("CHAT_MESSAGE");
+        assertThat((String) JsonPath.read(frame.body(), "$.type")).isEqualTo(CHAT_MESSAGE);
         assertThat((String) JsonPath.read(frame.body(), "$.data.content")).isEqualTo(content);
         return frame;
     }
 
+    /** 방송 상태 알림이다(CH-D028). data는 broadcastId·status·occurredAt 셋뿐이다. */
+    static void assertStatusNotice(Frame frame, long broadcastId, String status, Instant occurredAt) {
+        assertNotice(frame, broadcastId, STATUS_CHANGED, occurredAt, "broadcastId", "status", "occurredAt");
+        assertThat((String) JsonPath.read(frame.body(), "$.data.status")).isEqualTo(status);
+    }
+
+    /** 방송 삭제 알림이다(CH-D030). data는 broadcastId·occurredAt 둘뿐이다. */
+    static void assertDeletedNotice(Frame frame, long broadcastId, Instant occurredAt) {
+        assertNotice(frame, broadcastId, DELETED, occurredAt, "broadcastId", "occurredAt");
+    }
+
+    /** 메시지 삭제 알림이다(CH-D018). data는 broadcastId·messageId 둘뿐이다. */
+    static void assertMessageDeleted(Frame frame, long broadcastId, long messageId) {
+        assertThat(frame.command()).isEqualTo("MESSAGE");
+        assertThat(frame.header("destination")).isEqualTo("/topic/chat/" + broadcastId);
+        Map<String, Object> envelope = JsonPath.read(frame.body(), "$");
+        assertThat(envelope).containsOnlyKeys("type", "data").containsEntry("type", "MESSAGE_DELETED");
+        Map<String, Object> data = JsonPath.read(frame.body(), "$.data");
+        assertThat(data).containsOnlyKeys("broadcastId", "messageId");
+        assertThat(((Number) data.get("broadcastId")).longValue()).isEqualTo(broadcastId);
+        assertThat(((Number) data.get("messageId")).longValue()).isEqualTo(messageId);
+    }
+
+    private static void assertNotice(Frame frame, long broadcastId, String type, Instant occurredAt,
+                                     String... dataFields) {
+        assertThat(frame.command()).isEqualTo("MESSAGE");
+        assertThat(frame.header("destination")).isEqualTo("/topic/chat/" + broadcastId);
+        Map<String, Object> envelope = JsonPath.read(frame.body(), "$");
+        assertThat(envelope).containsOnlyKeys("type", "data").containsEntry("type", type);
+        Map<String, Object> data = JsonPath.read(frame.body(), "$.data");
+        assertThat(data).containsOnlyKeys(dataFields);
+        assertThat(((Number) data.get("broadcastId")).longValue()).isEqualTo(broadcastId);
+        assertThat(Instant.parse((String) data.get("occurredAt"))).isEqualTo(occurredAt);
+    }
+
+    /**
+     * 프레임 {@code count}개를 받아 종류별로 나눈다. 서로 다른 스레드가 보낸 프레임의 도착 순서는 보장되지 않으므로(CH-D029) 순서를 보지
+     * 않는다. 종류는 Topic 메시지의 type 또는 {@link #PERSONAL_ERROR}이고, 같은 종류가 두 번 오면 실패한다.
+     */
+    static Map<String, Frame> receiveByType(RawStompClient client, int count) {
+        Map<String, Frame> frames = new HashMap<>();
+        for (int i = 0; i < count; i++) {
+            Frame frame = client.next();
+            assertThat(frame.command()).isEqualTo("MESSAGE");
+            String type = ERRORS.equals(frame.header("destination")) ? PERSONAL_ERROR
+                    : JsonPath.read(frame.body(), "$.type");
+            assertThat(frames.put(type, frame)).as("같은 종류의 프레임이 두 번 왔다: " + type).isNull();
+        }
+        return frames;
+    }
+
     /** 다음 프레임이 개인 오류 큐의 {@code {code, clientMessageId}}다. 연결은 닫히지 않는다. */
     static void assertPersonalError(RawStompClient client, String code, UUID clientMessageId) {
-        Frame frame = client.next();
+        assertPersonalError(client.next(), code, clientMessageId);
+        assertThat(client.isClosed()).isFalse();
+    }
+
+    static void assertPersonalError(Frame frame, String code, UUID clientMessageId) {
         assertThat(frame.command()).isEqualTo("MESSAGE");
         assertThat(frame.header("destination")).isEqualTo(ERRORS);
         assertThat((String) JsonPath.read(frame.body(), "$.code")).isEqualTo(code);
         Object id = JsonPath.read(frame.body(), "$.clientMessageId");
         assertThat(id).isEqualTo(clientMessageId == null ? null : clientMessageId.toString());
         assertThat(frame.body()).doesNotContain("Exception").doesNotContain("SQL").doesNotContain("at com.");
-        assertThat(client.isClosed()).isFalse();
     }
 
     static void assertNothing(RawStompClient client) {

@@ -1,10 +1,15 @@
 package com.yhs.livestreaming.chat;
 
+import static com.yhs.livestreaming.chat.ChatSendFixtures.CHAT_MESSAGE;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.PERSONAL_ERROR;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.STATUS_CHANGED;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertChatMessage;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertErrorAndClosed;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertNothing;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertPersonalError;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.assertStatusNotice;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.body;
+import static com.yhs.livestreaming.chat.ChatSendFixtures.receiveByType;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.send;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -380,21 +385,26 @@ class ChatMessageSendIntegrationTest {
     }
 
     @Test
-    void sendingWorksAgainAfterInterruptedBroadcastResumes() throws Exception {
+    void sendingWorksAgainAfterInterruptedBroadcastResumes() throws Exception { // CH-T018(CH-W07: 이벤트 소비 포함)
         long sender = f.member("sender16");
         long broadcast = f.liveBroadcast();
         RawStompClient me = f.memberReady(f.accessToken(sender), broadcast);
         assertThat(transitions.interrupt(broadcast, f.activeSession(broadcast)))
                 .isEqualTo(BroadcastTransitionResult.CHANGED);
+        Instant interruptedAt = f.broadcastTime("interrupted_at", broadcast);
         UUID blocked = UUID.randomUUID();
         send(me, broadcast, body(blocked, "중단 중"));
-        assertPersonalError(me, "CHAT_BROADCAST_NOT_LIVE", blocked);
+        Map<String, Frame> whileInterrupted = receiveByType(me, 2);
+        assertStatusNotice(whileInterrupted.get(STATUS_CHANGED), broadcast, "INTERRUPTED", interruptedAt);
+        assertPersonalError(whileInterrupted.get(PERSONAL_ERROR), "CHAT_BROADCAST_NOT_LIVE", blocked);
 
         assertThat(transitions.confirmPublish(broadcast, f.ownerOf(broadcast), UUID.randomUUID()))
                 .isEqualTo(BroadcastTransitionResult.CHANGED);
         send(me, broadcast, body(UUID.randomUUID(), "복구 뒤"));
 
-        assertChatMessage(me, broadcast, "복구 뒤");
+        Map<String, Frame> afterResume = receiveByType(me, 2);
+        assertThat((String) JsonPath.read(afterResume.get(STATUS_CHANGED).body(), "$.data.status")).isEqualTo("LIVE");
+        assertChatMessage(afterResume.get(CHAT_MESSAGE), broadcast, "복구 뒤");
     }
 
     // ---- 개인 오류 전달 대상·내부 오류 (CH-T019) ----

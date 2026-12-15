@@ -9,7 +9,9 @@ import org.junit.jupiter.api.Test;
 
 /**
  * CH-T001(CH-D007·CH-D010): 일반 메시지 생성과 같은 clientMessageId 재전송 판정. 논리 삭제된 메시지의 판정·본문 미노출은 저장소
- * 테스트가 실제 DB 행으로 본다(삭제 동작은 CH-BE-07).
+ * 테스트가 실제 DB 행으로 본다.
+ *
+ * <p>CH-T023(CH-D035 (4)): TEXT 메시지의 삭제 권한.
  */
 class ChatMessageTest {
 
@@ -62,6 +64,15 @@ class ChatMessageTest {
     @Test
     void retryWithDifferentContentConflicts() {
         assertThat(message().matchRetry(BROADCAST, MessageContent.of("안녕"))).isEqualTo(RetryMatch.CONFLICT);
+    }
+
+    @Test
+    void onlySenderAndBroadcastOwnerCanDelete() {
+        long owner = 30L;
+
+        assertThat(message().canBeDeletedBy(SENDER, owner)).isTrue();
+        assertThat(message().canBeDeletedBy(owner, owner)).isTrue();
+        assertThat(message().canBeDeletedBy(40L, owner)).isFalse();
     }
 
     @Test
