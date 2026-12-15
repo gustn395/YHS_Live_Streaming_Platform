@@ -2,12 +2,13 @@ import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { expect, test, type Page, type WebSocket } from '@playwright/test';
 import { createReadyBroadcast } from './support/broadcasts';
+import { applyBroadcastState, insertChatHistory } from './support/dbFixture';
 import { buildChatClientBundle, type ChatClientBundle } from './support/chatClientBundle';
 import { readE2eEnv } from './support/env';
 import { ACCESS_COOKIE, logInToApp } from './support/session';
 
 /**
- * E2E-20 채팅 연결 기반(FE-T104, FE-D146). 앱 화면이 아직 없으므로 이번 채팅 클라이언트를 테스트 번들로 주입해 실제 브라우저 →
+ * E2E-20 채팅 연결 기반(FE-T104, FE-D146). 연결·구독·정리 프레임을 직접 다루려고 앱 화면 대신 채팅 클라이언트를 테스트 번들로 주입해 실제 브라우저 →
  * Frontend 서버 프록시(`/ws/chat`, FE-D145) → Backend 인증·인가(CH-D015~D017)를 확인한다.
  *
  * 판정 근거(Backend 계약 안):
@@ -15,7 +16,7 @@ import { ACCESS_COOKIE, logInToApp } from './support/session';
  * - STOMP CONNECT: CONNECTED 프레임을 받았다.
  * - SUBSCRIBE: 구독 응답 프레임은 계약에 없다. 클라이언트를 닫을 때 보내는 DISCONNECT(receipt)에 ERROR 없이 RECEIPT가 오면, 그보다
  *   먼저 받은 SUBSCRIBE가 인가를 통과했다는 뜻이다(인가는 받은 순서대로 처리하고 거부는 ERROR와 연결 종료다). 없는 방송의 거부를 대조로 둔다.
- * 한계: Topic 메시지 도착은 보낼 경로(SEND 처리기, CH-BE-04)가 없어 확인하지 않는다. 로그인 연결 여부는 서버 내부 판정이라 화면에서 볼 수 없고,
+ * 한계: Topic 메시지 도착은 E2E-21이 확인한다. 로그인 연결 여부는 서버 내부 판정이라 화면에서 볼 수 없고,
  * 인증 쿠키가 있는 페이지에서 연결했다는 것만 확인한다.
  */
 
@@ -207,4 +208,126 @@ test.describe('E2E-20 채팅 연결 기반', () => {
       await anonymous.close();
     }
   });
+});
+
+/**
+ * E2E-21 채팅 패널(FE-T105, FE-D153). 실제 화면(제품 번들)으로 이전 기록·실시간 도착·안전한 출력·스크롤 위치를 확인한다.
+ * LIVE 방송과 이전 기록은 SQL Fixture로 준비하고, 실시간 메시지는 로그인한 페이지에서 실제 쿠키·CSRF·인가를 거친 STOMP SEND로 보낸다.
+ * 전송 화면은 CH-FE-03이므로 SEND는 이 테스트에 필요한 만큼만 둔다.
+ */
+
+/** 로그인한 페이지에서 메시지 한 건을 보낸다. SEND 뒤 DISCONNECT의 RECEIPT를 받아 ERROR(인증·인가 거부) 없이 처리됐음을 확인한다. */
+async function sendChat(page: Page, broadcastId: number, content: string): Promise<void> {
+  const received = await page.evaluate(
+    ({ id, text }) =>
+      new Promise<string[]>((resolve, reject) => {
+        const csrf = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie)?.[1];
+        if (csrf === undefined) {
+          reject(new Error('XSRF-TOKEN 쿠키가 없다'));
+          return;
+        }
+        const commands: string[] = [];
+        const frame = (lines: string[], body = '') => `${lines.join('\n')}\n\n${body}\0`;
+        const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws/chat`, ['v12.stomp']);
+        const finish = () => {
+          clearTimeout(timer);
+          ws.close();
+          resolve(commands);
+        };
+        const timer = setTimeout(finish, 5_000);
+        ws.onerror = finish;
+        ws.onclose = finish;
+        ws.onopen = () => ws.send(frame(['CONNECT', 'accept-version:1.2', 'heart-beat:0,0', `X-XSRF-TOKEN:${decodeURIComponent(csrf)}`]));
+        ws.onmessage = ({ data }) => {
+          const command = String(data).split('\n')[0] ?? '';
+          commands.push(command);
+          if (command === 'CONNECTED') {
+            const body = JSON.stringify({ clientMessageId: crypto.randomUUID(), content: text });
+            ws.send(frame(['SEND', `destination:/app/chat/${id}/send`, 'content-type:application/json'], body));
+            ws.send(frame(['DISCONNECT', 'receipt:bye']));
+          } else if (command === 'RECEIPT' || command === 'ERROR') {
+            finish();
+          }
+        };
+      }),
+    { id: broadcastId, text: content },
+  );
+  expect(received, 'SEND가 거부되지 않음').toEqual(['CONNECTED', 'RECEIPT']);
+}
+
+test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 채팅을 안전하게 본다', async ({ page, browser }) => {
+  await logInToApp(page);
+  const ownerId = await page.evaluate(async () => ((await (await fetch('/api/v1/members/me')).json()) as { memberId: number }).memberId);
+  const broadcastId = await createReadyBroadcast(page, `E2E-CH-${randomBytes(4).toString('hex')}`);
+  await applyBroadcastState({ broadcastId, ownerId, state: 'LIVE' });
+  await insertChatHistory({ broadcastId, senderId: ownerId, count: 35 });
+  // 화면 연결이 만든 CSRF 쿠키를 보내기에 쓴다
+  await page.goto(`/broadcasts/${broadcastId}`);
+  await expect(page.getByRole('log').getByText('기록 35', { exact: true })).toBeVisible();
+
+  const anonymous = await browser.newContext();
+  try {
+    const guest = await anonymous.newPage();
+    const frames = recordChatFrames(guest);
+    const dialogs: string[] = [];
+    guest.on('dialog', (dialog) => {
+      dialogs.push(dialog.message());
+      void dialog.dismiss();
+    });
+    await guest.goto(`/broadcasts/${broadcastId}`);
+    expect((await anonymous.cookies()).some((c) => c.name === ACCESS_COOKIE), '비로그인 페이지').toBe(false);
+
+    const log = guest.getByRole('log');
+    const lines = log.getByRole('listitem');
+    const fromBottom = () => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    /** 그 글자가 있는 줄이 상자 위 끝에서 떨어진 거리(px). */
+    const offsetOf = (text: string) =>
+      lines.filter({ has: guest.getByText(text, { exact: true }) }).evaluate((li) => li.getBoundingClientRect().top - li.closest('[role="log"]')!.getBoundingClientRect().top);
+
+    await test.step('최신 30건이 오래된 순서로 보이고 맨 아래에 있다', async () => {
+      await expect(lines).toHaveCount(30);
+      await expect(lines.first()).toContainText('기록 6');
+      await expect(lines.last()).toContainText('기록 35');
+      await expect.poll(fromBottom).toBeLessThanOrEqual(1);
+      await expect.poll(() => frames.sent.map(command)).toContain('SUBSCRIBE');
+    });
+
+    await test.step('맨 아래에서는 실시간 메시지를 따라가고, HTML 본문은 글자로 보인다', async () => {
+      const html = '<img src=x onerror="alert(1)"><script>alert(2)</script>';
+      await sendChat(page, broadcastId, html);
+      await expect(log.getByText(html, { exact: true })).toBeVisible();
+      await expect(lines).toHaveCount(31);
+      expect(frames.received.map(command), '제품 화면이 Topic 메시지를 받음').toContain('MESSAGE');
+      await expect(log.locator('img, script')).toHaveCount(0);
+      await expect.poll(fromBottom).toBeLessThanOrEqual(1);
+    });
+
+    await test.step('이전 기록을 불러와도 보던 위치를 유지한다', async () => {
+      // 맨 아래에서 누르면 맨 위로 이동하므로(FE-D149 (4)) 첫 줄의 위치는 맨 위일 때의 값이다
+      await expect.poll(fromBottom).toBeLessThanOrEqual(1);
+      const before = (await offsetOf('기록 6')) + (await log.evaluate((el) => el.scrollTop));
+      const boxBefore = await log.boundingBox();
+      await guest.getByRole('button', { name: '이전 채팅 보기' }).click();
+      await expect(lines).toHaveCount(36);
+      await expect(lines.first()).toContainText('기록 1');
+      expect(Math.abs((await offsetOf('기록 6')) - before), '기록 6의 위치 변화').toBeLessThanOrEqual(1);
+      await expect(guest.getByRole('button', { name: '이전 채팅 보기' })).toHaveCount(0);
+      expect((await log.boundingBox())?.y, '버튼이 사라져도 목록 상자가 움직이지 않음').toBe(boxBefore?.y);
+    });
+
+    await test.step('위를 볼 때는 화면을 움직이지 않고 새 메시지 버튼을 보인다', async () => {
+      const before = await log.evaluate((el) => el.scrollTop);
+      await sendChat(page, broadcastId, '위를 볼 때 온 채팅');
+      const jump = guest.getByRole('button', { name: '새 메시지' });
+      await expect(jump).toBeVisible();
+      expect(await log.evaluate((el) => el.scrollTop)).toBe(before);
+      await jump.click();
+      await expect.poll(fromBottom).toBeLessThanOrEqual(1);
+      await expect(log.getByText('위를 볼 때 온 채팅', { exact: true })).toHaveCount(1);
+      await expect(jump).toHaveCount(0);
+    });
+    expect(dialogs, '본문의 스크립트가 실행되지 않음').toEqual([]);
+  } finally {
+    await anonymous.close();
+  }
 });

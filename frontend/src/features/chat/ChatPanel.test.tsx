@@ -1,0 +1,245 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chatMessage, createChatHarness, historyPage } from '../../test/chatHarness';
+import { FakeWebSocket } from '../../test/fakeStompSocket';
+import { ChatPanel } from './ChatPanel';
+import { CHAT_TEXT as T } from './chatText';
+import { HISTORY_WAIT_MS } from './useChatLog';
+
+// FE-T105: 채팅 패널 화면(FE-D149~FE-D152). jsdom은 배치를 계산하지 않으므로 줄 높이 20px·보이는 높이 100px을 흉내 낸다. 실제 배치는 E2E-21.
+const LINE = 20;
+const VIEW = 100;
+let chat: ReturnType<typeof createChatHarness>;
+
+const log = () => screen.getByRole('log');
+const lines = () => within(log()).queryAllByRole('listitem');
+const texts = () => lines().map((li) => li.querySelector('[data-part="content"]')!.textContent);
+const bottom = () => lines().length * LINE - VIEW;
+const button = (name: string) => screen.queryByRole('button', { name });
+const notices = () => screen.getAllByRole('status').map((el) => el.textContent);
+
+function scrollTo(top: number) {
+  log().scrollTop = top;
+  fireEvent.scroll(log());
+}
+const descending = (from: number, count: number) => Array.from({ length: count }, (_, i) => from - i);
+
+async function open(ids = descending(120, 20), older = true) {
+  render(<ChatPanel client={chat.client} broadcastId={7} />, { wrapper: chat.wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await chat.connect();
+  await chat.calls[0]!.resolve(historyPage(ids, older));
+}
+
+beforeEach(() => {
+  chat = createChatHarness();
+  FakeWebSocket.instances = [];
+  vi.stubGlobal('WebSocket', FakeWebSocket);
+  vi.useFakeTimers();
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.tagName === 'LI' ? [...this.parentElement!.children].indexOf(this) * LINE : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(LINE);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(VIEW);
+  vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+    return this.querySelectorAll('li').length * LINE;
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('메시지 표시 (FE-D152)', () => {
+  it('닉네임·본문·시각을 보이고, 목록은 키보드로 갈 수 있으며 새 메시지를 자동으로 읽지 않는다', async () => {
+    await open([2, 1], false);
+    expect(texts()).toEqual(['메시지 1', '메시지 2']);
+    expect(lines()[0]).toHaveTextContent('시청자');
+    expect(lines()[0]!.querySelector('time')).toHaveAttribute('dateTime', '2026-12-15T01:02:03Z');
+    expect(log()).toHaveAttribute('aria-live', 'off');
+    expect(log()).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('heading', { name: T.title })).toBeInTheDocument();
+  });
+
+  it('본문과 닉네임의 HTML은 요소로 만들지 않고 글자 그대로 보인다 (CHAT-19)', async () => {
+    await open([1], false);
+    const html = '<img src=x onerror="alert(1)"><script>alert(2)</script>';
+    await chat.live(2, { content: html, senderNickname: '<b>굵게</b>' });
+    expect(texts()[1]).toBe(html);
+    expect(lines()[1]).toHaveTextContent('<b>굵게</b>');
+    expect(log().querySelector('img, script, b')).toBeNull();
+  });
+
+  it('첫 조회 중에는 불러오는 중을, 메시지가 없으면 빈 안내를 보인다', async () => {
+    render(<ChatPanel client={chat.client} broadcastId={7} />, { wrapper: chat.wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(log()).toHaveTextContent(T.loading);
+    await chat.connect();
+    await chat.calls[0]!.resolve(historyPage([]));
+    expect(log()).toHaveTextContent(T.empty);
+    expect(button(T.older)).toBeNull();
+  });
+});
+
+describe('스크롤 (FE-D149)', () => {
+  it('맨 아래를 볼 때는 새 메시지를 따라간다', async () => {
+    await open();
+    expect(log().scrollTop).toBe(20 * LINE);
+    scrollTo(bottom());
+    await chat.live(121);
+    expect(log().scrollTop).toBe(21 * LINE);
+    expect(button(T.newMessages)).toBeNull();
+  });
+
+  it('위를 볼 때는 화면을 움직이지 않고 새 메시지 버튼을 보인다. 누르면 맨 아래로 간다', async () => {
+    await open();
+    scrollTo(100);
+    expect(button(T.newMessages)).toBeNull();
+    await chat.live(121);
+    expect(log().scrollTop).toBe(100);
+    fireEvent.click(button(T.newMessages)!);
+    expect(log().scrollTop).toBe(21 * LINE);
+    expect(button(T.newMessages)).toBeNull();
+    expect(log()).toHaveFocus();
+  });
+
+  it('위를 볼 때 앞선 ID가 늦게 전파돼도 새 메시지 버튼을 보인다', async () => {
+    await open();
+    await chat.live(122);
+    scrollTo(100);
+    await chat.live(121);
+    expect(texts().slice(-2)).toEqual(['메시지 121', '메시지 122']);
+    expect(button(T.newMessages)).toBeInTheDocument();
+  });
+
+  it('누르지 않았는데 포커스가 있던 버튼이 사라지면 포커스를 목록에 남긴다', async () => {
+    await open();
+    scrollTo(100);
+    await chat.live(121);
+    button(T.newMessages)!.focus();
+    scrollTo(bottom());
+    expect(button(T.newMessages)).toBeNull();
+    expect(log()).toHaveFocus();
+  });
+
+  it('이전 기록을 불러오는 사이 새 메시지가 와도 보던 메시지의 위치를 유지한다', async () => {
+    await open();
+    scrollTo(45); // 세 번째 줄(위쪽 5px이 가려짐)이 첫 줄
+    fireEvent.click(button(T.older)!);
+    expect(button(T.older)).toHaveAttribute('aria-disabled', 'true');
+    await chat.live(121);
+    await chat.calls[1]!.resolve(historyPage(descending(100, 30), true));
+    expect(lines()).toHaveLength(51);
+    expect(log().scrollTop).toBe(45 + 30 * LINE);
+  });
+
+  it('더 오래된 기록이 없어 버튼이 사라지면 포커스를 목록에 남긴다', async () => {
+    await open();
+    scrollTo(0);
+    button(T.older)!.focus();
+    fireEvent.click(button(T.older)!);
+    await chat.calls[1]!.resolve(historyPage([100]));
+    expect(button(T.older)).toBeNull();
+    expect(log()).toHaveFocus();
+  });
+
+  it('조회하는 사이 다른 곳으로 옮긴 포커스는 빼앗지 않는다', async () => {
+    render(<input aria-label="다른 입력" />);
+    await open();
+    fireEvent.click(button(T.older)!);
+    screen.getByLabelText('다른 입력').focus();
+    await chat.calls[1]!.resolve(historyPage([100]));
+    expect(screen.getByLabelText('다른 입력')).toHaveFocus();
+  });
+});
+
+describe('보관 건수 (FE-D150)', () => {
+  it('과거를 보는 동안에는 500건을 넘어도 두고, 맨 아래로 돌아오면 500건으로 줄인다', async () => {
+    await open(descending(1_000, 500), false);
+    scrollTo(0);
+    await chat.live(1_001);
+    await chat.live(1_002);
+    expect(lines()).toHaveLength(502);
+    expect(button(T.older)).toBeNull();
+    scrollTo(bottom());
+    expect(lines()).toHaveLength(500);
+    expect(texts()[0]).toBe('메시지 503');
+    // 제거한 기록은 다시 불러올 수 있다
+    scrollTo(0);
+    fireEvent.click(button(T.older)!);
+    expect(chat.calls[1]!.before).toBe(503);
+    await chat.calls[1]!.resolve(historyPage([502, 501]));
+    expect(texts().slice(0, 3)).toEqual(['메시지 501', '메시지 502', '메시지 503']);
+  });
+
+  it('맨 아래에서 이전 채팅을 부르면 맨 위로 이동해, 조회 중 새 메시지가 와도 불러온 기록을 지우지 않는다', async () => {
+    await open(descending(1_000, 500), true);
+    fireEvent.click(button(T.older)!);
+    expect(log().scrollTop).toBe(0);
+    await chat.live(1_001);
+    await chat.calls[1]!.resolve(historyPage(descending(500, 30), true));
+    expect(lines()).toHaveLength(531);
+    expect(texts()[0]).toBe('메시지 471');
+    expect(log().scrollTop).toBe(30 * LINE);
+    expect(button(T.newMessages)).toBeInTheDocument();
+  });
+
+  it('맨 아래를 볼 때 새 메시지가 오면 500건을 유지한다', async () => {
+    await open(descending(1_000, 500), false);
+    await chat.live(1_001);
+    expect(lines()).toHaveLength(500);
+    expect(texts().at(-1)).toBe('메시지 1001');
+  });
+});
+
+describe('실패 안내 (FE-D151·FE-D152)', () => {
+  it('연결이 끊기면 메시지를 유지하고 새로고침을 안내한다. 다시 연결 버튼은 없다', async () => {
+    await open([2, 1], false);
+    expect(notices()).toEqual(['', '']);
+    await chat.disconnect();
+    expect(notices()).toEqual([T.disconnected, '']);
+    expect(texts()).toEqual(['메시지 1', '메시지 2']);
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('최신 조회가 실패하면 연결과 따로 안내하고 다시 시도한다', async () => {
+    render(<ChatPanel client={chat.client} broadcastId={7} />, { wrapper: chat.wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await chat.connect();
+    await chat.calls[0]!.reject();
+    expect(notices()).toEqual(['', T.latestFailed]);
+    expect(log()).not.toHaveTextContent(T.empty);
+    fireEvent.click(button(T.retry)!);
+    // 다시 실패했을 때도 읽어 주도록 조회하는 동안 문구를 비운다
+    expect(notices()).toEqual(['', '']);
+    expect(log()).toHaveFocus();
+    await chat.calls[1]!.resolve(historyPage([1]));
+    expect(texts()).toEqual(['메시지 1']);
+    expect(button(T.retry)).toBeNull();
+  });
+
+  it('이전 기록 조회가 실패하면 메시지를 유지하고 같은 자리에서 다시 시도한다', async () => {
+    await open([2, 1], true);
+    fireEvent.click(button(T.older)!);
+    await chat.calls[1]!.reject();
+    expect(notices()).toEqual(['', T.olderFailed]);
+    expect(texts()).toEqual(['메시지 1', '메시지 2']);
+    fireEvent.click(button(T.olderRetry)!);
+    expect(chat.calls[2]!.before).toBe(1);
+    await chat.calls[2]!.resolve({ ...historyPage([]), items: [chatMessage(1)] });
+    expect(notices()).toEqual(['', '']);
+  });
+
+  it('최신 조회 실패를 안내하는 중에도 이전 기록 조회 실패를 안내한다', async () => {
+    render(<ChatPanel client={chat.client} broadcastId={7} />, { wrapper: chat.wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(HISTORY_WAIT_MS));
+    await chat.calls[0]!.resolve(historyPage([2, 1], true));
+    await chat.connect();
+    await chat.calls[1]!.reject();
+    fireEvent.click(button(T.older)!);
+    await chat.calls[2]!.reject();
+    expect(notices()[1]).toContain(T.latestFailed);
+    expect(notices()[1]).toContain(T.olderFailed);
+  });
+});

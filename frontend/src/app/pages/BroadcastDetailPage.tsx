@@ -4,6 +4,7 @@ import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
 import { readBroadcastId } from '../../features/broadcast/detailId';
 import { listPathFromState } from '../../features/broadcast/listQuery';
 import { useBroadcastDetail } from '../../features/broadcast/useBroadcastDetail';
+import { ChatPanel } from '../../features/chat/ChatPanel';
 import { ViewerCount } from '../../features/streaming/ViewerCount';
 import { WatchPlayer } from '../../features/streaming/WatchPlayer';
 import formStyles from '../../shared/ui/AuthForm.module.css';
@@ -80,6 +81,8 @@ function DetailSection({ id }: { id: number }) {
           <WatchPlayer client={apiClient} broadcastId={id} status={view.broadcast.status} checking={checking} onConnectionLost={checkStatus} />
           {/* 시청자 수는 상세 갱신과 따로 조회한다. stale이어도 마지막 상태가 LIVE·INTERRUPTED면 계속한다(FE-D134 (4)) */}
           <ViewerCount client={apiClient} broadcastId={id} status={view.broadcast.status} />
+          {/* 네 방송 상태 모두 구독한다. 상세 갱신과 무관하게 연결을 유지한다(FE-D147) */}
+          <ChatPanel client={apiClient} broadcastId={id} />
           <BroadcastDetailBody broadcast={view.broadcast} autoRefresh={!view.stale} />
         </article>
       )}

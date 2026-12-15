@@ -96,6 +96,32 @@ END
 $fixture$;
 `;
 
+/** 채팅 기록 준비(E2E-21, FE-D153 (2)). ID는 DB가 순서대로 발급한다(CH-D008: 직접 넣지 않음). 실시간 전파는 일어나지 않는다. */
+const CHAT_HISTORY_SQL = `
+SELECT set_config('e2e.broadcast_id', :'broadcast_id', true),
+       set_config('e2e.sender_id', :'sender_id', true),
+       set_config('e2e.message_count', :'message_count', true);
+DO $fixture$
+DECLARE
+  b_id  bigint  := current_setting('e2e.broadcast_id')::bigint;
+  s_id  bigint  := current_setting('e2e.sender_id')::bigint;
+  total integer := current_setting('e2e.message_count')::integer;
+BEGIN
+  IF current_database() <> 'yhs' THEN
+    RAISE EXCEPTION 'Fixture 대상이 E2E DB(yhs)가 아님: %', current_database();
+  END IF;
+  PERFORM 1 FROM broadcasts WHERE id = b_id AND owner_id = s_id AND deleted_at IS NULL;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Fixture 대상 방송 없음(미삭제·소유자 일치 방송이어야 함)';
+  END IF;
+  FOR n IN 1..total LOOP
+    INSERT INTO chat_messages (broadcast_id, sender_id, client_message_id, message_type, content, created_at)
+    VALUES (b_id, s_id, gen_random_uuid(), 'TEXT', '기록 ' || n, now() - make_interval(secs => total - n));
+  END LOOP;
+END
+$fixture$;
+`;
+
 function assertSafeId(name: string, value: number): void {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`Fixture 입력 오류: ${name}는 양의 안전 정수여야 합니다`);
@@ -170,6 +196,30 @@ export async function applyBroadcastState(
   assertSafeId('회원 ID', target.ownerId);
   if (!STATES.includes(target.state)) throw new Error('Fixture 입력 오류: 허용하지 않은 상태 값입니다');
 
+  await runFixtureSql(
+    STATE_SQL,
+    { broadcast_id: String(target.broadcastId), owner_id: String(target.ownerId), target_state: target.state },
+    run,
+  );
+}
+
+/** 그 테스트가 만든 방송에 소유자가 쓴 채팅 기록(`기록 1`~`기록 N`, 오래된 것부터)을 넣는다. */
+export async function insertChatHistory(
+  target: { broadcastId: number; senderId: number; count: number },
+  run: DockerRunner = runDocker,
+): Promise<void> {
+  assertSafeId('방송 ID', target.broadcastId);
+  assertSafeId('회원 ID', target.senderId);
+  assertSafeId('메시지 수', target.count);
+  await runFixtureSql(
+    CHAT_HISTORY_SQL,
+    { broadcast_id: String(target.broadcastId), sender_id: String(target.senderId), message_count: String(target.count) },
+    run,
+  );
+}
+
+/** 확인한 E2E DB에서 상수 SQL을 한 트랜잭션으로 실행한다. 값은 psql 변수로만 넘긴다. */
+async function runFixtureSql(sql: string, variables: Record<string, string>, run: DockerRunner): Promise<void> {
   const containerId = await verifiedE2eDatabaseContainerId(run);
   let result: DockerResult;
   try {
@@ -177,10 +227,10 @@ export async function applyBroadcastState(
       [
         'exec', '-i', containerId,
         'psql', '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-U', 'yhs', '-d', 'yhs',
-        '-v', `broadcast_id=${target.broadcastId}`, '-v', `owner_id=${target.ownerId}`, '-v', `target_state=${target.state}`,
+        ...Object.entries(variables).flatMap(([name, value]) => ['-v', `${name}=${value}`]),
         '-f', '-',
       ],
-      STATE_SQL,
+      sql,
     );
   } catch (error) {
     throw unknownOutcome(`: ${error instanceof Error ? error.message : String(error)}`);
@@ -198,7 +248,7 @@ export async function applyBroadcastState(
  */
 function unknownOutcome(cause: string): Error {
   return new Error(
-    `Fixture 결과 불명${cause}. 방송 상태·세션 이력이 이미 커밋됐을 수 있습니다. ` +
+    `Fixture 결과 불명${cause}. Fixture 변경(방송 상태·세션 이력 또는 채팅 기록)이 이미 커밋됐을 수 있습니다. ` +
       `E2E 스택을 초기화한 뒤(\`docker compose -p ${COMPOSE_PROJECT} -f infrastructure/docker/e2e/compose.yml down -v\`, test-spec 3장) 다시 실행하세요.`,
   );
 }

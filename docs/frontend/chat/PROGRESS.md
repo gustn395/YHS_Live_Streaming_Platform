@@ -7,7 +7,8 @@ FE chat 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별
 
 | ID | 작업 | Issue | 상태 |
 | --- | --- | --- | --- |
-| FE-W23 | CH-FE-01 채팅 REST·WebSocket/STOMP 통신 기반(화면 없음, FE-D140~FE-D146) | #154 | 진행 중 |
+| FE-W23 | CH-FE-01 채팅 REST·WebSocket/STOMP 통신 기반(화면 없음, FE-D140~FE-D146) | #154 | 완료(#156) |
+| FE-W24 | CH-FE-02 실시간 채팅 패널·이전 기록 조회(FE-D147~FE-D153) | #158 | 진행 중 |
 
 ## 2. 차단 요소
 

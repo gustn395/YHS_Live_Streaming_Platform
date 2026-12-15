@@ -35,3 +35,30 @@ FE chat 모듈에서 실제로 실행한 테스트 결과만 적는다. 작성 �
 | 게이트 확인 | `check_skills.py --since 2026-12-14T22:21:58+09:00 --branch feature/154-frontend-chat-stomp --security yes --gates S3,S4,S5,S6,S7,E1,C1 --findings S6 --review-fixed S6` | 충족(종료 코드 0), S7 질문 5/5 완료 |
 | build(Commit 직전) | `npm run build` | 성공(exit 0), `check-dist: 가안 표지 없음`, `dist`에 채팅·STOMP 코드 0건 |
 | E2E 검증 한계 | — | Topic 메시지 도착(보낼 경로 CH-BE-04 없음), 서버가 연결을 로그인으로 인증했는지(내부 판정), SUBSCRIBE 판정은 RECEIPT 순서 근거(test-spec E2E-20). 개발 서버 5173 경로는 이 PC에서 실행 못 함(preview는 같은 `server.proxy`를 씀) |
+
+### 2026-12-15 main CI 확인(CH-FE-01 이월) — main 4bad567(PR #156)
+
+GitHub 공개 API로 조회한 push 실행 결과다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| Backend CI·E2E CI | GitHub Actions 49327194079·49327194346 | 둘 다 성공 |
+| Frontend CI | GitHub Actions 49327194214 | **실패**: `frontend-build`의 Test 단계에서 `app/pages/StudioPage.test.tsx:1090` "종료가 실패했지만 상태 확인이 ENDED면 모두 정리한다" 1건. Gate `frontend-ci`도 실패. PR #156이 바꾸지 않은 Streaming 테스트이고 CH-FE-01 로컬 전체 실행에서도 1회 실패한 적이 있다(위 기록). **원인 미확정 간헐 실패 후보**이며 별도 Issue에서 처리한다. CH-FE-02(#158)에서는 고치지 않고 검증 대상에서도 빼지 않는다 |
+
+### 2026-12-15 CH-FE-02(Issue #158) 채팅 패널·이전 기록 — 브랜치 `feature/158-frontend-chat-panel`, 기준 커밋 4bad567 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED·GREEN chatLog·useChatLog·ChatPanel | `npx vitest run src/features/chat` | 각각 모듈 없음으로 실패 → 13건·13건·13건 통과(폴더 전체 87건) |
+| RED·GREEN 방송 상세 | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 새 7건만 실패(패널 없음), 기존 89건 통과 → 96건 통과 |
+| RED·GREEN 채팅 기록 준비 함수 | `npx vitest run e2e/support/dbFixture.test.ts` | 새 5건 실패(함수 없음) → 23건 통과 |
+| 검출력 확인(일부러 깨기, 원복) | 변형마다 `npx vitest run src/features/chat` | 6건 모두 실패로 잡음: 최신 응답 유효성 확인 제거, 연결 때 이전 조회 취소 안 함, 실시간 메시지 덮어쓰기, 이전 기록 커서 확인 제거, 제거 때 커서 미갱신, 스크롤 위치 보정 제거 |
+| 전체 Vitest·lint·typecheck | `npx vitest run`, `npx eslint .`, `npx tsc -b --noEmit` | 100파일 1884건 통과, 오류 0 |
+| 로컬 E2E(승인 범위: 채팅·방송 상세) | 위 CH-FE-01과 같은 실행 조건(`vite preview` 4173), `npx playwright test --grep "E2E-(17\|18\|20\|21)"` | 4건 통과(46.2s): E2E-17 14.8s, E2E-18 6.8s, E2E-20 14.0s, E2E-21 6.0s. 끝난 뒤 프로세스 종료·`down -v` |
+| 화면 확인 | preview + 흉내 낸 응답, 1100px·320px | 페이지·목록 가로 넘침 0, 공백 없는 긴 본문 줄바꿈, 조회 실패 안내 표시 |
+| S6 리뷰 반영 | `npx vitest run src/features/chat` | 새 4건 실패 확인(늦게 전파된 ID의 "새 메시지" 버튼, 포커스 유실, 가려진 이전 기록 조회 실패 안내, 맨 아래 500건에서 이전 채팅) → 수정 뒤 폴더 91건 통과 |
+| S6 반영 뒤 전체 | `npx vitest run`, `npx eslint .`, `npx tsc -b --noEmit` | 1회차 **1건 실패**(1887건 통과): `app/pages/StudioPage.test.tsx` "종료가 실패했지만 상태 확인이 ENDED면 모두 정리한다". 2·3회차 100파일 1888건 통과. 이 파일만 단독 실행해도 3회 중 1회 같은 테스트가 실패했고, Studio·streaming 코드는 이번에 바꾸지 않았다. 위 main CI 기록과 같은 간헐 실패(원인 미확정, 별도 Issue)다. lint·typecheck 오류 0 |
+| S6 반영 뒤 로컬 E2E | 환경 초기화·재기동(같은 실행 조건) 뒤 같은 4건 | 4건 통과(40.3s): E2E-17 13.0s, E2E-18 5.9s, E2E-20 13.4s, E2E-21 5.1s(맨 아래에서 이전 채팅 보기, 목록 상자가 움직이지 않는 확인 추가). 320px·1100px 가로 넘침 0 재확인 |
+| build(Commit 직전) | `npm run build` | 성공(exit 0), `check-dist: 가안 표지 없음`. JS 556.25 kB로 500 kB 크기 경고 |
+| 미실행 | — | 로컬 Full 21건(사용자 승인으로 위 4건만 실행, CI 범위는 그대로), GitHub CI(PR 이후) |
+| E2E-20 한계 | — | Topic 메시지 도착 미검증은 E2E-21로 해소. 보내는 쪽은 테스트 안의 STOMP 클라이언트이며 작성 화면은 CH-FE-03 |
