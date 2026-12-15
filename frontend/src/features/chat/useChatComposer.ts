@@ -93,16 +93,15 @@ export function useChatComposer(client: ApiClient, broadcastId: number, senderId
     [stop],
   );
 
-  /** 성공으로 추정한다. 그 사이 고친 내용은 지우지 않는다. */
+  /** 성공으로 추정한다. 보낸 내용은 항상 보관하고(FE-D156 (1)), 그 사이 고친 내용은 지우지 않는다. */
   const succeed = useCallback(
     (flight: Flight) => {
       stop();
       flightRef.current = null;
       setPhase('idle');
       setNotice('');
-      if (stripContent(textRef.current) !== flight.attempt.content) return;
       setRestorable(flight.raw);
-      setText('');
+      if (stripContent(textRef.current) === flight.attempt.content) setText('');
     },
     [stop, setText],
   );

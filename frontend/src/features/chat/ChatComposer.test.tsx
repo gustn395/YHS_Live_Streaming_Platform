@@ -120,6 +120,15 @@ describe('전송과 결과 판정 (FE-D155)', () => {
     expect(texts()).not.toContain('안녕');
   });
 
+  it('삭제 알림이 먼저 온 내 메시지도 저장된 것이므로 성공으로 보되 목록에 넣지 않는다', async () => {
+    await open();
+    await send('안녕');
+    await chat.deleted(11);
+    await echo(11, '안녕');
+    expect(input()).toHaveValue('');
+    expect(texts()).not.toContain('안녕');
+  });
+
   it.each([
     ['찾지 못하면', () => chat.calls[1]!.resolve(historyPage([10, 9]))],
     ['조회에 실패하면', () => chat.calls[1]!.reject()],
@@ -356,6 +365,20 @@ describe('이전 입력 내용 복원 (FE-D156)', () => {
     await chat.sendError('CHAT_SEND_BUSY', chat.sent()[1]!.clientMessageId);
     type('');
     expect(button(T.restore)).toBeNull();
+  });
+
+  it('고치는 동안 늦게 성공해도 보낸 내용을 보관하고, 작성 중인 내용을 비운 뒤 복원할 수 있다', async () => {
+    await open();
+    await send(' 안녕');
+    await wait(SEND_RESULT_WAIT_MS);
+    await chat.calls[1]!.reject();
+    type('다른 내용');
+    await echo(11, '안녕');
+    expect(input()).toHaveValue('다른 내용');
+    expect(button(T.restore)).toBeNull();
+    type('');
+    press(T.restore);
+    expect(input()).toHaveValue(' 안녕');
   });
 
   it('복원해서 다시 보내면 새 메시지다', async () => {
