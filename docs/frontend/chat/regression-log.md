@@ -96,5 +96,6 @@ GitHub 공개 API로 조회한 push 실행 결과다.
 | 이전 세대의 삭제 응답 | `npx vitest run src/features/chat/ChatComposer.test.tsx` | 취소된 이전 회원의 삭제 응답이 새 회원의 확인 상태·안내를 바꾸지 않는 테스트 추가, 54건 통과. 취소 처리를 빼면 이 테스트만 실패(원복). 응답을 `canceled`로 버리는 것은 기존 `apiClient.session.test.ts`가 검증한다 |
 | 로컬 E2E 재실행(리뷰 반영 뒤) | 위와 같은 조건과 명령. 이전 `yhs-e2e` 컨테이너 3개는 승인 뒤 삭제 | 3건 통과(40.5s): E2E-20 22.3s, E2E-21 6.2s, E2E-22 8.8s. 끝난 뒤 컨테이너는 중지 |
 | Commit 직전 build | `npm run build` | 종료 코드 0(`check-dist` 가안 표지 없음). 500kB 초과 청크 경고 있음 |
+| main 병합본 검증(#167 1bb4bef 반영, 기능 커밋 8b79c8f) | lint / typecheck / 채팅·프로필·방송 상세 Vitest / `npm run build` / Backend 채팅 통합 테스트 2개 클래스 / E2E-20~22 | 0 / 0 / 356건 통과 / 0 / 34건·30건 통과 / 3건 통과(36.2s). 충돌은 `docs/chat/PROGRESS.md`의 이웃한 행 하나였고 양쪽 내용을 보존했다. 전체 Vitest는 병합본에서 다시 실행하지 않았다(#167은 frontend를 바꾸지 않음) |
 | 범위 밖 간헐 실패 | — | `AuthProvider`·`SignupForm`·`eslintBoundaries` 테스트의 간헐 실패는 원인 미확정. 사용자 결정으로 추가 재현·수정을 하지 않았고 CI 작업자 수·시간 제한도 바꾸지 않았다 |
 | 미실행 | — | 로컬 Full E2E 22건(④ 승인 범위는 위 3건), 실제 모바일 기기의 한글 입력기, GitHub CI(PR 이후) |

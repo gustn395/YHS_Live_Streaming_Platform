@@ -103,8 +103,7 @@ class ChatHistoryApiIntegrationTest {
     }
 
     private static List<Long> ids(String body) {
-        List<Number> ids = JsonPath.read(body, "$.items[*].messageId");
-        return ids.stream().map(Number::longValue).toList();
+        return ChatSendFixtures.messageIds(body);
     }
 
     @Test
@@ -208,7 +207,8 @@ class ChatHistoryApiIntegrationTest {
         long broadcast = insertBroadcast(owner, "LIVE");
 
         for (String query : List.of("?size=0", "?size=101", "?before=0", "?before=-1", "?before=abc", "?size=x",
-                "?before=99999999999999999999")) {
+                "?before=99999999999999999999", "?after=-1", "?after=abc", "?after=99999999999999999999",
+                "?after=0&size=0", "?after=0&size=101", "?before=5&after=1", "?before=0&after=0")) {
             getChats(broadcast, query).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
         }
@@ -216,7 +216,8 @@ class ChatHistoryApiIntegrationTest {
 
     @ParameterizedTest(name = "{0}")
     @CsvSource({"?before=, before", "?size=, size", "?before=%20, before", "?size=%20, size",
-            "?before=&size=10, before", "?before=5&size=, size"})
+            "?before=&size=10, before", "?before=5&size=, size", "?after=, after", "?after=%20, after",
+            "?after=1&size=, size", "?before=5&after=, after"})
     void emptyValuesAreInvalidInputNotOmission(String query, String parameter) throws Exception { // 빈 값은 생략이 아니다(CodeRabbit 반영)
         long owner = insertMember("owner01", "방송자");
         long broadcast = insertBroadcast(owner, "LIVE");
@@ -316,6 +317,51 @@ class ChatHistoryApiIntegrationTest {
         assertThat(ids(more)).containsExactly(c, b);
         assertThat(JsonPath.<Boolean>read(more, "$.hasNext")).isTrue();
         assertThat(JsonPath.<Number>read(more, "$.nextCursor").longValue()).isEqualTo(b);
+    }
+
+    // ---- 이후 방향 조회(CH-D040, CH-T025)
+
+    @Test
+    void afterWalkSeesNewCommitsAndSkipsDeletedWithoutGapOrDuplicate() throws Exception {
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        long other = insertBroadcast(owner, "LIVE");
+        List<Long> saved = new ArrayList<>();
+        for (int i = 0; i < 5; i++) { // 방송끼리 ID를 함께 발급하므로 이 방송의 ID는 건너뛴다
+            saved.add(insertMessage(broadcast, owner, "m" + i, 100 - i));
+            insertMessage(other, owner, "다른 방송", 100 - i);
+        }
+
+        String first = okBody(broadcast, "?size=2&after=" + (saved.get(0) - 1));
+        assertThat(ids(first)).containsExactly(saved.get(0), saved.get(1));
+        assertThat(JsonPath.<Number>read(first, "$.nextCursor").longValue()).isEqualTo(saved.get(1));
+
+        // 페이지 사이: 아직 안 읽은 메시지와 이미 읽은 메시지를 지우고 새 메시지를 저장한다
+        jdbc.update("UPDATE chat_messages SET deleted_at = now() WHERE id IN (?, ?)", saved.get(0), saved.get(2));
+        long arrived = insertMessage(broadcast, owner, "새 메시지", 0);
+
+        String second = okBody(broadcast, "?size=2&after=" + saved.get(1));
+        assertThat(ids(second)).containsExactly(saved.get(3), saved.get(4));
+        assertThat(JsonPath.<Boolean>read(second, "$.hasNext")).isTrue();
+        String last = okBody(broadcast, "?size=2&after=" + saved.get(4));
+        assertThat(ids(last)).containsExactly(arrived);
+        assertThat(JsonPath.<Boolean>read(last, "$.hasNext")).isFalse();
+        assertThat(JsonPath.<Object>read(last, "$.nextCursor")).isNull();
+    }
+
+    @Test
+    void afterAtOrBeyondNewestIsEmptyPage() throws Exception {
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        long newest = insertMessage(broadcast, owner, "m", 10);
+
+        for (long after : new long[] {newest, newest + 1000, Long.MAX_VALUE}) {
+            getChats(broadcast, "?after=" + after).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items").isEmpty())
+                    .andExpect(jsonPath("$.hasNext").value(false))
+                    .andExpect(jsonPath("$.nextCursor").isEmpty());
+        }
+        assertThat(ids(okBody(broadcast, "?after=0"))).containsExactly(newest);
     }
 
     @Test

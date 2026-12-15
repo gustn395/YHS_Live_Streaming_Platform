@@ -42,8 +42,8 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | CH-T022 | 상태 전환 경쟁 | 방송 상태 전환과 메시지 전송이 겹쳐도 결정한 허용 기준(판정 시점에 커밋된 상태가 LIVE면 허용)을 지킨다(실제 PostgreSQL). CH-W05 몫: 전환 커밋이 상태 판정보다 앞서면 거부되고, 판정 뒤에 커밋되면 그 메시지는 저장된다. 두 순서를 동기화 장치로 고정해 결정적으로 검증하고 sleep에 기대지 않는다. CH-W07 몫: 실제 전이와 이벤트 소비자가 있는 상태에서 두 순서의 결과가 같다 | 11장, CH-BE-06 완료 기준 | [CH-D020](decisions.md#1-확정-결정) | CH-W05, CH-W07, CH-W12 |
 | CH-T023 | 삭제 권한 | 작성자와 그 방송 소유자는 메시지를 지울 수 있고, 다른 회원은 이미 삭제된 메시지에도 403이다. ADMIN 역할만으로는 지울 수 없다. 미인증은 401, CSRF 토큰 누락·불일치는 403이고 메시지는 바뀌지 않는다. LIVE·INTERRUPTED·ENDED 방송에서 지울 수 있고, 없는 방송·삭제된 방송은 404 `BROADCAST_NOT_FOUND`다. 없는 메시지·다른 방송의 메시지·만료 메시지(이미 삭제된 것 포함, 경계는 CH-T003과 같다)는 404 `CHAT_MESSAGE_NOT_FOUND`다. 방송 삭제 커밋이 방송 존재 확인보다 앞서면 404이고 확인 뒤면 메시지가 삭제된다(두 순서를 동기화 장치로 고정하고 sleep에 기대지 않는다) | C-06, CHAT-06, CHAT-07, CHAT-08 | G-D003, [CH-D034](decisions.md#1-확정-결정), [CH-D035](decisions.md#1-확정-결정) | CH-W08 |
 | CH-T024 | 논리 삭제와 삭제 알림 | 삭제는 `deleted_at`만 기록하는 논리 삭제이고 커밋 뒤 그 방송 구독자에게 삭제 사실이 전달된다. 권한 있는 회원의 반복·동시 삭제는 모두 204이고 최초 `deleted_at`이 유지되며 발행 시도는 한 번이다. 롤백된 삭제는 알리지 않는다. 발행에 실패해도 204이고 삭제가 유지되며 로그에 본문·인증 정보가 없다. 신규 메시지 전파보다 삭제 알림이 먼저 나가도 DB의 삭제 상태가 유지되고 기록 조회에 나오지 않는다(순서를 동기화 장치로 고정하고 sleep에 기대지 않는다) | C-06, 4.5 | [CH-D018](decisions.md#1-확정-결정), [CH-D034](decisions.md#1-확정-결정), [CH-D037](decisions.md#1-확정-결정), [CH-D038](decisions.md#1-확정-결정) | CH-W08 |
-| CH-T025 | 누락 복구 | 연결이 끊긴 동안 저장된 메시지(전파 실패 포함)를 재연결 뒤 기록 조회로 빠짐없이 받는다. 메시지 ID로 중복을 없앨 수 있다 | C-05, C-10, CHAT-16, 10장 | CH-D008, CH-U09 | CH-W09 |
-| CH-T026 | 재연결 인증 | 재연결할 때 핸드셰이크에서 로그인 세션과 Access Token을 다시 검증한다. 갱신한 유효 쿠키로 재연결하면 로그인 연결이 되고, 만료된 쿠키나 폐기된 세션으로 재연결하면 비로그인 읽기 연결이 된다 | C-10 | [CH-D015](decisions.md#1-확정-결정), [CH-D016](decisions.md#1-확정-결정) | CH-W04, CH-W09 |
+| CH-T025 | 누락 복구 | 연결이 끊긴 동안 저장된 메시지(전파 실패 포함)를 재연결 뒤 기록 조회로 받는다. 메시지 ID로 중복을 없앨 수 있다. `after` 조회는 대상에 변동이 없을 때 여러 페이지에서 중복·누락 없이 이어지고, 다른 방송·논리 삭제·만료 메시지가 섞이지 않으며, 최대 ID 이상이면 200 빈 목록이다. 단절 중 삭제된 메시지는 확인한 구간의 응답에 없다. 구독 등록 확인 뒤 조회하면 조회·구독·동시 저장이 겹쳐도 조회나 Topic 중 하나로 받는다(경쟁 순서를 동기화 장치로 고정하고 sleep에 기대지 않는다). 화면의 병합·삭제 반영은 [FE chat test-spec](../frontend/chat/test-spec.md)이 맡는다 | C-05, C-10, CHAT-16, 10장 | [CH-D008](decisions.md#1-확정-결정), [CH-D040](decisions.md#1-확정-결정)~[CH-D043](decisions.md#1-확정-결정) | CH-W09 |
+| CH-T026 | 재연결 인증 | 재연결할 때 핸드셰이크에서 로그인 세션과 Access Token을 다시 검증한다. 갱신한 유효 쿠키로 재연결하면 로그인 연결이 되고, 만료된 쿠키나 폐기된 세션으로 재연결하면 비로그인 읽기 연결이 된다. CH-W09 몫: 그렇게 된 비로그인 연결도 구독 등록 확인과 `after` 조회를 할 수 있고, SEND는 기존대로 거부된다 | C-10 | [CH-D015](decisions.md#1-확정-결정), [CH-D016](decisions.md#1-확정-결정) | CH-W04, CH-W09 |
 | CH-T027 | 채팅 접속 상태·접속자 수 | 방송별 채팅 접속 상태를 Redis에 TTL로 관리하고 정상·비정상 종료, 중복 탭을 결정한 기준으로 반영한 접속자 수를 제공한다. Streaming 시청자 수와 별개다 | C-12 | CH-U11 | CH-W10 |
 | CH-T028 | 30일 만료 삭제 | 생성 시각부터 30일이 지난 메시지가 하루 1회 작업에서 반복 물리 삭제된다(경계 시각 포함). 처리 단위는 원안 초기값 1,000건이고 세부는 결정 값이다 | C-11, CHAT-17, 10장 | G-D016, CH-U13 | CH-W11 |
 | CH-T029 | 삭제 작업 반복·실패 | 삭제 작업을 반복하거나 중간에 실패해도 다음 실행에서 남은 대상을 지우고, 채팅 외 데이터(댓글·후원·녹화)는 지우지 않는다 | C-11, CHAT-18, 5.3 | CH-U13 | CH-W11 |
@@ -52,10 +52,10 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | CH-T032 | XSS 안전 | 메시지 본문을 실행 가능한 코드로 해석하지 않고 그대로 저장·전달한다. 화면 렌더링은 CH-T040(FE-T105) | 5.2, CHAT-19 | — | CH-W05 |
 | CH-T033 | 동시 다수 사용자 | 여러 사용자가 동시에 전송·삭제·구독해도 저장·전파·삭제 결과가 일관된다 | CHAT-20, 11장 | CH-U15 | CH-W12 |
 | CH-T034 | 부하 측정 | 동시 접속·구독·전송의 처리량·지연·오류율·자원 사용량을 결정한 기준으로 측정하고 기록한다. 같은 방송 저장 잠금의 대기·처리량을 포함한다([CH-D008](decisions.md#1-확정-결정) (8)) | 9장, 11장, CH-BE-11 완료 기준 | CH-U15 | CH-W12 |
-| CH-T035 | REST 명세 일치 | REST 응답·오류가 Swagger Spec과 일치한다. CH-W03 몫은 기록 조회의 200·400·404·500, CH-W08 몫은 메시지 삭제의 204·400·401·403·404와 인증 저장소 장애 503(`AUTH_SESSION_STORE_UNAVAILABLE`, [G-D018](../policy.md#3-공통-결정-이력)) | CHAT-21, 4.6, 10장 | G-D003 | CH-W03, CH-W08, CH-W12 |
-| CH-T036 | STOMP 계약 일치 | 실제 STOMP 동작이 [stomp-protocol.md](stomp-protocol.md)와 일치한다. CH-W04 몫은 1장(구성)·2.2절(핸드셰이크·프레임 인가)·4장(오류 전달)·5장(경로)이고, CH-W05 몫은 2.2절 개인 오류 구독·3장(`CHAT_MESSAGE`·전송 요청과 처리)·4장 개인 오류 형식이다 | CHAT-22, 4.6, 10장 | CH-D001, [CH-D015](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정) | CH-W04, CH-W12 |
+| CH-T035 | REST 명세 일치 | REST 응답·오류가 Swagger Spec과 일치한다. CH-W03 몫은 기록 조회의 200·400·404·500, CH-W09 몫은 `after` 조회(빈 값·음수·숫자 아님·범위 초과, `before`와 동시 사용은 400 `COMMON_INVALID_INPUT`), CH-W08 몫은 메시지 삭제의 204·400·401·403·404와 인증 저장소 장애 503(`AUTH_SESSION_STORE_UNAVAILABLE`, [G-D018](../policy.md#3-공통-결정-이력)) | CHAT-21, 4.6, 10장 | G-D003, [CH-D040](decisions.md#1-확정-결정) | CH-W03, CH-W08, CH-W09, CH-W12 |
+| CH-T036 | STOMP 계약 일치 | 실제 STOMP 동작이 [stomp-protocol.md](stomp-protocol.md)와 일치한다. CH-W04 몫은 1장(구성)·2.2절(핸드셰이크·프레임 인가)·4장(오류 전달)·5장(경로)이고, CH-W05 몫은 2.2절 개인 오류 구독·3장(`CHAT_MESSAGE`·전송 요청과 처리)·4장 개인 오류 형식이다. CH-W09 몫은 2.2절 구독 등록 확인이다: `receipt-id`가 요청한 `receipt`와 같고 요청한 세션에만 한 번 간다. 브로커 등록을 지연시킨 동안 보내지 않고 등록 뒤에 보낸다(동기화 장치로 순서를 고정). 등록 실패·구독 거부·`receipt` 헤더 없음·채팅 Topic 밖의 구독, 한 연결에서 두 번 이상 쓴 구독 ID에는 보내지 않는다. 서로 다른 ID 100개·128자까지는 확인하고 101개째나 129자 ID부터는 그 연결에 보내지 않는다(처리 중이던 구독 포함). 구독 ID 사용 이력은 연결이 어떻게 끝나도 남지 않는다 | CHAT-22, 4.6, 10장 | CH-D001, [CH-D015](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정), [CH-D041](decisions.md#1-확정-결정) | CH-W04, CH-W05, CH-W09, CH-W12 |
 | CH-T037 | 모듈 경계 | Chat은 member·broadcast의 공개 패키지만 참조하고, 다른 모듈은 Chat 내부를 참조하지 않는다 | 6장, 11장 | G-D015 | CH-W02, CH-W12 |
-| CH-T038 | 장애 복구 | 연결 단절·전파 실패·서버 재시작 뒤에도 저장된 메시지를 조회로 복구한다 | CH-BE-11 완료 기준 | CH-U09 | CH-W12 |
+| CH-T038 | 장애 복구 | 연결 단절·전파 실패·서버 재시작 뒤에도 저장된 메시지를 조회로 복구한다 | CH-BE-11 완료 기준 | [CH-D040](decisions.md#1-확정-결정)~[CH-D043](decisions.md#1-확정-결정) | CH-W12 |
 | CH-T039 | 채팅 연결 기반(FE 추적) | [FE-T104](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-02, CH-FE-01 완료 기준 | CH-D005 (3) | CH-FE-01 |
 | CH-T040 | 채팅 화면(FE 추적) | [FE-T105](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-02, C-04, C-05, CHAT-19 | — | CH-FE-02 |
 | CH-T041 | 작성·삭제 화면(FE 추적) | [FE-T106](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-03, C-06, C-07 | — | CH-FE-03 |
@@ -70,15 +70,15 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 
 ## 2. 집계
 
-2026-12-15 CH-BE-07(Issue #164) 실행 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-15 CH-BE-08(Issue #167) 실행 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
 | CH-T 전체 | 49 (BE 합격 기준 42, FE 추적 7) |
-| 정책 확정(근거의 미결이 CH-BE-07까지 모두 결정됨) | 27 (CH-T001·CH-T002·CH-T003·CH-T005~CH-T017·CH-T019~CH-T024·CH-T026·CH-T046·CH-T047·CH-T048·CH-T049) |
-| 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음) | 21 (CH-T001·CH-T002·CH-T005·CH-T006·CH-T007·CH-T008·CH-T009·CH-T010·CH-T013·CH-T014·CH-T015·CH-T017·CH-T018·CH-T019·CH-T021·CH-T023·CH-T024·CH-T032·CH-T047·CH-T048·CH-T049) |
-| 일부 담당 몫만 통과(최종 검증 작업 남음) | 12 (CH-T020: CH-W06 몫 통과, 최종 CH-W12 / CH-T016: CH-W02 저장소 몫·CH-W05 몫 통과, 최종 CH-W12 / CH-T037: CH-W02 몫 통과(CH-W03에서 broadcast·member 공개 계약 참조 추가 뒤 재실행 통과), 최종 CH-W12 / CH-T046: CH-W02 몫 통과, 최종 CH-W12 / CH-T003: CH-W03·CH-W08 몫 통과, CH-W11 남음 / CH-T004: CH-W03 조회 몫·CH-W05 전파 몫·CH-W08 삭제 알림 몫 통과, CH-W12 남음 / CH-T035: CH-W03 조회 몫·CH-W08 삭제 몫 통과, CH-W12 남음 / CH-T011: CH-W04 몫 통과, 최종 CH-W12 / CH-T012: CH-W04 몫(실기기는 컨테이너 Caddy 방식 smoke)·CH-W05 전송 몫 통과, CH-FE-05 호스트 Caddy·다른 기기 남음 / CH-T026: CH-W04 몫 통과, CH-W09 남음 / CH-T036: CH-W04 몫 통과, 최종 CH-W12 / CH-T022: CH-W05·CH-W07 몫 통과, 최종 CH-W12) |
-| 미실행 | 16 |
+| 정책 확정(근거의 미결이 CH-BE-08까지 모두 결정됨) | 29 (CH-T001·CH-T002·CH-T003·CH-T005~CH-T017·CH-T019~CH-T026·CH-T038·CH-T046·CH-T047·CH-T048·CH-T049) |
+| 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음) | 23 (CH-T001·CH-T002·CH-T005·CH-T006·CH-T007·CH-T008·CH-T009·CH-T010·CH-T013·CH-T014·CH-T015·CH-T017·CH-T018·CH-T019·CH-T021·CH-T023·CH-T024·CH-T025·CH-T026·CH-T032·CH-T047·CH-T048·CH-T049) |
+| 일부 담당 몫만 통과(최종 검증 작업 남음) | 11 (CH-T020: CH-W06 몫 통과, 최종 CH-W12 / CH-T016: CH-W02 저장소 몫·CH-W05 몫 통과, 최종 CH-W12 / CH-T037: CH-W02 몫 통과(CH-W03에서 broadcast·member 공개 계약 참조 추가 뒤 재실행 통과), 최종 CH-W12 / CH-T046: CH-W02 몫 통과, 최종 CH-W12 / CH-T003: CH-W03·CH-W08 몫 통과, CH-W11 남음 / CH-T004: CH-W03 조회 몫·CH-W05 전파 몫·CH-W08 삭제 알림 몫 통과, CH-W12 남음 / CH-T035: CH-W03 조회 몫·CH-W08 삭제 몫·CH-W09 `after` 몫 통과, CH-W12 남음 / CH-T011: CH-W04 몫 통과, 최종 CH-W12 / CH-T012: CH-W04 몫(실기기는 컨테이너 Caddy 방식 smoke)·CH-W05 전송 몫 통과, CH-FE-05 호스트 Caddy·다른 기기 남음 / CH-T036: CH-W04·CH-W09 몫 통과, 최종 CH-W12 / CH-T022: CH-W05·CH-W07 몫 통과, 최종 CH-W12) |
+| 미실행 | 15 |
 | 원문 기능 요구사항 C-01~C-12 | 12/12 추적 |
 | 원문 테스트 명세 CHAT-01~CHAT-22 | 22/22 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |
@@ -97,7 +97,7 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | [CH-T003](#1-요구사항과-합격-기준) | (CH-W03·CH-W08 몫, CH-W11 남음) `chat.out.ChatMessageHistoryQueryTest`, app `chat.ChatHistoryApiIntegrationTest#deletedAndExpiredMessagesAreExcluded`, `chat.ChatMessageDeleteIntegrationTest#deletionIsNotifiedOnceToThatBroadcastOnlyAndRetryNeverRevives` |
 | [CH-T004](#1-요구사항과-합격-기준) | (조회 몫·CH-W05 전파 몫 app `chat.ChatMessageSendIntegrationTest#liveMessageIsSavedAndPropagatedToEverySubscriberOfThatBroadcastOnly`, CH-W08 삭제 알림 몫 app `chat.ChatMessageDeleteIntegrationTest#deletionIsNotifiedOnceToThatBroadcastOnlyAndRetryNeverRevives`, CH-W12 남음) `chat.out.ChatMessageHistoryQueryTest#doesNotMixOtherBroadcast`, app `chat.ChatHistoryApiIntegrationTest#otherBroadcastMessagesDoNotMix` |
 | [CH-T005](#1-요구사항과-합격-기준) | `chat.app.ChatHistoryServiceTest`, app `chat.ChatHistoryApiIntegrationTest` |
-| [CH-T035](#1-요구사항과-합격-기준) | (CH-W03 조회 몫·CH-W08 삭제 몫, CH-W12 남음) app `chat.ChatOpenApiIntegrationTest`, `chat.ChatHistoryApiIntegrationTest`, `chat.ChatMessageDeleteIntegrationTest` |
+| [CH-T035](#1-요구사항과-합격-기준) | (CH-W03 조회 몫·CH-W08 삭제 몫·CH-W09 `after` 몫, CH-W12 남음) app `chat.ChatOpenApiIntegrationTest`, `chat.ChatHistoryApiIntegrationTest`, `chat.ChatMessageDeleteIntegrationTest` |
 | [CH-T047](#1-요구사항과-합격-기준) | `chat.app.ChatHistoryServiceTest`, app `chat.ChatHistoryApiIntegrationTest#missingSenderIsInternalErrorWithLog` |
 | [CH-T048](#1-요구사항과-합격-기준) | `chat.app.ChatRetentionPropertiesTest` |
 | [CH-T006](#1-요구사항과-합격-기준) | `chat.in.websocket.ChatMessageAuthorizationManagerTest`, app `chat.ChatWebSocketIntegrationTest`(비로그인 구독·수신, UNSUBSCRIBE·연결 종료 뒤 서버 구독 정리), `chat.ChatWebSocketSessionStoreFailureIntegrationTest#handshakeDuringSessionStoreOutageContinuesAsAnonymousReadConnection` |
@@ -107,7 +107,8 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | [CH-T010](#1-요구사항과-합격-기준) | `chat.in.websocket.ChatWebSocketPropertiesTest`, `chat.in.websocket.ChatOriginHandshakeInterceptorTest`, app `chat.ChatWebSocketIntegrationTest`(Origin 6가지, CONNECT CSRF 원값·없음·틀림, CONNECT 전 SUBSCRIBE·SEND) |
 | [CH-T011](#1-요구사항과-합격-기준) | `chat.in.websocket.ChatSendAuthenticationCheckTest`, `chat.in.websocket.ChatStompErrorHandlerTest`, app `chat.ChatWebSocketIntegrationTest`(세션 폐기·토큰 만료 각각, SEND 없는 연결은 재검증 안 함), `chat.ChatWebSocketSessionStoreFailureIntegrationTest#sendDuringSessionStoreOutageIsRejectedAndClosed` |
 | [CH-T012](#1-요구사항과-합격-기준) | (CH-W04·CH-W05 몫, 전송은 app `chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`) app `chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`(실제 포트), 실기기 경로는 `infrastructure/docker/streaming/smoke-device.sh` 3절(Upgrade·CONNECT 따로 판정, 실행 결과는 [regression-log.md](regression-log.md)) |
-| [CH-T026](#1-요구사항과-합격-기준) | (CH-W04 몫, 누락 복구는 CH-W09) app `chat.ChatWebSocketIntegrationTest`(만료 쿠키·폐기 세션 재연결은 비로그인 읽기 연결, 갱신 쿠키 재연결은 로그인 연결) |
+| [CH-T026](#1-요구사항과-합격-기준) | (CH-W04·CH-W09 몫) app `chat.ChatWebSocketIntegrationTest`(만료 쿠키·폐기 세션 재연결은 구독 등록 확인·`after` 조회가 되는 비로그인 읽기 연결이고 SEND는 거부, 갱신 쿠키 재연결은 로그인 연결) |
+| [CH-T025](#1-요구사항과-합격-기준) | `chat.app.ChatHistoryServiceTest`·`chat.out.ChatMessageHistoryQueryTest`(이후 방향), app `chat.ChatHistoryApiIntegrationTest`(페이지 사이 저장·삭제, 최대 ID 이상), `chat.ChatReconnectRecoveryIntegrationTest`(단절 중 저장·삭제, 전파 실패, 등록 전 저장) |
 | [CH-T013](#1-요구사항과-합격-기준) | `chat.app.ChatSendServiceTest`(순서·커밋 뒤 전파), app `chat.ChatMessageSendIntegrationTest`(저장·전파 봉투·필드·createdAt, 성공 응답 없음, selector 무시) |
 | [CH-T014](#1-요구사항과-합격-기준) | `chat.app.ChatSendServiceTest`(롤백 시 전파 없음, 외부 트랜잭션 거부, 전파·닉네임 실패 WARN 1건·본문 없음), app `chat.ChatMessageSendIntegrationTest#propagationFailureAfterCommitKeepsMessageAndIsNotReportedAsFailure` |
 | [CH-T015](#1-요구사항과-합격-기준) | `chat.app.ChatSendServiceTest`(본문 규칙, 저장소 미접근), app `chat.ChatMessageSendIntegrationTest`(본문 규칙·300 코드 포인트, 형식 오류 id null, content 없음 id 유지, 모르는 필드 무시) |
@@ -121,4 +122,4 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | [CH-T024](#1-요구사항과-합격-기준) | `chat.out.ChatMessageRepositoryAdapterTest`(조건부 갱신·최초 시각·다른 방송), `chat.app.ChatDeleteServiceTest`(커밋 뒤 발행·롤백·발행 실패·로그), app `chat.ChatMessageDeleteIntegrationTest`(알림 1회, 실제 HTTP 동시 삭제, 새 메시지 전파 역전) |
 | [CH-T032](#1-요구사항과-합격-기준) | app `chat.ChatMessageSendIntegrationTest#scriptLikeContentIsStoredAndPropagatedVerbatim` |
 | [CH-T049](#1-요구사항과-합격-기준) | `chat.app.ChatMessagePropertiesTest`, `chat.app.ChatSendServiceTest`, `chat.out.ChatMessageSendFailureIntegrationTest`(잠금·UNIQUE 대기 초과, SET LOCAL, 해제 뒤 재시도), app `chat.ChatMessageSendIntegrationTest#lockWaitBeyondLimitIsBusyAndSameKeyRetryAfterReleaseSucceeds` |
-| [CH-T036](#1-요구사항과-합격-기준) | (CH-W04 몫: 1장·2.2절·4장·5장) app `chat.ChatWebSocketIntegrationTest`(Spring Security 인터셉터 순서·ERROR code·종료 1002), `chat.in.websocket.ChatStompErrorHandlerTest` |
+| [CH-T036](#1-요구사항과-합격-기준) | (CH-W04 몫: 1장·2.2절·4장·5장) app `chat.ChatWebSocketIntegrationTest`(Spring Security 인터셉터 순서·ERROR code·종료 1002), `chat.in.websocket.ChatStompErrorHandlerTest`, (CH-W09 몫: 구독 등록 확인) `chat.in.websocket.ChatSubscriptionReceiptInterceptorTest`(실제 Simple Broker: 등록 실패·무시, 구독 ID 재사용, 헤더 없음, 이력 상한 경계·비활성화·동시 등록), app `chat.ChatReconnectRecoveryIntegrationTest`(요청 세션만, 등록 지연, 거부, 개인 오류 큐, 연결 종료 뒤 이력 회수) |

@@ -347,7 +347,7 @@ class ChatWebSocketIntegrationTest {
         String expired = shortLivedAccessToken(member, expiresAt);
         waitPast(expiresAt);
 
-        assertAnonymousReadConnection(memberConnected(expired), broadcast);
+        assertAnonymousReadConnection(memberConnected(expired), broadcast, expired);
     }
 
     @Test
@@ -357,7 +357,7 @@ class ChatWebSocketIntegrationTest {
         String access = accessToken(member, Instant.now().plus(Duration.ofDays(1)));
         redis.delete(redis.keys("auth:*"));
 
-        assertAnonymousReadConnection(memberConnected(access), broadcast);
+        assertAnonymousReadConnection(memberConnected(access), broadcast, access);
     }
 
     @Test
@@ -377,9 +377,16 @@ class ChatWebSocketIntegrationTest {
         assertReceivesTopicMessage(renewed, broadcast);
     }
 
-    /** 핸드셰이크·CONNECT·구독은 되고 SEND만 비로그인으로 거부된다. */
-    private void assertAnonymousReadConnection(RawStompClient client, long broadcastId) throws InterruptedException {
-        client.subscribe("s-1", "/topic/chat/" + broadcastId);
+    /**
+     * 핸드셰이크·CONNECT·구독 등록 확인(RECEIPT)·복구 조회(after)는 되고 SEND만 비로그인으로 거부된다. 조회에는 재연결에 쓴 것과 같은
+     * Access 쿠키를 싣는다(만료·폐기된 쿠키가 남아 있는 브라우저, CH-W09 몫).
+     */
+    private void assertAnonymousReadConnection(RawStompClient client, long broadcastId, String accessToken)
+            throws Exception {
+        client.subscribeWithReceipt("s-1", "/topic/chat/" + broadcastId, "r-1");
+        ChatSendFixtures.assertReceipt(client, "r-1");
+        assertThat(ChatSendFixtures.messageIds(ChatSendFixtures.history(port, broadcastId, "?after=0", accessToken)))
+                .isEmpty();
         assertReceivesTopicMessage(client, broadcastId);
         client.sendTo("/app/chat/" + broadcastId + "/send", "{}");
         assertErrorAndClosed(client, "AUTH_UNAUTHENTICATED");

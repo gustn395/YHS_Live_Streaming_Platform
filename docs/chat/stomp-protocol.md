@@ -4,7 +4,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 [module.md](module.md) 1장과 Swagger Spec, 결정 이유는 [decisions.md](decisions.md), 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
 
-연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 전송 처리·Topic 전파·개인 오류는 CH-BE-04([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정))에서 정했고 CH-W05(#153)에서 구현했다. 전송 제한은 CH-BE-05([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정))에서 정했고 CH-W06(#157)에서 구현했다. 방송 상태·삭제 알림은 CH-BE-06([CH-D028](decisions.md#1-확정-결정)~[CH-D032](decisions.md#1-확정-결정))에서 정했고 CH-W07(#161)에서 구현했다.
+연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 전송 처리·Topic 전파·개인 오류는 CH-BE-04([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정))에서 정했고 CH-W05(#153)에서 구현했다. 전송 제한은 CH-BE-05([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정))에서 정했고 CH-W06(#157)에서 구현했다. 방송 상태·삭제 알림은 CH-BE-06([CH-D028](decisions.md#1-확정-결정)~[CH-D032](decisions.md#1-확정-결정))에서 정했고 CH-W07(#161)에서 구현했다. 구독 등록 확인과 복구 계약은 CH-BE-08([CH-D040](decisions.md#1-확정-결정)~[CH-D043](decisions.md#1-확정-결정))에서 정했고 서버 몫은 CH-W09(#167)에서 구현했다(화면 복구는 CH-FE-04).
 값이 "원안"인 항목은 확정 계약이 아니며 그 항목을 구현하는 Issue가 정한다([CH-D002](decisions.md#1-확정-결정)).
 
 ## 1. 구성
@@ -56,6 +56,14 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 
 거부는 4장의 ERROR 프레임과 연결 종료다. SEND하지 않는 연결은 연결 중에 다시 검증하지 않는다.
 
+**구독 등록 확인(RECEIPT)** ([CH-D041](decisions.md#1-확정-결정))
+
+- `/topic/chat/{broadcastId}` SUBSCRIBE에 `receipt` 헤더를 실으면, 브로커가 그 구독을 등록한 뒤 요청한 세션에만 RECEIPT 프레임을 한 번 보낸다. `receipt-id`는 요청한 `receipt` 값과 같다.
+- 구독이 거부되거나 브로커 등록이 실패하면 보내지 않는다. `receipt` 헤더가 없는 구독과 `/user/queue/errors` 구독에는 보내지 않는다.
+- 구독 ID는 구독마다 새로 쓴다. 한 연결에서 두 번 이상 쓴 ID에는 연결이 끝날 때까지 RECEIPT를 보내지 않는다(`receipt` 없이 쓴 적이 있거나, UNSUBSCRIBE했거나, 같은 방송이어도 같다).
+- 한 연결에서 서로 다른 구독 ID를 100개 넘게 쓰거나 128자보다 긴 ID를 쓰면, 그 연결에는 이후 RECEIPT를 보내지 않는다([CH-D041](decisions.md#1-확정-결정) (6)). 구독과 메시지 수신은 그대로이고, 다시 연결하면 확인을 받을 수 있다.
+- `SUBSCRIBE`를 보낸 것은 등록 완료가 아니다. RECEIPT를 받지 못한 클라이언트는 복구가 끝났다고 판단하지 않는다.
+
 ## 3. 메시지 형식
 
 원안은 [source-plan.md](source-plan.md) 4.3(전송 요청)·4.4(수신)·4.5(삭제 이벤트)다. 이미 정한 것: 본문 입력 규칙 [CH-D006](decisions.md#1-확정-결정), clientMessageId 멱등 판정 [CH-D007](decisions.md#1-확정-결정), 닉네임은 표시할 때 조회 [CH-D009](decisions.md#1-확정-결정), messageId 순서는 DB 커밋 순서이며 전파 순서가 아님 [CH-D008](decisions.md#1-확정-결정). 후원 필드는 [CH-U14](decisions.md#2-미결).
@@ -88,7 +96,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 메시지 삭제 알림(`MESSAGE_DELETED`)의 계약:
 
 - 발행: 실제로 삭제한 요청만 커밋 뒤 1회 발행한다. 반복 삭제와 롤백된 삭제는 발행하지 않는다([CH-D034](decisions.md#1-확정-결정)·[CH-D037](decisions.md#1-확정-결정)). 1회는 발행 시도 기준이며 Exactly-once 수신 보장이 아니다.
-- 전달: 유실될 수 있고 재전송하지 않는다([CH-D037](decisions.md#1-확정-결정)). 놓친 화면의 보정은 CH-BE-08이 정한다([CH-U09](decisions.md#2-미결)).
+- 전달: 유실될 수 있고 재전송하지 않는다([CH-D037](decisions.md#1-확정-결정)). 놓친 화면의 보정은 3.3절이다.
 - 순서: 서버는 `CHAT_MESSAGE`와의 전파 순서를 보장하지 않는다. 삭제 알림이 같은 메시지의 `CHAT_MESSAGE`보다 먼저 올 수 있다([CH-D038](decisions.md#1-확정-결정)).
 - 화면 재표시 방지(클라이언트의 의무): 삭제 알림을 받은 messageId는 늦게 도착한 `CHAT_MESSAGE`로도, 지연된 REST 기록 응답으로도 다시 표시하지 않는다. 삭제 ID의 보관·초기화 세부는 [FE-D160](../frontend/chat/decisions.md#1-확정-결정)이다([CH-D038](decisions.md#1-확정-결정)).
 - 네트워크 전송 차단은 보장하지 않는다: 위 의무와 다른 문제다. 전파 경쟁이나 삭제 전에 읽은 기록 응답으로 삭제된 본문이 클라이언트에 전송될 수 있다([CH-D038](decisions.md#1-확정-결정)).
@@ -107,6 +115,16 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 - 전송 제한: 요청 형식 오류·본문 규칙 위반은 세지 않고, 제한을 통과한 요청은 이후 결과(조용한 성공·상태 거부·멱등 충돌·잠금 초과·롤백)와 무관하게 한 건으로 세며 되돌리지 않는다. 초과·확인 불가는 4장 개인 오류다([CH-D026](decisions.md#1-확정-결정)·[CH-D027](decisions.md#1-확정-결정)).
 - 같은 회원·같은 clientMessageId·같은 방송·같은 본문의 재전송은 전송 제한을 통과한 뒤 저장·재전파·오류 없이 끝난다(조용한 성공, 제한을 넘으면 제한 초과 오류). 방송 상태가 바뀐 뒤나 원본이 논리 삭제된 뒤에도 같고, 삭제된 본문은 다시 내보내지 않는다([CH-D023](decisions.md#1-확정-결정) (2)·(3)).
 - 저장 성공을 보낸 사람에게 따로 알리지 않는다. 보낸 사람도 구독 중이면 Topic의 `CHAT_MESSAGE`로 받는다. 커밋 뒤 전파가 실패하면 저장 실패로 알리지 않고, 클라이언트는 기록 조회로 복구한다([CH-D024](decisions.md#1-확정-결정)).
+
+### 3.3 재연결과 누락 복구
+
+서버는 놓친 Topic 메시지를 다시 보내지 않는다. 클라이언트가 기록 조회 REST([module.md](module.md) 1.4절)로 맞춘다.
+
+1. 다시 연결하고 `receipt` 헤더를 실어 구독한다. 연결 인증은 2.2절의 핸드셰이크 검증을 처음부터 다시 거친다.
+2. RECEIPT를 받은 뒤 조회를 시작한다([CH-D041](decisions.md#1-확정-결정) (4)).
+3. 화면의 가장 오래된 메시지부터 `after`로 조회해 새 메시지를 더하고, 확인한 구간에 없는 기존 메시지를 지운다. 구간 판정, 복구 중 받은 메시지, 실패·중단 처리는 [CH-D042](decisions.md#1-확정-결정)다.
+
+복구 범위와 한계(연결 유지 중 전파 실패, 대량 누락, 복구 도중의 삭제)는 [CH-D042](decisions.md#1-확정-결정) (7)·[CH-D043](decisions.md#1-확정-결정)이다. 자동 재연결, RECEIPT 대기 실패 처리, 중단 기준은 CH-FE-04가 정한다.
 
 ## 4. 오류
 

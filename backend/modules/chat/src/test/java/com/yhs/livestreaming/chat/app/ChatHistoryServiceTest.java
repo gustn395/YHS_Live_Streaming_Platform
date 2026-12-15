@@ -121,6 +121,61 @@ class ChatHistoryServiceTest {
         assertThat(page.items()).extracting(ChatHistoryItem::messageId).containsExactly(5L, 4L);
     }
 
+    // ---- 이후 방향 조회(CH-D040, CH-T025·CH-T035)
+
+    /** 오름차순 ID {@code from}, from+1, ... 로 count건. */
+    private void stubAscendingRows(long from, int count) {
+        for (long id = from; id < from + count; id++) {
+            messages.rows.add(message(id, 1000 + id));
+            members.add(1000 + id, "닉" + id);
+        }
+    }
+
+    @Test
+    void afterReturnsAscendingPageWithLastReturnedIdAsCursor() {
+        stubAscendingRows(6, 4);
+
+        ChatHistoryPage page = service().findHistoryAfter(BROADCAST, 5, 3);
+
+        assertThat(page.items()).extracting(ChatHistoryItem::messageId).containsExactly(6L, 7L, 8L);
+        assertThat(page.hasNext()).isTrue();
+        assertThat(page.nextCursor()).isEqualTo(8L);
+        assertThat(messages.lastAfter).isEqualTo(5L);
+        assertThat(messages.lastLimit).isEqualTo(4);
+        assertThat(messages.lastCutoff).isEqualTo(Instant.parse("2026-11-14T00:00:00.123456Z"));
+        assertThat(members.lastIds).containsExactly(1006L, 1007L, 1008L);
+    }
+
+    @Test
+    void afterWithExactlySizeRowsHasNoNextPageAndDefaultSizeIsThirty() {
+        stubAscendingRows(1, 30);
+
+        ChatHistoryPage page = service().findHistoryAfter(BROADCAST, 0, null);
+
+        assertThat(page.items()).hasSize(30);
+        assertThat(page.hasNext()).isFalse();
+        assertThat(page.nextCursor()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"-1,", "0,0", "0,101"})
+    void invalidAfterOrSizeIsRejectedBeforeBroadcastLookup(long after, Integer size) {
+        assertBusiness(() -> service().findHistoryAfter(BROADCAST, after, size), CommonErrorCode.INVALID_INPUT.code());
+        assertThat(broadcasts.calls).isZero();
+        assertThat(messages.calls).isZero();
+    }
+
+    @Test
+    void afterFollowsBroadcastStateRules() {
+        stubAscendingRows(1, 1);
+        broadcasts.state = BroadcastState.READY;
+        assertThat(service().findHistoryAfter(BROADCAST, 0, null).items()).isEmpty();
+        assertThat(messages.calls).isZero();
+
+        broadcasts.state = null;
+        assertBusiness(() -> service().findHistoryAfter(BROADCAST, 0, null), "BROADCAST_NOT_FOUND");
+    }
+
     // ---- 파라미터(CH-D012 (1)(2), ④ 설계 세부 Q2: 검증이 먼저다)
 
     @ParameterizedTest
@@ -272,6 +327,7 @@ class ChatHistoryServiceTest {
         int calls;
         long lastBroadcastId;
         Long lastBefore;
+        Long lastAfter;
         Instant lastCutoff;
         int lastLimit;
 
@@ -283,6 +339,12 @@ class ChatHistoryServiceTest {
             lastCutoff = expiryCutoff;
             lastLimit = limit;
             return List.copyOf(rows.subList(0, Math.min(limit, rows.size())));
+        }
+
+        @Override
+        public List<ChatMessage> findHistoryAfter(long broadcastId, long afterMessageId, Instant expiryCutoff, int limit) {
+            lastAfter = afterMessageId;
+            return findHistory(broadcastId, null, expiryCutoff, limit);
         }
 
         @Override
