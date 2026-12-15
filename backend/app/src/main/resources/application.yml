@@ -20,7 +20,7 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
-  # Redis(로그인 세션·OTP·요청 제한, MB-D014~D019). 접속 정보는 SPRING_DATA_REDIS_HOST·_PORT·_PASSWORD·_SSL_ENABLED
+  # Redis(로그인 세션·OTP·요청 제한 MB-D014~D019, 채팅 전송 제한 CH-D025~D027). 접속 정보는 SPRING_DATA_REDIS_HOST·_PORT·_PASSWORD·_SSL_ENABLED
   # 환경변수로 받는다(비밀번호 기본값 없음). 장애 시 인증 요청은 503(fail-closed, MB-D019).
   data:
     redis:
@@ -89,6 +89,8 @@ streaming:
 chat:
   websocket:
     allowed-origins: ${CHAT_WEBSOCKET_ALLOWED_ORIGINS}
+  # 회원 단위 전송 제한(CH-D025)은 코드 기본값(ChatRateLimitProperties)을 쓴다. 바꿀 때는 chat.rate-limit.short·long의
+  # limit·window 또는 환경변수 CHAT_RATELIMIT_SHORT_LIMIT·_SHORT_WINDOW·_LONG_LIMIT·_LONG_WINDOW를 쓴다(재시작 반영).
 
 server:
   port: ${BACKEND_PORT:8080}
