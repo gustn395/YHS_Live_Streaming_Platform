@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 import com.yhs.livestreaming.chat.app.ChatPresenceService;
+import com.yhs.livestreaming.chat.app.ChatPresenceTracker;
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Connection;
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Registrations;
 import java.util.ArrayList;
@@ -57,6 +58,13 @@ class ChatPresenceInterceptorTest {
         }).when(presence).unsubscribed(any(), anyString(), any());
         doAnswer(call -> {
             connections.add(call.getArgument(0));
+            Registrations registrations = call.getArgument(2);
+            calls.add("else " + call.getArgument(1) + " "
+                    + registrations.contains(ChatPresenceTracker.OTHER_DESTINATION, call.getArgument(1)));
+            return null;
+        }).when(presence).subscribedElsewhere(any(), anyString(), any());
+        doAnswer(call -> {
+            connections.add(call.getArgument(0));
             calls.add("end");
             return null;
         }).when(presence).ended(any());
@@ -93,11 +101,20 @@ class ChatPresenceInterceptorTest {
     @Test
     void destinationsOutsideTheChatTopicAreIgnored() {
         broker.start();
-        frame(StompCommand.SUBSCRIBE, "s-1", "a", "/queue/errors-users-1");
         frame(StompCommand.SUBSCRIBE, "s-1", "b", "/topic/other/10");
         frame(StompCommand.SUBSCRIBE, "s-1", "c", "/topic/chat/9223372036854775808");
 
         assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void translatedErrorQueueIsReportedAsAnotherDestination() {
+        broker.start();
+        frame(StompCommand.SUBSCRIBE, "s-1", "a", "/queue/errors-users-1");
+        frame(StompCommand.SUBSCRIBE, "s-1", "a", TOPIC); // 해제하지 않고 다시 쓴 ID
+
+        assertThat(calls).first().isEqualTo("else a true");
+        assertThat(connections).hasSize(1);
     }
 
     @Test

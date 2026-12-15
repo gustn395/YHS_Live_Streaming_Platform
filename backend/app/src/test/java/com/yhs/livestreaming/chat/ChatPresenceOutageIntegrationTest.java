@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -114,9 +115,11 @@ class ChatPresenceOutageIntegrationTest {
 
         AtomicLong lastRun = new AtomicLong(System.nanoTime());
         AtomicLong longestGap = new AtomicLong();
+        AtomicInteger runs = new AtomicInteger();
         ScheduledFuture<?> probe = sharedScheduler.scheduleWithFixedDelay(() -> {
             long now = System.nanoTime();
             longestGap.accumulateAndGet(now - lastRun.getAndSet(now), Math::max);
+            runs.incrementAndGet();
         }, Duration.ofMillis(50));
         try {
             assertThat(connections(broadcast)).isNull(); // 200 + null
@@ -133,6 +136,8 @@ class ChatPresenceOutageIntegrationTest {
         } finally {
             probe.cancel(false);
         }
+        longestGap.accumulateAndGet(System.nanoTime() - lastRun.get(), Math::max); // 마지막 실행 뒤 멈춘 시간도 본다
+        assertThat(runs).hasPositiveValue();
         // Redis 제한 시간(1초)을 공용 스케줄러가 기다렸다면 다른 작업의 간격이 1초를 넘는다
         assertThat(Duration.ofNanos(longestGap.get())).isLessThan(Duration.ofMillis(700));
 

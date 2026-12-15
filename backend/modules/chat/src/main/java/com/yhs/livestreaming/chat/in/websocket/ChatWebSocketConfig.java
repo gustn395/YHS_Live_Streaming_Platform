@@ -70,6 +70,8 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
         simpleBroker.setHeartbeatValue(new long[] {heartbeat, heartbeat}).setTaskScheduler(brokerScheduler);
         registry.setApplicationDestinationPrefixes("/app");
         registry.setUserDestinationPrefix("/user");
+        // 개인 오류 큐의 SUBSCRIBE는 이 채널로 브로커에 간다. 같은 구독 ID를 Topic에 다시 쓴 연결을 잘못 세지 않으려고 알린다(CH-D044)
+        registry.configureBrokerChannel().interceptors(new ChatPresenceInterceptor(presence));
     }
 
     /** 구독 등록 확인(CH-D041)과 접속 집계(CH-D044). 보안 인터셉터와의 순서에 기대지 않는다. 인가에서 거부된 SUBSCRIBE도 ID 이력에 적힐 수 있지만 그 연결은 끊긴다. */

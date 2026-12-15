@@ -22,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,25 +60,30 @@ class ChatPresenceSynchronizerTest {
         final List<Long> attempts = new CopyOnWriteArrayList<>();
         final CountDownLatch blocked = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
+        final AtomicInteger finished = new AtomicInteger();
         volatile boolean blockFirst;
         volatile RuntimeException failure;
 
         @Override
         public void replace(long broadcastId, Collection<String> connectionIds) {
             attempts.add(broadcastId);
-            if (blockFirst) {
-                blockFirst = false;
-                blocked.countDown();
-                try {
-                    release.await();
-                } catch (InterruptedException ex) {
-                    throw new IllegalStateException(ex);
+            try {
+                if (blockFirst) {
+                    blockFirst = false;
+                    blocked.countDown();
+                    try {
+                        release.await();
+                    } catch (InterruptedException ex) {
+                        throw new IllegalStateException(ex);
+                    }
                 }
+                if (failure != null) {
+                    throw failure;
+                }
+                saved.put(broadcastId, Set.copyOf(connectionIds));
+            } finally {
+                finished.incrementAndGet();
             }
-            if (failure != null) {
-                throw failure;
-            }
-            saved.put(broadcastId, Set.copyOf(connectionIds));
         }
 
         @Override
@@ -105,8 +111,15 @@ class ChatPresenceSynchronizerTest {
         }
     }
 
+    /** 진행 중이던 회차가 끝났고 예약된 회차도 없다. 하나뿐인 작업 스레드에서 확인하므로 꺼내는 중인 작업을 놓치지 않는다. */
     private void idle() throws InterruptedException {
-        until("작업이 남지 않음", () -> executor.getQueue().isEmpty() && executor.getActiveCount() == 0);
+        until("작업이 남지 않음", () -> {
+            try {
+                return executor.submit(() -> executor.getQueue().isEmpty()).get(5, TimeUnit.SECONDS);
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
     }
 
     @Test
@@ -264,7 +277,8 @@ class ChatPresenceSynchronizerTest {
         connect("c-2", 11);
         connect("c-3", 12);
         store.release.countDown();
-        idle();
+        until("두 회차의 쓰기가 실패로 끝남", () -> store.finished.get() >= 2);
+        idle(); // 실패한 회차가 끝난 뒤에만 장애를 푼다
         assertThat(store.attempts).hasSize(2); // 회차마다 한 번만 시도하고 남은 방송은 버린다
 
         store.failure = null;
@@ -279,13 +293,21 @@ class ChatPresenceSynchronizerTest {
     void unexpectedFailureDoesNotStopLaterWrites() throws Exception {
         store.failure = new IllegalArgumentException("bug");
         connect("c-1", 10);
-        until("시도", () -> store.attempts.size() == 1);
+        until("실패로 끝남", () -> store.finished.get() == 1);
         idle();
         store.failure = null;
 
         connect("c-2", 10);
 
         until("다음 작업 실행", () -> Set.of("c-1", "c-2").equals(store.saved.get(10L)));
+    }
+
+    @Test
+    void mergeIntervalNeverExceedsTheRefreshInterval() {
+        assertThat(ChatPresenceSynchronizer.mergeInterval(Duration.ofSeconds(20))).isEqualTo(Duration.ofSeconds(1));
+        assertThat(ChatPresenceSynchronizer.mergeInterval(Duration.ofSeconds(1))).isEqualTo(Duration.ofSeconds(1));
+        assertThat(ChatPresenceSynchronizer.mergeInterval(Duration.ofMillis(300))).isEqualTo(Duration.ofMillis(300));
+        assertThat(ChatPresenceSynchronizer.mergeInterval(Duration.ofMillis(1))).isEqualTo(Duration.ofMillis(1));
     }
 
     @Test

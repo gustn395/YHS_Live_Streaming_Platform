@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -115,12 +116,39 @@ class ChatPresenceIntegrationTest {
     }
 
     @Test
+    void idHeldByTheErrorQueueIsCountedOnlyAfterItsRelease() throws Exception {
+        long broadcast = f.liveBroadcast();
+        long own = f.liveBroadcast();
+        long marker = f.liveBroadcast();
+        f.anonymousReady(broadcast);
+        awaitConnections(broadcast, 1);
+        RawStompClient viewer = f.memberReady(f.accessToken(f.member("viewer01")), own); // "e"는 개인 오류 큐가 쓴다
+
+        viewer.subscribe("e", "/topic/chat/" + broadcast); // 해제하지 않고 다시 쓴다
+        f.awaitExtraTopicSubscription(broadcast); // 브로커 조회로는 등록된 것처럼 보인다
+        viewer.subscribe("m", "/topic/chat/" + marker);
+        awaitConnections(marker, 1);
+        refreshAndAwaitCompletion(marker);
+        assertThat(connections(broadcast)).isEqualTo(1);
+
+        viewer.send("UNSUBSCRIBE", Map.of("id", "e"), null);
+        f.awaitErrorQueuesReleased();
+        viewer.subscribe("e", "/topic/chat/" + broadcast);
+        awaitConnections(broadcast, 2);
+    }
+
+    @Test
     void connectionWithoutChatSubscriptionIsNotCounted() throws Exception {
         long broadcast = f.liveBroadcast();
         f.anonymousConnected();
         f.anonymousReady(broadcast);
 
         awaitConnections(broadcast, 1);
+        // 앞 테스트에서 끊긴 연결의 키는 조금 늦게 지워진다. 그 키까지 정리되고 이 방송의 키만 남아야 한다
+        Instant limit = Instant.now().plus(Duration.ofSeconds(10));
+        while (!Set.of(key(broadcast)).equals(redis.keys("chat:presence:*")) && Instant.now().isBefore(limit)) {
+            Thread.sleep(50);
+        }
         assertThat(redis.keys("chat:presence:*")).containsExactly(key(broadcast));
     }
 
@@ -224,9 +252,8 @@ class ChatPresenceIntegrationTest {
 
         broadcastService.delete(broadcast, f.ownerOf(broadcast));
         awaitNoKey(broadcast);
-        presence.requestRefresh();
+        refreshAndAwaitCompletion(other);
 
-        Thread.sleep(1_500); // 병합 간격(1초)보다 길게 두 번째 갱신까지 기다려도 다시 생기지 않는다
         assertThat(redis.hasKey(key(broadcast))).isFalse();
         assertThat(viewer.isClosed()).isFalse();
         assertThat(connections(other)).isEqualTo(1);
@@ -333,6 +360,18 @@ class ChatPresenceIntegrationTest {
             Thread.sleep(50);
         }
         assertThat(connections(broadcastId)).isEqualTo(expected);
+    }
+
+    /**
+     * 전체 갱신 한 회차가 끝날 때까지 기다린다. 지운 {@code tracked}의 기록이 다시 생기면 그 회차가 쓰는 중이고, 작업 스레드가 하나이므로 같은
+     * 일을 한 번 더 확인하면 첫 회차는 남은 방송까지 모두 끝난 것이다.
+     */
+    private void refreshAndAwaitCompletion(long tracked) throws Exception {
+        for (int round = 0; round < 2; round++) {
+            redis.delete(key(tracked));
+            presence.requestRefresh();
+            awaitConnections(tracked, 1);
+        }
     }
 
     private void awaitNoKey(long broadcastId) throws Exception {

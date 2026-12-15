@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Connection;
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Registrations;
+import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -13,6 +15,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.broker.DefaultSubscriptionRegistry;
+import org.springframework.messaging.support.MessageBuilder;
 
 /** CH-T027(로컬 추적 몫): 브로커에 등록된 구독만 연결 단위로 세고, 종료된 연결은 다시 들어오지 않는다(CH-D044·CH-D045 (4)). */
 class ChatPresenceTrackerTest {
@@ -123,6 +130,141 @@ class ChatPresenceTrackerTest {
         assertThat(tracker.subscribed(first, "a", 11, REGISTERED)).isEmpty();
         assertThat(tracker.connections(10)).containsExactly("c-1");
         assertThat(tracker.connections(11)).isEmpty();
+    }
+
+    // ---- 개인 오류 큐와 같은 ID: 브로커와 같은 registry로 확인한다. 알림 순서는 처리 순서와 다를 수 있다 ----
+
+    private static final String ERRORS = "/queue/errors-userc-1";
+
+    private final DefaultSubscriptionRegistry registry = new DefaultSubscriptionRegistry();
+    private final Registrations inRegistry = (broadcastId, id) -> registry.findSubscriptions(
+                    message(SimpMessageType.MESSAGE, null, destination(broadcastId)))
+            .getOrDefault("c-1", List.of()).contains(id);
+
+    private static String destination(long broadcastId) {
+        return broadcastId == ChatPresenceTracker.OTHER_DESTINATION ? ERRORS : "/topic/chat/" + broadcastId;
+    }
+
+    private static Message<byte[]> message(SimpMessageType type, String id, String destination) {
+        SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create(type);
+        accessor.setSessionId("c-1");
+        accessor.setSubscriptionId(id);
+        accessor.setDestination(destination);
+        return MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+    }
+
+    private void register(String id, String destination) {
+        registry.registerSubscription(message(SimpMessageType.SUBSCRIBE, id, destination));
+    }
+
+    private void unregister(String id) {
+        registry.unregisterSubscription(message(SimpMessageType.UNSUBSCRIBE, id, null));
+    }
+
+    /** 오류 큐가 쓰는 ID를 해제하지 않고 Topic에 다시 쓴다. Topic 조회 캐시가 있으면 등록된 것처럼 조회된다. */
+    private void reuseActiveErrorQueueId() {
+        inRegistry.contains(10, "x"); // 다른 연결의 메시지·조회로 이미 캐시가 있는 상태
+        register("x", ERRORS);
+        register("x", "/topic/chat/10");
+        assertThat(inRegistry.contains(10, "x")).as("registry 조회만으로는 가려내지 못한다").isTrue();
+    }
+
+    @Test
+    void topicSubscriptionWithAnIdHeldByTheErrorQueueIsNotCounted() {
+        reuseActiveErrorQueueId();
+
+        tracker.subscribedElsewhere(first, "x", inRegistry);
+        assertThat(tracker.subscribed(first, "x", 10, inRegistry)).isEmpty();
+
+        assertThat(tracker.broadcasts()).isEmpty();
+    }
+
+    @Test
+    void topicSubscriptionReportedBeforeTheErrorQueueIsTakenBack() {
+        reuseActiveErrorQueueId();
+
+        tracker.subscribed(first, "x", 10, inRegistry);
+        assertThat(tracker.subscribedElsewhere(first, "x", inRegistry)).containsExactly(10L);
+
+        assertThat(tracker.broadcasts()).isEmpty();
+    }
+
+    @Test
+    void topicThatRegisteredFirstStaysCountedWhenTheErrorQueueIsRejected() {
+        register("x", "/topic/chat/10");
+        register("x", ERRORS); // 이미 쓰는 ID라 브로커가 등록하지 않는다
+        tracker.subscribed(first, "x", 10, inRegistry);
+
+        assertThat(tracker.subscribedElsewhere(first, "x", inRegistry)).isEmpty();
+        assertThat(tracker.connections(10)).containsExactly("c-1");
+    }
+
+    @Test
+    void idReleasedByTheErrorQueueIsCountedInAnyReportOrder() {
+        List<Runnable> reports = List.of(
+                () -> tracker.subscribedElsewhere(first, "x", inRegistry),
+                () -> tracker.unsubscribed(first, "x", inRegistry),
+                () -> tracker.subscribed(first, "x", 10, inRegistry));
+        register("x", ERRORS);
+        unregister("x");
+        register("x", "/topic/chat/10");
+
+        for (int[] order : new int[][] {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}) {
+            for (int index : order) {
+                reports.get(index).run();
+            }
+            assertThat(tracker.connections(10)).as("알림 순서 %s", Arrays.toString(order)).containsExactly("c-1");
+        }
+    }
+
+    @Test
+    void idReleasedAfterARejectedReuseCanBeCounted() {
+        reuseActiveErrorQueueId();
+        tracker.subscribedElsewhere(first, "x", inRegistry);
+        tracker.subscribed(first, "x", 10, inRegistry);
+
+        unregister("x");
+        tracker.unsubscribed(first, "x", inRegistry);
+        assertThat(tracker.broadcasts()).isEmpty();
+        register("x", "/topic/chat/10");
+
+        assertThat(tracker.subscribed(first, "x", 10, inRegistry)).containsExactly(10L);
+    }
+
+    @Test
+    void idReleasedByATopicCanMoveToTheErrorQueue() {
+        register("x", "/topic/chat/10");
+        tracker.subscribed(first, "x", 10, inRegistry);
+        unregister("x");
+        register("x", ERRORS);
+
+        assertThat(tracker.subscribedElsewhere(first, "x", inRegistry)).containsExactly(10L); // UNSUBSCRIBE 알림보다 먼저
+        assertThat(tracker.unsubscribed(first, "x", inRegistry)).isEmpty();
+
+        assertThat(tracker.broadcasts()).isEmpty();
+    }
+
+    @Test
+    void errorQueueIsLookedUpOnlyWhenTheIdIsAlreadyInUse() { // 로그인 연결마다 브로커 전체 구독을 훑지 않는다
+        tracker.subscribedElsewhere(first, "e", (broadcastId, id) -> {
+            throw new AssertionError("조회하지 않아야 한다");
+        });
+        tracker.subscribed(first, "t", 10, (broadcastId, id) -> {
+            assertThat(broadcastId).isEqualTo(10);
+            return true;
+        });
+
+        assertThat(tracker.connections(10)).containsExactly("c-1");
+    }
+
+    @Test
+    void errorQueueSubscriptionNeverBecomesATrackedBroadcast() {
+        tracker.subscribedElsewhere(first, "e", REGISTERED);
+        tracker.subscribed(first, "t", 10, REGISTERED);
+
+        assertThat(tracker.broadcasts()).containsExactly(10L);
+        assertThat(tracker.ended(first)).containsExactly(10L);
+        assertThat(tracker.subscribedElsewhere(first, "e", REGISTERED)).isEmpty();
     }
 
     @Test

@@ -138,17 +138,23 @@
 
 **접속 상태·접속자 수([CH-D044](decisions.md#1-확정-결정)~[CH-D048](decisions.md#1-확정-결정), CH-BE-09)**
 
-- 흐름: 브로커가 프레임을 처리한 뒤 `ChatPresenceInterceptor`(in/websocket, 인바운드 채널) → `ChatPresenceService` → `ChatPresenceTracker`(메모리,
+- 흐름: 브로커가 프레임을 처리한 뒤 `ChatPresenceInterceptor`(in/websocket, 인바운드 채널. 개인 오류 큐 구독은 `brokerChannel`) → `ChatPresenceService` → `ChatPresenceTracker`(메모리,
   근거 상태) → 신호 → `ChatPresenceSynchronizer`(전용 스레드 `chat-presence`) → `RedisChatPresenceStore`. 채팅 처리 스레드는 Redis·DB를 기다리지 않는다.
 - 등록 판정: 알림의 종류가 아니라 브로커 registry에 지금 그 구독이 있는지(`BrokerSubscriptions`, 구독 등록 확인과 공용)로 정한다. 인바운드 처리 순서가
   바뀌어도 늦게 온 UNSUBSCRIBE나 이미 쓰는 ID의 새 구독이 집계를 틀리게 하지 않는다.
   한계: 쓰던 구독 ID를 해제 없이 다른 방송에 다시 쓰면(STOMP 규칙 위반) 브로커는 등록하지 않으면서 조회 캐시에는 넣을 수 있다(위 "구독 등록 확인"). 그
   연결은 새 방송의 메시지를 받더라도 새 방송에서 세지 않는다.
+- 개인 오류 큐와 같은 ID: `/user/queue/errors` 구독이 쓰는 ID를 해제 없이 Topic에 다시 쓴 경우도 세지 않는다. Spring은 이 구독을 세션별 이름으로 바꿔
+  `brokerChannel`로 보내므로 그 채널에도 인터셉터를 건다. 추적기는 활성 구독만 기억하고, 오류 큐는 ID가 겹칠 때만 조회한다. 구독 등록 확인의 ID 이력
+  (`SubscriptionIdHistory`)과는 따로 관리한다. 먼저 해제한 뒤 다시 쓴 ID는 알림 순서가 바뀌어도 센다.
+  한계: 거부된 구독이 브로커 조회 캐시에 남으면 해제 뒤에도 등록된 것처럼 조회된다. 그래서 해제 없이 ID를 다시 쓴 뒤 해제까지 겹치면, 처리·알림 순서에
+  따라 그 연결을 더 세거나 덜 셀 수 있다. 규칙을 지켜도 UNSUBSCRIBE보다 새 SUBSCRIBE를 브로커가 먼저 처리하면 새 구독이 거부되어 세지 않는다. 모두 그
+  연결이 끝나면 사라진다. 현재 화면은 구독마다 다른 ID를 쓰므로 해당하지 않는다.
 - 연결 객체 `ChatPresenceTracker.Connection`은 세션 속성에 두고, 한 연결의 등록·해제·종료는 그 객체의 잠금 안에서 처리한다(메모리 작업만).
   종료를 먼저 처리하면 늦게 온 구독은 무시한다. 종료는 브로커의 DISCONNECT 처리와 `ChatPresenceSessionListener`(`SessionDisconnectEvent`) 둘 다 알린다.
 - 작업 예약: 신호는 바뀐 방송 ID 집합과 전체 갱신 표시로만 남고 예약 작업은 최대 하나다. 작업은 예약 표시를 내리고 변경 표시를 지운 **뒤에** 현재 상태를
-  읽으므로, 쓰는 중에 온 변경은 다음 작업이 반영한다(그 사이 옛 값이 잠시 남을 수 있다). 한가할 때의 첫 변경은 바로 쓰고 이어지는 변경은 1초 간격으로
-  합친다. 1초는 정상 상황의 목표 간격이고 최대 반영 지연을 보장하지 않는다.
+  읽으므로, 쓰는 중에 온 변경은 다음 작업이 반영한다(그 사이 옛 값이 잠시 남을 수 있다). 한가할 때의 첫 변경은 바로 쓰고 이어지는 변경은 1초(갱신 주기가
+  더 짧으면 그 주기) 간격으로 합친다. 이 간격은 정상 상황의 목표이고 최대 반영 지연이나, 아주 짧은 설정에서 만료 전 갱신을 보장하지 않는다.
 - 주기 갱신: `ChatPresenceRefreshScheduler`가 공용 스케줄러에서 신호만 준다. 작업은 추적 중인 방송을 `BroadcastQueryApi.findStatus`로 한 번씩 먼저
   확인해 없는 방송을 추적에서 빼고, 그 뒤 기록을 쓴다. 확인이 한 번 실패하면 그 회차의 나머지 확인을 건너뛰고 기록은 계속 갱신한다.
 - 방송 삭제: `ChatPresenceBroadcastListener`(AFTER_COMMIT)가 추적을 멈추고 기록 삭제를 신호한다. 실패는 WARN으로 격리한다.

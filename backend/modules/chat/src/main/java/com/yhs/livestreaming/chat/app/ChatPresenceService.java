@@ -36,6 +36,11 @@ public class ChatPresenceService {
         signal(tracker.subscribed(connection, subscriptionId, broadcastId, registrations));
     }
 
+    /** 브로커가 방송 Topic이 아닌 구독(개인 오류 큐)을 처리한 뒤 부른다. 같은 ID를 쓰는 Topic 구독을 잘못 세지 않게 한다. */
+    public void subscribedElsewhere(Connection connection, String subscriptionId, Registrations registrations) {
+        signal(tracker.subscribedElsewhere(connection, subscriptionId, registrations));
+    }
+
     /** 브로커가 구독 해제를 처리한 뒤 부른다. */
     public void unsubscribed(Connection connection, String subscriptionId, Registrations registrations) {
         signal(tracker.unsubscribed(connection, subscriptionId, registrations));

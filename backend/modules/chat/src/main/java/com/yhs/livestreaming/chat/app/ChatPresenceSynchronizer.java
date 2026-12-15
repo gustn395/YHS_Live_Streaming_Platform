@@ -23,15 +23,15 @@ import org.springframework.stereotype.Component;
  *   <li>신호는 쌓지 않는다. 바뀐 방송 ID 집합과 전체 갱신 표시만 남기고, 예약된 작업은 최대 하나다.</li>
  *   <li>작업은 예약 표시를 <b>먼저</b> 내리고 신호를 가져간 뒤 현재 상태를 읽는다. 그래서 쓰는 중에 온 변경은 다음 작업을 예약하고, 그
  *       사이 저장소에 남은 옛 값은 다음 작업이 고친다.</li>
- *   <li>한가할 때의 첫 변경은 바로 쓰고, 이어지는 변경은 {@link #MERGE_INTERVAL} 간격으로 합친다. 이 간격은 정상 상황의 목표이고 최대 반영
- *       지연을 보장하지 않는다.</li>
+ *   <li>한가할 때의 첫 변경은 바로 쓰고, 이어지는 변경은 1초(갱신 주기가 더 짧으면 그 주기) 간격으로 합친다. 이 간격은 정상
+ *       상황의 목표이고 최대 반영 지연을 보장하지 않는다.</li>
  *   <li>저장소 쓰기가 실패하면 그 회차를 멈추고 남은 방송을 버린다. 다음 전체 갱신이 추적 중인 방송을 모두 다시 쓴다(CH-D048).</li>
  * </ul>
  */
 @Component
 public class ChatPresenceSynchronizer {
 
-    static final Duration MERGE_INTERVAL = Duration.ofSeconds(1);
+    private static final Duration MAX_MERGE_INTERVAL = Duration.ofSeconds(1);
 
     private static final Logger log = LoggerFactory.getLogger(ChatPresenceSynchronizer.class);
 
@@ -49,12 +49,13 @@ public class ChatPresenceSynchronizer {
     private boolean storeFailing;
 
     @Autowired
-    ChatPresenceSynchronizer(ChatPresenceTracker tracker, ChatPresenceStore store, BroadcastQueryApi broadcasts) {
+    ChatPresenceSynchronizer(ChatPresenceTracker tracker, ChatPresenceStore store, BroadcastQueryApi broadcasts,
+                             ChatPresenceProperties properties) {
         this(tracker, store, broadcasts, new ScheduledThreadPoolExecutor(1, task -> {
             Thread thread = new Thread(task, "chat-presence");
             thread.setDaemon(true);
             return thread;
-        }), MERGE_INTERVAL);
+        }), mergeInterval(properties.refreshInterval()));
     }
 
     ChatPresenceSynchronizer(ChatPresenceTracker tracker, ChatPresenceStore store, BroadcastQueryApi broadcasts,
@@ -82,6 +83,11 @@ public class ChatPresenceSynchronizer {
     @PreDestroy
     void stop() {
         executor.shutdownNow();
+    }
+
+    /** 병합 때문에 갱신이 설정한 주기보다 늦게 돌지 않게 한다. 아주 짧은 설정에서 만료 전 갱신까지 보장하지는 않는다. */
+    static Duration mergeInterval(Duration refreshInterval) {
+        return refreshInterval.compareTo(MAX_MERGE_INTERVAL) < 0 ? refreshInterval : MAX_MERGE_INTERVAL;
     }
 
     private void schedule() {

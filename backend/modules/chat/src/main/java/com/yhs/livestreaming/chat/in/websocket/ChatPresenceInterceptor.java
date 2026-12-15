@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.chat.in.websocket;
 
 import com.yhs.livestreaming.chat.app.ChatPresenceService;
+import com.yhs.livestreaming.chat.app.ChatPresenceTracker;
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Connection;
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Registrations;
 import java.util.Map;
@@ -17,11 +18,18 @@ import org.springframework.messaging.support.ExecutorChannelInterceptor;
 /**
  * Simple Broker가 구독·해제·종료 프레임을 처리한 뒤 접속 상태에 알린다(CH-D044). {@code receipt} 헤더와 관계없다. 인가에서 거부된 프레임은
  * 브로커까지 오지 않고, 처리 순서가 바뀌거나 브로커가 프레임을 무시해도 registry의 등록 여부로 판단하므로 잘못 세지 않는다.
+ *
+ * <p>개인 오류 큐({@code /user/queue/errors}) 구독은 Spring이 세션별 이름으로 바꿔 {@code brokerChannel}로 보낸다. 그 구독이 쓰는 ID를 Topic에
+ * 다시 쓴 경우를 가려내려고 그 채널에도 건다(해제·종료는 인바운드 채널로만 온다).
  */
 class ChatPresenceInterceptor implements ExecutorChannelInterceptor {
 
     /** 세션 속성 이름. 값은 {@link Connection}. 세션과 함께 사라진다. */
     private static final String CONNECTION = ChatPresenceInterceptor.class.getName() + ".CONNECTION";
+
+    /** 개인 오류 큐가 브로커에 등록될 때의 이름({@code DefaultUserDestinationResolver}). 뒤에 WebSocket 세션 ID가 붙는다. */
+    private static final String SESSION_ERRORS_PREFIX =
+            ChatMessageAuthorizationManager.PERSONAL_ERRORS.substring("/user".length()) + "-user";
 
     private final ChatPresenceService presence;
 
@@ -46,13 +54,20 @@ class ChatPresenceInterceptor implements ExecutorChannelInterceptor {
             return;
         }
         String sessionId = SimpMessageHeaderAccessor.getSessionId(headers);
+        String sessionErrors = SESSION_ERRORS_PREFIX + sessionId;
         Registrations registrations = (broadcastId, id) -> BrokerSubscriptions.registered(broker,
-                ChatMessageAuthorizationManager.TOPIC_PREFIX + broadcastId, sessionId, id);
+                broadcastId == ChatPresenceTracker.OTHER_DESTINATION ? sessionErrors
+                        : ChatMessageAuthorizationManager.TOPIC_PREFIX + broadcastId, sessionId, id);
         if (type == SimpMessageType.UNSUBSCRIBE) {
             presence.unsubscribed(connection(headers), subscriptionId, registrations);
             return;
         }
-        Long broadcastId = broadcastId(SimpMessageHeaderAccessor.getDestination(headers));
+        String destination = SimpMessageHeaderAccessor.getDestination(headers);
+        if (sessionErrors.equals(destination)) {
+            presence.subscribedElsewhere(connection(headers), subscriptionId, registrations);
+            return;
+        }
+        Long broadcastId = broadcastId(destination);
         if (broadcastId != null) {
             presence.subscribed(connection(headers), subscriptionId, broadcastId, registrations);
         }
