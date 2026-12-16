@@ -1,0 +1,156 @@
+package chatload;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.WebSocket;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 부하용 STOMP 연결 하나. 받은 프레임을 저장하지 않고 {@link Listener}에 바로 넘긴다. 프레임은 호출 동안만 유효한 글자열이고, 수신 시각은 마지막
+ * 조각이 온 때의 {@link System#nanoTime()}이다. 화면처럼 10초 간격 heartbeat를 협상하며 보내는 일은 호출자가 한다.
+ */
+final class StompConnection implements WebSocket.Listener {
+
+    interface Listener {
+
+        /** MESSAGE 프레임. */
+        void message(StompConnection connection, CharSequence frame, long nanos);
+
+        /** 요청하지 않은 ERROR 프레임, 전송 실패, 연결 종료. 같은 연결에서 여러 번 올 수 있다. */
+        void failure(StompConnection connection, boolean disconnected, String detail);
+    }
+
+    private static final Duration WAIT = Duration.ofSeconds(15);
+
+    final int index;
+    private final Listener listener;
+    private final StringBuilder partial = new StringBuilder();
+    private final CompletableFuture<Void> connected = new CompletableFuture<>();
+    private volatile CompletableFuture<Void> receipt = new CompletableFuture<>();
+    private volatile boolean closing;
+    private volatile boolean lost;
+    private WebSocket socket;
+    /** JDK WebSocket은 앞 전송이 끝나기 전에 다시 보낼 수 없어 이어 붙인다. */
+    private CompletableFuture<?> lastSend = CompletableFuture.completedFuture(null);
+
+    private StompConnection(int index, Listener listener) {
+        this.index = index;
+        this.listener = listener;
+    }
+
+    /** 연결하고 CONNECTED를 받을 때까지 기다린다. {@code accessCookie}가 null이면 비로그인이다. */
+    static StompConnection open(HttpClient http, int port, int index, String csrf, String accessCookie,
+                                String clientIp, Listener listener) throws Exception {
+        StompConnection connection = new StompConnection(index, listener);
+        connection.socket = http.newWebSocketBuilder().connectTimeout(WAIT)
+                .header("Origin", LoadEnvironment.ORIGIN)
+                .header("Cookie", "XSRF-TOKEN=" + csrf + (accessCookie == null ? "" : "; " + accessCookie))
+                .header("X-Forwarded-For", clientIp)
+                .buildAsync(URI.create("ws://127.0.0.1:" + port + "/ws/chat"), connection)
+                .get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        connection.send("CONNECT\naccept-version:1.2\nhost:localhost\nheart-beat:10000,10000\nX-XSRF-TOKEN:" + csrf
+                + "\n\n\0");
+        connection.connected.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        return connection;
+    }
+
+    /** 구독하고 등록 확인(RECEIPT, CH-D041)을 기다린다. */
+    void subscribeConfirmed(String id, String destination) throws Exception {
+        receipt = new CompletableFuture<>();
+        send("SUBSCRIBE\nid:" + id + "\ndestination:" + destination + "\nreceipt:" + id + "\n\n\0");
+        receipt.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+    }
+
+    void subscribe(String id, String destination) {
+        send("SUBSCRIBE\nid:" + id + "\ndestination:" + destination + "\n\n\0");
+    }
+
+    void unsubscribe(String id) {
+        send("UNSUBSCRIBE\nid:" + id + "\n\n\0");
+    }
+
+    void chat(long broadcastId, String body) {
+        send("SEND\ndestination:/app/chat/" + broadcastId + "/send\ncontent-type:application/json\n\n" + body + "\0");
+    }
+
+    void heartbeat() {
+        if (!lost) {
+            send("\n");
+        }
+    }
+
+    boolean isOpen() {
+        return !lost;
+    }
+
+    /** 측정이 끝나 끊는다. 이 뒤의 종료는 실패로 알리지 않는다. */
+    void close() {
+        closing = true;
+        socket.abort();
+    }
+
+    private synchronized void send(String frame) {
+        lastSend = lastSend.thenCompose(previous -> socket.sendText(frame, true)).whenComplete((sent, failure) -> {
+            if (failure != null) {
+                lost("send: " + failure.getClass().getSimpleName());
+            }
+        });
+    }
+
+    private void lost(String detail) {
+        if (closing || lost) {
+            return;
+        }
+        lost = true;
+        IllegalStateException cause = new IllegalStateException(detail);
+        connected.completeExceptionally(cause);
+        receipt.completeExceptionally(cause);
+        listener.failure(this, true, detail);
+    }
+
+    @Override
+    public void onOpen(WebSocket webSocket) {
+        webSocket.request(1);
+    }
+
+    @Override
+    public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+        if (!last) {
+            partial.append(data);
+        } else if (partial.length() == 0) {
+            frame(data, System.nanoTime());
+        } else {
+            partial.append(data);
+            frame(partial, System.nanoTime());
+            partial.setLength(0);
+        }
+        webSocket.request(1);
+        return null;
+    }
+
+    private void frame(CharSequence frame, long nanos) {
+        switch (frame.charAt(0)) {
+            case 'M' -> listener.message(this, frame, nanos);
+            case 'R' -> receipt.complete(null);
+            case 'C' -> connected.complete(null);
+            case '\n' -> {
+                // 서버 heartbeat
+            }
+            default -> listener.failure(this, false, frame.toString().lines().limit(2).toList().toString());
+        }
+    }
+
+    @Override
+    public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+        lost("close " + statusCode);
+        return null;
+    }
+
+    @Override
+    public void onError(WebSocket webSocket, Throwable error) {
+        lost("error: " + error.getClass().getSimpleName());
+    }
+}

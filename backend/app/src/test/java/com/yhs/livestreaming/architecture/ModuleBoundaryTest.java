@@ -16,7 +16,9 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
 import com.yhs.livestreaming.architecture.fixture.AllowedMemberConsumer;
 import com.yhs.livestreaming.architecture.fixture.AllowedBroadcastConsumer;
+import com.yhs.livestreaming.architecture.fixture.AllowedChatConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenBroadcastConsumer;
+import com.yhs.livestreaming.architecture.fixture.ForbiddenChatConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenMemberConsumer;
 import com.yhs.livestreaming.broadcast.app.BroadcastRepository;
 import com.yhs.livestreaming.broadcast.app.BroadcastService;
@@ -28,6 +30,8 @@ import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
 import com.yhs.livestreaming.broadcast.in.archfixture.ReadingEntry;
 import com.yhs.livestreaming.broadcast.in.archfixture.RepositoryAccessingEntry;
 import com.yhs.livestreaming.broadcast.in.archfixture.StateChangingEntry;
+import com.yhs.livestreaming.chat.app.api.archfixture.PublicChatContract;
+import com.yhs.livestreaming.chat.domain.ChatMessage;
 import com.yhs.livestreaming.comment.domain.Comment;
 import com.yhs.livestreaming.global.archfixture.ForbiddenGlobalDependency;
 import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
@@ -66,6 +70,13 @@ class ModuleBoundaryTest {
             .should().dependOnClassesThat(resideInAPackage(BASE + ".broadcast..")
                     .and(not(resideInAPackage(BASE + ".broadcast.app.api.."))))
             .as("broadcast 밖의 코드는 broadcast.app.api 패키지만 참조한다(G-D015)");
+
+    /** chat 밖의 코드는 chat 중 공개 패키지만 참조한다(G-D015, CH-T037). 지금은 chat 공개 계약이 없어 허용되는 참조도 없다. */
+    static final ArchRule ONLY_CHAT_PUBLIC_API = noClasses()
+            .that().resideOutsideOfPackage(BASE + ".chat..")
+            .should().dependOnClassesThat(resideInAPackage(BASE + ".chat..")
+                    .and(not(resideInAPackage(BASE + ".chat.app.api.."))))
+            .as("chat 밖의 코드는 chat.app.api 패키지만 참조한다(G-D015)");
 
     static final ArchRule BROADCAST_PUBLIC_API_IS_SELF_CONTAINED = noClasses()
             .that().resideInAPackage(BASE + ".broadcast.app.api..")
@@ -150,6 +161,8 @@ class ModuleBoundaryTest {
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain( // BC-D072 규칙 대상(패키지 전용 클래스라 이름으로 확인)
                 BASE + ".broadcast.in.ManageBroadcastViewController")).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(BASE + ".broadcast.in.ApiV1BroadcastController")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ChatMessage.class)).isTrue(); // CH-T037 chat 운영 코드
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ForbiddenChatConsumer.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(Comment.class)).isTrue(); // CM-T030 comment 운영 코드
     }
 
@@ -201,6 +214,21 @@ class ModuleBoundaryTest {
         assertThatThrownBy(() -> BROADCAST_PUBLIC_API_IS_SELF_CONTAINED.check(leaky)).isInstanceOf(AssertionError.class)
                 .hasMessageContaining(LeakyBroadcastContract.class.getName());
         assertThatCode(() -> BROADCAST_PUBLIC_API_IS_SELF_CONTAINED.check(clean)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void otherModulesUseOnlyTheChatPublicApi() { // CH-T037(CH-W12)
+        ONLY_CHAT_PUBLIC_API.check(PRODUCTION);
+    }
+
+    @Test
+    void ruleCatchesAReferenceToChatInternals() {
+        JavaClasses forbidden = new ClassFileImporter().importClasses(ForbiddenChatConsumer.class, ChatMessage.class);
+        JavaClasses allowed = new ClassFileImporter().importClasses(AllowedChatConsumer.class, PublicChatContract.class);
+
+        assertThatThrownBy(() -> ONLY_CHAT_PUBLIC_API.check(forbidden)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(ForbiddenChatConsumer.class.getName());
+        assertThatCode(() -> ONLY_CHAT_PUBLIC_API.check(allowed)).doesNotThrowAnyException();
     }
 
     @Test
