@@ -35,6 +35,7 @@
 - Frontend 협의 안건(Issue #13에서 FE 코드는 고치지 않음): FE-D014·FE-U04(XSRF 헤더 사용과 `GET /api/v1/auth/csrf` 호출, G-D014), FE-U02(쿠키 이름·오류 코드, MB-D011~D013), FE-U08(`status=OTP_REQUIRED`, MB-D015).
 - 외부 공개 전 결정: ~~[MB-U06](decisions.md#2-미결) 신뢰 프록시·클라이언트 IP~~ — 정책 확정([MB-D050~MB-D052](decisions.md#1-확정-결정), Issue #140, 구현·검증은 MB-W23), [MB-U04](decisions.md#2-미결) 키 교체·복구.
 - 배포 전 확인(MB-W23, [MB-U12](decisions.md#2-미결)): MB-U06 해소는 운영 보안 검증 완료가 아니다. 운영 환경의 외부 공개 전에 운영 신뢰 프록시 대역 값을 정하고, 실제 클라이언트 IP 보존과 신뢰 프록시 경계를 운영 구조에서 따로 실측한다. 실측 환경의 루프백 신뢰 경계([ST-D056](../streaming/decisions.md#1-확정-결정))는 운영에 그대로 쓰지 않는다.
+- 클라이언트 IP 판정 공개 계약([MB-D053](decisions.md#1-확정-결정)): chat [CH-W14](../chat/PROGRESS.md#1-작업-상태)(Issue #180)에서 구현했고 상태도 그 행이 원본이다. 연결 제한도 MB-U12의 운영 신뢰 프록시 값에 영향을 받는다.
 - ~~범위 밖 미결 [MB-U07](decisions.md#2-미결) 모든 기기 로그아웃·회원별 세션 색인·정지 시 즉시 폐기~~ — 해소(BE-09 MB-D032~D035, BE-10 MB-D036~D040 확정, 2026-11-29).
 - Frontend 협의 안건: FE-U02(Refresh 호출 시점·FE-D007과의 관계, `AUTH_REFRESH_INVALID`, MB-D020~D022). Issue #17에서 FE 문서·코드는 고치지 않는다.
 - ~~범위 밖 미결 [MB-U08](decisions.md#2-미결) 기존 LOCAL 회원의 Google 계정 연결~~ — 해소(미지원 확정, [MB-D044](decisions.md#1-확정-결정), Issue #49).

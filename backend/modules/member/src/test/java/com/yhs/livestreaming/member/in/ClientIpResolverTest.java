@@ -2,12 +2,14 @@ package com.yhs.livestreaming.member.in;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.yhs.livestreaming.member.app.api.ClientIpApi;
 import com.yhs.livestreaming.member.app.limit.ClientAddress;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.IntStream;
@@ -170,6 +172,36 @@ class ClientIpResolverTest {
         resolver.resolve(request(PROXY, "bad-value"));
         assertThat(count(output, "사유=INVALID_VALUE")).isEqualTo(2);
         assertThat(output.getAll()).contains("억제 50건");
+    }
+
+    // ---- MB-T144: 다른 모듈용 공개 계약(MB-D053)
+
+    @Test
+    void publicContractGivesTheSameSubjectAsTheRequestBasedResolution() {
+        ClientIpResolver resolver = resolver(PROXY, "10.10.0.0/16");
+        ClientIpApi api = resolver;
+        String[][] cases = { // 직접 연결한 주소, X-Forwarded-For 줄들
+            {PROXY}, {PROXY, CLIENT}, {PROXY, "203.0.113.1", CLIENT + ", 10.10.1.1"}, {PROXY, "unknown"},
+            {"192.0.2.50", CLIENT}, {PROXY, "2001:db8:aa:bb::1"}, {PROXY, "::ffff:198.51.100.23"},
+            {"2001:db8:aa:bb::1"}, {"fe80::1%eth0"},
+        };
+        for (String[] c : cases) {
+            String[] lines = Arrays.copyOfRange(c, 1, c.length);
+            assertThat(api.rateLimitSubject(c[0], List.of(lines))).as(String.join(" | ", c)).isNotBlank()
+                    .isEqualTo(resolver.resolve(request(c[0], lines)).rateLimitSubject());
+        }
+    }
+
+    @Test
+    void publicContractAppliesTrustAndNormalizationRules() {
+        ClientIpApi api = resolver(PROXY);
+
+        assertThat(api.rateLimitSubject("192.0.2.50", List.of(CLIENT))).isEqualTo("192.0.2.50"); // 신뢰하지 않는 주소
+        assertThat(api.rateLimitSubject(PROXY, List.of("203.0.113.1, " + CLIENT))).isEqualTo(CLIENT);
+        assertThat(api.rateLimitSubject(PROXY, List.of("2001:db8:aa:bb::1")))
+                .isEqualTo(api.rateLimitSubject(PROXY, List.of("2001:db8:aa:bb:ffff::2")))
+                .isNotEqualTo(api.rateLimitSubject(PROXY, List.of("2001:db8:aa:bc::1")));
+        assertThat(api.rateLimitSubject(PROXY, List.of("::ffff:198.51.100.23"))).isEqualTo(CLIENT);
     }
 
     // ---- 도우미

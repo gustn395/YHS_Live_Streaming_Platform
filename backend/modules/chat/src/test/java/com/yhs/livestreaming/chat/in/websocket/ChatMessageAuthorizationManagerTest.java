@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.yhs.livestreaming.chat.app.ChatSubscriptionService;
@@ -15,9 +16,15 @@ import com.yhs.livestreaming.global.auth.LoginSessionStatus;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -42,11 +49,13 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 class ChatMessageAuthorizationManagerTest {
 
     private static final Instant NOW = Instant.parse("2026-12-14T10:00:00Z");
+    private static final int MAX_SUBSCRIPTIONS = 3;
 
     private final ChatSubscriptionService subscriptions = mock(ChatSubscriptionService.class);
     private final ChatSendAuthenticationCheck sendCheck = new ChatSendAuthenticationCheck(
             (sessionId, memberId) -> LoginSessionStatus.ACTIVE, Clock.fixed(NOW, ZoneOffset.UTC));
-    private final ChatMessageAuthorizationManager manager = new ChatMessageAuthorizationManager(subscriptions, sendCheck);
+    private final ChatMessageAuthorizationManager manager = new ChatMessageAuthorizationManager(subscriptions, sendCheck,
+            MAX_SUBSCRIPTIONS, new ChatLimitWarnings(Clock.fixed(NOW, ZoneOffset.UTC)));
 
     private final Map<String, Object> session = new HashMap<>();
 
@@ -61,9 +70,13 @@ class ChatMessageAuthorizationManagerTest {
     }
 
     private Message<byte[]> frame(StompCommand command, String destination) {
+        return frame(command, destination, session);
+    }
+
+    private static Message<byte[]> frame(StompCommand command, String destination, Map<String, Object> attributes) {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(command);
         accessor.setSessionId("ws-1");
-        accessor.setSessionAttributes(session);
+        accessor.setSessionAttributes(attributes);
         if (destination != null) {
             accessor.setDestination(destination);
         }
@@ -187,6 +200,87 @@ class ChatMessageAuthorizationManagerTest {
         connect();
 
         assertThat(granted(ANONYMOUS, frame(StompCommand.UNSUBSCRIBE, null))).isTrue();
+    }
+
+    // ---- CH-T050: 연결당 누적 구독 제한(CH-D054)
+
+    @Test
+    void subscriptionsBeyondTheLimitAreRejectedWithoutLookup() {
+        given(subscriptions.isSubscribable(7L)).willReturn(true);
+        connect();
+        for (int i = 0; i < MAX_SUBSCRIPTIONS; i++) {
+            assertThat(granted(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/topic/chat/7"))).isTrue();
+        }
+
+        assertRejected(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/topic/chat/7"), "COMMON_TOO_MANY_REQUESTS");
+        assertRejected(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/topic/chat/7"), "COMMON_TOO_MANY_REQUESTS");
+        verify(subscriptions, times(MAX_SUBSCRIPTIONS)).isSubscribable(7L);
+    }
+
+    @Test
+    void personalErrorQueueAndRejectedSubscriptionsAlsoCount() {
+        given(subscriptions.isSubscribable(8L)).willReturn(false);
+        connect();
+        assertThat(granted(member(), frame(StompCommand.SUBSCRIBE, "/user/queue/errors"))).isTrue();
+        assertRejected(member(), frame(StompCommand.SUBSCRIBE, "/topic/chat/8"), "AUTH_ACCESS_DENIED"); // 없는 방송
+        assertRejected(member(), frame(StompCommand.SUBSCRIBE, null), "AUTH_ACCESS_DENIED"); // 허용 밖 경로
+
+        assertRejected(member(), frame(StompCommand.SUBSCRIBE, "/user/queue/errors"), "COMMON_TOO_MANY_REQUESTS");
+    }
+
+    @Test
+    void unsubscribingOrSendingConnectAgainDoesNotGiveTheCountBack() {
+        given(subscriptions.isSubscribable(7L)).willReturn(true);
+        connect();
+        for (int i = 0; i < MAX_SUBSCRIPTIONS; i++) {
+            assertThat(granted(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/topic/chat/7"))).isTrue();
+            assertThat(granted(ANONYMOUS, frame(StompCommand.UNSUBSCRIBE, null))).isTrue();
+        }
+        connect();
+
+        assertRejected(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/topic/chat/7"), "COMMON_TOO_MANY_REQUESTS");
+    }
+
+    @Test
+    void missingCounterOnAConnectedSessionIsRejectedInsteadOfStartingOver() { // 셀 수 없으면 허용하지 않는다
+        given(subscriptions.isSubscribable(7L)).willReturn(true);
+        session.put(ChatMessageAuthorizationManager.CONNECTED_ATTRIBUTE, Boolean.TRUE);
+
+        assertRejected(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/topic/chat/7"), "AUTH_ACCESS_DENIED");
+        verify(subscriptions, never()).isSubscribable(anyLong());
+    }
+
+    @Test
+    void concurrentSubscriptionsOfOneConnectionNeverExceedTheLimit() throws Exception {
+        given(subscriptions.isSubscribable(7L)).willReturn(true);
+        int threads = 12;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            for (int round = 0; round < 200; round++) {
+                Map<String, Object> attributes = new ConcurrentHashMap<>();
+                manager.authorize(() -> ANONYMOUS, frame(StompCommand.CONNECT, null, attributes));
+                CyclicBarrier start = new CyclicBarrier(threads);
+                List<Future<Boolean>> results = new ArrayList<>();
+                for (int i = 0; i < threads; i++) {
+                    results.add(pool.submit(() -> {
+                        start.await();
+                        try {
+                            return granted(ANONYMOUS, frame(StompCommand.SUBSCRIBE, "/topic/chat/7", attributes));
+                        } catch (ChatStompRejectedException rejected) {
+                            assertThat(rejected.code()).isEqualTo("COMMON_TOO_MANY_REQUESTS");
+                            return false;
+                        }
+                    }));
+                }
+                int allowed = 0;
+                for (Future<Boolean> result : results) {
+                    allowed += result.get() ? 1 : 0;
+                }
+                assertThat(allowed).isEqualTo(MAX_SUBSCRIPTIONS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test

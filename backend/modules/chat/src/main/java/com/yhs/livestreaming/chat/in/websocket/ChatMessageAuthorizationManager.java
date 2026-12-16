@@ -25,7 +25,8 @@ import org.springframework.security.core.Authentication;
  *         CONNECT에만 붙는다.</li>
  *     <li>DISCONNECT·heartbeat: Destination 검사 없이 허용한다.</li>
  *     <li>그 밖의 프레임은 CONNECT 통과 뒤에만 받는다. UNSUBSCRIBE는 Destination 검사 없이 허용한다.</li>
- *     <li>SUBSCRIBE: {@code /topic/chat/{id}}(1 이상 정수)이고 방송이 있을 때만. 비로그인 연결도 된다. 개인 오류 큐
+ *     <li>SUBSCRIBE: 먼저 연결당 누적 횟수를 센다(CH-D054). 아래 검사에서 거부될 구독도 세고, 상한을 넘으면 방송을 조회하지 않는다. 그다음
+ *         {@code /topic/chat/{id}}(1 이상 정수)이고 방송이 있을 때만. 비로그인 연결도 된다. 개인 오류 큐
  *         {@code /user/queue/errors}는 로그인 연결만(CH-D022 (5)).</li>
  *     <li>SEND: {@code /app/chat/{id}/send}이고 로그인 연결이며 재검증({@link ChatSendAuthenticationCheck})을 통과할 때만.</li>
  *     <li>Destination 없는 SEND·SUBSCRIBE, 개인 오류 큐 밖의 {@code /user/**}, 지원하지 않는 명령(ACK·NACK·BEGIN·COMMIT·ABORT)은
@@ -38,6 +39,10 @@ class ChatMessageAuthorizationManager implements AuthorizationManager<Message<?>
 
     static final String CONNECTED_ATTRIBUTE = ChatMessageAuthorizationManager.class.getName() + ".CONNECTED";
 
+    /** 세션 속성 이름. 값은 {@link SubscriptionCounter}. */
+    private static final String SUBSCRIPTION_COUNT =
+            ChatMessageAuthorizationManager.class.getName() + ".SUBSCRIPTION_COUNT";
+
     static final String TOPIC_PREFIX = "/topic/chat/";
     /** 채팅 Topic. 구독 등록 확인({@link ChatSubscriptionReceiptInterceptor})와 접속 집계({@link ChatPresenceInterceptor})도 같은 규칙을 쓴다. */
     static final Pattern TOPIC = Pattern.compile(TOPIC_PREFIX + "([1-9][0-9]{0,18})");
@@ -48,10 +53,15 @@ class ChatMessageAuthorizationManager implements AuthorizationManager<Message<?>
 
     private final ChatSubscriptionService subscriptions;
     private final ChatSendAuthenticationCheck sendCheck;
+    private final int maxSubscriptions;
+    private final ChatLimitWarnings warnings;
 
-    ChatMessageAuthorizationManager(ChatSubscriptionService subscriptions, ChatSendAuthenticationCheck sendCheck) {
+    ChatMessageAuthorizationManager(ChatSubscriptionService subscriptions, ChatSendAuthenticationCheck sendCheck,
+                                    int maxSubscriptions, ChatLimitWarnings warnings) {
         this.subscriptions = subscriptions;
         this.sendCheck = sendCheck;
+        this.maxSubscriptions = maxSubscriptions;
+        this.warnings = warnings;
     }
 
     @Override
@@ -65,6 +75,8 @@ class ChatMessageAuthorizationManager implements AuthorizationManager<Message<?>
             throw denied();
         }
         if (type == SimpMessageType.CONNECT) {
+            // 통과 표시보다 먼저 둔다. CONNECT를 다시 보내도 새로 세지 않는다
+            session.putIfAbsent(SUBSCRIPTION_COUNT, new SubscriptionCounter());
             session.put(CONNECTED_ATTRIBUTE, Boolean.TRUE);
             return GRANTED;
         }
@@ -76,6 +88,7 @@ class ChatMessageAuthorizationManager implements AuthorizationManager<Message<?>
             return GRANTED;
         }
         if (type == SimpMessageType.SUBSCRIBE) {
+            countSubscription(session);
             if (PERSONAL_ERRORS.equals(destination)) {
                 if (!loggedIn(authentication.get())) {
                     throw denied();
@@ -94,6 +107,17 @@ class ChatMessageAuthorizationManager implements AuthorizationManager<Message<?>
             return GRANTED;
         }
         throw denied();
+    }
+
+    /** CONNECT를 통과한 연결에는 카운터가 반드시 있다. 없으면 셀 수 없으므로 새로 만들지 않고 거부한다. */
+    private void countSubscription(Map<String, Object> session) {
+        if (!(session.get(SUBSCRIPTION_COUNT) instanceof SubscriptionCounter counter)) {
+            throw denied();
+        }
+        if (!counter.tryCount(maxSubscriptions)) {
+            warnings.warn(ChatLimitWarnings.Reason.SUBSCRIPTION_LIMIT);
+            throw new ChatStompRejectedException(CommonErrorCode.TOO_MANY_REQUESTS);
+        }
     }
 
     private static OptionalLong broadcastId(Pattern pattern, String destination) {
