@@ -25,12 +25,14 @@ let subscriptionSeq = 0;
 /**
  * 연결 상태. `connected`는 Topic 구독의 RECEIPT를 받은 상태다(CH-D041). 놓친 메시지의 복구가 끝났다는 뜻은 아니다.
  * `ended`는 이 연결이 끝난 것이고 여기서 다시 열지 않는다(다시 여는 것은 useChatConnection): 토큰 획득 실패, 서버 ERROR 프레임(code,
- * stomp-protocol 4장), 예상하지 못한 끊김과 시간 초과(connection-lost). 호출한 쪽이 닫은 뒤에는 상태를 알리지 않는다.
+ * stomp-protocol 4장), CONNECTED 전의 끊김과 시간 초과(connect-failed), 그 뒤의 끊김과 시간 초과(connection-lost). 브라우저는 핸드셰이크의
+ * HTTP 상태를 알려 주지 않으므로 IP별 연결 제한(429)도 connect-failed다(FE-D173). 처음 알린 원인만 남고, 호출한 쪽이 닫은 뒤에는 상태를
+ * 알리지 않는다.
  */
 export type ChatConnectionState =
   | { status: 'connecting' }
   | { status: 'connected' }
-  | { status: 'ended'; cause: 'csrf-unavailable' | 'connection-lost' }
+  | { status: 'ended'; cause: 'csrf-unavailable' | 'connect-failed' | 'connection-lost' }
   | { status: 'ended'; cause: 'server-error'; code: string | null };
 
 export interface ChatConnectionOptions {
@@ -71,6 +73,8 @@ export function openChatConnection({ client, broadcastId, onEvent, onStateChange
   let ended = false;
   let stomp: Client | null = null;
   let subscriptions: StompSubscription[] = [];
+  /** CONNECTED를 받았다. */
+  let accepted = false;
   let confirmed = false;
   let receiptTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -111,6 +115,7 @@ export function openChatConnection({ client, broadcastId, onEvent, onStateChange
       debug: () => {},
       onConnect: () => {
         if (closed || ended || stomp === null) return;
+        accepted = true;
         if (onSendError !== undefined) {
           subscriptions.push(
             stomp.subscribe('/user/queue/errors', (frame) => {
@@ -145,7 +150,7 @@ export function openChatConnection({ client, broadcastId, onEvent, onStateChange
         end({ status: 'ended', cause: 'server-error', code: frame.headers.message ?? null });
       },
       onWebSocketClose: () => {
-        end({ status: 'ended', cause: 'connection-lost' });
+        end({ status: 'ended', cause: accepted ? 'connection-lost' : 'connect-failed' });
       },
     });
     stomp.activate();

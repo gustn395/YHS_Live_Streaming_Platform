@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createApiClient } from '../../shared/api/apiClient';
 import { isApiError } from '../../shared/api/apiError';
 import { server } from '../../test/msw/server';
-import { deleteChatMessage, fetchChatHistory } from './chatApi';
+import { deleteChatMessage, fetchChatConnectionCount, fetchChatHistory } from './chatApi';
 
 // FE-T104: 기록 조회는 공통 REST Client로 부르고(FE-D007) 응답 형식은 CH-D012 (4)다.
 const ITEM = {
@@ -93,6 +93,28 @@ describe('fetchChatHistory', () => {
     );
 
     expect(await failureOf(fetchChatHistory(createApiClient(), 10))).toMatchObject({ kind: 'http', status: 404 });
+  });
+});
+
+// FE-T108: 접속자 수 조회(CH-D047·CH-D048)
+describe('fetchChatConnectionCount', () => {
+  const COUNT = `${CHATS}/connections`;
+
+  it.each([0, 12, null])('공개 GET의 connectionCount(%s)를 돌려준다', async (connectionCount) => {
+    server.use(http.get(COUNT, () => HttpResponse.json({ broadcastId: 10, connectionCount })));
+    await expect(fetchChatConnectionCount(createApiClient(), 10)).resolves.toBe(connectionCount);
+  });
+
+  it.each<[string, unknown]>([
+    ['다른 방송', { broadcastId: 11, connectionCount: 1 }],
+    ['값 없음', { broadcastId: 10 }],
+    ['음수', { broadcastId: 10, connectionCount: -1 }],
+    ['소수', { broadcastId: 10, connectionCount: 1.5 }],
+    ['문자열', { broadcastId: 10, connectionCount: '1' }],
+    ['본문이 객체가 아님', null],
+  ])('응답 형식 오류(%s)는 공통 오류 invalid-response다', async (_name, body) => {
+    server.use(http.get(COUNT, () => HttpResponse.json(body as never)));
+    expect((await failureOf(fetchChatConnectionCount(createApiClient(), 10))).kind).toBe('invalid-response');
   });
 });
 

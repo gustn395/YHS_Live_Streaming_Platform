@@ -283,6 +283,37 @@ describe('끊김·서버 오류(이 연결은 다시 열지 않는다)', () => {
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
+  it('CONNECTED 전에 닫히면 connect-failed로 알린다(브라우저는 핸드셰이크 거부의 HTTP 상태를 알려 주지 않는다)', async () => {
+    vi.useFakeTimers();
+    const { states } = open();
+    (await socket()).serverClose(1006);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(states).toEqual([{ status: 'connecting' }, { status: 'ended', cause: 'connect-failed' }]);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('CONNECTED 전의 ERROR도 code를 알리고, 뒤이은 닫힘이 원인을 바꾸지 않는다', async () => {
+    vi.useFakeTimers();
+    const { states } = open();
+    const ws = await socket();
+    ws.open();
+    ws.receive(stompFrame('ERROR', { message: 'AUTH_CSRF_INVALID' }));
+    ws.serverClose(1002);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(states).toEqual([{ status: 'connecting' }, { status: 'ended', cause: 'server-error', code: 'AUTH_CSRF_INVALID' }]);
+  });
+
+  it('CONNECTED 뒤 구독 확인 전에 닫히면 connection-lost다', async () => {
+    vi.useFakeTimers();
+    const { states } = open();
+    const ws = await socket();
+    ws.open();
+    ws.receive(CONNECTED);
+    ws.serverClose(1006);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(states).toEqual([{ status: 'connecting' }, { status: 'ended', cause: 'connection-lost' }]);
+  });
+
   it('예상하지 못한 닫힘은 connection-lost로 알리고 다시 연결하지 않는다', async () => {
     vi.useFakeTimers();
     const { ws, states } = await connected();
@@ -316,7 +347,7 @@ describe('시간 제한과 구독 확인', () => {
     expect(states).toEqual([{ status: 'connecting' }]);
     await vi.advanceTimersByTimeAsync(1_000);
 
-    expect(states.at(-1)).toEqual(LOST);
+    expect(states.at(-1)).toEqual({ status: 'ended', cause: 'connect-failed' });
     expect(ws.closeCalls).toBeGreaterThan(0);
     ws.receive(CONNECTED);
     expect(ws.commands()).not.toContain('SUBSCRIBE');

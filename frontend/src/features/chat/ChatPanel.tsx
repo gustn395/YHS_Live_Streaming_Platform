@@ -6,8 +6,10 @@ import type { BroadcastStatus } from '../broadcast/broadcastApi';
 import { BROADCAST_TIME_FORMAT } from '../broadcast/broadcastDisplay';
 import type { ChatMessage } from './chatApi';
 import { ChatInputArea } from './ChatComposer';
+import { ChatConnectionCount } from './ChatConnectionCount';
 import styles from './ChatPanel.module.css';
 import { CHAT_TEXT } from './chatText';
+import type { ChatConnectionView } from './useChatConnection';
 import { useChatDelete, type ChatDelete } from './useChatDelete';
 import { useChatLog } from './useChatLog';
 
@@ -79,6 +81,13 @@ const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLine
   );
 });
 
+/** 연결 안내. 멈춘 원인은 stopped 상태에만 있어, 다시 시도하거나 연결되면 더한 문구도 함께 사라진다(FE-D173 (4)). */
+function connectionNotice(connection: ChatConnectionView): string {
+  if (connection.status === 'reconnecting') return CHAT_TEXT.reconnecting;
+  if (connection.status !== 'stopped') return '';
+  return connection.connectFailed ? `${CHAT_TEXT.stopped} ${CHAT_TEXT.connectFailed}` : CHAT_TEXT.stopped;
+}
+
 export interface ChatPanelProps {
   client: ApiClient;
   broadcastId: number;
@@ -95,7 +104,7 @@ export interface ChatPanelProps {
 }
 
 /**
- * 방송 상세의 채팅 패널(FE-D147~FE-D152, 작성·삭제 FE-D155~FE-D160, 다시 연결 FE-D162~FE-D167). MemberProfileProvider 안에서 쓴다. 방송이 바뀌면 화면이 key로 새로 마운트해 쓴다.
+ * 방송 상세의 채팅 패널(FE-D147~FE-D152, 작성·삭제 FE-D155~FE-D160, 다시 연결 FE-D162~FE-D167·FE-D173, 접속자 수 FE-D170). MemberProfileProvider 안에서 쓴다. 방송이 바뀌면 화면이 key로 새로 마운트해 쓴다.
  * 맨 아래를 볼 때만 새 메시지를 따라가고 보관 제한을 적용한다. 위를 볼 때는 화면에 보이던 첫 메시지의 위치를 유지한다.
  */
 export function ChatPanel({ client, broadcastId, ownerId, status, loginHref, onStatusSignal, onBroadcastDeleted }: ChatPanelProps) {
@@ -191,7 +200,10 @@ export function ChatPanel({ client, broadcastId, ownerId, status, loginHref, onS
       }}
     >
       <div className={styles.header}>
-        <h2 className={styles.title}>{CHAT_TEXT.title}</h2>
+        <div className={styles.heading}>
+          <h2 className={styles.title}>{CHAT_TEXT.title}</h2>
+          <ChatConnectionCount client={client} broadcastId={broadcastId} ended={status === 'ENDED'} />
+        </div>
         {hasOlder && (
           <button type="button" className={styles.button} aria-disabled={older === 'loading'} onClick={pressOlder}>
             {older === 'failed' ? CHAT_TEXT.olderRetry : CHAT_TEXT.older}
@@ -216,7 +228,7 @@ export function ChatPanel({ client, broadcastId, ownerId, status, loginHref, onS
       )}
       {/* live region은 미리 두고 문구만 바꾼다. 되풀이해 읽지 않게 대기 시간과 시도 횟수는 넣지 않는다. 연결 상태와 조회 실패를 따로 안내한다(FE-D151) */}
       <p role="status" className={styles.notice}>
-        {connection.status === 'reconnecting' ? CHAT_TEXT.reconnecting : connection.status === 'stopped' ? CHAT_TEXT.stopped : ''}
+        {connectionNotice(connection)}
       </p>
       {canReconnect && (
         <button type="button" className={styles.button} onClick={pressReconnect}>

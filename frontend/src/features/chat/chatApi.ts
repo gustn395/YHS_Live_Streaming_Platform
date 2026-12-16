@@ -60,6 +60,22 @@ function parseHistory(data: unknown, status: number, broadcastId: number): ChatH
   return { items: items.map((item) => parseChatMessage(item, broadcastId)), nextCursor: nextCursor as number | null, hasNext };
 }
 
+function parseConnectionCount(data: unknown, status: number, broadcastId: number): number | null {
+  if (status !== 200 || typeof data !== 'object' || data === null) throw new Error('접속자 수 응답 형식 오류');
+  const { broadcastId: owner, connectionCount } = data as Record<string, unknown>;
+  if (owner !== broadcastId) throw new Error('방송 ID 불일치');
+  if (connectionCount !== null && !(Number.isSafeInteger(connectionCount) && (connectionCount as number) >= 0)) throw new Error('connectionCount 형식 오류');
+  return connectionCount as number | null;
+}
+
+/** 채팅 접속자 수 조회(CH-D047). 사람 수가 아니라 구독이 등록된 채팅 연결 수이고(CH-D044), null은 집계 불가다(0과 다름, CH-D048). 공개 경로다. */
+export function fetchChatConnectionCount(client: ApiClient, broadcastId: number, signal?: AbortSignal): Promise<number | null> {
+  return client.request(
+    { method: 'get', path: `/v1/broadcasts/${broadcastId}/chats/connections`, authScope: 'none', ...(signal === undefined ? {} : { signal }) },
+    (data, status) => parseConnectionCount(data, status, broadcastId),
+  );
+}
+
 /** 채팅 기록 조회(`GET /api/v1/broadcasts/{id}/chats`). 비로그인도 쓰는 공개 경로라 인증 영향 범위는 none이다(FE-D010). */
 export function fetchChatHistory(client: ApiClient, broadcastId: number, query: ChatHistoryQuery = {}, signal?: AbortSignal): Promise<ChatHistoryPage> {
   const params: Record<string, number> = {};

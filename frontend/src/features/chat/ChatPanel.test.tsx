@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../shared/api/apiError';
 import { chatMessage, createChatHarness, historyPage } from '../../test/chatHarness';
 import { FakeWebSocket } from '../../test/fakeStompSocket';
 import { ChatPanel } from './ChatPanel';
 import { CHAT_TEXT as T } from './chatText';
+import { CONNECTION_COUNT_POLL_MS } from './useChatConnectionCount';
 import { HISTORY_WAIT_MS } from './useChatLog';
 
 // FE-T105: 채팅 패널 화면(FE-D149~FE-D152). jsdom은 배치를 계산하지 않으므로 줄 높이 20px·보이는 높이 100px을 흉내 낸다. 실제 배치는 E2E-21.
@@ -196,7 +198,101 @@ describe('보관 건수 (FE-D150)', () => {
   });
 });
 
+describe('채팅 접속자 수 (FE-D170~FE-D172)', () => {
+  const basis = () => screen.queryByText(T.connectionsBasis);
+
+  it('첫 응답 전에는 숫자가 없고, 응답이 오면 제목 줄에 연결 기준과 함께 보인다. 자동으로 읽는 영역에는 넣지 않는다', async () => {
+    await open([2, 1], false);
+    expect(chat.counts.map(({ path }) => path)).toEqual(['/v1/broadcasts/7/chats/connections']);
+    expect(screen.queryByText(/^채팅 접속/)).toBeNull();
+    expect(basis()).toBeNull();
+    await chat.counts[0]!.resolve(0);
+    const shown = screen.getByText(T.connections(0));
+    expect(basis()).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: T.title }).parentElement).toContainElement(shown);
+    expect(shown.closest('[role="status"], [role="alert"], [role="log"], [aria-live]')).toBeNull();
+  });
+
+  it('정상 조회 이력이 없으면 확인 불가를, 있으면 마지막 값을 보인다', async () => {
+    await open([1], false);
+    await chat.counts[0]!.resolve(null);
+    expect(screen.getByText(T.connectionsUnknown)).toBeInTheDocument();
+    expect(basis()).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(CONNECTION_COUNT_POLL_MS));
+    await chat.counts[1]!.resolve(4);
+    await act(() => vi.advanceTimersByTimeAsync(CONNECTION_COUNT_POLL_MS));
+    await chat.counts[2]!.reject();
+    expect(screen.getByText(T.connections(4))).toBeInTheDocument();
+    expect(screen.queryByText(T.connectionsUnknown)).toBeNull();
+  });
+
+  it('조회 실패와 방송 없음 404는 채팅 연결·기록·방송 상태에 영향을 주지 않는다', async () => {
+    await open([2, 1], false);
+    await chat.counts[0]!.reject();
+    await act(() => vi.advanceTimersByTimeAsync(CONNECTION_COUNT_POLL_MS));
+    await chat.counts[1]!.reject(new ApiError({ kind: 'http', status: 404, problem: { code: 'BROADCAST_NOT_FOUND' } } as ApiError['failure']));
+    expect(screen.queryByText(/^채팅 접속/)).toBeNull();
+    expect(notices()).toEqual(['', '']);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(chat.socket().commands()).not.toContain('DISCONNECT');
+    await chat.live(3);
+    expect(texts()).toEqual(['메시지 1', '메시지 2', '메시지 3']);
+    expect(onStatusSignal).not.toHaveBeenCalled();
+    expect(onBroadcastDeleted).not.toHaveBeenCalled();
+  });
+
+  it('READY·LIVE·INTERRUPTED 전이로 요청을 더하지 않고, ENDED가 되면 숨기고 멈춘다', async () => {
+    const panel = (status: 'READY' | 'LIVE' | 'INTERRUPTED' | 'ENDED') => (
+      <ChatPanel client={chat.client} broadcastId={7} ownerId={9} status={status} loginHref="/login" onStatusSignal={onStatusSignal} onBroadcastDeleted={onBroadcastDeleted} />
+    );
+    const { rerender } = render(panel('READY'), { wrapper: chat.wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await chat.counts[0]!.resolve(3);
+    for (const status of ['LIVE', 'INTERRUPTED', 'LIVE'] as const) {
+      rerender(panel(status));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+    }
+    expect(chat.counts).toHaveLength(1);
+    expect(screen.getByText(T.connections(3))).toBeInTheDocument();
+    rerender(panel('ENDED'));
+    await act(() => vi.advanceTimersByTimeAsync(CONNECTION_COUNT_POLL_MS * 2));
+    expect(screen.queryByText(/^채팅 접속/)).toBeNull();
+    expect(chat.counts).toHaveLength(1);
+  });
+
+  it('STOMP 연결이 멈춰도 계속 조회한다', async () => {
+    await open([1], false);
+    await chat.stompError('AUTH_ACCESS_DENIED');
+    await chat.counts[0]!.resolve(2);
+    await act(() => vi.advanceTimersByTimeAsync(CONNECTION_COUNT_POLL_MS));
+    await chat.counts[1]!.resolve(1);
+    expect(notices()).toEqual([T.stopped, '']);
+    expect(screen.getByText(T.connections(1))).toBeInTheDocument();
+  });
+});
+
 describe('실패 안내 (FE-D151·FE-D152)', () => {
+  it('CONNECTED를 받지 못하고 멈추면 가능한 원인을 덧붙이고, 다시 시도하면 바로 지운다 (FE-D173)', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" onStatusSignal={onStatusSignal} onBroadcastDeleted={onBroadcastDeleted} />, { wrapper: chat.wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    for (let failures = 1; failures < 10; failures += 1) {
+      await chat.disconnect();
+      expect(notices()[0]).toBe(T.reconnecting);
+      await act(() => vi.advanceTimersByTimeAsync(Math.min(1_000 * 2 ** (failures - 1), 30_000)));
+    }
+    await chat.disconnect();
+    expect(notices()[0]).toBe(`${T.stopped} ${T.connectFailed}`);
+    fireEvent.click(button(T.reconnect)!);
+    expect(notices()[0]).toBe(T.reconnecting);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await chat.connect();
+    expect(notices()[0]).toBe('');
+    // 다음에 다른 원인으로 멈추면 이전 안내가 돌아오지 않는다
+    await chat.stompError('AUTH_ACCESS_DENIED');
+    expect(notices()[0]).toBe(T.stopped);
+  });
+
   it('연결이 끊기면 메시지를 유지하고 다시 연결하고 있음을 안내한다. 시도를 되풀이해도 문구는 그대로다', async () => {
     await open([2, 1], false);
     expect(notices()).toEqual(['', '']);
