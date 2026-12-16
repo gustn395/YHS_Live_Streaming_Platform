@@ -146,3 +146,18 @@ GitHub 공개 API로 조회한 push 실행 결과다.
 | 로컬 E2E(④ 승인 범위) | CH-FE-03과 같은 실행 조건(`vite preview` 4173), `npx playwright test --grep "E2E-(20\|21\|22\|23)"` | 리뷰 반영 뒤 코드로 4건 통과(42.7s): E2E-20 20.0s, E2E-21 5.1s, E2E-22 7.7s, E2E-23 7.4s. 리뷰 전 코드에서도 2회 모두 통과했다. 이전 `yhs-e2e` 컨테이너를 지우지 않고 다시 시작해 이전 테스트 데이터가 남은 상태였다. 끝난 뒤 컨테이너는 중지 |
 | 문서 검사 | 개인 도구 `docs_lint` | 종료 코드 1. main에도 있는 오류이고, 늘어난 것은 `docs/chat`의 `FE-` 결정 ID를 인식하지 못하는 도구 한계다. 링크 오류는 늘지 않았다. 도구는 고치지 않았다(④ 조건) |
 | 미실행 | — | 로컬 Full E2E 23건(이번 작업 한정 예외, ④ 승인. PR 13건은 PR CI, Full은 병합 뒤 main CI), 실제 서버와의 heartbeat 협상·단절 감지(서버가 0,0을 준다. #171 병합 뒤 확인), GitHub CI(PR 이후) |
+
+### 2026-12-16 CH-FE-04(Issue #172) CodeRabbit 리뷰 반영 — 기준 커밋 a6d3229 + 작업 트리(커밋 전)
+
+지적 4건 중 2건을 고치고 2건은 확정 결정과 맞는 동작이라 제외했다.
+
+| 단계 | 명령·대상 | 결과 |
+| --- | --- | --- |
+| RED·GREEN 삭제 ID | `npx vitest run src/features/chat/chatLog.test.ts` | 1건 실패(복구 중에 보관 제한으로 내려간 메시지의 삭제를 기억하지 않음) → 복구 시작 때 후보를 기준으로 고친 뒤 통과. 복구 시작 뒤 더해진 메시지가 삭제 ID에 들어가지 않는 확인을 기존 테스트에 더했고 수정 전후 모두 통과 |
+| RED·GREEN 상태 후속 조회 | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 2건 실패(진행 중이던 조회가 실패하면 후속 조회를 하지 않음) → 채팅 신호에 기존 `keepOnFailure`를 쓴 뒤 통과. 기다리는 동안 방송 삭제·화면 이탈이면 조회하지 않는 테스트 2건은 회귀 확인용이며 수정 전에도 통과 |
+| 제외: 복구 한도 초과 뒤 최신 조회 실패 | [FE-D167](decisions.md#1-확정-결정) (4)·(5)·(6) | 확인한 구간까지만 반영하고 "다시 시도"를 보이며 전송을 허용하는 것이 결정된 동작이다(`useChatLog.test.ts`의 재구성 조회 실패 테스트) |
+| 제외: 재구성 뒤 전송 결과 확인 | [FE-D166](decisions.md#1-확정-결정) (3) | 재구성 조회가 끊긴 뒤 새로 하는 최신 기록 조회 한 번이다. 결정 원문은 그 밖의 별도 조회를 필수로 정하지 않았다. 찾지 못하면 결과 미확정으로 두고 같은 `clientMessageId`로 다시 보낼 수 있다(`ChatComposer.test.tsx`의 재구성 테스트) |
+| 관련 회귀 | `npx vitest run src/features/chat src/features/broadcast`와 `BroadcastDetailPage`·`StudioPage` 테스트 | 18파일 562건 통과 |
+| 전체 검증 | `npm run lint`, `npm run typecheck`, `npx vitest run --maxWorkers=4` | 0 / 0 / 104파일 2118건 통과 |
+| 자체 리뷰(S6) 반영 뒤 재검증 | 위와 같은 명령, `npm run build` | 요구사항 지적 0건, 문서·주석 문구 2건 수정(동작 변경 없음). 0 / 0 / 104파일 2118건 통과, build 종료 코드 0 |
+| 미실행 | — | E2E(사용자 결정으로 추가 실행하지 않음), 실제 서버와의 heartbeat 협상·단절 감지(#171 병합 뒤 확인), GitHub CI(Push 이후) |

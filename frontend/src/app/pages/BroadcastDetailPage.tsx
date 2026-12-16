@@ -93,7 +93,7 @@ function DetailSection({ id }: { id: number }) {
               ownerId={view.broadcast.ownerId}
               status={view.broadcast.status}
               loginHref={loginPath(pathname + search + hash)}
-              onStatusSignal={checkStatus}
+              onStatusSignal={() => checkStatus({ keepOnFailure: true })}
               onBroadcastDeleted={confirmDeleted}
             />
           </MemberProfileProvider>

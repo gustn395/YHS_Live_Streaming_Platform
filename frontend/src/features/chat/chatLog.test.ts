@@ -291,7 +291,20 @@ describe('누락 복구 (FE-D167)', () => {
     const live = addLiveMessage(started, message(30));
     const log = applyRecoveredPage(live, 9, after([10, 11, 12, 13], false), at(started));
     expect(ids(log)).toEqual([10, 11, 12, 13, 30]);
+    expect(log.deletedIds.size).toBe(0);
     expect(ids(removeMessage(log, 30))).toEqual([10, 11, 12, 13]);
+  });
+
+  it('복구 중에 보관 제한으로 내려간 메시지도 확인한 구간에 없으면 삭제로 기억한다', () => {
+    const started = base();
+    let log: ChatLog = started;
+    for (let id = 100; id < 100 + CHAT_LOG_LIMIT; id++) log = addLiveMessage(log, message(id));
+    log = trimChatLog(log);
+    expect(ids(log)[0]).toBe(100);
+    // 12까지만 확인했다: 응답에 있는 10·12와 구간 밖의 13은 삭제가 아니다
+    log = applyRecoveredPage(log, 9, after([10, 12], true), at(started));
+    expect([...log.deletedIds]).toEqual([11]);
+    expect(ids(addLiveMessage(log, message(11)))).not.toContain(11);
   });
 
   it('지운 메시지는 늦은 실시간 메시지로 다시 보이지 않는다', () => {

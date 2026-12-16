@@ -116,9 +116,10 @@ export function endLiveSession(log: ChatLog): ChatLog {
 export function applyRecoveredPage(log: ChatLog, after: number, page: ChatHistoryPage, candidates: ReadonlySet<number>): ChatLog {
   const upTo = page.nextCursor ?? Infinity;
   const found = new Set(page.items.map((m) => m.messageId));
-  const deleted = ({ messageId: id }: ChatMessage) => candidates.has(id) && id > after && id <= upTo && !found.has(id);
-  const deletedIds = new Set([...log.deletedIds, ...log.messages.filter(deleted).map((m) => m.messageId)]);
-  const kept = log.messages.filter((m) => !deleted(m));
+  const deleted = (id: number) => candidates.has(id) && id > after && id <= upTo && !found.has(id);
+  // 복구 중에 보관 제한으로 목록에서 내려간 메시지도 삭제로 판정되면 기억한다
+  const deletedIds = new Set([...log.deletedIds, ...[...candidates].filter(deleted)]);
+  const kept = log.messages.filter((m) => !deleted(m.messageId));
   return {
     ...log,
     messages: union({ ...log, deletedIds }, kept, page.items),

@@ -134,11 +134,11 @@ Backend 계약([chat stomp-protocol](../../chat/stomp-protocol.md) 2.2·3.1·3.3
   첫 시도는 그 Provider가 이번 진입에서 한 확인을 그대로 쓴다(Provider는 방송마다 새로 마운트되고 다른 세대의 결과를 주지 않는다). 회원 확인이 실패한 읽기 전용 연결에서도 "채팅 다시 연결"로 다시 확인한다([FE-D165](decisions.md#1-확정-결정)).
 - 연결 제한: CONNECTED 10초와 heartbeat 단절은 `@stomp/stompjs`(`connectionTimeout`, `discardWebsocketOnCommFailure`)가, RECEIPT 5초는 `chatConnection.ts`가 잰다. 라이브러리가 소켓을 버리면 그 소켓의 늦은 프레임은 오지 않는다.
 - 복구(`chatRecovery.ts`, `useChatLog.ts`, [FE-D167](decisions.md#1-확정-결정)): RECEIPT를 받은 연결마다 화면의 가장 오래된 메시지를 포함하도록 `after`를 잡아 100건씩 조회한다. 기록을 받은 적이 없거나 화면이 비었으면 최신 30건이다.
-  삭제 판정(`applyRecoveredPage`)은 복구를 시작할 때 있던 메시지 중 응답이 확인한 구간에 있는 것만 본다. 10페이지나 전체 15초를 넘으면 최신 30건으로 다시 구성한다(`rebuildFromLatest`).
+  삭제 판정(`applyRecoveredPage`)은 복구를 시작할 때 있던 메시지 중 응답이 확인한 구간에 있는 것만 본다. 복구 중에 보관 제한으로 목록에서 내려간 메시지도 이 판정으로 삭제된 것이면 삭제 ID에 넣는다. 10페이지나 전체 15초를 넘으면 최신 30건으로 다시 구성한다(`rebuildFromLatest`).
   복구는 이전 기록 커서를 바꾸지 않고(재구성은 새 페이지 값), 이전 기록 조회는 커서와 맨 앞만 바꾼다. 구독 확인 전에 시작한 이전 기록 조회는 그 사이의 삭제를 모를 수 있어 같은 커서로 다시 시작한다.
 - `connected`(구독 확인)와 `synced`(그 연결의 복구가 끝나거나 멈춤)는 다르다. 입력 영역은 둘 다일 때만 보낸다.
 - 보내던 메시지(`useChatComposer.ts`, [FE-D166](decisions.md#1-확정-결정)): 끊기면 타이머와 확인 조회를 멈추고(`Flight.interrupted`), 복구·재구성·ENDED의 마지막 조회가 받은 페이지에서 찾는다. 복구가 실패하거나 재연결이 멈췄을 때만 따로 한 번 조회한다. 인증·방송 변경, 방송 삭제, 화면 이탈이면 입력 영역이 사라져 결과를 반영하지 않는다.
-- 방송 상태: 상태 알림과 권한 거부는 0~1초 안에 한 번의 `checkStatus()`로 합친다([FE-D162](decisions.md#1-확정-결정)). `BROADCAST_DELETED`는 바로 `useBroadcastDetail`의 `confirmDeleted()`를 부른다. ENDED로 바뀌면 연결을 닫고 0~1초 뒤 최신 30건을 한 번 합치며, 처음부터 ENDED면 연결하지 않고 기록만 조회한다. 복구를 마친 연결이 끝나면 그때까지 받은 메시지를 기록과 이어진 것으로 보므로(`endLiveSession`) 보던 기록을 내리지 않는다([FE-D163](decisions.md#1-확정-결정)).
+- 방송 상태: 상태 알림과 권한 거부는 0~1초 안에 한 번의 `checkStatus()`로 합친다. 진행 중이던 상세 조회가 실패해도 후속 조회를 한 번 한다(`keepOnFailure`, [FE-D162](decisions.md#1-확정-결정)). `BROADCAST_DELETED`는 바로 `useBroadcastDetail`의 `confirmDeleted()`를 부른다. ENDED로 바뀌면 연결을 닫고 0~1초 뒤 최신 30건을 한 번 합치며, 처음부터 ENDED면 연결하지 않고 기록만 조회한다. 복구를 마친 연결이 끝나면 그때까지 받은 메시지를 기록과 이어진 것으로 보므로(`endLiveSession`) 보던 기록을 내리지 않는다([FE-D163](decisions.md#1-확정-결정)).
 - 안내: 재연결 중·중단만 알리고 대기 시간과 횟수는 보이지 않는다([FE-D164](decisions.md#1-확정-결정) (5)).
 - 한계: 실제 서버와의 heartbeat 협상·단절 감지는 확인하지 못했다(서버가 0,0을 준다. #171 병합 뒤 확인, [FE-D168](decisions.md#1-확정-결정)). CONNECTED 전에 실패한 시도의 라이브러리 내부 타이머는 최대 10초 남지만 이미 버린 연결에만 작용한다.
 

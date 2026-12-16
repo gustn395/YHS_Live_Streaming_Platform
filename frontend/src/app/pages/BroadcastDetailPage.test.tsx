@@ -1385,6 +1385,64 @@ describe('채팅 패널 (FE-T105, FE-T107)', () => {
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
+  /** 상세 조회가 진행 중일 때 상태 알림을 받아 후속 조회가 기다린다. */
+  async function pendingStatusCheck(after: () => Response) {
+    const slow = deferred();
+    onDetail((n) => (n === 1 ? HttpResponse.json(body(5, live)) : n === 2 ? slow.promise : after()));
+    const app = renderApp('/broadcasts/5');
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0]!;
+    await connect(socket);
+    await app.user.click(screen.getByRole('button', { name: T.refresh }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await notify(socket, 'BROADCAST_STATUS_CHANGED', { status: 'ENDED' });
+    await notify(socket, 'BROADCAST_STATUS_CHANGED', { status: 'ENDED' });
+    await advance(SPREAD_MS);
+    expect(calls).toHaveLength(2);
+    return { ...app, slow, socket };
+  }
+
+  it('조회 중에 상태 알림을 받았는데 그 조회가 실패해도 후속 조회를 한 번 해 ENDED를 알아낸다 (FE-D162)', async () => {
+    const { slow, socket } = await pendingStatusCheck(() => HttpResponse.json(body(5, ended)));
+    slow.resolve(serverError());
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(await screen.findByText(T.statusChanged(T.status.ENDED))).toBeInTheDocument();
+    await waitFor(() => expect(socket.commands()).toContain('DISCONNECT'));
+    await advance(20_000);
+    expect(calls).toHaveLength(3);
+    expect(maxActive).toBe(1);
+  });
+
+  it('상태 알림의 후속 조회도 실패하면 기존대로 자동 조회를 멈춘다 (FE-D162, FE-D102)', async () => {
+    const { slow } = await pendingStatusCheck(serverError);
+    slow.resolve(serverError());
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(await screen.findByText(T.staleWarning)).toBeInTheDocument();
+    await advance(20_000);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('후속 조회를 기다리다 방송이 삭제되면 조회하지 않고, 늦은 실패도 반영하지 않는다 (FE-D163)', async () => {
+    const { slow, socket } = await pendingStatusCheck(() => HttpResponse.json(body(5, live)));
+    await notify(socket, 'BROADCAST_DELETED', {});
+    slow.resolve(serverError());
+    await settle();
+    setVisibility('hidden');
+    setVisibility('visible');
+    await advance(20_000);
+    expect(screen.getByText(T.notFound)).toBeInTheDocument();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('후속 조회를 기다리다 화면을 떠나면 늦은 실패가 와도 조회하지 않는다 (FE-D162)', async () => {
+    server.use(http.get(LIST, () => HttpResponse.json({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })));
+    const { slow, router } = await pendingStatusCheck(() => HttpResponse.json(body(5, live)));
+    await act(() => router.navigate('/broadcasts'));
+    slow.resolve(serverError());
+    await advance(20_000);
+    expect(calls).toHaveLength(2);
+  });
+
   it('삭제 알림을 받으면 바로 찾을 수 없음을 보이고, 늦은 상세·채팅 응답이 화면을 되살리지 않는다 (FE-D163)', async () => {
     const slow = deferred();
     onDetail((n) => (n === 1 ? HttpResponse.json(body(5, live)) : slow.promise));
