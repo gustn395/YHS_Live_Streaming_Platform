@@ -3,7 +3,9 @@ package com.yhs.livestreaming.chat.in.websocket;
 import com.yhs.livestreaming.chat.app.ChatPresenceService;
 import com.yhs.livestreaming.chat.app.ChatSubscriptionService;
 import com.yhs.livestreaming.global.auth.LoginSessionVerifier;
+import com.yhs.livestreaming.member.app.api.ClientIpApi;
 import java.time.Clock;
+import java.time.Duration;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -21,6 +23,7 @@ import org.springframework.security.messaging.web.csrf.CsrfChannelInterceptor;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
 
 /**
  * 실시간 채팅 WebSocket/STOMP 구성(CH-D015~CH-D017, stomp-protocol 1·2장). 연결 경로는 {@code /ws/chat} 하나이고 SockJS는 쓰지 않는다.
@@ -39,16 +42,27 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     static final String ENDPOINT = "/ws/chat";
 
+    /** 101 응답 뒤 연결 성립을 기다리는 시간(CH-BE-13 ④ 설계 세부). 보통 바로 성립하므로 넘으면 성립하지 않은 것으로 본다. */
+    private static final Duration ESTABLISH_TIMEOUT = Duration.ofSeconds(10);
+
     private final ChatWebSocketProperties properties;
     private final ChatPresenceService presence;
     private final TaskScheduler brokerScheduler;
+    private final ClientIpApi clientIp;
+    private final ChatLimitWarnings warnings;
+    private final ChatConnectionLimiter connections;
 
     /** {@code messageBrokerTaskScheduler}는 이 설정을 모아 만드는 프레임워크 구성이 등록하므로 순환을 피하려고 늦게 찾는다. */
     ChatWebSocketConfig(ChatWebSocketProperties properties, ChatPresenceService presence,
-                        @Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler brokerScheduler) {
+                        @Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler brokerScheduler,
+                        ClientIpApi clientIp, Clock clock) {
         this.properties = properties;
         this.presence = presence;
         this.brokerScheduler = brokerScheduler;
+        this.clientIp = clientIp;
+        this.warnings = new ChatLimitWarnings(clock);
+        this.connections = new ChatConnectionLimiter(properties.maxConnectionsPerIp(), brokerScheduler,
+                ESTABLISH_TIMEOUT, warnings);
     }
 
     @Override
@@ -56,8 +70,15 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
         // Spring 기본 Origin 검사에도 같은 목록을 넣지만, 판정은 ChatOriginHandshakeInterceptor(정확히 일치, Origin 필수)가 한다
         registry.addEndpoint(ENDPOINT)
                 .setAllowedOrigins(properties.allowedOrigins().toArray(String[]::new))
-                .addInterceptors(new ChatOriginHandshakeInterceptor(properties));
+                .addInterceptors(new ChatOriginHandshakeInterceptor(properties),
+                        new ChatConnectionLimitInterceptor(connections, clientIp, warnings));
         registry.setErrorHandler(new ChatStompErrorHandler());
+    }
+
+    /** 핸드셰이크에서 확보한 연결 자리를 연결이 끝날 때 반환한다(CH-D055). */
+    @Override
+    public void configureWebSocketTransport(WebSocketTransportRegistration registration) {
+        registration.addDecoratorFactory(ChatConnectionSlotHandler::new);
     }
 
     @Override
@@ -93,6 +114,7 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Bean
     AuthorizationManager<Message<?>> chatMessageAuthorizationManager(ChatSubscriptionService subscriptions,
                                                                      LoginSessionVerifier sessions, Clock clock) {
-        return new ChatMessageAuthorizationManager(subscriptions, new ChatSendAuthenticationCheck(sessions, clock));
+        return new ChatMessageAuthorizationManager(subscriptions, new ChatSendAuthenticationCheck(sessions, clock),
+                properties.maxSubscriptionsPerConnection(), warnings);
     }
 }

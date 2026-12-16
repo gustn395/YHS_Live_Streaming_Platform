@@ -19,9 +19,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * {@code Origin} 헤더 형식(소문자 scheme·host, IPv6는 압축형, 기본 port 생략)으로 정규화해 정확히 일치 비교에 쓴다.
  *
  * <p>{@code heartbeat-interval}은 브로커가 보내고 받는 STOMP heartbeat 간격이다(CH-D046 (3), 기본 10초). 1ms 미만이면 기동에 실패한다.
+ *
+ * <p>{@code max-subscriptions-per-connection}은 연결 하나가 끝날 때까지 요청할 수 있는 누적 구독 수(CH-D054, 기본 20)다. 로그인 연결은
+ * 개인 오류 큐와 방송 Topic 두 건을 구독해야 하므로 2 미만이면 기동에 실패한다. {@code max-connections-per-ip}는 같은 클라이언트 IP의
+ * 동시 연결 수(CH-D055, 기본 100. 서버 전체 상한이 아니다)이고 1 미만이면 기동에 실패한다.
  */
 @ConfigurationProperties("chat.websocket")
-public record ChatWebSocketProperties(List<String> allowedOrigins, Duration heartbeatInterval) {
+public record ChatWebSocketProperties(List<String> allowedOrigins, Duration heartbeatInterval,
+                                      Integer maxSubscriptionsPerConnection, Integer maxConnectionsPerIp) {
 
     public ChatWebSocketProperties {
         if (allowedOrigins == null || allowedOrigins.isEmpty()) {
@@ -37,6 +42,16 @@ public record ChatWebSocketProperties(List<String> allowedOrigins, Duration hear
             throw new IllegalArgumentException("chat.websocket.heartbeat-interval은 1ms 이상이어야 한다: "
                     + heartbeatInterval);
         }
+        maxSubscriptionsPerConnection = atLeast(2, "max-subscriptions-per-connection", maxSubscriptionsPerConnection, 20);
+        maxConnectionsPerIp = atLeast(1, "max-connections-per-ip", maxConnectionsPerIp, 100);
+    }
+
+    private static int atLeast(int minimum, String name, Integer value, int defaultValue) {
+        int resolved = value == null ? defaultValue : value;
+        if (resolved < minimum) {
+            throw new IllegalArgumentException("chat.websocket." + name + "은 " + minimum + " 이상이어야 한다: " + resolved);
+        }
+        return resolved;
     }
 
     /**

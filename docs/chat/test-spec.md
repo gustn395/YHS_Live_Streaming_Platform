@@ -11,7 +11,7 @@ FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../front
 
 이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적는다. 2026-12-16 기준
 CH-W02 몫(CH-T001·CH-T016·CH-T037·CH-T046), CH-W03 몫(CH-T002~CH-T005·CH-T035·CH-T047·CH-T048), CH-W04 몫(CH-T006~CH-T012·CH-T026·CH-T036),
-CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049), CH-W06 몫(CH-T020), CH-W07 몫(CH-T018·CH-T021·CH-T022), CH-W08 몫(CH-T003·CH-T004·CH-T023·CH-T024·CH-T035), CH-W09 몫(CH-T025·CH-T026·CH-T035·CH-T036), CH-W10 몫(CH-T027·CH-T035·CH-T036), CH-W11 몫(CH-T003·CH-T028·CH-T029)만 실행했고(CH-T037은 CH-W03에서 재실행) 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장). CH-T012의 호스트 Caddy 방식·다른 기기 실측은 미실행이고 CH-FE-05 몫이다([CH-D019](decisions.md#1-확정-결정) (2)).
+CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049), CH-W06 몫(CH-T020), CH-W07 몫(CH-T018·CH-T021·CH-T022), CH-W08 몫(CH-T003·CH-T004·CH-T023·CH-T024·CH-T035), CH-W09 몫(CH-T025·CH-T026·CH-T035·CH-T036), CH-W10 몫(CH-T027·CH-T035·CH-T036), CH-W11 몫(CH-T003·CH-T028·CH-T029), CH-W14 몫(CH-T050·CH-T051)만 실행했고(CH-T037은 CH-W03에서 재실행) 나머지 행은 **미실행**이다(2장 집계, 테스트 클래스는 3장). CH-T012의 호스트 Caddy 방식·다른 기기 실측은 미실행이고 CH-FE-05 몫이다([CH-D019](decisions.md#1-확정-결정) (2)).
 
 **정책 확정과 검증 완료는 다르다.** "근거" 열에 결정(`CH-D###`)만 남은 행은 합격 기준의 값이 정해졌다(정책 확정)는 뜻일 뿐이고, 검증 완료는
 [regression-log.md](regression-log.md)에 그 CH-T를 실제로 실행해 통과한 기록이 있을 때만이다. 집계는 2장에서 두 상태를 따로 센다.
@@ -60,24 +60,26 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | CH-T040 | 채팅 화면(FE 추적) | [FE-T105](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-02, C-04, C-05, CHAT-19 | — | CH-FE-02 |
 | CH-T041 | 작성·삭제 화면(FE 추적) | [FE-T106](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-03, C-06, C-07 | — | CH-FE-03 |
 | CH-T042 | 상태 연동·재연결 화면(FE 추적) | [FE-T107](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-08, C-10, 10장 | — | CH-FE-04 |
-| CH-T043 | 채팅 접속자 수 표시(FE 추적) | [FE-T108](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-12 | — | CH-FE-05 |
+| CH-T043 | 채팅 접속자 수 표시(FE 추적) | [FE-T108](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-12 | — | CH-FE-08 |
 | CH-T044 | 통합 E2E(FE 추적) | [FE-T109](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | 10장, CH-FE-05 완료 기준 | — | CH-FE-05 |
 | CH-T045 | 후원 메시지 화면(FE 추적) | [FE-T110](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-09 | CH-D004 | CH-FE-06 |
 | CH-T046 | 같은 방송 저장 직렬화 | 같은 방송의 메시지 저장은 ID 발급 전에 방송별 잠금을 얻어, 동시에 저장해도 messageId 순서와 커밋 순서가 같다. 다른 방송의 저장은 서로 기다리지 않고, 잠금 키가 다른 모듈의 advisory lock과 겹치지 않는다. 실제 PostgreSQL 통합 테스트로 검증한다(잠금 대기·처리량 측정은 CH-T034) | 11장, CH-BE-01 완료 기준 | CH-D008 | CH-W02, CH-W12 |
 | CH-T047 | 기록 조회 닉네임 일괄 조회 | 실제 반환하는 메시지의 senderId만 중복 제거해 회원 일괄 조회를 한 번 부르고, 빈 페이지면 부르지 않는다. size=100에서 101건을 읽어도 일괄 조회 인자는 100개 이하다. 작성자를 찾지 못하면 500 `COMMON_INTERNAL_ERROR`와 ERROR 로그(broadcastId·senderId)다 | 4.4, C-05 | CH-D009, CH-D014 | CH-W03 |
 | CH-T048 | 보관기간 설정 검증 | 보관기간 설정이 0이거나 음수이면 애플리케이션이 시작되지 않는다. 설정하지 않으면 30일이다 | 5.3 | CH-D013 | CH-W03 |
 | CH-T049 | 저장 잠금 대기 한도 | 같은 방송의 저장 잠금을 한도(설정 `chat.message.lock-timeout`, 기본 2초) 안에 얻지 못하면 저장하지 않고 롤백하며, 잠금 실패 뒤 같은 트랜잭션에서 다른 쿼리를 실행하지 않는다. 롤백이 끝난 뒤 보낸 연결에 개인 오류 `CHAT_SEND_BUSY`를 보내고 연결은 유지된다. 잠금이 풀린 뒤 같은 clientMessageId로 다시 보내면 정상 저장·전파된다. 설정이 0 이하면 애플리케이션이 시작되지 않고, 1ms 미만 양수 등 양수 설정이 밀리초 변환으로 0(제한 없음)이 되지 않는다. 잠금 실패가 아닌 DB 오류는 `CHAT_SEND_BUSY`로 바뀌지 않는다(실제 PostgreSQL) | C-03, 11장 | [CH-D021](decisions.md#1-확정-결정), [CH-D022](decisions.md#1-확정-결정) | CH-W05 |
+| CH-T050 | 연결당 구독 제한 | (1) 상한(기본 20)번째 SUBSCRIBE까지 허용하고 그다음은 ERROR 프레임 `COMMON_TOO_MANY_REQUESTS`를 보낸 뒤 서버가 연결을 실제로 끊으며, 그 연결의 구독도 정리된다. (2) 채팅 Topic과 개인 오류 큐를 합쳐 세고, UNSUBSCRIBE 반복이나 같은 구독 ID 재사용으로 횟수가 줄지 않는다. (3) 인가·방송 존재 확인에 실패하는 SUBSCRIBE도 포함하며, 상한을 넘은 요청은 방송을 조회하지 않는다. (4) 같은 연결의 동시 SUBSCRIBE에서도 상한을 넘겨 허용하지 않는다. (5) 다른 연결의 횟수와 섞이지 않고, 다시 연결하면 0부터 센다(수용한 한계). (6) 잘못된 설정과 1은 기동 실패, 2는 허용이고, 기본값이 아닌 설정이 실제로 적용된다. (7) 상한 2에서도 로그인 연결이 개인 오류 큐와 채팅 Topic을 구독하고 Topic의 RECEIPT를 받는다 | CH-BE-08 S10 리뷰 | [CH-D054](decisions.md#1-확정-결정) | CH-W14, CH-W12 |
+| CH-T051 | IP별 동시 연결 제한 | (1) 같은 IP의 상한(기본 100)번째 연결까지 허용하고 그다음 핸드셰이크는 Upgrade 없이 HTTP 429다. 로그인·비로그인을 합산한다. (2) 핸드셰이크를 위해 확보한 자리도 집계에 들어가, 동시에 요청해도 상한을 넘지 않는다. (3) 정상 종료, 비정상 종료, 핸드셰이크 실패 뒤 자리가 반환되어 다시 연결할 수 있다. 종료가 중복 통지돼도 한 번만 차감한다. (4) 연결이 없는 IP 기록은 남지 않고, 증가·감소·0건 제거가 경쟁해도 연결 누락이나 상한 초과가 없다. (5) 신뢰하지 않는 주소의 `X-Forwarded-For`로 우회할 수 없고, 같은 IPv6 /64는 한 단위이며, 다른 IP에는 영향이 없다. (6) 잘못된 설정은 기동 실패이고, 기본값이 아닌 설정이 실제로 적용된다. (7) 제한 로그에 IP 원문·쿠키·토큰·세션 ID가 없고, 반복해도 요청 수만큼 쌓이지 않는다 | CH-BE-08 S10 리뷰 | [CH-D055](decisions.md#1-확정-결정), [MB-D053](../member/decisions.md#1-확정-결정) | CH-W14, CH-W12 |
 
 ## 2. 집계
 
-2026-12-15 CH-BE-09(Issue #171) 실행 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-16 CH-BE-13(Issue #180) 실행 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| CH-T 전체 | 49 (BE 합격 기준 42, FE 추적 7) |
-| 정책 확정(근거의 미결이 CH-BE-10까지 모두 결정됨) | 32 (CH-T001·CH-T002·CH-T003·CH-T005~CH-T017·CH-T019~CH-T029·CH-T038·CH-T046·CH-T047·CH-T048·CH-T049) |
+| CH-T 전체 | 51 (BE 합격 기준 44, FE 추적 7) |
+| 정책 확정(근거의 미결이 CH-BE-13까지 모두 결정됨) | 34 (CH-T001·CH-T002·CH-T003·CH-T005~CH-T017·CH-T019~CH-T029·CH-T038·CH-T046·CH-T047·CH-T048·CH-T049·CH-T050·CH-T051) |
 | 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음) | 27 (CH-T001·CH-T002·CH-T003·CH-T005·CH-T006·CH-T007·CH-T008·CH-T009·CH-T010·CH-T013·CH-T014·CH-T015·CH-T017·CH-T018·CH-T019·CH-T021·CH-T023·CH-T024·CH-T025·CH-T026·CH-T027·CH-T028·CH-T029·CH-T032·CH-T047·CH-T048·CH-T049) |
-| 일부 담당 몫만 통과(최종 검증 작업 남음) | 10 (CH-T020: CH-W06 몫 통과, 최종 CH-W12 / CH-T016: CH-W02 저장소 몫·CH-W05 몫 통과, 최종 CH-W12 / CH-T037: CH-W02 몫 통과(CH-W03에서 broadcast·member 공개 계약 참조 추가 뒤 재실행 통과), 최종 CH-W12 / CH-T046: CH-W02 몫 통과, 최종 CH-W12 / CH-T004: CH-W03 조회 몫·CH-W05 전파 몫·CH-W08 삭제 알림 몫 통과, CH-W12 남음 / CH-T035: CH-W03 조회 몫·CH-W08 삭제 몫·CH-W09 `after` 몫·CH-W10 접속자 수 몫 통과, CH-W12 남음 / CH-T011: CH-W04 몫 통과, 최종 CH-W12 / CH-T012: CH-W04 몫(실기기는 컨테이너 Caddy 방식 smoke)·CH-W05 전송 몫 통과, CH-FE-05 호스트 Caddy·다른 기기 남음 / CH-T036: CH-W04·CH-W09·CH-W10 몫 통과, 최종 CH-W12 / CH-T022: CH-W05·CH-W07 몫 통과, 최종 CH-W12) |
+| 일부 담당 몫만 통과(최종 검증 작업 남음) | 12 (CH-T050·CH-T051: CH-W14 몫 통과, 최종 CH-W12 / CH-T020: CH-W06 몫 통과, 최종 CH-W12 / CH-T016: CH-W02 저장소 몫·CH-W05 몫 통과, 최종 CH-W12 / CH-T037: CH-W02 몫 통과(CH-W03에서 broadcast·member 공개 계약 참조 추가 뒤 재실행 통과), 최종 CH-W12 / CH-T046: CH-W02 몫 통과, 최종 CH-W12 / CH-T004: CH-W03 조회 몫·CH-W05 전파 몫·CH-W08 삭제 알림 몫 통과, CH-W12 남음 / CH-T035: CH-W03 조회 몫·CH-W08 삭제 몫·CH-W09 `after` 몫·CH-W10 접속자 수 몫 통과, CH-W12 남음 / CH-T011: CH-W04 몫 통과, 최종 CH-W12 / CH-T012: CH-W04 몫(실기기는 컨테이너 Caddy 방식 smoke)·CH-W05 전송 몫 통과, CH-FE-05 호스트 Caddy·다른 기기 남음 / CH-T036: CH-W04·CH-W09·CH-W10 몫 통과, 최종 CH-W12 / CH-T022: CH-W05·CH-W07 몫 통과, 최종 CH-W12) |
 | 미실행 | 12 |
 | 원문 기능 요구사항 C-01~C-12 | 12/12 추적 |
 | 원문 테스트 명세 CHAT-01~CHAT-22 | 22/22 추적 |
@@ -125,4 +127,6 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | [CH-T029](#1-요구사항과-합격-기준) | `chat.app.ChatRetentionCleanupServiceTest`(재시도 횟수·초기화·종료 취소), `chat.in.ChatRetentionCleanupRunnerTest`(종료·예외 뒤 다음 실행), `chat.app.ChatRetentionCleanupPersistenceTest`(실제 DELETE 제한 시간·롤백, 대기 중 커넥션 0, 중간 실패 뒤 이어 삭제), app `chat.ChatRetentionCleanupIntegrationTest`(채팅 외 데이터 보존, 논리 삭제와의 경쟁) |
 | [CH-T032](#1-요구사항과-합격-기준) | app `chat.ChatMessageSendIntegrationTest#scriptLikeContentIsStoredAndPropagatedVerbatim` |
 | [CH-T049](#1-요구사항과-합격-기준) | `chat.app.ChatMessagePropertiesTest`, `chat.app.ChatSendServiceTest`, `chat.out.ChatMessageSendFailureIntegrationTest`(잠금·UNIQUE 대기 초과, SET LOCAL, 해제 뒤 재시도), app `chat.ChatMessageSendIntegrationTest#lockWaitBeyondLimitIsBusyAndSameKeyRetryAfterReleaseSucceeds` |
+| [CH-T050](#1-요구사항과-합격-기준) | (CH-W14 몫, 최종 CH-W12) `chat.in.websocket.ChatMessageAuthorizationManagerTest`(누적·거부 포함·조회 전 거부·카운터 없음·동시 요청), `chat.in.websocket.ChatWebSocketPropertiesTest`(설정), app `chat.ChatConnectionLimitIntegrationTest`(ERROR·종료·구독 정리·재연결, 상한 2의 로그인 연결) |
+| [CH-T051](#1-요구사항과-합격-기준) | (CH-W14 몫, 최종 CH-W12) `chat.in.websocket.ChatConnectionLimiterTest`(경쟁·시간 초과·예약 취소와 실패), `chat.in.websocket.ChatConnectionLimitInterceptorTest`, `chat.in.websocket.ChatConnectionSlotHandlerTest`, `chat.in.websocket.ChatLimitWarningsTest`, `chat.in.websocket.ChatConnectionSlotServerTest`(실제 Tomcat: 응답 상태·콜백 순서), app `chat.ChatConnectionLimitIntegrationTest`·`chat.ChatConnectionLimitUntrustedProxyIntegrationTest` |
 | [CH-T036](#1-요구사항과-합격-기준) | (CH-W04 몫: 1장·2.2절·4장·5장) app `chat.ChatWebSocketIntegrationTest`(Spring Security 인터셉터 순서·ERROR code·종료 1002), `chat.in.websocket.ChatStompErrorHandlerTest`, (CH-W09 몫: 구독 등록 확인) `chat.in.websocket.ChatSubscriptionReceiptInterceptorTest`(실제 Simple Broker: 등록 실패·무시, 구독 ID 재사용, 헤더 없음, 이력 상한 경계·비활성화·동시 등록), app `chat.ChatReconnectRecoveryIntegrationTest`(요청 세션만, 등록 지연, 거부, 개인 오류 큐, 연결 종료 뒤 이력 회수), (CH-W10 몫: heartbeat) `chat.in.websocket.ChatWebSocketPropertiesTest`, app `chat.ChatPresenceIntegrationTest`(협상·침묵 연결 종료·`0,0` 유지) |
