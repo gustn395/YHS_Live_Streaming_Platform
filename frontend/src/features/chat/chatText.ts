@@ -1,6 +1,6 @@
 import { CHAT_CONTENT_MAX } from './chatSend';
 
-/** 채팅 패널 문구(FE-D149~FE-D152, 작성·삭제 FE-D155~FE-D160). */
+/** 채팅 패널 문구(FE-D149~FE-D152, 작성·삭제 FE-D155~FE-D160, 다시 연결 FE-D164~FE-D167). */
 export const CHAT_TEXT = {
   title: '실시간 채팅',
   log: '채팅 메시지',
@@ -10,7 +10,9 @@ export const CHAT_TEXT = {
   olderRetry: '이전 채팅 다시 시도',
   newMessages: '새 메시지',
   retry: '다시 시도',
-  disconnected: '실시간 채팅 연결이 끊겼습니다. 페이지를 새로고침해 주세요.',
+  reconnecting: '실시간 채팅에 다시 연결하고 있습니다.',
+  stopped: '실시간 채팅에 연결하지 못했습니다. 다시 연결을 눌러 주세요.',
+  reconnect: '채팅 다시 연결',
   latestFailed: '채팅을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
   olderFailed: '이전 채팅을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
   input: '채팅 입력',
@@ -24,6 +26,9 @@ export const CHAT_TEXT = {
   connecting: '채팅에 연결하고 있습니다.',
   notLive: '방송 중일 때만 채팅을 보낼 수 있습니다.',
   readOnly: '로그인 상태를 확인하지 못해 채팅을 볼 수만 있습니다. 페이지를 새로고침해 주세요.',
+  /** 회원 확인이 일시 오류로 실패했다. 다시 연결하면 재확인한다(FE-D165 (4)). */
+  readOnlyUnchecked: '로그인 상태를 확인하지 못해 채팅을 볼 수만 있습니다. 채팅을 다시 연결하면 로그인 상태를 다시 확인합니다.',
+  syncing: '채팅을 불러오고 있습니다. 끝나면 보낼 수 있습니다.',
   tooLong: `${CHAT_CONTENT_MAX}자까지 보낼 수 있습니다.`,
   notSent: '채팅을 보내지 못했습니다. 연결 상태를 확인해 주세요.',
   unknownResult: '전송 결과를 확인하지 못했습니다. 다시 보내도 같은 채팅이 두 번 저장되지 않습니다.',

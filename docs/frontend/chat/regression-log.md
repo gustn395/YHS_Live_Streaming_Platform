@@ -122,3 +122,27 @@ GitHub 공개 API로 조회한 push 실행 결과다.
 | 제외: 삭제된 ID의 메시지를 전송 판정에 전달하지 않기 | 제안을 임시 적용하고 위 명령 실행(원복) | 화면에 다시 보이지 않는 것([FE-D160](decisions.md#1-확정-결정) (4))과 저장 성공 추정([FE-D155](decisions.md#1-확정-결정) (2))은 별개다. 내 메시지의 삭제 알림이 먼저 와도 저장된 것이므로 성공이고, 거르면 조회로도 찾을 수 없어 결과 불명이 된다. 이 동작을 지키는 테스트를 더했고 제안을 적용하면 실패한다. 전송 전에 안 삭제 ID는 `maxSeen` 기준으로 제외된다(기준이 없는 동안의 한계는 위 1차 반영 표의 "남은 한계") |
 | 최종 검증 | `npx eslint .`, `npx tsc -b --noEmit`, 채팅·방송 상세 Vitest, `npx vitest run --maxWorkers=4`, `npm run build` | 0 / 0 / 319건 통과 / 102파일 2020건 통과 / 0(500kB 초과 청크 경고) |
 | 미실행 | — | Full E2E(사용자 결정으로 다시 실행하지 않음. 위 22건은 이 수정 전 코드의 결과), 실제 모바일 기기의 한글 입력기, GitHub CI(Push 이후) |
+
+### 2026-12-16 main CI 확인(CH-FE-03 이월) — main d7e469f(PR #170)
+
+GitHub 공개 API로 조회한 push 실행 결과다.
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| Backend CI·Frontend CI·E2E CI | GitHub Actions 49568333417·49568333054·49568333046 | 셋 다 성공(1회차) |
+
+### 2026-12-16 CH-FE-04(Issue #172) 방송 상태 연동·재연결·누락 복구 — 브랜치 `feature/172-frontend-chat-reconnect`, 기준 커밋 d7e469f + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED·GREEN 순수 로직·연결·Hook | `npx vitest run src/features/chat/<파일>` | 새 함수·동작이 없어 실패 → 구현 뒤 통과(재연결 순서, 복구 조회, 목록 병합, 연결, 연결 Hook, 기록 Hook) |
+| RED·GREEN 작성 영역·패널 | `npx vitest run src/features/chat` | 패널과 작성 Hook이 새 연결 상태·끊김 알림을 처리하지 않아 실패 → 구현 뒤 통과 |
+| RED·GREEN 방송 상세 | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx` | 상태·삭제 알림 2건 실패(화면이 알림을 받지 않음) → 107건 통과 |
+| 검출력 확인(일부러 깨기, 원복) | 변형 26개마다 채팅·방송 상세 Vitest | 21개를 잡음. 못 잡은 5개 중 2개는 테스트 공백이라 테스트를 더해 잡음(재구성 때 이전 연결의 실시간 메시지, 끊긴 적 없는 전송의 판정), 1개는 필요 없는 비교 코드라 삭제, 2개는 다른 검사가 같은 일을 막아 결과가 같음 |
+| 리뷰 전 검증 | `npm run lint`, `npm run typecheck`, `npx vitest run --maxWorkers=4` | 0 / 0 / 104파일 2110건 통과. 직전 실행에서 새 테스트의 인자 타입 오류로 typecheck가 한 번 실패해 고친 뒤의 결과다 |
+| 자체 리뷰(S6) 반영 RED·GREEN | `npx vitest run src/features/chat/useChatLog.test.ts` | 2건 실패(실시간 메시지를 많이 받은 뒤 ENDED가 되면 보던 기록을 내림, 마지막 조회를 기다리며 "다시 시도"를 누르면 두 번 조회) → 수정 뒤 통과. 보안 리뷰(S10, 정적 분석)는 지적 0건 |
+| 최종 검증 | 위와 같은 명령 | 0 / 0 / 104파일 2113건 통과 |
+| Commit 직전 build | `npm run build` | 종료 코드 0(`check-dist` 가안 표지 없음). 500kB 초과 청크 경고 있음 |
+| 로컬 E2E(④ 승인 범위) | CH-FE-03과 같은 실행 조건(`vite preview` 4173), `npx playwright test --grep "E2E-(20\|21\|22\|23)"` | 리뷰 반영 뒤 코드로 4건 통과(42.7s): E2E-20 20.0s, E2E-21 5.1s, E2E-22 7.7s, E2E-23 7.4s. 리뷰 전 코드에서도 2회 모두 통과했다. 이전 `yhs-e2e` 컨테이너를 지우지 않고 다시 시작해 이전 테스트 데이터가 남은 상태였다. 끝난 뒤 컨테이너는 중지 |
+| 문서 검사 | 개인 도구 `docs_lint` | 종료 코드 1. main에도 있는 오류이고, 늘어난 것은 `docs/chat`의 `FE-` 결정 ID를 인식하지 못하는 도구 한계다. 링크 오류는 늘지 않았다. 도구는 고치지 않았다(④ 조건) |
+| 미실행 | — | 로컬 Full E2E 23건(이번 작업 한정 예외, ④ 승인. PR 13건은 PR CI, Full은 병합 뒤 main CI), 실제 서버와의 heartbeat 협상·단절 감지(서버가 0,0을 준다. #171 병합 뒤 확인), GitHub CI(PR 이후) |

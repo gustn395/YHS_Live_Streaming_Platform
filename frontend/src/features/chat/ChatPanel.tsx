@@ -88,14 +88,22 @@ export interface ChatPanelProps {
   status: BroadcastStatus;
   /** 로그인 뒤 이 화면으로 돌아오는 로그인 주소. */
   loginHref: string;
+  /** 방송 상태를 다시 조회할 때다(FE-D162). 상태 관리는 방송 상세가 한다. */
+  onStatusSignal: () => void;
+  /** 방송이 삭제됐다. 화면이 이 패널을 내린다(FE-D163 (3)). */
+  onBroadcastDeleted: () => void;
 }
 
 /**
- * 방송 상세의 채팅 패널(FE-D147~FE-D152, 작성·삭제 FE-D155~FE-D160). MemberProfileProvider 안에서 쓴다. 방송이 바뀌면 화면이 key로 새로 마운트해 쓴다.
+ * 방송 상세의 채팅 패널(FE-D147~FE-D152, 작성·삭제 FE-D155~FE-D160, 다시 연결 FE-D162~FE-D167). MemberProfileProvider 안에서 쓴다. 방송이 바뀌면 화면이 key로 새로 마운트해 쓴다.
  * 맨 아래를 볼 때만 새 메시지를 따라가고 보관 제한을 적용한다. 위를 볼 때는 화면에 보이던 첫 메시지의 위치를 유지한다.
  */
-export function ChatPanel({ client, broadcastId, ownerId, status, loginHref }: ChatPanelProps) {
-  const { log, connection, member, channel, remove, latest, older, retryLatest, loadOlder, trim } = useChatLog(client, broadcastId);
+export function ChatPanel({ client, broadcastId, ownerId, status, loginHref, onStatusSignal, onBroadcastDeleted }: ChatPanelProps) {
+  const { log, connection, synced, canReconnect, reconnect, channel, remove, latest, older, retryLatest, loadOlder, trim } = useChatLog(client, broadcastId, {
+    ended: status === 'ENDED',
+    onStatusSignal,
+    onBroadcastDeleted,
+  });
   const { state: auth } = useAuth();
   const memberId = auth.status === 'authenticated' ? principalMemberId(auth.principal) : null;
   const { confirming, deleting, failure, ask, cancel, confirm } = useChatDelete(client, broadcastId, `${auth.epoch}:${memberId}`, remove);
@@ -166,6 +174,10 @@ export function ChatPanel({ client, broadcastId, ownerId, status, loginHref }: C
     logRef.current?.focus({ preventScroll: true });
     retryLatest();
   };
+  const pressReconnect = () => {
+    logRef.current?.focus({ preventScroll: true });
+    reconnect();
+  };
 
   // 둘 다 실패할 수 있다. 하나가 다른 하나를 가리면 나중 실패를 읽어 주지 않는다
   const historyNotice = [latest === 'failed' && CHAT_TEXT.latestFailed, older === 'failed' && CHAT_TEXT.olderFailed].filter(Boolean).join(' ');
@@ -202,10 +214,15 @@ export function ChatPanel({ client, broadcastId, ownerId, status, loginHref }: C
           {CHAT_TEXT.newMessages}
         </button>
       )}
-      {/* live region은 미리 두고 문구만 바꾼다. 연결 종료와 조회 실패를 따로 안내한다(FE-D151) */}
+      {/* live region은 미리 두고 문구만 바꾼다. 되풀이해 읽지 않게 대기 시간과 시도 횟수는 넣지 않는다. 연결 상태와 조회 실패를 따로 안내한다(FE-D151) */}
       <p role="status" className={styles.notice}>
-        {connection.status === 'ended' ? CHAT_TEXT.disconnected : ''}
+        {connection.status === 'reconnecting' ? CHAT_TEXT.reconnecting : connection.status === 'stopped' ? CHAT_TEXT.stopped : ''}
       </p>
+      {canReconnect && (
+        <button type="button" className={styles.button} onClick={pressReconnect}>
+          {CHAT_TEXT.reconnect}
+        </button>
+      )}
       <p role="status" className={styles.notice}>
         {historyNotice}
       </p>
@@ -218,7 +235,7 @@ export function ChatPanel({ client, broadcastId, ownerId, status, loginHref }: C
       <p role="status" className={styles.notice}>
         {failure !== null && !log.deletedIds.has(failure.messageId) ? failure.text : ''}
       </p>
-      <ChatInputArea client={client} broadcastId={broadcastId} status={status} loginHref={loginHref} connection={connection} member={member} channel={channel} />
+      <ChatInputArea client={client} broadcastId={broadcastId} status={status} loginHref={loginHref} connection={connection} synced={synced} channel={channel} />
     </section>
   );
 }

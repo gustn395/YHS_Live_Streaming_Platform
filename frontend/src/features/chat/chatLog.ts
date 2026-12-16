@@ -9,11 +9,13 @@ export interface ChatLog {
   messages: readonly ChatMessage[];
   /** 이전 기록 조회의 `before`(CH-D012). null이면 더 오래된 기록이 없거나 아직 조회하지 않았다(hasNext=false). */
   cursor: number | null;
-  /** 최신 페이지 조회로 받은 가장 새로운 messageId. 다음 최신 페이지가 이어지는지 판단한다(FE-D148 (6)). */
+  /** 최신 기록을 한 번이라도 받았다(빈 기록 포함). 아니면 커서를 모르므로 복구 대신 최신 기록부터 받는다(FE-D167 (2)). */
+  loaded: boolean;
+  /** 최신 페이지·복구 조회로 받은 가장 새로운 messageId. 다음 최신 페이지가 이어지는지 판단한다(FE-D148 (6)). */
   historyNewest: number | null;
   /** 실시간으로 받은 새 메시지 수. ID가 뒤바뀌어 도착해도 새 메시지가 왔음을 알 수 있다. */
   liveCount: number;
-  /** `messages` 중 실시간으로 받은 것의 ID(기록으로도 받았을 수 있다). 기록을 내릴 때 남길 메시지를 고른다(FE-D148 (6)). */
+  /** `messages` 중 현재(끊겼으면 마지막) 연결에서 실시간으로 받은 것의 ID(기록으로도 받았을 수 있다). 기록을 내릴 때 남길 메시지를 고른다(FE-D148 (6)). */
   liveIds: ReadonlySet<number>;
   /** 삭제된 messageId. 목록에 없던 것도, 보관 제한으로 내려간 것도 패널이 떠 있는 동안 모두 둔다(FE-D160 (3)). */
   deletedIds: ReadonlySet<number>;
@@ -24,6 +26,7 @@ export interface ChatLog {
 export const EMPTY_CHAT_LOG: ChatLog = {
   messages: [],
   cursor: null,
+  loaded: false,
   historyNewest: null,
   liveCount: 0,
   liveIds: new Set(),
@@ -86,7 +89,7 @@ export function mergeLatestPage(log: ChatLog, page: ChatHistoryPage): ChatLog {
   const historyNewest = page.items.reduce<number | null>((max, m) => Math.max(max ?? 0, m.messageId), before);
   const maxSeen = seenWith(log, page.items);
   if (before === null || page.nextCursor === null) {
-    return { ...log, messages: union(log, log.messages, page.items), cursor: page.nextCursor, historyNewest, maxSeen };
+    return { ...log, messages: union(log, log.messages, page.items), cursor: page.nextCursor, loaded: true, historyNewest, maxSeen };
   }
   if (page.nextCursor <= before) return { ...log, messages: union(log, log.messages, page.items), historyNewest, maxSeen };
   // 늦게 전파된 실시간 메시지는 ID가 before보다 작을 수 있어 ID 범위로 고르지 않는다. 커서는 새 페이지 값이라 그 사이 기록도 이어서 조회한다
@@ -94,6 +97,51 @@ export function mergeLatestPage(log: ChatLog, page: ChatHistoryPage): ChatLog {
   const pageNewest = maxId(page.items);
   const live = log.messages.filter((m) => log.liveIds.has(m.messageId) || m.messageId > pageNewest);
   return { ...log, messages: union(log, live, page.items), cursor: page.nextCursor, historyNewest, maxSeen };
+}
+
+/** 새 연결을 연다. 이전 연결에서 받은 메시지는 더 이상 "현재 연결의 실시간 메시지"가 아니다(FE-D167 (4)). */
+export function startLiveSession(log: ChatLog): ChatLog {
+  return log.liveIds.size === 0 ? log : { ...log, liveIds: new Set() };
+}
+
+/** 복구를 마친 연결이 끝났다. 그때까지 받은 메시지는 기록과 이어져 있으므로 다음 최신 페이지를 여기에 이어 본다(FE-D148 (6)). */
+export function endLiveSession(log: ChatLog): ChatLog {
+  return log.messages.length === 0 ? log : { ...log, historyNewest: maxId(log.messages, log.historyNewest ?? 0) };
+}
+
+/**
+ * 복구 조회(`after` 초과, 오름차순) 한 페이지를 합친다(FE-D167 (3), CH-D042). 확인한 구간은 뒤에 더 있으면 nextCursor까지, 아니면 끝까지다.
+ * candidates(복구를 시작할 때 있던 ID) 중 그 구간에 있는데 응답에 없는 메시지는 삭제된 것이다. 이전 기록의 커서는 바꾸지 않는다.
+ */
+export function applyRecoveredPage(log: ChatLog, after: number, page: ChatHistoryPage, candidates: ReadonlySet<number>): ChatLog {
+  const upTo = page.nextCursor ?? Infinity;
+  const found = new Set(page.items.map((m) => m.messageId));
+  const deleted = ({ messageId: id }: ChatMessage) => candidates.has(id) && id > after && id <= upTo && !found.has(id);
+  const deletedIds = new Set([...log.deletedIds, ...log.messages.filter(deleted).map((m) => m.messageId)]);
+  const kept = log.messages.filter((m) => !deleted(m));
+  return {
+    ...log,
+    messages: union({ ...log, deletedIds }, kept, page.items),
+    deletedIds,
+    historyNewest: maxId(page.items, log.historyNewest ?? 0),
+    maxSeen: seenWith(log, page.items),
+  };
+}
+
+/**
+ * 최신 페이지로 다시 구성한다(FE-D167 (2)·(4)). 복구하지 못한 구간이 이어진 것처럼 보이지 않게 이전 연결의 메시지는 내리고, 현재 연결의
+ * 실시간 메시지만 남긴다. 커서는 새 페이지 값이라 내린 기록은 "이전 채팅 보기"로 다시 조회할 수 있다.
+ */
+export function rebuildFromLatest(log: ChatLog, page: ChatHistoryPage): ChatLog {
+  const live = log.messages.filter((m) => log.liveIds.has(m.messageId));
+  return {
+    ...log,
+    messages: union(log, live, page.items),
+    cursor: page.nextCursor,
+    loaded: true,
+    historyNewest: page.items.length === 0 ? null : maxId(page.items),
+    maxSeen: seenWith(log, page.items),
+  };
 }
 
 /** 이전 기록을 합친다. 요청한 뒤 커서가 바뀌었으면(제거·교체) 이어지지 않으므로 버린다(FE-D148 (7)). */

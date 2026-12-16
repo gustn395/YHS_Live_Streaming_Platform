@@ -26,7 +26,20 @@ describe('parseTopicEvent', () => {
     });
   });
 
+  it.each(['LIVE', 'INTERRUPTED', 'ENDED'])('BROADCAST_STATUS_CHANGED(%s)는 상태 값 없이 신호로만 읽는다', (status) => {
+    const data = { broadcastId: 10, status, occurredAt: '2026-12-16T01:00:00Z' };
+    expect(parseTopicEvent(body({ type: 'BROADCAST_STATUS_CHANGED', data }), 10)).toEqual({ type: 'BROADCAST_STATUS_CHANGED' });
+  });
+
+  it('BROADCAST_DELETED를 읽는다', () => {
+    const data = { broadcastId: 10, occurredAt: '2026-12-16T01:00:00Z' };
+    expect(parseTopicEvent(body({ type: 'BROADCAST_DELETED', data }), 10)).toEqual({ type: 'BROADCAST_DELETED' });
+  });
+
   it.each<[string, string]>([
+    ['다른 방송의 상태 알림', body({ type: 'BROADCAST_STATUS_CHANGED', data: { broadcastId: 11, status: 'ENDED', occurredAt: '2026-12-16T01:00:00Z' } })],
+    ['다른 방송의 삭제 알림', body({ type: 'BROADCAST_DELETED', data: { broadcastId: 11, occurredAt: '2026-12-16T01:00:00Z' } })],
+    ['data 없는 삭제 알림', body({ type: 'BROADCAST_DELETED' })],
     ['모르는 type', body({ type: 'BROADCAST_STATUS', data: { status: 'ENDED' } })],
     ['type 없음', body({ data: DATA })],
     ['JSON 파싱 실패', '{"type":'],

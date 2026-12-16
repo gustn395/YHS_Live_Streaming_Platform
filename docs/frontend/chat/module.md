@@ -13,28 +13,28 @@ FE chat 모듈(chat Backend 계약을 쓰는 화면)의 설계·현재 상태다
 | 기록 조회 REST | 공통 API Client로 호출하는 요청·응답 타입과 파서(`features/chat`) | [FE-D007](../decisions.md#1-확정-결정), [CH-D012](../../chat/decisions.md#1-확정-결정) |
 | CSRF 토큰 | 공통 Client가 공개하는 토큰 획득 함수를 새 연결마다 호출 | [FE-D140](../decisions.md#1-확정-결정) |
 | STOMP 클라이언트 | `@stomp/stompjs`로 `/ws/chat` 연결 하나에 방송 하나 구독, 정리 순서·멱등·늦은 콜백 무시 | [FE-D141](decisions.md#1-확정-결정)·[FE-D142](decisions.md#1-확정-결정) |
-| 재연결·heartbeat | 자동 재연결 없음, heartbeat 0/0, 끊김·ERROR code는 상태로 알림 | [FE-D143](decisions.md#1-확정-결정) |
+| 재연결·heartbeat | 끊김·ERROR code는 상태로 알림([FE-D143](decisions.md#1-확정-결정)). 자동 재연결·heartbeat는 1.4 | [FE-D143](decisions.md#1-확정-결정), [FE-D164](decisions.md#1-확정-결정), [FE-D168](decisions.md#1-확정-결정) |
 | Topic 메시지 | 봉투 형식 파서, 모르는 type 무시, 형식 오류 메시지 버림 | [CH-D018](../../chat/decisions.md#1-확정-결정), [FE-D144](decisions.md#1-확정-결정) |
 | 개발 프록시 | `/ws/chat` 정확한 경로만 WebSocket 프록시 | [FE-D145](decisions.md#1-확정-결정) |
 | 검증 | Vitest 단위 + 테스트 번들 주입 Playwright E2E 1건 | [FE-D146](decisions.md#1-확정-결정) |
 
 ### 1.2 채팅 패널 (CH-FE-02)
 
-공개 방송 상세(`/broadcasts/:id`)에 두는 읽기 전용 화면이다. 1.1의 통신 계층을 쓰고 Backend 계약은 바꾸지 않는다. 작성·삭제는 1.3(CH-FE-03), 재연결·누락 복구는 CH-FE-04다.
+공개 방송 상세(`/broadcasts/:id`)에 두는 읽기 전용 화면이다. 1.1의 통신 계층을 쓰고 Backend 계약은 바꾸지 않는다. 작성·삭제는 1.3(CH-FE-03), 재연결·누락 복구는 1.4(CH-FE-04)다.
 
 | 구성 | 설계 | 근거 |
 | --- | --- | --- |
-| 위치·구독 | 시청자 수 아래·방송 정보 위, 네 방송 상태 모두 구독 | [FE-D147](decisions.md#1-확정-결정) |
+| 위치·구독 | 시청자 수 아래·방송 정보 위, READY·LIVE·INTERRUPTED에서 구독(ENDED는 1.4) | [FE-D147](decisions.md#1-확정-결정), [FE-D163](decisions.md#1-확정-결정) |
 | 첫 조회·병합 | 구독 먼저, 연결 뒤 최신 30건. 3초 초과·실패면 기록 먼저. `messageId` 순서·중복 제거 | [FE-D148](decisions.md#1-확정-결정) |
 | 이전 기록·스크롤 | 버튼 조회, 보던 위치 유지, 맨 아래일 때만 따라가기 | [FE-D149](decisions.md#1-확정-결정) |
 | 보관 | 최신 500건, 과거 열람 중 초과 허용, 제거 때 커서 갱신 | [FE-D150](decisions.md#1-확정-결정) |
-| 안내 | 연결 종료(새로고침 안내)와 조회 실패(다시 시도) 구분 | [FE-D151](decisions.md#1-확정-결정) |
+| 안내 | 연결 종료와 조회 실패(다시 시도) 구분. 연결 종료 뒤의 재연결 안내는 1.4 | [FE-D151](decisions.md#1-확정-결정), [FE-D164](decisions.md#1-확정-결정) |
 | 표시·접근성 | 닉네임·본문·시각, 새 메시지 자동 낭독 끔 | [FE-D152](decisions.md#1-확정-결정) |
 | 검증 | Vitest + 실제 Backend E2E-21 | [FE-D153](decisions.md#1-확정-결정) |
 
 ### 1.3 메시지 작성·삭제 (CH-FE-03)
 
-1.2의 패널에 입력 영역과 삭제를 더한다. Backend 계약은 바꾸지 않는다. 실시간 방송 상태 반영·자동 재연결·RECEIPT 연동은 CH-FE-04다.
+1.2의 패널에 입력 영역과 삭제를 더한다. Backend 계약은 바꾸지 않는다. 실시간 방송 상태 반영·자동 재연결·RECEIPT 연동은 1.4(CH-FE-04)다.
 
 | 구성 | 설계 | 근거 |
 | --- | --- | --- |
@@ -46,6 +46,21 @@ FE chat 모듈(chat Backend 계약을 쓰는 화면)의 설계·현재 상태다
 | 삭제 | 작성자·방송 소유자 버튼과 확인, 삭제 ID로 모든 유입 경로 검사, 커서는 거르기 전 응답 기준 | [FE-D160](decisions.md#1-확정-결정) |
 | 검증 | Vitest + 실제 Backend E2E-22 | [FE-D161](decisions.md#1-확정-결정) |
 
+### 1.4 방송 상태 연동·재연결·누락 복구 (CH-FE-04)
+
+Backend 계약([chat stomp-protocol](../../chat/stomp-protocol.md) 2.2·3.1·3.3절)은 바꾸지 않는다. 구현은 2.4(Issue #172).
+
+| 구성 | 설계 | 근거 |
+| --- | --- | --- |
+| 방송 상태 알림 | 값은 쓰지 않고 `useBroadcastDetail`의 `checkStatus()` 호출 신호로만 사용, 연속 알림 합침 | [FE-D162](decisions.md#1-확정-결정) |
+| 종료·삭제 | ENDED면 연결하지 않고 최신 30건 1회 조회, 삭제 알림은 즉시 확정 | [FE-D163](decisions.md#1-확정-결정) |
+| 채팅 재연결 | 1~30초 간격, 연속 10회 실패·권한 거부면 멈추고 "다시 연결", 숨은 탭·오프라인은 보류 | [FE-D164](decisions.md#1-확정-결정) |
+| 인증 | 시도마다 회원 확인, 인증 세대가 바뀌면 새 신분으로 연결 | [FE-D165](decisions.md#1-확정-결정) |
+| 보내던 메시지 | 자동 재전송 없음, 복구 뒤 결과 확인, 같은 `clientMessageId`로 재시도 | [FE-D166](decisions.md#1-확정-결정) |
+| 구독 확인·복구 | RECEIPT 뒤 `after` 조회, 확인한 구간만 삭제 판정, 한도를 넘으면 최신 30건으로 재구성 | [FE-D167](decisions.md#1-확정-결정) |
+| heartbeat | 송수신 10초, Web Worker | [FE-D168](decisions.md#1-확정-결정) |
+| 검증 | Vitest + 실제 Backend E2E-23 | [FE-D169](decisions.md#1-확정-결정) |
+
 ## 2. As-Is
 
 ### 2.1 통신 기반 (CH-FE-01 #154)
@@ -53,24 +68,21 @@ FE chat 모듈(chat Backend 계약을 쓰는 화면)의 설계·현재 상태다
 아래 통신 계층은 2.2의 채팅 패널이 쓴다.
 
 - 기록 조회(`src/features/chat/chatApi.ts`): `fetchChatHistory(client, broadcastId, query?, signal?)`가 `GET /api/v1/broadcasts/{id}/chats`를
-  인증 범위 `none`으로 부른다(쿼리 `before`·`size`는 준 것만). 응답 파서는 `items` 배열, 항목마다 `messageId`·`senderId` 양의 정수, `broadcastId`가 요청 방송과 같음,
+  인증 범위 `none`으로 부른다(쿼리 `before`·`after`·`size`는 준 것만). 응답 파서는 `items` 배열, 항목마다 `messageId`·`senderId` 양의 정수, `broadcastId`가 요청 방송과 같음,
   `messageType` `TEXT`, `content`·`senderNickname` 문자열, `createdAt` ISO-8601 UTC, `hasNext` boolean, `nextCursor`는 `hasNext`면 양의 정수·아니면 `null`인지 확인하고,
   어긋나면 공통 오류 `invalid-response`로 던진다. 항목 파서 `parseChatMessage`는 Topic 메시지와 같이 쓴다.
 - CSRF 토큰(`src/shared/api/apiClient.ts`, [FE-D140](../decisions.md#1-확정-결정)): `ApiClient.obtainCsrfToken(signal?)`가 상태 변경 요청과 같은 토큰 획득기(쿠키를 매번 다시 읽고,
   없으면 `/csrf` 단일 요청)를 쓴다. 토큰을 따로 저장하지 않는다.
-- Topic 봉투(`chatTopic.ts`): `parseTopicEvent(body, broadcastId)`는 `CHAT_MESSAGE`(항목 파서)·`MESSAGE_DELETED`(`broadcastId`·`messageId`)만 돌려준다.
+- Topic 봉투(`chatTopic.ts`): `parseTopicEvent(body, broadcastId)`는 `CHAT_MESSAGE`(항목 파서)·`MESSAGE_DELETED`(`broadcastId`·`messageId`)와, 값 없이 종류만 있는 `BROADCAST_STATUS_CHANGED`·`BROADCAST_DELETED`만 돌려준다.
   JSON 파싱 실패, 객체가 아닌 본문, 모르는 `type`, 형식 오류, 다른 방송의 이벤트는 `null`로 버린다([FE-D144](decisions.md#1-확정-결정)).
 - 연결(`chatConnection.ts`): `openChatConnection({ client, broadcastId, onEvent, onStateChange, onSendError? })`가 연결 하나를 만든다. 순서는 `connecting` 알림 →
   `obtainCsrfToken`(실패하면 소켓을 만들지 않고 `ended`·`csrf-unavailable`) → `@stomp/stompjs` `Client`(현재 출처의 `ws:`/`wss:` + `/ws/chat`,
-  CONNECT 헤더 `X-XSRF-TOKEN`, `reconnectDelay` 0, heartbeat 0/0) → CONNECTED 뒤 (`onSendError`를 준 로그인 연결이면 `/user/queue/errors`를 먼저) `/topic/chat/{broadcastId}` 구독 → `connected`.
+  CONNECT 헤더 `X-XSRF-TOKEN`, `reconnectDelay` 0, 연결 제한 10초, heartbeat 송수신 10초·Web Worker) → CONNECTED 뒤 (`onSendError`를 준 로그인 연결이면 `/user/queue/errors`를 먼저) `/topic/chat/{broadcastId}` 구독(연결마다 새 구독 ID와 `receipt`) → 그 RECEIPT를 받으면 `connected`(5초 안에 없으면 `ended`).
   ERROR 프레임은 `ended`·`server-error`와 `message` 헤더의 code(없으면 `null`), 그 밖의 소켓 종료는 `ended`·`connection-lost`이며 다시 연결하지 않는다([FE-D143](decisions.md#1-확정-결정)).
   `close()`는 멱등이다. 토큰 대기 중이면 요청을 중단하고 소켓을 만들지 않으며, 구독 중이면 UNSUBSCRIBE → DISCONNECT(receipt) → RECEIPT 뒤 소켓 종료 순서로 닫는다.
   RECEIPT가 `CHAT_CLOSE_TIMEOUT_MS`(3초) 안에 오지 않으면 라이브러리의 `deactivate({ force: true })`로 소켓을 버린다. 닫은 뒤의 콜백·메시지·상태는 알리지 않는다
   ([FE-D142](decisions.md#1-확정-결정)).
-- Hook(`useChatConnection.ts`): `useChatConnection(client, broadcastId, { onEvent, onSendError })`가 연결 상태(`view`)·로그인 연결 여부(`member`)·`send`를 돌려준다. 인증 초기화(`initializing`)가 끝난 뒤에 연결을 연다
-  (초기화가 로그인으로 끝나면 세대가 바뀌므로, 그 전에 연 연결이 바로 닫히지 않게 한다. ④ 설계 세부). 방송 ID가 바뀌거나 화면을 떠나면 닫고, 방송이 바뀌면 새로 연다.
-  인증 세대([FE-D011](../decisions.md#1-확정-결정))가 바뀌면 닫고 상태를 `ended`·`auth-changed`로 두며 **새 연결을 열지 않는다**. 이미 끝난 연결(ERROR·끊김·토큰 실패)은 세대가 바뀌어도 그 사유를 유지한다. 같은 세대의 회원 정보 갱신은 연결을 유지한다.
-  `onEvent`·`onSendError`는 최신 함수를 부른다(바뀌어도 다시 연결하지 않는다).
+- Hook(`useChatConnection.ts`): 방송 화면 하나의 연결과 재연결을 맡는다(2.4).
 - 개발 프록시(`frontend/vite.config.ts`, [FE-D145](decisions.md#1-확정-결정)): `'^/ws/chat$'` 키(정규식)로 정확한 경로만 `ws: true`, 대상은 `FRONTEND_API_PROXY_TARGET`
   (없으면 `http://localhost:8080`), Origin은 바꾸지 않는다. preview 서버는 `server.proxy`를 그대로 쓴다.
 - 검증([FE-D146](decisions.md#1-확정-결정)): Vitest는 `src/test/fakeStompSocket.ts`(브라우저처럼 동작하는 가짜 WebSocket, 닫기 시작한 소켓은 열리지 않음)를 전역 `WebSocket`으로 바꿔
@@ -81,7 +93,7 @@ FE chat 모듈(chat Backend 계약을 쓰는 화면)의 설계·현재 상태다
 ### 2.2 채팅 패널 (CH-FE-02 #158)
 
 - 화면 연결(`src/app/pages/BroadcastDetailPage.tsx`): 시청자 수와 방송 정보 사이에 `ChatPanel`을 둔다. 방송 ID가 바뀌면 상세 영역과 함께 새로 마운트되고, 상세 갱신·상태 변화에는
-  연결을 유지하며, 404면 사라지면서 연결을 정리한다([FE-D147](decisions.md#1-확정-결정)).
+  연결을 유지하며(ENDED는 2.4), 404면 사라지면서 연결을 정리한다([FE-D147](decisions.md#1-확정-결정)).
 - 메시지 묶음(`chatLog.ts`, 순수 함수): `messages`(`messageId` 오름차순), `cursor`(다음 이전 기록 조회의 `before`, `null`이면 더 없음), `historyNewest`(최신 조회로 받은 가장 새로운 ID)를 둔다.
   커서는 화면의 가장 오래된 메시지가 아니라 REST 응답에서 온다. 늦게 전파된 작은 ID가 맨 앞에 있어도 그 사이 기록을 건너뛰지 않는다.
   - 병합은 이미 있는 메시지를 우선한다. 최신 페이지의 `nextCursor`가 `historyNewest`보다 크면 이어짐을 보장할 수 없으므로 먼저 받은 기록을 내리고 커서를 새 페이지 값으로 바꾼다
@@ -89,13 +101,13 @@ FE chat 모듈(chat Backend 계약을 쓰는 화면)의 설계·현재 상태다
   - 이전 기록 응답은 요청 때의 커서가 지금 커서와 같을 때만 합친다(조회 중 보관 제한·교체로 커서가 바뀌면 버린다).
   - 보관 제한(`trimChatLog`, 500건)은 오래된 것부터 지우고 커서를 남은 가장 오래된 ID로 바꾼다([FE-D150](decisions.md#1-확정-결정)).
     단, 커서보다 오래된 실시간 메시지(늦은 전파)가 남았으면 기존 커서를 지킨다([FE-D150](decisions.md#1-확정-결정) (4)).
-- 조회 순서(`useChatLog.ts`): 연결 중이면 3초(`HISTORY_WAIT_MS`) 타이머만 둔다. `connected`가 되면 타이머와 진행 중이던 최신 조회를 취소하고 새로 조회한다. 조회를 시작하기 전에 연결이 끝나면 바로 조회한다.
-  요청은 최신·이전 기록마다 하나이고, 응답 때 그 요청의 `AbortController`가 아직 현재 요청인지 확인해 취소·교체된 요청의 늦은 응답과 실패를 버린다([FE-D148](decisions.md#1-확정-결정) (7)).
+- 조회 순서(`useChatLog.ts`): 연결 중이면 3초(`HISTORY_WAIT_MS`) 타이머만 둔다. `connected`가 되면 타이머와 진행 중이던 최신 조회를 취소하고 새로 조회한다(2.4). 조회를 시작하기 전에 연결이 실패하면 바로 조회한다.
+  요청은 최신(복구 포함)·이전 기록마다 하나이고, 응답 때 그 요청의 `AbortController`가 아직 현재 요청인지 확인해 취소·교체된 요청의 늦은 응답과 실패를 버린다([FE-D148](decisions.md#1-확정-결정) (7)).
   `MESSAGE_DELETED`는 2.3의 삭제 처리로 넘긴다.
 - 패널(`ChatPanel.tsx`): 높이 320px 상자 안에서만 스크롤한다. 맨 아래(여유 24px)를 볼 때는 새 메시지를 따라가고 보관 제한을 적용한다. 위를 볼 때는 화면에 보이는 첫 메시지를 기준으로 위치를 맞추며
   (`overflow-anchor: none`), 그 뒤 새 메시지가 오면 "새 메시지" 버튼을 보인다([FE-D149](decisions.md#1-확정-결정), ID가 뒤바뀌어 도착해도 실시간 수신 수 `liveCount`로 안다).
   맨 아래에서 "이전 채팅 보기"를 누르면 목록 맨 위로 이동해 과거 보기로 바꾼 뒤 조회한다([FE-D149](decisions.md#1-확정-결정) (4)). 이 버튼은 제목 줄에 있어 사라져도 목록 상자가 움직이지 않는다. 포커스가 있던 버튼이 사라지면 포커스를 목록으로 옮긴다.
-- 안내·접근성: 목록은 `role="log"`·`aria-live="off"`·`tabIndex=0`이다. 연결 종료와 조회 실패는 미리 둔 `role="status"` 두 곳에 따로 알린다([FE-D151](decisions.md#1-확정-결정)·[FE-D152](decisions.md#1-확정-결정)).
+- 안내·접근성: 목록은 `role="log"`·`aria-live="off"`·`tabIndex=0`이다. 연결 상태와 조회 실패는 미리 둔 `role="status"` 두 곳에 따로 알린다([FE-D151](decisions.md#1-확정-결정)·[FE-D152](decisions.md#1-확정-결정)).
   닉네임·본문은 React 텍스트로만 넣는다(CHAT-19).
 - 검증([FE-D153](decisions.md#1-확정-결정)): Vitest는 `src/test/chatHarness.ts`(실제 연결 코드 + 가짜 WebSocket + 응답 시점을 정하는 조회)를 쓴다. E2E-21의 이전 기록은 `e2e/support/dbFixture.ts`의
   `insertChatHistory`(상수 SQL, `yhs-e2e` DB 전용)로 넣고, 실시간 메시지는 `e2e/chat.spec.ts` 안의 지역 함수가 STOMP SEND로 보낸다.
@@ -103,7 +115,7 @@ FE chat 모듈(chat Backend 계약을 쓰는 화면)의 설계·현재 상태다
 ### 2.3 메시지 작성·삭제 (CH-FE-03 #168)
 
 - 회원 확인([FE-D159](decisions.md#1-확정-결정)): `BroadcastDetailPage`가 `ChatPanel`을 기존 `MemberProfileProvider`로 감싼다. 로그인 상태면 이 Provider의 프로필 조회(session 범위)가 끝난 뒤 연결하고, 성공하면 로그인 연결,
-  실패하면 읽기 전용 연결이다. 401 갱신은 공통 Client, 회원 불일치·정지 계정의 인증 종료는 Provider가 그대로 처리하며 chat에는 인증 처리 코드가 없다. 인증 초기화가 일시 오류로 끝났을 때도 읽기 전용으로 연결한다. 연결 방식은 방송마다 한 번만 정하고 그 뒤의 인증 변화로 다시 열지 않는다.
+  실패하면 읽기 전용 연결이다. 401 갱신은 공통 Client, 회원 불일치·정지 계정의 인증 종료는 Provider가 그대로 처리하며 chat에는 인증 처리 코드가 없다. 인증 초기화가 일시 오류로 끝났을 때도 읽기 전용으로 연결한다. 재연결 때의 재확인은 2.4다.
 - 전송 함수(`chatSend.ts`): `stripContent`는 서버의 Java `String.strip()`과 같은 문자만 지운다(U+00A0·U+2007·U+202F·U+FEFF는 남는다). `contentLength`는 코드 포인트 수다. 성공 추정은 `isSentMessage`(실시간)·`findSentMessage`(조회, 기준이 없으면 찾지 않음)다.
 - 작성(`useChatComposer.ts`, `ChatComposer.tsx`): 전송 한 번이 `Flight` 객체 하나이고 타이머·조회 응답은 그 객체가 현재 요청일 때만 반영한다([FE-D155](decisions.md#1-확정-결정) (6)). 기준은 `ChatLog.maxSeen`이며 삭제·보관 제한으로 작아지지 않고, 삭제 알림으로 안 더 큰 ID도 넣는다(아직 null이면 그대로 두고, 기준이 처음 생길 때 넣는다). `Flight.unsure`는 앞선 전송의 저장 여부를 모르는 재시도이며, 그동안의 개인 오류는 안내만 하고 타이머·조회를 유지한다(ID 충돌 제외).
   5초(`SEND_RESULT_WAIT_MS`) 뒤 조회에서 찾으면 그 메시지 한 건만 `addConfirmedMessage`로 넣고 커서·`historyNewest`·`liveIds`는 바꾸지 않는다. 결과를 기다리는 동안 입력창은 `readOnly`다.
@@ -115,6 +127,21 @@ FE chat 모듈(chat Backend 계약을 쓰는 화면)의 설계·현재 상태다
 - 한계: 성공 판정은 추정이다([FE-D155](decisions.md#1-확정-결정) (3)). 5초 안에 새 메시지가 30건을 넘으면 확인 조회(최신 30건)에서 내 메시지를 찾지 못할 수 있고, 다시 보내도 중복 저장은 없지만 결과를 모르는 상태가 이어질 수 있다.
   확인 직후 만료되면 개인 오류 큐 구독이 거부돼 읽기까지 끊긴다([FE-D159](decisions.md#1-확정-결정) (5)).
 
+### 2.4 방송 상태 연동·재연결·누락 복구 (CH-FE-04 #172)
+
+- 시도 순서(`chatReconnect.ts`, React 없음): `createReconnector`가 시도·대기·보류·중단과 실패 횟수만 정한다. 타이머는 하나이고(재시도 대기 또는 30초 유지 확인), 끝난 시도가 늦게 부른 결과는 버린다([FE-D164](decisions.md#1-확정-결정)).
+- 연결 Hook(`useChatConnection.ts`): 방송·인증 세대·ENDED 여부가 바뀌거나 화면을 떠나면 시도·타이머·연결을 함께 정리하고, 남아 있어야 하면 새 신분으로 처음부터 연결한다. 시도마다 `MemberProfileProvider`의 `retry()`로 회원을 확인한 뒤 연다.
+  첫 시도는 그 Provider가 이번 진입에서 한 확인을 그대로 쓴다(Provider는 방송마다 새로 마운트되고 다른 세대의 결과를 주지 않는다). 회원 확인이 실패한 읽기 전용 연결에서도 "채팅 다시 연결"로 다시 확인한다([FE-D165](decisions.md#1-확정-결정)).
+- 연결 제한: CONNECTED 10초와 heartbeat 단절은 `@stomp/stompjs`(`connectionTimeout`, `discardWebsocketOnCommFailure`)가, RECEIPT 5초는 `chatConnection.ts`가 잰다. 라이브러리가 소켓을 버리면 그 소켓의 늦은 프레임은 오지 않는다.
+- 복구(`chatRecovery.ts`, `useChatLog.ts`, [FE-D167](decisions.md#1-확정-결정)): RECEIPT를 받은 연결마다 화면의 가장 오래된 메시지를 포함하도록 `after`를 잡아 100건씩 조회한다. 기록을 받은 적이 없거나 화면이 비었으면 최신 30건이다.
+  삭제 판정(`applyRecoveredPage`)은 복구를 시작할 때 있던 메시지 중 응답이 확인한 구간에 있는 것만 본다. 10페이지나 전체 15초를 넘으면 최신 30건으로 다시 구성한다(`rebuildFromLatest`).
+  복구는 이전 기록 커서를 바꾸지 않고(재구성은 새 페이지 값), 이전 기록 조회는 커서와 맨 앞만 바꾼다. 구독 확인 전에 시작한 이전 기록 조회는 그 사이의 삭제를 모를 수 있어 같은 커서로 다시 시작한다.
+- `connected`(구독 확인)와 `synced`(그 연결의 복구가 끝나거나 멈춤)는 다르다. 입력 영역은 둘 다일 때만 보낸다.
+- 보내던 메시지(`useChatComposer.ts`, [FE-D166](decisions.md#1-확정-결정)): 끊기면 타이머와 확인 조회를 멈추고(`Flight.interrupted`), 복구·재구성·ENDED의 마지막 조회가 받은 페이지에서 찾는다. 복구가 실패하거나 재연결이 멈췄을 때만 따로 한 번 조회한다. 인증·방송 변경, 방송 삭제, 화면 이탈이면 입력 영역이 사라져 결과를 반영하지 않는다.
+- 방송 상태: 상태 알림과 권한 거부는 0~1초 안에 한 번의 `checkStatus()`로 합친다([FE-D162](decisions.md#1-확정-결정)). `BROADCAST_DELETED`는 바로 `useBroadcastDetail`의 `confirmDeleted()`를 부른다. ENDED로 바뀌면 연결을 닫고 0~1초 뒤 최신 30건을 한 번 합치며, 처음부터 ENDED면 연결하지 않고 기록만 조회한다. 복구를 마친 연결이 끝나면 그때까지 받은 메시지를 기록과 이어진 것으로 보므로(`endLiveSession`) 보던 기록을 내리지 않는다([FE-D163](decisions.md#1-확정-결정)).
+- 안내: 재연결 중·중단만 알리고 대기 시간과 횟수는 보이지 않는다([FE-D164](decisions.md#1-확정-결정) (5)).
+- 한계: 실제 서버와의 heartbeat 협상·단절 감지는 확인하지 못했다(서버가 0,0을 준다. #171 병합 뒤 확인, [FE-D168](decisions.md#1-확정-결정)). CONNECTED 전에 실패한 시도의 라이브러리 내부 타이머는 최대 10초 남지만 이미 버린 연결에만 작용한다.
+
 ## 3. 공개 API
 
 화면(CH-FE-02~)이 쓸 이름. 모두 `src/features/chat`.
@@ -122,10 +149,10 @@ FE chat 모듈(chat Backend 계약을 쓰는 화면)의 설계·현재 상태다
 | 이름 | 파일 | 요지 |
 | --- | --- | --- |
 | `fetchChatHistory`, `ChatMessage`, `ChatHistoryPage`, `ChatHistoryQuery` | `chatApi.ts` | 기록 조회와 응답 타입 |
-| `ChatTopicEvent` | `chatTopic.ts` | Topic 이벤트(`CHAT_MESSAGE`·`MESSAGE_DELETED`) |
+| `ChatTopicEvent` | `chatTopic.ts` | Topic 이벤트(메시지·삭제·방송 상태·방송 삭제) |
 | `openChatConnection`, `ChatConnectionState`, `CHAT_CLOSE_TIMEOUT_MS` | `chatConnection.ts` | 연결 하나의 수명. 화면은 보통 Hook을 쓴다 |
-| `useChatConnection`, `ChatConnectionView` | `useChatConnection.ts` | 방송 ID·인증 세대에 맞춘 연결과 상태 |
-| `ChatPanel` | `ChatPanel.tsx` | 방송 상세의 채팅 패널(조회·작성·삭제). `MemberProfileProvider` 안에서 쓴다. 방송이 바뀌면 `key`로 새로 마운트해 쓴다 |
+| `useChatConnection`, `ChatConnectionView` | `useChatConnection.ts` | 방송 ID·인증 세대에 맞춘 연결·재연결과 상태 |
+| `ChatPanel` | `ChatPanel.tsx` | 방송 상세의 채팅 패널(조회·작성·삭제·재연결). `onStatusSignal`·`onBroadcastDeleted`로 화면에 알린다. `MemberProfileProvider` 안에서 쓴다. 방송이 바뀌면 `key`로 새로 마운트해 쓴다 |
 | `useChatLog`, `ChatLogView`, `HISTORY_WAIT_MS` | `useChatLog.ts` | 연결·기록 조회·보관을 묶은 패널 상태 |
 | `ChatLog`, `CHAT_LOG_LIMIT` | `chatLog.ts` | 메시지 묶음과 병합·보관 순수 함수 |
 

@@ -43,6 +43,20 @@ describe('fetchChatHistory', () => {
     expect(url!.searchParams.get('size')).toBe('30');
   });
 
+  it('after를 쿼리에 싣는다. 0도 보낸다(처음부터)', async () => {
+    let search = '';
+    server.use(
+      http.get(CHATS, ({ request }) => {
+        search = new URL(request.url).search;
+        return HttpResponse.json({ items: [ITEM], nextCursor: null, hasNext: false });
+      }),
+    );
+
+    await fetchChatHistory(createApiClient(), 10, { after: 0, size: 100 });
+
+    expect(search).toBe('?after=0&size=100');
+  });
+
   it('before·size를 주지 않으면 쿼리 없이 부른다(서버 기본값)', async () => {
     let search = 'x';
     server.use(

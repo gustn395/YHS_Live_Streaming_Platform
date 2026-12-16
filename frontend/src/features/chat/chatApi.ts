@@ -18,7 +18,7 @@ export interface ChatMessage {
   createdAt: string;
 }
 
-/** 기록 조회 응답(CH-D012 (4)). nextCursor는 hasNext=true일 때만 값이 있다. */
+/** 기록 조회 응답(CH-D012 (4)). nextCursor는 hasNext=true일 때만 값이 있고, 마지막 항목의 messageId다. */
 export interface ChatHistoryPage {
   items: ChatMessage[];
   nextCursor: number | null;
@@ -28,6 +28,8 @@ export interface ChatHistoryPage {
 export interface ChatHistoryQuery {
   /** 이 messageId 미만(CH-D012 (1)). */
   before?: number;
+  /** 이 messageId 초과, 오름차순(CH-D040). before와 함께 쓰지 않는다. */
+  after?: number;
   /** 1~100, 없으면 서버 기본 30(CH-D012 (2)). */
   size?: number;
 }
@@ -62,6 +64,7 @@ function parseHistory(data: unknown, status: number, broadcastId: number): ChatH
 export function fetchChatHistory(client: ApiClient, broadcastId: number, query: ChatHistoryQuery = {}, signal?: AbortSignal): Promise<ChatHistoryPage> {
   const params: Record<string, number> = {};
   if (query.before !== undefined) params.before = query.before;
+  if (query.after !== undefined) params.after = query.after;
   if (query.size !== undefined) params.size = query.size;
   return client.request(
     {

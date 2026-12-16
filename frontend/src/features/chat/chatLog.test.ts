@@ -3,11 +3,14 @@ import type { ChatHistoryPage, ChatMessage } from './chatApi';
 import {
   addConfirmedMessage,
   addLiveMessage,
+  applyRecoveredPage,
   CHAT_LOG_LIMIT,
   EMPTY_CHAT_LOG,
   mergeLatestPage,
   mergeOlderPage,
+  rebuildFromLatest,
   removeMessage,
+  startLiveSession,
   trimChatLog,
   type ChatLog,
 } from './chatLog';
@@ -257,5 +260,75 @@ describe('결과 확인 조회에서 찾은 메시지 (FE-D155 (4))', () => {
   it('이미 있는 메시지면 목록을 그대로 둔다', () => {
     const before = mergeLatestPage(EMPTY_CHAT_LOG, page([10, 20], true));
     expect(addConfirmedMessage(before, message(20))).toBe(before);
+  });
+});
+
+describe('누락 복구 (FE-D167)', () => {
+  /** after 조회처럼 오름차순이다. more면 뒤에 더 있다. */
+  const after = (found: number[], more: boolean): ChatHistoryPage => ({ items: found.map((id) => message(id)), hasNext: more, nextCursor: more ? found.at(-1)! : null });
+  const base = () => mergeLatestPage(EMPTY_CHAT_LOG, page([10, 11, 12, 13], true));
+  const at = (log: ChatLog) => new Set(ids(log));
+
+  it('새 메시지를 더하고, 확인한 구간에 없는 메시지를 지운다. 커서는 그대로다', () => {
+    const log = applyRecoveredPage(base(), 9, after([10, 12, 13, 20], false), at(base()));
+    expect(ids(log)).toEqual([10, 12, 13, 20]);
+    expect(log.cursor).toBe(10);
+    expect(log.maxSeen).toBe(20);
+  });
+
+  it('뒤에 더 있으면 받은 마지막 ID까지만 확인한 구간으로 본다', () => {
+    const log = applyRecoveredPage(base(), 9, after([10, 12], true), at(base()));
+    expect(ids(log)).toEqual([10, 12, 13]);
+  });
+
+  it('요청한 after 이하의 메시지는 지우지 않는다', () => {
+    const log = applyRecoveredPage(base(), 12, after([], false), at(base()));
+    expect(ids(log)).toEqual([10, 11, 12]);
+  });
+
+  it('복구를 시작한 뒤 더해진 메시지는 응답에 없어도 지우지 않지만, 삭제 알림을 받으면 지운다', () => {
+    const started = base();
+    const live = addLiveMessage(started, message(30));
+    const log = applyRecoveredPage(live, 9, after([10, 11, 12, 13], false), at(started));
+    expect(ids(log)).toEqual([10, 11, 12, 13, 30]);
+    expect(ids(removeMessage(log, 30))).toEqual([10, 11, 12, 13]);
+  });
+
+  it('지운 메시지는 늦은 실시간 메시지로 다시 보이지 않는다', () => {
+    const log = applyRecoveredPage(base(), 9, after([10, 12, 13], false), at(base()));
+    expect(ids(addLiveMessage(log, message(11)))).toEqual([10, 12, 13]);
+  });
+
+  it('삭제 알림을 받은 메시지는 복구 응답에 있어도 다시 넣지 않는다', () => {
+    const log = applyRecoveredPage(removeMessage(base(), 12), 9, after([10, 11, 12, 13], false), at(base()));
+    expect(ids(log)).toEqual([10, 11, 13]);
+  });
+
+  it('복구로 이어진 기록은 다음 최신 페이지와도 이어진다', () => {
+    const recovered = applyRecoveredPage(base(), 9, after([10, 11, 12, 13, 40], false), at(base()));
+    const log = mergeLatestPage(recovered, page([35, 40, 41], true));
+    expect(ids(log)).toContain(10);
+  });
+
+  it('다시 구성하면 이전 연결의 메시지를 내리고 현재 연결의 실시간 메시지·삭제 ID·기준을 지킨다', () => {
+    let log = addLiveMessage(base(), message(14));
+    log = startLiveSession(log);
+    log = addLiveMessage(log, message(500));
+    log = removeMessage(log, 480);
+    log = rebuildFromLatest(log, page([470, 480, 490], true));
+    expect(ids(log)).toEqual([470, 490, 500]);
+    expect(log.cursor).toBe(470);
+    expect(log.maxSeen).toBe(500);
+  });
+
+  it('다시 구성한 페이지보다 새로운 이전 연결의 메시지도 내린다', () => {
+    const log = rebuildFromLatest(startLiveSession(addLiveMessage(base(), message(600))), page([470, 490], false));
+    expect(ids(log)).toEqual([470, 490]);
+    expect(log.cursor).toBeNull();
+  });
+
+  it('최신 기록을 받은 적이 있는지 안다. 빈 기록도 받은 것이다', () => {
+    expect(addLiveMessage(EMPTY_CHAT_LOG, message(1)).loaded).toBe(false);
+    expect(mergeLatestPage(EMPTY_CHAT_LOG, page([], false)).loaded).toBe(true);
   });
 });
