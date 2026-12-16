@@ -13,6 +13,13 @@ import org.springframework.data.repository.query.Param;
 
 interface ChatMessageJpaRepository extends JpaRepository<ChatMessage, Long> {
 
+    /**
+     * 만료 묶음 삭제(CH-D051). DELETE에는 LIMIT이 없어 대상 ID를 먼저 고른다. {@code in (select ...)}은 테이블이 작을 때 지울 행을
+     * 찾느라 전체를 읽는 계획이 나와, 대상을 한 번만 골라 배열로 넘기고 기본 키로 찾게 한다. 실행 계획 테스트도 같은 문장을 쓴다.
+     */
+    String DELETE_EXPIRED = "delete from chat_messages where id = any(array(select id from chat_messages"
+            + " where created_at <= :cutoff order by created_at, id limit :limit))";
+
     Optional<ChatMessage> findBySenderIdAndClientMessageId(Long senderId, UUID clientMessageId);
 
     /**
@@ -52,4 +59,9 @@ interface ChatMessageJpaRepository extends JpaRepository<ChatMessage, Long> {
             + " and m.createdAt > :cutoff order by m.id asc")
     List<ChatMessage> findVisibleAfter(@Param("broadcastId") long broadcastId, @Param("after") long after,
                                        @Param("cutoff") Instant cutoff, Limit limit);
+
+    /** 시각이 같아도 유일한 id가 순서를 정하므로 대상이 항상 하나로 정해진다. 인덱스 (created_at)을 쓴다. */
+    @Modifying
+    @Query(value = DELETE_EXPIRED, nativeQuery = true)
+    int deleteExpired(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
 }

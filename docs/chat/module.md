@@ -64,8 +64,8 @@
 
 ## 2. As-Is
 
-2026-12-15 CH-W10(CH-BE-09, Issue #171) 코드 기준. 기록 조회 REST(이전·이후 방향), 채팅 Topic 구독 등록 확인, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
-오류), 회원 단위 전송 제한(Redis), 방송 이벤트 소비와 상태·삭제 알림, 메시지 논리 삭제와 삭제 알림, 채팅 접속자 수 집계·조회(Redis)가 있다. 만료 물리 삭제는 아직 없다(CH-BE-10).
+2026-12-16 CH-W11(CH-BE-10, Issue #176) 코드 기준. 기록 조회 REST(이전·이후 방향), 채팅 Topic 구독 등록 확인, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
+오류), 회원 단위 전송 제한(Redis), 방송 이벤트 소비와 상태·삭제 알림, 메시지 논리 삭제와 삭제 알림, 채팅 접속자 수 집계·조회(Redis), 만료 메시지 물리 삭제가 있다.
 
 - 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`(공개 계약만), springdoc,
   `spring-boot-starter-websocket`·`spring-security-messaging`(CH-BE-03), `spring-boot-starter-data-redis`(전송 제한 CH-BE-05, member와 같은 Redis 연결), 테스트용 data-jpa-test·Testcontainers PostgreSQL·Flyway(streaming과 같은 묶음).
@@ -74,24 +74,24 @@
   CH-BE-04), `MessageType`(TEXT), `RetryMatch`(SAME·CONFLICT), `ChatMessage` Entity(`text(...)` 생성, `matchRetry`([CH-D007](decisions.md#1-확정-결정)),
   `visibleContent()`는 논리 삭제면 빈 값, `canBeDeletedBy`는 유형별 삭제 권한 판정). 생성 시각은 호출자가 `Instant`로 넘기고 마이크로초로 자른다(Entity는
   Clock에 의존하지 않는다). `BaseTimeEntity`를 쓰지 않아 `updated_at`이 없다.
-- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findById`·`markDeleted`·`findHistory`·`findHistoryAfter`). 모듈 안에서만 쓰며 공개 API가 아니다.
+- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findById`·`markDeleted`·`findHistory`·`findHistoryAfter`·`deleteExpired`). 모듈 안에서만 쓰며 공개 API가 아니다.
   `ChatHistoryService`(기록 조회, 아래 "기록 조회"), `ChatHistoryPage`·`ChatHistoryItem`(생성은 `ChatHistoryItem.of(메시지, 닉네임)` 하나로 기록 조회·전파가 같은 필드를 쓴다), `ChatErrorCode`(BROADCAST_NOT_FOUND·MESSAGE_NOT_FOUND·
   BROADCAST_NOT_LIVE·MESSAGE_ID_CONFLICT·SEND_BUSY, 뒤의 셋은 STOMP 개인 오류 code로만 쓴다),
   메시지 전송(아래 "메시지 전송": `ChatSendService`·`ChatSendCommand`·`ChatSendResult`·`ChatSendRejectedException`, 발행 포트
   `ChatMessagePublisher`, 저장소 포트 예외 `ChatMessageLockTimeoutException`·`ChatMessageIdConflictException`, `ChatMessageProperties`),
   전송 제한(아래 "전송 제한": 포트 `ChatSendRateLimiter`·`ChatSendRateLimitUnavailableException`, `ChatRateLimitProperties`), 방송 상태 알림(아래 "방송 상태 알림": 포트 `ChatBroadcastNoticePublisher`), 메시지 삭제(아래 "메시지 삭제": `ChatDeleteService`, 포트 `ChatDeletionPublisher`), 접속자 수(아래 "접속 상태·접속자 수"),
-  `ChatRetentionProperties`(`chat.retention.period`, 기본 30일, 0 이하 기동 실패, 만료 기준 계산 `expiryCutoff(now)`, [CH-D013](decisions.md#1-확정-결정)),
+  `ChatRetentionProperties`(`chat.retention.period`, 기본 30일, 0 이하 기동 실패, 만료 기준 계산 `expiryCutoff(now)`, [CH-D013](decisions.md#1-확정-결정)), 만료 삭제(아래 "만료 삭제": `ChatRetentionCleanupService`·`ChatRetentionCleanupProperties`),
   `ChatSubscriptionService`(구독 대상 확인: `findStatus`가 있으면 구독 가능, 상태 무관, [CH-D017](decisions.md#1-확정-결정) (1)).
 - in: `ApiV1ChatController`·`ApiV1ChatSpec`(Tag Chat)·`dto`(`ChatHistoryResponse`·`ChatMessageResponse`·`ChatConnectionCountResponse`), `ChatPublicEndpoints`
-  (`GET /api/v1/broadcasts/{id:\d+}/chats`·`GET /api/v1/broadcasts/{id:\d+}/chats/connections`와 WebSocket 핸드셰이크 `GET /ws/chat`만 공개), `ChatBroadcastEventListener`(방송 이벤트 소비), `ChatOpenApiConfig`(삭제 Spec의 보안 요구사항을 "쿠키 그리고 CSRF"로 합침).
+  (`GET /api/v1/broadcasts/{id:\d+}/chats`·`GET /api/v1/broadcasts/{id:\d+}/chats/connections`와 WebSocket 핸드셰이크 `GET /ws/chat`만 공개), `ChatBroadcastEventListener`(방송 이벤트 소비), `ChatRetentionCleanupRunner`(만료 삭제 예약), `ChatOpenApiConfig`(삭제 Spec의 보안 요구사항을 "쿠키 그리고 CSRF"로 합침).
 - in/websocket: 아래 "WebSocket 연결·인증·인가"와 "메시지 전송"(`ChatSendController`·`ChatSendRequest`·`ChatPersonalErrorSender`).
 - out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`, Topic 발행 `StompChatMessagePublisher`·`StompChatBroadcastNoticePublisher`·`StompChatDeletionPublisher`(봉투 `ChatTopicEvent`), 전송 제한 `RedisChatSendRateLimiter`(Lua `resources/redis/chat/send_rate_limit.lua`). 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
   방향별 JPQL 메서드 3개(`findLatestVisible`·`findVisibleBefore`, 오름차순 `findVisibleAfter`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
 - 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`·
-  `ChatSendServiceTest`·`ChatDeleteServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`·`ChatPresencePropertiesTest`·`ChatPresenceTrackerTest`·`ChatPresenceSynchronizerTest`·`ChatPresenceServiceTest`), in 단위(`ChatBroadcastEventListenerTest`·`ChatPresenceBroadcastListenerTest`·`ChatPresenceRefreshSchedulerTest`), out 단위(`RedisChatSendRateLimiterTest`), Redis(`RedisChatSendRateLimitScriptTest`·`RedisChatPresenceStoreTest`),
+  `ChatSendServiceTest`·`ChatDeleteServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`·`ChatPresencePropertiesTest`·`ChatPresenceTrackerTest`·`ChatPresenceSynchronizerTest`·`ChatPresenceServiceTest`·`ChatRetentionCleanupPropertiesTest`·`ChatRetentionCleanupServiceTest`), in 단위(`ChatRetentionCleanupRunnerTest`·`ChatBroadcastEventListenerTest`·`ChatPresenceBroadcastListenerTest`·`ChatPresenceRefreshSchedulerTest`), out 단위(`RedisChatSendRateLimiterTest`), Redis(`RedisChatSendRateLimitScriptTest`·`RedisChatPresenceStoreTest`),
   PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`·
-  `ChatMessageSendFailureIntegrationTest`·`ChatMessageConcurrentConflictIntegrationTest`),
-  app 통합(`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
+  `ChatMessageSendFailureIntegrationTest`·`ChatMessageConcurrentConflictIntegrationTest`·`ChatRetentionCleanupPersistenceTest`·`ChatMessageExpiryPlanTest`),
+  app 통합(`chat.ChatRetentionCleanupIntegrationTest`·`chat.ChatRetentionCleanupIsolationIntegrationTest`·`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
   `ChatOriginHandshakeInterceptorTest`·`ChatMessageAuthorizationManagerTest`·`ChatSendAuthenticationCheckTest`·`ChatStompErrorHandlerTest`·`ChatSubscriptionReceiptInterceptorTest`·`ChatPresenceInterceptorTest`·`ChatPresenceSessionListenerTest`),
   app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`·
   `chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`·`chat.ChatSendRateLimitIntegrationTest`·`chat.ChatBroadcastEventIntegrationTest`·`chat.ChatMessageDeleteIntegrationTest`·`chat.ChatReconnectRecoveryIntegrationTest`·`chat.ChatPresenceIntegrationTest`·`chat.ChatPresenceOutageIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
@@ -238,7 +238,7 @@
   `markDeleted` → 커밋 → 이 요청이 지웠을 때만 알림. 이미 트랜잭션 안이면 거부한다(커밋 전에 알림이 나가지 않게 한다).
 - 동시성: `markDeleted`는 `id`·`broadcast_id`가 같고 `deleted_at IS NULL`인 행만 바꾸는 UPDATE 하나다. 겹친 요청은 행 잠금에서 기다린 뒤
   조건을 다시 평가해 0건이 되므로 최초 시각과 알림 1회가 유지된다. 방송별 저장 잠금은 쓰지 않는다. 벌크 UPDATE라 먼저 읽은 Entity의
-  `deletedAt`은 갱신되지 않으며, 결과는 바뀐 행 수로만 판단한다. 0건이면 이미 삭제된 것으로 보고 204를 낸다(물리 삭제와의 경쟁은 [CH-U13](decisions.md#2-미결)).
+  `deletedAt`은 갱신되지 않으며, 결과는 바뀐 행 수로만 판단한다. 0건이면 이미 삭제된 것으로 보고 204를 낸다(만료 삭제와의 경쟁은 [CH-D053](decisions.md#1-확정-결정)).
 - 시각: 요청마다 `clock.instant()`를 한 번 읽어 만료 기준과 `deleted_at`(마이크로초로 자름)에 함께 쓴다.
 - 권한: 유형별 `switch`에 `default`가 없어, 유형을 더하면 삭제 규칙을 정할 때까지 컴파일되지 않는다([CH-D036](decisions.md#1-확정-결정)).
 - 알림: `StompChatDeletionPublisher`가 `/topic/chat/{broadcastId}`에 `MESSAGE_DELETED`를 보낸다. 실패하면 broadcastId·messageId만 WARN으로 남긴다.
@@ -257,10 +257,29 @@
   위 지역 처리기로 보낸다. 파라미터 타입(`Long`·`Integer`)과 Swagger 정수 계약, 서비스 범위 검증은 그대로이고, 생략하면 null(최신
   페이지·기본 크기)이다.
 - 만료 기준 시각 = `clock.instant() − 보관기간`을 **뺀 뒤** 마이크로초로 자른 값이고, 요청마다 한 번 계산한다. `created_at`이 이보다 큰
-  것만 반환한다. 계산은 `ChatRetentionProperties.expiryCutoff`에 있고 메시지 삭제도 쓴다. 만료 물리 삭제(CH-BE-10)도 같은 계산·같은 설정을 쓴다.
+  것만 반환한다. 계산은 `ChatRetentionProperties.expiryCutoff`에 있고 메시지 삭제도 쓴다. 만료 삭제도 같은 계산·같은 설정을 쓴다.
 - 이후 방향([CH-D040](decisions.md#1-확정-결정)): `ChatHistoryService.findHistoryAfter`가 정렬·커서 방향만 다르고 나머지 처리(상태 판정·만료·size+1·닉네임)를
   `findHistory`와 같이 쓴다. 스키마·인덱스 변경은 없다(`(broadcast_id, id)`를 쓴다).
 - 작성자를 찾지 못하면 `IllegalStateException`(broadcastId·senderId·messageId)을 던지고 전역 처리가 500 `COMMON_INTERNAL_ERROR`와 ERROR 로그를 낸다.
+
+**만료 삭제([CH-D050](decisions.md#1-확정-결정)~[CH-D053](decisions.md#1-확정-결정), CH-BE-10 ④ 설계 세부)**
+
+- 예약(`ChatRetentionCleanupRunner`): `enabled`가 참이면 기동이 끝난 뒤 전용 단일 스레드 `chat-retention-`에 `CronTrigger`(Asia/Seoul 고정)로 예약한다. 다음 시각은 앞 실행이 끝난 뒤
+  계산하므로 겹치거나 쌓이지 않는다. 실행기는 빈이 아니라 공용 스케줄러(방송 자동 종료·접속 갱신 신호)와 스케줄러 빈 구성에 영향을 주지 않는다.
+- 흐름(`ChatRetentionCleanupService`): 기준 시각을 한 번 계산 → 묶음마다 독립 트랜잭션으로 `deleteExpired` → **0건**이면 끝. 묶음 크기보다 적게 지운 것은 끝 신호로
+  쓰지 않는다. 기준 시각이 고정이고 묶음마다 한 건 이상 줄어드므로 반복은 끝난다. 이미 트랜잭션 안이면 거부한다(묶음이 하나로 합쳐지지 않게 한다).
+- 대상 순서: `created_at`, `id` 오름차순이다. 시각이 같아도 유일한 `id`로 순서가 정해진다. 매번 남은 행에서 다시 고르므로 커서나 진행 위치가 없다.
+- 삭제 문장: `id = any(array(select … limit …))`이다. 대상은 `ix_chat_messages_created_at`, 삭제할 행은 기본 키로 찾는다. `id in (select …)`은 10만 행에서 테이블 전체를
+  읽는 계획이 나와 쓰지 않는다(비교 수치는 [regression-log.md](regression-log.md)). 새 인덱스·Migration은 없다.
+- 묶음 제한 시간: 트랜잭션 30초(내부 상수). 실제 DELETE에 걸리며, 넘으면 문장이 취소되고 그 묶음이 롤백된 뒤 재시도 대상이 된다. DB에 취소를
+  요청하는 방식이라 DB와 통신이 끊긴 경우까지 막지는 못한다. 소켓 제한 시간은 앱 공통 커넥션 설정이며 이 작업에서 정하지 않았다.
+- 재시도: 트랜잭션이 끝난 뒤 전용 스레드가 잔다. 커넥션을 쥐지 않는다.
+- 종료: 스레드를 중단시켜 재시도 대기와 다음 묶음을 취소하고, 실행기가 끝나기를 최대 5초 기다린다. **이 대기는 실행 중인 DB 트랜잭션의 결과를 보장하지 않는다.** 스레드
+  중단은 실행 중인 SQL을 멈추지 않으므로, 5초 안에 끝나지 않은 묶음은 뒤늦게 커밋될 수도, 연결이 닫혀 롤백될 수도 있다. 보장하는 것은 묶음 하나가 DELETE 한 문장의
+  트랜잭션이라 일부만 지워진 채 남지 않는다는 것과, 남은 대상을 다음 실행이 다시 찾는다는 것이다.
+- 설정(`chat.retention.cleanup.*`, `ChatRetentionCleanupProperties`): `enabled`(켜짐), `cron`(`0 0 4 * * *`, 실행 시각이 없는 식은 거부), `batch-size`(1000, 1~10,000), `retry-interval`(1m, 0 초과
+  1시간 이하), `max-retries`(3, 0~10). 벗어나면 `enabled=false`여도 기동에 실패한다. **상한과 30초·1분·3번은 실측이 아니라 초기 안전 제한값이다.**
+- 로그: 삭제 수·소요 시간·예외 종류만 남긴다. 재시도를 다 쓰면 WARN이다. 삭제 수는 커밋이 확인된 묶음만 센다.
 
 ## 3. 공개 API
 

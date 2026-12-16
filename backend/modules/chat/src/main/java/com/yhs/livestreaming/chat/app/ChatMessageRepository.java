@@ -49,4 +49,12 @@ public interface ChatMessageRepository {
      * ID를 messageId 오름차순으로 돌려준다.
      */
     List<ChatMessage> findHistoryAfter(long broadcastId, long afterMessageId, Instant expiryCutoff, int limit);
+
+    /**
+     * 만료 메시지 한 묶음을 물리 삭제한다(CH-D051). {@code created_at <= expiryCutoff}인 것을 논리 삭제 여부·방송과 관계없이 생성 시각,
+     * 같으면 messageId가 작은 것부터 최대 {@code limit}건 지운다. 호출자 트랜잭션 안에서만 부른다(없으면 예외).
+     *
+     * @return 지운 건수. 0이면 남은 대상이 없다
+     */
+    int deleteExpired(Instant expiryCutoff, int limit);
 }

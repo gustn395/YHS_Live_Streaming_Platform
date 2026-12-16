@@ -99,6 +99,12 @@ public class ChatMessageRepositoryAdapter implements ChatMessageRepository {
         return jpa.findVisibleAfter(broadcastId, afterMessageId, expiryCutoff, Limit.of(limit));
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int deleteExpired(Instant expiryCutoff, int limit) {
+        return jpa.deleteExpired(expiryCutoff, limit);
+    }
+
     private static <T> T translated(Supplier<T> work) {
         try {
             return work.get();

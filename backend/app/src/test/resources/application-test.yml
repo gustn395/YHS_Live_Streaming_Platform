@@ -65,6 +65,10 @@ chat:
   # 테스트에서는 접속 기록 갱신을 자동으로 돌리지 않는다(CH-D045). 테스트가 직접 신호를 주고, 켜서 확인하는 테스트만 켠다.
   presence:
     enabled: false
+  # 테스트에서는 만료 삭제를 자동으로 돌리지 않는다(CH-D050 (4)). 서비스는 테스트가 직접 호출하고, 켜서 확인하는 테스트만 켠다.
+  retention:
+    cleanup:
+      enabled: false
 streaming:
   # 테스트에서는 대사를 자동으로 돌리지 않는다(ST-D039 (1)). 서비스는 테스트가 직접 호출한다.
   reconciliation:
