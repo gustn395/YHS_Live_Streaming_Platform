@@ -4,6 +4,9 @@ import com.yhs.livestreaming.comment.app.CommentRepository;
 import com.yhs.livestreaming.comment.domain.Comment;
 import jakarta.persistence.EntityManager;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,6 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 /** {@link CommentRepository}의 JPA 구현. 낙관적 잠금 실패는 Spring의 {@code ObjectOptimisticLockingFailureException}으로 그대로 올린다. */
 @Repository
 public class CommentRepositoryAdapter implements CommentRepository {
+
+    /** 인덱스 {@code (broadcast_id, created_at DESC, id DESC)}와 같은 순서다. */
+    private static final Sort LIST_ORDER = Sort.by(Sort.Direction.DESC, "createdAt", "id");
 
     private final CommentJpaRepository jpa;
     private final EntityManager entityManager;
@@ -40,5 +46,10 @@ public class CommentRepositoryAdapter implements CommentRepository {
     @Override
     public Optional<Comment> findById(Long id) {
         return jpa.findById(id);
+    }
+
+    @Override
+    public Page<Comment> findVisibleByBroadcast(long broadcastId, int page, int size) {
+        return jpa.findByBroadcastIdAndDeletedAtIsNull(broadcastId, PageRequest.of(page, size, LIST_ORDER));
     }
 }

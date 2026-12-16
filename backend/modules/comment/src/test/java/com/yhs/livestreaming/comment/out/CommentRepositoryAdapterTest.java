@@ -9,6 +9,7 @@ import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
@@ -19,6 +20,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.auditing.AuditingHandler;
+import org.springframework.data.domain.Page;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -32,7 +34,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * CM-T001: 저장소 Adapter. 실제 PostgreSQL에서 저장·재조회 왕복, 작성·수정 시각, 논리 삭제, 독립된 트랜잭션의 버전 충돌을 본다. 각
+ * CM-T001, CM-T009~T011(목록): 저장소 Adapter. 실제 PostgreSQL에서 저장·재조회 왕복, 작성·수정 시각, 논리 삭제, 독립된 트랜잭션의 버전 충돌을 본다. 각
  * 트랜잭션이 커밋되도록 테스트 트랜잭션을 끈다.
  */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
@@ -202,5 +204,51 @@ class CommentRepositoryAdapterTest {
         Comment survived = find(id);
         assertThat(survived.getContent()).isEqualTo("먼저 커밋");
         assertThat(survived.getVersion()).isEqualTo(1L);
+    }
+
+    private Long insert(long broadcastId, String createdAt, boolean deleted) {
+        return jdbc.queryForObject("INSERT INTO comments (broadcast_id, author_id, content, version, created_at, "
+                + "updated_at, deleted_at) VALUES (?, 20, '본문', 0, ?::timestamptz, ?::timestamptz, "
+                + "CASE WHEN ? THEN now() END) RETURNING id", Long.class, broadcastId, createdAt, createdAt, deleted);
+    }
+
+    private static List<Long> idsOf(Page<Comment> page) {
+        return page.getContent().stream().map(Comment::getId).toList();
+    }
+
+    @Test
+    void listsNewestFirstAndHigherIdFirstAtTheSameTime() { // CM-T010
+        Long newest = insert(10, "2026-12-16T03:00:00Z", false); // ID는 가장 작지만 가장 최신이다
+        Long tiedLow = insert(10, "2026-12-16T02:00:00Z", false);
+        Long tiedHigh = insert(10, "2026-12-16T02:00:00Z", false);
+        Long oldest = insert(10, "2026-12-16T01:00:00Z", false);
+
+        assertThat(idsOf(repository.findVisibleByBroadcast(10L, 0, 3))).containsExactly(newest, tiedHigh, tiedLow);
+        assertThat(idsOf(repository.findVisibleByBroadcast(10L, 1, 3))).containsExactly(oldest);
+    }
+
+    @Test
+    void listAndTotalExcludeDeletedCommentsAndOtherBroadcasts() { // CM-T009, CM-T011
+        insert(10, "2026-12-16T01:00:00Z", false);
+        Long second = insert(10, "2026-12-16T02:00:00Z", false);
+        Long third = insert(10, "2026-12-16T03:00:00Z", false);
+        insert(10, "2026-12-16T04:00:00Z", true);
+        insert(11, "2026-12-16T05:00:00Z", false);
+
+        Page<Comment> page = repository.findVisibleByBroadcast(10L, 0, 2); // 가득 찬 페이지라 COUNT가 실행된다
+
+        assertThat(idsOf(page)).containsExactly(third, second);
+        assertThat(page.getTotalElements()).isEqualTo(3);
+        assertThat(page.getTotalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void pageAfterTheLastIsEmptyWithTheRealTotal() { // CM-T010
+        insert(10, "2026-12-16T01:00:00Z", false);
+
+        Page<Comment> page = repository.findVisibleByBroadcast(10L, 21_474_836, 100); // 허용하는 가장 큰 page×size
+
+        assertThat(page.getContent()).isEmpty();
+        assertThat(page.getTotalElements()).isOne();
     }
 }
