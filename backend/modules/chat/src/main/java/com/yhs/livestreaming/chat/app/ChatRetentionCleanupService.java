@@ -51,7 +51,7 @@ public class ChatRetentionCleanupService {
                                        ChatRetentionCleanupProperties properties,
                                        PlatformTransactionManager transactions, Clock clock) {
         this(messages, retention, properties, transactions, clock, BATCH_TIMEOUT,
-                interval -> Thread.sleep(interval.toMillis()));
+                Thread::sleep);
     }
 
     ChatRetentionCleanupService(ChatMessageRepository messages, ChatRetentionProperties retention,
@@ -128,7 +128,8 @@ public class ChatRetentionCleanupService {
     /** @return 기다린 뒤 다시 시도해도 되면 참, 대기 중 중단됐으면 거짓(중단 표시는 되돌려 둔다) */
     private boolean waitForRetry() {
         try {
-            retryWait.await(properties.retryInterval());
+            Duration interval = properties.retryInterval();
+            retryWait.await(interval.toMillis(), interval.toNanosPart() % 1_000_000);
             return true;
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
@@ -149,8 +150,9 @@ public class ChatRetentionCleanupService {
     public record Result(long deleted, Outcome outcome) {
     }
 
+    /** {@link Thread#sleep(long, int)}과 같은 형태다. */
     @FunctionalInterface
     interface RetryWait {
-        void await(Duration interval) throws InterruptedException;
+        void await(long millis, int nanos) throws InterruptedException;
     }
 }

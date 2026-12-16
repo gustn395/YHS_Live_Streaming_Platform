@@ -95,7 +95,7 @@ class ChatRetentionCleanupPersistenceTest {
     private ChatRetentionCleanupService service(int batchSize, int maxRetries, Duration timeout, Runnable duringWait) {
         return new ChatRetentionCleanupService(messages, new ChatRetentionProperties(null),
                 new ChatRetentionCleanupProperties(true, null, batchSize, Duration.ofMillis(1), maxRetries),
-                transactions, Clock.fixed(NOW, ZoneOffset.UTC), timeout, interval -> duringWait.run());
+                transactions, Clock.fixed(NOW, ZoneOffset.UTC), timeout, (millis, nanos) -> duringWait.run());
     }
 
     private void lock(long id) {

@@ -22,6 +22,8 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -45,6 +47,7 @@ class ChatRetentionCleanupServiceTest {
     private final List<Instant> cutoffs = new ArrayList<>();
     private final Deque<Integer> script = new ArrayDeque<>();
     private final ChatMessageRepository messages = mock(ChatMessageRepository.class);
+    private Duration retryInterval = Duration.ofSeconds(7);
     private Runnable duringWait = () -> { };
     private Runnable duringDelete = () -> { };
 
@@ -95,9 +98,9 @@ class ChatRetentionCleanupServiceTest {
 
     private ChatRetentionCleanupService service(int maxRetries, PlatformTransactionManager transactions) {
         return new ChatRetentionCleanupService(messages, new ChatRetentionProperties(null),
-                new ChatRetentionCleanupProperties(true, null, 10, Duration.ofSeconds(7), maxRetries), transactions,
-                new MovingClock(), ChatRetentionCleanupService.BATCH_TIMEOUT, interval -> {
-                    events.add("wait " + interval);
+                new ChatRetentionCleanupProperties(true, null, 10, retryInterval, maxRetries), transactions,
+                new MovingClock(), ChatRetentionCleanupService.BATCH_TIMEOUT, (millis, nanos) -> {
+                    events.add("wait " + Duration.ofMillis(millis).plusNanos(nanos));
                     duringWait.run();
                     if (Thread.interrupted()) { // Thread.sleep과 같이 중단 표시를 지우고 던진다
                         throw new InterruptedException();
@@ -111,6 +114,17 @@ class ChatRetentionCleanupServiceTest {
 
     private long waits() {
         return events.stream().filter(event -> event.startsWith("wait")).count();
+    }
+
+    /** 허용된 간격이면 밀리초 미만도 버리지 않고 넘긴다. 실제로 쉬는 시간은 OS에 달려 있어 재지 않는다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"PT0.000000001S", "PT0.0015S", "PT1.000000001S", "PT1M", "PT1H"})
+    void configuredIntervalReachesTheWaitWithoutLosingPrecision(Duration interval) {
+        retryInterval = interval;
+
+        run(1, FAIL, 0);
+
+        assertThat(events).containsOnlyOnce("wait " + interval);
     }
 
     @Test
