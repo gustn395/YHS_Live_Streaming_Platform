@@ -160,6 +160,8 @@ beforeEach(() => {
       viewerCalls.push(String(params.id));
       return HttpResponse.json({ broadcastId: Number(params.id), viewerCount: 3 });
     }),
+    // 채팅 접속자 수(FE-T108)는 기본으로 2를 준다
+    http.get('*/api/v1/broadcasts/:id/chats/connections', ({ params }) => HttpResponse.json({ broadcastId: Number(params.id), connectionCount: 2 })),
     http.get('*/api/v1/broadcasts/:id/chats', ({ params }) => {
       chatCalls.push(String(params.id));
       return HttpResponse.json({ items: [], nextCursor: null, hasNext: false });
@@ -1475,6 +1477,35 @@ describe('채팅 패널 (FE-T105, FE-T107)', () => {
     const info = screen.getByText('설명 5');
     expect(viewers.compareDocumentPosition(panel()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(panel()!.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('채팅 접속자 수는 채팅 패널 안에 시청자 수와 따로 보인다 (FE-T108)', async () => {
+    onDetail(() => HttpResponse.json(body(5, live)));
+    renderApp('/broadcasts/5');
+    const connections = await screen.findByText(CHAT_TEXT.connections(2));
+    expect(panel()).toContainElement(connections);
+    expect(panel()).not.toContainElement(await screen.findByText(VIEWER_TEXT.count(3)));
+  });
+
+  it('접속자 수가 404여도 방송 상세·시청자 수·채팅은 그대로다 (FE-D172)', async () => {
+    let asked = 0;
+    server.use(
+      http.get('*/api/v1/broadcasts/:id/chats/connections', () => {
+        asked += 1;
+        return notFound();
+      }),
+    );
+    onDetail(() => HttpResponse.json(body(5, live)));
+    renderApp('/broadcasts/5');
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await connect(FakeWebSocket.instances[0]!);
+    await waitFor(() => expect(asked).toBe(1));
+    await advance(20_000);
+    expect(asked).toBe(1);
+    expect(screen.queryByText(T.notFound)).toBeNull();
+    expect(screen.getByRole('heading', { name: '방송 5' })).toBeInTheDocument();
+    expect(screen.getByText(VIEWER_TEXT.count(3))).toBeInTheDocument();
+    expect(FakeWebSocket.instances[0]!.commands()).not.toContain('DISCONNECT');
   });
 
   it('상세 갱신과 LIVE·INTERRUPTED 전환에도 연결을 유지하고, 404면 패널을 없애고 연결을 정리한다', async () => {

@@ -61,6 +61,19 @@ Backend 계약([chat stomp-protocol](../../chat/stomp-protocol.md) 2.2·3.1·3.3
 | heartbeat | 송수신 10초, Web Worker | [FE-D168](decisions.md#1-확정-결정) |
 | 검증 | Vitest + 실제 Backend E2E-23 | [FE-D169](decisions.md#1-확정-결정) |
 
+### 1.5 채팅 접속자 수·연결 제한 대응 (CH-FE-08)
+
+Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol](../../chat/stomp-protocol.md) 2.2·4장)은 바꾸지 않는다. 구현은 2.5(Issue #184).
+
+| 구성 | 설계 | 근거 |
+| --- | --- | --- |
+| 접속자 수 표시 | 채팅 패널 제목 옆, live region 밖 | [FE-D170](decisions.md#1-확정-결정) |
+| 접속자 수 조회 | Chat 전용 Hook, 응답이 끝난 뒤 10초, STOMP 연결과 무관, 숨은 탭에서는 예약하지 않음 | [FE-D171](decisions.md#1-확정-결정) |
+| 값을 모를 때 | 마지막 정상 값 유지, 이력이 없으면 확인 불가, 404·ENDED는 숨김 | [FE-D172](decisions.md#1-확정-결정) |
+| IP 연결 제한 안내 | 재연결 정책 유지, CONNECTED 전의 원인 불명 끊김으로 멈췄을 때만 안내 추가 | [FE-D173](decisions.md#1-확정-결정) |
+| 구독 제한 ERROR | 일반 실패로 재연결, 같은 code의 개인 전송 오류는 연결 유지 | [FE-D174](decisions.md#1-확정-결정) |
+| 검증 | Vitest + E2E-23 확장 + heartbeat 단절 실측 | [FE-D175](decisions.md#1-확정-결정) |
+
 ## 2. As-Is
 
 ### 2.1 통신 기반 (CH-FE-01 #154)
@@ -78,7 +91,7 @@ Backend 계약([chat stomp-protocol](../../chat/stomp-protocol.md) 2.2·3.1·3.3
 - 연결(`chatConnection.ts`): `openChatConnection({ client, broadcastId, onEvent, onStateChange, onSendError? })`가 연결 하나를 만든다. 순서는 `connecting` 알림 →
   `obtainCsrfToken`(실패하면 소켓을 만들지 않고 `ended`·`csrf-unavailable`) → `@stomp/stompjs` `Client`(현재 출처의 `ws:`/`wss:` + `/ws/chat`,
   CONNECT 헤더 `X-XSRF-TOKEN`, `reconnectDelay` 0, 연결 제한 10초, heartbeat 송수신 10초·Web Worker) → CONNECTED 뒤 (`onSendError`를 준 로그인 연결이면 `/user/queue/errors`를 먼저) `/topic/chat/{broadcastId}` 구독(연결마다 새 구독 ID와 `receipt`) → 그 RECEIPT를 받으면 `connected`(5초 안에 없으면 `ended`).
-  ERROR 프레임은 `ended`·`server-error`와 `message` 헤더의 code(없으면 `null`), 그 밖의 소켓 종료는 `ended`·`connection-lost`이며 다시 연결하지 않는다([FE-D143](decisions.md#1-확정-결정)).
+  ERROR 프레임은 `ended`·`server-error`와 `message` 헤더의 code(없으면 `null`), 그 밖의 소켓 종료는 CONNECTED를 받기 전이면 `ended`·`connect-failed`, 받은 뒤면 `ended`·`connection-lost`이며 다시 연결하지 않는다. 연결마다 처음 알린 종료 원인만 남으므로 ERROR 뒤의 소켓 종료가 원인을 바꾸지 않는다([FE-D143](decisions.md#1-확정-결정), [FE-D173](decisions.md#1-확정-결정)).
   `close()`는 멱등이다. 토큰 대기 중이면 요청을 중단하고 소켓을 만들지 않으며, 구독 중이면 UNSUBSCRIBE → DISCONNECT(receipt) → RECEIPT 뒤 소켓 종료 순서로 닫는다.
   RECEIPT가 `CHAT_CLOSE_TIMEOUT_MS`(3초) 안에 오지 않으면 라이브러리의 `deactivate({ force: true })`로 소켓을 버린다. 닫은 뒤의 콜백·메시지·상태는 알리지 않는다
   ([FE-D142](decisions.md#1-확정-결정)).
@@ -140,7 +153,17 @@ Backend 계약([chat stomp-protocol](../../chat/stomp-protocol.md) 2.2·3.1·3.3
 - 보내던 메시지(`useChatComposer.ts`, [FE-D166](decisions.md#1-확정-결정)): 끊기면 타이머와 확인 조회를 멈추고(`Flight.interrupted`), 복구·재구성·ENDED의 마지막 조회가 받은 페이지에서 찾는다. 복구가 실패하거나 재연결이 멈췄을 때만 따로 한 번 조회한다. 인증·방송 변경, 방송 삭제, 화면 이탈이면 입력 영역이 사라져 결과를 반영하지 않는다.
 - 방송 상태: 상태 알림과 권한 거부는 0~1초 안에 한 번의 `checkStatus()`로 합친다. 진행 중이던 상세 조회가 실패해도 후속 조회를 한 번 한다(`keepOnFailure`, [FE-D162](decisions.md#1-확정-결정)). `BROADCAST_DELETED`는 바로 `useBroadcastDetail`의 `confirmDeleted()`를 부른다. ENDED로 바뀌면 연결을 닫고 0~1초 뒤 최신 30건을 한 번 합치며, 처음부터 ENDED면 연결하지 않고 기록만 조회한다. 복구를 마친 연결이 끝나면 그때까지 받은 메시지를 기록과 이어진 것으로 보므로(`endLiveSession`) 보던 기록을 내리지 않는다([FE-D163](decisions.md#1-확정-결정)).
 - 안내: 재연결 중·중단만 알리고 대기 시간과 횟수는 보이지 않는다([FE-D164](decisions.md#1-확정-결정) (5)).
-- 한계: 실제 서버와의 heartbeat 협상·단절 감지는 확인하지 못했다(서버가 0,0을 준다. #171 병합 뒤 확인, [FE-D168](decisions.md#1-확정-결정)). CONNECTED 전에 실패한 시도의 라이브러리 내부 타이머는 최대 10초 남지만 이미 버린 연결에만 작용한다.
+- 한계: CONNECTED 전에 실패한 시도의 라이브러리 내부 타이머는 최대 10초 남지만 이미 버린 연결에만 작용한다.
+
+### 2.5 채팅 접속자 수·연결 제한 대응 (CH-FE-08 #184)
+
+- 조회(`chatApi.ts`): `fetchChatConnectionCount(client, broadcastId, signal?)`가 `GET /api/v1/broadcasts/{id}/chats/connections`를 인증 범위 `none`으로 부른다. `broadcastId`가 요청과 다르거나 `connectionCount`가 `null`도 0 이상의 정수도 아니면 `invalid-response`다.
+- Hook(`useChatConnectionCount.ts`, [FE-D171](decisions.md#1-확정-결정)·[FE-D172](decisions.md#1-확정-결정)): 다음 조회 타이머는 하나이고 앞 요청이 끝난 뒤에만 예약한다. 채팅 연결 상태를 받지 않으며 결과를 다른 상태에 알리지 않는다. 마지막 정상 값을 방송 ID와 함께 두어 방송이 바뀌면 쓰지 않는다.
+  방송 없음 404는 `features/broadcast`의 `isBroadcastNotFound`로 판정하고, code 없는 404는 일반 실패다.
+- 표시(`ChatConnectionCount.tsx`, [FE-D170](decisions.md#1-확정-결정)): Hook을 이 컴포넌트가 직접 써서 값이 바뀌어도 `ChatPanel`과 메시지 목록을 다시 그리지 않는다. 시청자 수(`useViewerCount`)와 다르게 실패해도 마지막 값을 유지한다.
+- 멈춤 안내([FE-D173](decisions.md#1-확정-결정)): `ChatConnectionView`의 `stopped`에 `connectFailed`이 있다. 마지막 시도가 `connect-failed`로 끝났을 때만 `true`이고, 패널이 같은 안내 영역의 멈춤 문구 뒤에 가능한 원인을 더한다. 값이 `stopped` 상태에만 있어 새 시도나 연결 성공 뒤에 남지 않는다.
+- 구독 제한([FE-D174](decisions.md#1-확정-결정)): STOMP ERROR `COMMON_TOO_MANY_REQUESTS`는 별도 처리 없이 일반 실패로 세고, 개인 오류 큐의 같은 code는 전송 안내로만 쓴다.
+- heartbeat: 실제 서버와 양방향 10초로 협상한다(E2E-23). 한 방향이 멈췄을 때의 감지는 방향별 1회 실측했고 CI가 계속 확인하지는 않는다([FE-D175](decisions.md#1-확정-결정), [regression-log](regression-log.md)).
 
 ## 3. 공개 API
 
@@ -149,6 +172,7 @@ Backend 계약([chat stomp-protocol](../../chat/stomp-protocol.md) 2.2·3.1·3.3
 | 이름 | 파일 | 요지 |
 | --- | --- | --- |
 | `fetchChatHistory`, `ChatMessage`, `ChatHistoryPage`, `ChatHistoryQuery` | `chatApi.ts` | 기록 조회와 응답 타입 |
+| `fetchChatConnectionCount` | `chatApi.ts` | 채팅 접속자 수 조회(`null`은 집계 불가) |
 | `ChatTopicEvent` | `chatTopic.ts` | Topic 이벤트(메시지·삭제·방송 상태·방송 삭제) |
 | `openChatConnection`, `ChatConnectionState`, `CHAT_CLOSE_TIMEOUT_MS` | `chatConnection.ts` | 연결 하나의 수명. 화면은 보통 Hook을 쓴다 |
 | `useChatConnection`, `ChatConnectionView` | `useChatConnection.ts` | 방송 ID·인증 세대에 맞춘 연결·재연결과 상태 |
@@ -159,7 +183,7 @@ Backend 계약([chat stomp-protocol](../../chat/stomp-protocol.md) 2.2·3.1·3.3
 ## 4. 다른 모듈 의존
 
 - 공통: API Client(`shared/api`, `obtainCsrfToken` 포함), 인증 상태(`features/auth`의 `useAuth`, 상태·세대만 읽음), 시각 검사(`shared/time`).
-- FE broadcast: 시각 표시 형식 `BROADCAST_TIME_FORMAT`(`features/broadcast/broadcastDisplay.ts`), 방송 상태 타입 `BroadcastStatus`(`broadcastApi.ts`).
+- FE broadcast: 시각 표시 형식 `BROADCAST_TIME_FORMAT`(`features/broadcast/broadcastDisplay.ts`), 방송 상태 타입 `BroadcastStatus`와 방송 없음 판정 `isBroadcastNotFound`(`broadcastApi.ts`).
 - FE member: 회원 확인 상태 `useMemberProfile`(`features/profile`, 화면이 `MemberProfileProvider`로 감싼다).
 - Backend 계약: [chat module](../../chat/module.md) 1.4(REST), [chat stomp-protocol](../../chat/stomp-protocol.md)(STOMP).
 - 외부 라이브러리: `@stomp/stompjs` 7.5.0([FE-D141](decisions.md#1-확정-결정)).

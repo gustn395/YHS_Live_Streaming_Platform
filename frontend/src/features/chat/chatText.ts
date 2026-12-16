@@ -3,6 +3,10 @@ import { CHAT_CONTENT_MAX } from './chatSend';
 /** 채팅 패널 문구(FE-D149~FE-D152, 작성·삭제 FE-D155~FE-D160, 다시 연결 FE-D164~FE-D167). */
 export const CHAT_TEXT = {
   title: '실시간 채팅',
+  /** 접속자 수(FE-D170·FE-D172). 값은 사람 수가 아니라 채팅 연결 수다(CH-D044). */
+  connections: (count: number) => `채팅 접속 ${count}`,
+  connectionsBasis: '채팅 연결 기준',
+  connectionsUnknown: '채팅 접속자 수 확인 불가',
   log: '채팅 메시지',
   loading: '채팅을 불러오는 중입니다.',
   empty: '아직 채팅이 없습니다.',
@@ -12,6 +16,8 @@ export const CHAT_TEXT = {
   retry: '다시 시도',
   reconnecting: '실시간 채팅에 다시 연결하고 있습니다.',
   stopped: '실시간 채팅에 연결하지 못했습니다. 다시 연결을 눌러 주세요.',
+  /** 원인을 알 수 없는 연결 실패로 멈췄을 때 덧붙인다. IP별 연결 제한일 수 있지만 단정하지 않는다(FE-D173). */
+  connectFailed: '같은 네트워크에서 열린 채팅이 많으면 연결되지 않을 수 있습니다. 사용하지 않는 채팅 탭을 닫고 다시 연결해 주세요.',
   reconnect: '채팅 다시 연결',
   latestFailed: '채팅을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
   olderFailed: '이전 채팅을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',

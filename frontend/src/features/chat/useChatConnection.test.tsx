@@ -200,7 +200,7 @@ describe('다시 연결 (FE-D164)', () => {
     const ws = last();
     refuse('AUTH_ACCESS_DENIED');
     drop(ws);
-    expect(view()).toEqual({ status: 'stopped' });
+    expect(view()).toEqual({ status: 'stopped', connectFailed: false });
     expect(onDenied).toHaveBeenCalledTimes(1);
     expect(result.current.canReconnect).toBe(true);
 
@@ -243,6 +243,97 @@ describe('다시 연결 (FE-D164)', () => {
     await advance(60_000);
     expect(count()).toBe(1);
     expect(view()).toMatchObject({ status: 'connected' });
+  });
+});
+
+describe('재연결이 멈춘 원인 (FE-D173·FE-D174)', () => {
+  /** n번째 연속 실패 뒤의 대기(FE-D164 (1), 난수 1). */
+  const delayAfter = (failures: number) => Math.min(1_000 * 2 ** (failures - 1), 30_000);
+  /** 시도를 times번 실패시킨다. 마지막 실패 뒤에는 기다리지 않는다. */
+  async function fail(times: number, how: () => void, from = 1) {
+    for (let n = from; n < from + times; n += 1) {
+      how();
+      if (n < 10) await advance(delayAfter(n));
+    }
+  }
+  const connectThen = (how: () => void) => () => {
+    connect();
+    how();
+  };
+
+  it('CONNECTED를 받지 못한 채 끊겨 멈추면 연결할 수 없었다고 알린다(429도 이렇게 보인다)', async () => {
+    const { view } = await setup();
+    await fail(9, drop);
+    expect(view()).toEqual({ status: 'reconnecting' });
+    await fail(1, drop, 10);
+    expect(view()).toEqual({ status: 'stopped', connectFailed: true });
+    expect(count()).toBe(10);
+  });
+
+  it('마지막 실패만 본다: 앞의 실패가 연결된 뒤의 끊김이어도 마지막이 CONNECTED 전이면 연결할 수 없었다고 알린다', async () => {
+    const { view } = await setup();
+    await fail(9, connectThen(drop));
+    await fail(1, drop, 10);
+    expect(view()).toEqual({ status: 'stopped', connectFailed: true });
+  });
+
+  it('연결된 뒤의 끊김으로 멈추면 알리지 않는다', async () => {
+    const { view } = await setup();
+    await fail(9, drop);
+    await fail(1, connectThen(drop), 10);
+    expect(view()).toEqual({ status: 'stopped', connectFailed: false });
+  });
+
+  it('토큰 획득 실패로 멈추면 알리지 않는다', async () => {
+    const { view, obtainCsrfToken } = await setup();
+    await fail(8, drop);
+    obtainCsrfToken.mockRejectedValueOnce(new Error('csrf'));
+    await fail(1, drop, 9);
+    expect(count()).toBe(9);
+    expect(view()).toEqual({ status: 'stopped', connectFailed: false });
+  });
+
+  it('구독 제한 ERROR는 실패로 세어 같은 간격으로 다시 연결하고 10회에서 멈춘다. 뒤이은 닫힘이 원인을 덮지 않는다', async () => {
+    const { view, onDenied } = await setup();
+    const limited = () => {
+      const ws = last();
+      refuse('COMMON_TOO_MANY_REQUESTS', ws);
+      drop(ws);
+    };
+    connect();
+    limited();
+    expect(view()).toEqual({ status: 'reconnecting' });
+    await advance(999);
+    expect(count()).toBe(1);
+    await advance(1);
+    expect(count()).toBe(2);
+    await fail(9, connectThen(limited), 2);
+    expect(view()).toEqual({ status: 'stopped', connectFailed: false });
+    expect(onDenied).not.toHaveBeenCalled();
+    await advance(60_000);
+    expect(count()).toBe(10);
+  });
+
+  it('CONNECTED 전에 받은 ERROR도 뒤이은 닫힘이 원인 불명으로 덮지 않는다', async () => {
+    const { view } = await setup();
+    await fail(9, drop);
+    const ws = last();
+    act(() => ws.open());
+    refuse('AUTH_CSRF_INVALID', ws);
+    drop(ws);
+    expect(view()).toEqual({ status: 'stopped', connectFailed: false });
+  });
+
+  it('다시 연결을 누르면 이전 원인이 사라지고, 다음 멈춤의 원인만 남는다', async () => {
+    const { view, result } = await setup();
+    await fail(10, drop);
+    act(() => result.current.reconnect());
+    await advance(0);
+    expect(view()).toEqual({ status: 'reconnecting' });
+    connect();
+    expect(view()).toEqual({ status: 'connected', id: expect.any(Number) as number, member: false });
+    refuse('AUTH_ACCESS_DENIED');
+    expect(view()).toEqual({ status: 'stopped', connectFailed: false });
   });
 });
 
@@ -372,7 +463,7 @@ describe('인증 (FE-D165)', () => {
     const { set, view } = await setup();
     connect();
     refuse('AUTH_ACCESS_DENIED');
-    expect(view()).toEqual({ status: 'stopped' });
+    expect(view()).toEqual({ status: 'stopped', connectFailed: false });
     await set({ auth: member, profile: 'ready' });
     expect(count()).toBe(2);
   });

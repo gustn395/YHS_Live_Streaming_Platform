@@ -217,6 +217,25 @@ describe('전송과 결과 판정 (FE-D155)', () => {
     expect(notices()).not.toContain(SEND_ERROR_TEXT.CHAT_SEND_BUSY);
   });
 
+  it('전송 제한 개인 오류는 전송만 안내하고 연결을 유지한다. 같은 code의 STOMP ERROR는 연결을 다시 연다 (FE-D174)', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    await open();
+    await send('안녕');
+    await chat.sendError('COMMON_TOO_MANY_REQUESTS', chat.sent()[0]!.clientMessageId);
+    expect(notices()).toContain(SEND_ERROR_TEXT.COMMON_TOO_MANY_REQUESTS);
+    expect(input()).toHaveValue('안녕');
+    await wait(30_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(chat.socket().commands()).not.toContain('DISCONNECT');
+    expect(notices()).not.toContain(T.reconnecting);
+
+    await chat.stompError('COMMON_TOO_MANY_REQUESTS');
+    expect(notices()).toContain(T.reconnecting);
+    await wait(1_000);
+    await chat.settleProfile('ready');
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
   /** 첫 전송의 결과를 확인하지 못한 채 같은 ID로 다시 보낸다. */
   async function resendUnknown() {
     await open();
