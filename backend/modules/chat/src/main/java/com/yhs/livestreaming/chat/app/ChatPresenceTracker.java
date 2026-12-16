@@ -36,7 +36,7 @@ public class ChatPresenceTracker {
     public static final class Connection {
 
         private final String id;
-        /** 활성 구독의 ID(늦은 오류 큐 알림은 잠시 남을 수 있다). 해제하면 지우므로 쓴 적 있는 ID의 이력(구독 등록 확인, CH-D041 (5))과 다르다. */
+        /** 활성 구독의 ID. 해제하면 지우므로 쓴 적 있는 ID의 이력(구독 등록 확인, CH-D041 (5))과 다르다. */
         private final Map<String, Long> broadcastBySubscription = new HashMap<>();
         private boolean ended;
 
@@ -52,8 +52,8 @@ public class ChatPresenceTracker {
             }
             Long current = connection.broadcastBySubscription.get(subscriptionId);
             if (current != null && registrations.contains(current, subscriptionId)) {
-                // 브로커 registry는 이미 쓰는 ID(다른 방송이나 개인 오류 큐)의 새 구독을 등록하지 않는다. 다만 그 Destination의 조회
-                // 캐시가 있으면 캐시에는 넣어 새 방송의 메시지도 갈 수 있는데, STOMP 규칙을 어긴 클라이언트에서만 생기므로 세지 않는다(module.md 2장)
+                // 브로커 registry는 이미 쓰는 ID(다른 방송이나 개인 오류 큐)의 새 구독을 등록하지 않는다. 조회하는 동안 잠깐 생기는 캐시에는
+                // 들어가 등록된 것처럼 보일 수 있으므로(CH-D049 (3)), 먼저 등록된 구독이 남아 있으면 새 구독은 세지 않는다
                 return Set.of();
             }
             Set<Long> changed = new HashSet<>();
@@ -77,23 +77,19 @@ public class ChatPresenceTracker {
     }
 
     /**
-     * 개인 오류 큐가 쓰는 ID를 기억한다. 같은 ID의 Topic 구독이 먼저 알려져 이미 셌고 오류 큐 구독이 아직 등록돼 있으면 되돌린다. 조회만으로는
-     * 어느 쪽이 실제 등록인지 가릴 수 없으므로(캐시), 둘 다 등록된 것으로 조회되면 세지 않는다. Topic이 먼저 등록돼 오류 큐 구독이 거부된
-     * 경우는 보통 오류 큐가 조회되지 않아 계속 센다. 남는 한계는 module.md 2장에 있다.
+     * 개인 오류 큐가 지금 쓰는 ID를 기억한다. 이미 해제된 ID의 늦은 알림은 버린다. 지울 해제 알림이 이미 지나가서, 그 ID를 다시 쓰지 않으면
+     * 연결이 끝날 때까지 남기 때문이다. 확인한 뒤에 해제되면 해제 알림이 이 잠금을 기다렸다가 지운다.
      *
-     * <p>브로커는 ID가 겹칠 때만 조회한다. 로그인 연결마다 조회하면 매번 전체 구독을 훑고 Topic과 함께 쓰는 조회 캐시를 차지한다. 이미 해제된 뒤의
-     * 늦은 알림을 기억해도, 그 ID의 다음 구독을 처리할 때 등록 여부를 다시 확인하므로 집계는 틀리지 않는다.
+     * <p>같은 ID의 Topic 구독을 이미 셌으면 되돌린다. 조회하는 동안 생기는 캐시 때문에 둘 다 등록된 것으로 보이면 어느 쪽이 실제 등록인지 가릴 수
+     * 없으므로 세지 않는다. 남는 한계는 CH-D049 (3)에 있다.
      */
     Set<Long> subscribedElsewhere(Connection connection, String subscriptionId, Registrations registrations) {
         synchronized (connection) {
-            if (connection.ended) {
-                return Set.of();
+            if (connection.ended || !registrations.contains(OTHER_DESTINATION, subscriptionId)) {
+                return Set.of(); // 이미 해제된 뒤의 늦은 알림이거나, Topic이 쓰는 ID라 오류 큐 구독이 거부됐다
             }
             Set<Long> changed = new HashSet<>();
             if (connection.broadcastBySubscription.containsKey(subscriptionId)) {
-                if (!registrations.contains(OTHER_DESTINATION, subscriptionId)) {
-                    return Set.of(); // 오류 큐가 해제한 ID를 Topic이 다시 썼거나, Topic이 쓰는 ID라 오류 큐 구독이 거부됐다
-                }
                 remove(connection, subscriptionId, changed);
             }
             connection.broadcastBySubscription.put(subscriptionId, OTHER_DESTINATION);

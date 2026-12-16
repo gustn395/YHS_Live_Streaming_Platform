@@ -4,16 +4,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Connection;
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Registrations;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
@@ -133,6 +136,7 @@ class ChatPresenceTrackerTest {
     }
 
     // ---- 개인 오류 큐와 같은 ID: 브로커와 같은 registry로 확인한다. 알림 순서는 처리 순서와 다를 수 있다 ----
+    // 운영은 조회 캐시를 쓰지 않지만(CH-D049) 조회하는 동안 잠깐 생긴다. 그 순간을 고정하려고 이 절의 registry는 캐시를 켜 둔다
 
     private static final String ERRORS = "/queue/errors-userc-1";
 
@@ -146,8 +150,12 @@ class ChatPresenceTrackerTest {
     }
 
     private static Message<byte[]> message(SimpMessageType type, String id, String destination) {
+        return message(type, "c-1", id, destination);
+    }
+
+    private static Message<byte[]> message(SimpMessageType type, String session, String id, String destination) {
         SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create(type);
-        accessor.setSessionId("c-1");
+        accessor.setSessionId(session);
         accessor.setSubscriptionId(id);
         accessor.setDestination(destination);
         return MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
@@ -245,15 +253,20 @@ class ChatPresenceTrackerTest {
     }
 
     @Test
-    void errorQueueIsLookedUpOnlyWhenTheIdIsAlreadyInUse() { // 로그인 연결마다 브로커 전체 구독을 훑지 않는다
-        tracker.subscribedElsewhere(first, "e", (broadcastId, id) -> {
-            throw new AssertionError("조회하지 않아야 한다");
-        });
-        tracker.subscribed(first, "t", 10, (broadcastId, id) -> {
-            assertThat(broadcastId).isEqualTo(10);
+    void lateErrorQueueReportDoesNotBringBackAReleasedId() {
+        register("x", ERRORS);
+        unregister("x");
+        tracker.unsubscribed(first, "x", inRegistry);
+
+        assertThat(tracker.subscribedElsewhere(first, "x", inRegistry)).isEmpty();
+
+        // 기억한 ID가 있으면 다음 구독 때 그 Destination을 먼저 조회한다. 남은 ID가 없으므로 Topic만 조회해야 한다
+        List<Long> lookedUp = new ArrayList<>();
+        tracker.subscribed(first, "x", 10, (broadcastId, id) -> {
+            lookedUp.add(broadcastId);
             return true;
         });
-
+        assertThat(lookedUp).containsExactly(10L);
         assertThat(tracker.connections(10)).containsExactly("c-1");
     }
 
@@ -313,6 +326,86 @@ class ChatPresenceTrackerTest {
             pool.shutdownNow();
         }
         assertThat(tracker.connections(10)).isEqualTo(alive);
+    }
+
+    /**
+     * 여러 연결의 구독·해제·종료와 메시지 발행의 조회가 겹쳐도, 모든 처리가 끝나면 집계가 registry와 같다(CH-D049). 같은 구독의 해제는 브로커가
+     * 등록을 처리한 뒤에 시작하고 알림은 겹칠 수 있다. 같은 구독의 등록과 해제가 동시에 처리되는 경우와 ID 재사용은 보장하지 않는다.
+     */
+    @Test
+    void countMatchesTheRegistryWithoutLookupCacheOnceConcurrentWorkIsDone() throws Exception {
+        DefaultSubscriptionRegistry shared = new DefaultSubscriptionRegistry();
+        shared.setCacheLimit(0);
+        AtomicBoolean publishing = new AtomicBoolean(true);
+        ExecutorService broker = Executors.newFixedThreadPool(6);
+        ExecutorService publisher = Executors.newSingleThreadExecutor();
+        Set<String> staying = new HashSet<>();
+        try {
+            Future<?> publish = publisher.submit(() -> {
+                while (publishing.get()) {
+                    sessions(shared);
+                }
+            });
+            List<CompletableFuture<?>> work = new ArrayList<>();
+            for (int i = 0; i < 1000; i++) {
+                String session = "n-" + i;
+                Connection connection = new Connection(session);
+                String errors = "/queue/errors-user" + session;
+                Registrations here = (broadcastId, id) -> shared.findSubscriptions(message(SimpMessageType.MESSAGE, null,
+                        null, broadcastId == ChatPresenceTracker.OTHER_DESTINATION ? errors : TOPIC))
+                        .getOrDefault(session, List.of()).contains(id);
+                boolean releasesAll = i % 3 == 0;
+                boolean ends = i % 3 == 1;
+                CompletableFuture<?> frames = CompletableFuture.allOf(
+                        CompletableFuture.runAsync(() -> {
+                            shared.registerSubscription(message(SimpMessageType.SUBSCRIBE, session, "e", errors));
+                            tracker.subscribedElsewhere(connection, "e", here);
+                        }, broker),
+                        topicSubscription(shared, connection, session, "a", here, true, broker),
+                        topicSubscription(shared, connection, session, "b", here, releasesAll, broker));
+                work.add(!ends ? frames : frames.thenRunAsync(() -> { // 남은 구독이 있는 채로 끝난다
+                    shared.unregisterAllSubscriptions(session);
+                    tracker.ended(connection);
+                }, broker));
+                if (!releasesAll && !ends) {
+                    staying.add(session);
+                }
+            }
+            CompletableFuture.allOf(work.toArray(CompletableFuture[]::new)).get(60, TimeUnit.SECONDS);
+            publishing.set(false);
+            publish.get(5, TimeUnit.SECONDS);
+        } finally {
+            publishing.set(false);
+            broker.shutdownNow();
+            publisher.shutdownNow();
+            broker.awaitTermination(5, TimeUnit.SECONDS);
+            publisher.awaitTermination(5, TimeUnit.SECONDS);
+        }
+
+        assertThat(sessions(shared)).isEqualTo(staying);
+        assertThat(tracker.connections(10)).isEqualTo(staying);
+    }
+
+    private static final String TOPIC = "/topic/chat/10";
+
+    private static Set<String> sessions(DefaultSubscriptionRegistry registry) {
+        return registry.findSubscriptions(message(SimpMessageType.MESSAGE, null, null, TOPIC)).keySet();
+    }
+
+    private CompletableFuture<?> topicSubscription(DefaultSubscriptionRegistry shared, Connection connection,
+                                                   String session, String id, Registrations here, boolean release,
+                                                   ExecutorService broker) {
+        CompletableFuture<Void> registered = CompletableFuture.runAsync(() -> shared.registerSubscription(
+                message(SimpMessageType.SUBSCRIBE, session, id, TOPIC)), broker);
+        CompletableFuture<Void> reported = registered.thenRunAsync(
+                () -> tracker.subscribed(connection, id, 10, here), broker);
+        if (!release) {
+            return reported;
+        }
+        return CompletableFuture.allOf(reported, registered.thenRunAsync(() -> {
+            shared.unregisterSubscription(message(SimpMessageType.UNSUBSCRIBE, session, id, null));
+            tracker.unsubscribed(connection, id, here);
+        }, broker));
     }
 
     private static Void run(CyclicBarrier start, Runnable action) throws Exception {

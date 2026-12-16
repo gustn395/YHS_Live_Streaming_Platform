@@ -127,7 +127,7 @@
   `clientOutboundChannel`로 RECEIPT를 보낸다. 처리 완료만으로 판단하지 않는 이유는 브로커가 멈춰 있거나 구독 ID가 이미 쓰이면 예외 없이
   무시하기 때문이다. `receipt` 헤더가 없거나 채팅 Topic이 아니면 registry를 조회하지 않는다.
 - 구독 ID는 연결마다 처음 쓴 한 번만 확인한다([CH-D041](decisions.md#1-확정-결정) (5)). Spring registry(spring-messaging 7.0.11)는 이미 쓰는 ID의 새 구독을
-  등록하지 않으면서도 그 Destination의 조회 캐시가 있으면 캐시에는 넣고, 인바운드 처리 순서가 보장되지 않아 늦게 처리된 UNSUBSCRIBE가 확인한
+  등록하지 않으면서도 그 Destination의 조회 캐시가 있으면 캐시에는 넣고(캐시를 끈 지금도 조회하는 동안에는 생긴다, [CH-D049](decisions.md#1-확정-결정)), 인바운드 처리 순서가 보장되지 않아 늦게 처리된 UNSUBSCRIBE가 확인한
   구독을 지울 수 있기 때문이다. `receipt` 유무와 Destination에 관계없이 ID 사용을 프레임이 인바운드 채널에 들어올 때(`preSend`) 세션 속성의
   `SubscriptionIdHistory`에 적는다. 개인 오류 큐는 다른 처리기(`UserDestinationMessageHandler`)가 등록하므로 브로커 작업 직전에 적으면 늦다.
 - `SubscriptionIdHistory`는 상한([CH-D041](decisions.md#1-확정-결정) (6)) 확인·기록·비활성화와 "확인 가능 판정 + RECEIPT 발행"을 같은 잠금으로 묶는다.
@@ -136,20 +136,21 @@
   함께 회수된다(통합 테스트로 확인). 종료 뒤 처리된 구독이 Spring registry에 남는 것은 이 작업 전부터 있던 브로커 동작이다.
 - 확인 1건마다 그 방송의 구독 목록을 한 번 조회한다. 비용 측정은 CH-BE-11이다. 브로커 스레드·순서 설정은 바꾸지 않았다.
 
-**접속 상태·접속자 수([CH-D044](decisions.md#1-확정-결정)~[CH-D048](decisions.md#1-확정-결정), CH-BE-09)**
+**접속 상태·접속자 수([CH-D044](decisions.md#1-확정-결정)~[CH-D049](decisions.md#1-확정-결정), CH-BE-09)**
 
 - 흐름: 브로커가 프레임을 처리한 뒤 `ChatPresenceInterceptor`(in/websocket, 인바운드 채널. 개인 오류 큐 구독은 `brokerChannel`) → `ChatPresenceService` → `ChatPresenceTracker`(메모리,
   근거 상태) → 신호 → `ChatPresenceSynchronizer`(전용 스레드 `chat-presence`) → `RedisChatPresenceStore`. 채팅 처리 스레드는 Redis·DB를 기다리지 않는다.
-- 등록 판정: 알림의 종류가 아니라 브로커 registry에 지금 그 구독이 있는지(`BrokerSubscriptions`, 구독 등록 확인과 공용)로 정한다. 인바운드 처리 순서가
-  바뀌어도 늦게 온 UNSUBSCRIBE나 이미 쓰는 ID의 새 구독이 집계를 틀리게 하지 않는다.
-  한계: 쓰던 구독 ID를 해제 없이 다른 방송에 다시 쓰면(STOMP 규칙 위반) 브로커는 등록하지 않으면서 조회 캐시에는 넣을 수 있다(위 "구독 등록 확인"). 그
-  연결은 새 방송의 메시지를 받더라도 새 방송에서 세지 않는다.
+- 등록 판정: 알림의 종류가 아니라 브로커 registry에 지금 그 구독이 있는지(`BrokerSubscriptions`, 구독 등록 확인과 공용)로 정한다. 그래서 늦게 온
+  UNSUBSCRIBE 알림이 새로 등록된 구독을 지우지 않는다.
+- 조회 캐시 사용 안 함([CH-D049](decisions.md#1-확정-결정)): `ChatWebSocketConfig`가 브로커의 조회 캐시 한도를 0으로 둔다. 거부된 구독은 캐시에 남지 않아 메시지를 받지
+  않는다. 대신 메시지마다, 그리고 등록 판정마다 브로커의 전체 구독을 조회한다. 조회하는 동안에는 캐시 항목이 잠깐 생겨 판정이 틀리거나 거부된 구독에
+  메시지가 갈 수 있고, 새 ID만 쓰는 연결도 같은 구독의 등록·해제가 동시에 처리되면 해당한다. 틀린 집계는 최대 그 연결이 끝날 때까지 이어진다. 조건과 재검토 기준은 CH-D049 (3)·(6)이다.
 - 개인 오류 큐와 같은 ID: `/user/queue/errors` 구독이 쓰는 ID를 해제 없이 Topic에 다시 쓴 경우도 세지 않는다. Spring은 이 구독을 세션별 이름으로 바꿔
-  `brokerChannel`로 보내므로 그 채널에도 인터셉터를 건다. 추적기는 활성 구독만 기억하고, 오류 큐는 ID가 겹칠 때만 조회한다. 구독 등록 확인의 ID 이력
-  (`SubscriptionIdHistory`)과는 따로 관리한다. 먼저 해제한 뒤 다시 쓴 ID는 알림 순서가 바뀌어도 센다.
-  한계: 거부된 구독이 브로커 조회 캐시에 남으면 해제 뒤에도 등록된 것처럼 조회된다. 그래서 해제 없이 ID를 다시 쓴 뒤 해제까지 겹치면, 처리·알림 순서에
-  따라 그 연결을 더 세거나 덜 셀 수 있다. 규칙을 지켜도 UNSUBSCRIBE보다 새 SUBSCRIBE를 브로커가 먼저 처리하면 새 구독이 거부되어 세지 않는다. 모두 그
-  연결이 끝나면 사라진다. 현재 화면은 구독마다 다른 ID를 쓰므로 해당하지 않는다.
+  `brokerChannel`로 보내므로 그 채널에도 인터셉터를 건다. 추적기는 활성 구독만 기억한다. 오류 큐 구독 알림마다 등록 여부를 확인해, 해제된 뒤의 늦은
+  알림은 기억하지 않는다. 구독 등록 확인의 ID 이력(`SubscriptionIdHistory`)과는 따로 관리한다. 먼저 해제한 뒤 다시 쓴 ID는 알림 순서가 바뀌어도 센다.
+  비용: 로그인 연결마다 브로커의 전체 구독을 한 번 더 훑는다.
+  한계: ID를 해제한 뒤 다시 써도 UNSUBSCRIBE보다 새 SUBSCRIBE를 브로커가 먼저 처리하면 새 구독이 거부되어, 메시지를 받지 못하고 세지도 않는다. 현재
+  화면은 구독마다 다른 ID를 쓰므로 해당하지 않는다.
 - 연결 객체 `ChatPresenceTracker.Connection`은 세션 속성에 두고, 한 연결의 등록·해제·종료는 그 객체의 잠금 안에서 처리한다(메모리 작업만).
   종료를 먼저 처리하면 늦게 온 구독은 무시한다. 종료는 브로커의 DISCONNECT 처리와 `ChatPresenceSessionListener`(`SessionDisconnectEvent`) 둘 다 알린다.
 - 작업 예약: 신호는 바뀐 방송 ID 집합과 전체 갱신 표시로만 남고 예약 작업은 최대 하나다. 작업은 예약 표시를 내리고 변경 표시를 지운 **뒤에** 현재 상태를

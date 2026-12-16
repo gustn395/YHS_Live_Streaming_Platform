@@ -65,7 +65,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 
 - `/topic/chat/{broadcastId}` SUBSCRIBE에 `receipt` 헤더를 실으면, 브로커가 그 구독을 등록한 뒤 요청한 세션에만 RECEIPT 프레임을 한 번 보낸다. `receipt-id`는 요청한 `receipt` 값과 같다.
 - 구독이 거부되거나 브로커 등록이 실패하면 보내지 않는다. `receipt` 헤더가 없는 구독과 `/user/queue/errors` 구독에는 보내지 않는다.
-- 구독 ID는 구독마다 새로 쓴다. 한 연결에서 두 번 이상 쓴 ID에는 연결이 끝날 때까지 RECEIPT를 보내지 않는다(`receipt` 없이 쓴 적이 있거나, UNSUBSCRIBE했거나, 같은 방송이어도 같다).
+- 구독 ID는 구독마다 새로 쓴다. 쓰고 있는 ID를 다시 쓴 구독은 브로커가 등록하지 않아 메시지 수신을 기대할 수 없고, 채팅 접속자 수에도 잘못 반영될 수 있다(예외 조건은 [CH-D049](decisions.md#1-확정-결정) (3)). 한 연결에서 두 번 이상 쓴 ID에는 연결이 끝날 때까지 RECEIPT를 보내지 않는다(`receipt` 없이 쓴 적이 있거나, UNSUBSCRIBE했거나, 같은 방송이어도 같다).
 - 한 연결에서 서로 다른 구독 ID를 100개 넘게 쓰거나 128자보다 긴 ID를 쓰면, 그 연결에는 이후 RECEIPT를 보내지 않는다([CH-D041](decisions.md#1-확정-결정) (6)). 구독과 메시지 수신은 그대로이고, 다시 연결하면 확인을 받을 수 있다.
 - `SUBSCRIBE`를 보낸 것은 등록 완료가 아니다. RECEIPT를 받지 못한 클라이언트는 복구가 끝났다고 판단하지 않는다.
 

@@ -17,7 +17,7 @@ import org.springframework.messaging.support.ExecutorChannelInterceptor;
 
 /**
  * Simple Broker가 구독·해제·종료 프레임을 처리한 뒤 접속 상태에 알린다(CH-D044). {@code receipt} 헤더와 관계없다. 인가에서 거부된 프레임은
- * 브로커까지 오지 않고, 처리 순서가 바뀌거나 브로커가 프레임을 무시해도 registry의 등록 여부로 판단하므로 잘못 세지 않는다.
+ * 브로커까지 오지 않는다. 처리 순서가 바뀌거나 브로커가 프레임을 무시할 수 있어 registry의 등록 여부로 판단한다. 남는 오류는 CH-D049 (3)에 있다.
  *
  * <p>개인 오류 큐({@code /user/queue/errors}) 구독은 Spring이 세션별 이름으로 바꿔 {@code brokerChannel}로 보낸다. 그 구독이 쓰는 ID를 Topic에
  * 다시 쓴 경우를 가려내려고 그 채널에도 건다(해제·종료는 인바운드 채널로만 온다).

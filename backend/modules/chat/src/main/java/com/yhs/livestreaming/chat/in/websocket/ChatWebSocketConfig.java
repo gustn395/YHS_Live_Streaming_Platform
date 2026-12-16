@@ -68,6 +68,9 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
         // DISCONNECT 없이 사라진 연결을 알아내려고 heartbeat를 협상한다(CH-D046 (3)). 0,0으로 연결한 클라이언트에는 적용되지 않는다
         long heartbeat = properties.heartbeatInterval().toMillis();
         simpleBroker.setHeartbeatValue(new long[] {heartbeat, heartbeat}).setTaskScheduler(brokerScheduler);
+        // 조회 캐시는 브로커가 거부한 구독도 담고 해제 뒤에도 남겨, 거부된 구독에 메시지가 가고 접속자 수가 틀린다. 대신 메시지마다 전체 구독을
+        // 조회한다. 조회하는 동안에는 항목이 잠깐 생기므로 오류를 모두 막지는 않는다(CH-D049)
+        registry.setCacheLimit(0);
         registry.setApplicationDestinationPrefixes("/app");
         registry.setUserDestinationPrefix("/user");
         // 개인 오류 큐의 SUBSCRIBE는 이 채널로 브로커에 간다. 같은 구독 ID를 Topic에 다시 쓴 연결을 잘못 세지 않으려고 알린다(CH-D044)

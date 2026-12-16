@@ -240,7 +240,8 @@ final class ChatSendFixtures {
                 + expectedTopic.get(broadcastId) + ", 등록 안 된 오류 큐 세션=" + missingErrorQueues());
     }
 
-    private int topicSubscriptions(long broadcastId) {
+    /** 브로커 조회로 보이는 그 방송 Topic의 구독 수. */
+    int topicSubscriptions(long broadcastId) {
         return brokerSubscriptions("/topic/chat/" + broadcastId);
     }
 

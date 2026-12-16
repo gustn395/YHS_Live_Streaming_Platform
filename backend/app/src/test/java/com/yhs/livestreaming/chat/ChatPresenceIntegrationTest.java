@@ -13,20 +13,37 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.MessageHandler;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.broker.DefaultSubscriptionRegistry;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
+import org.springframework.messaging.support.AbstractMessageChannel;
+import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.ExecutorChannelInterceptor;
 import testsupport.AppIntegrationTest;
 import testsupport.RawStompClient;
 
@@ -62,6 +79,9 @@ class ChatPresenceIntegrationTest {
 
     @Autowired
     private ChatPresenceService presence;
+
+    @Autowired
+    private HandledFrames handledFrames;
 
     private ChatSendFixtures f;
 
@@ -124,8 +144,9 @@ class ChatPresenceIntegrationTest {
         awaitConnections(broadcast, 1);
         RawStompClient viewer = f.memberReady(f.accessToken(f.member("viewer01")), own); // "e"는 개인 오류 큐가 쓴다
 
-        viewer.subscribe("e", "/topic/chat/" + broadcast); // 해제하지 않고 다시 쓴다
-        f.awaitExtraTopicSubscription(broadcast); // 브로커 조회로는 등록된 것처럼 보인다
+        awaitHandled(SimpMessageType.SUBSCRIBE, "e", // 해제하지 않고 다시 쓴다
+                () -> viewer.subscribe("e", "/topic/chat/" + broadcast));
+        assertThat(f.topicSubscriptions(broadcast)).as("거부된 구독은 브로커 조회에도 없다").isEqualTo(1);
         viewer.subscribe("m", "/topic/chat/" + marker);
         awaitConnections(marker, 1);
         refreshAndAwaitCompletion(marker);
@@ -135,6 +156,39 @@ class ChatPresenceIntegrationTest {
         f.awaitErrorQueuesReleased();
         viewer.subscribe("e", "/topic/chat/" + broadcast);
         awaitConnections(broadcast, 2);
+    }
+
+    // ---- 조회 캐시를 쓰지 않는 브로커 (CH-D049) ----
+
+    @Test
+    void runningBrokerUsesTheDefaultRegistryWithoutLookupCache() {
+        assertThat(context.getBean(SimpleBrokerMessageHandler.class).getSubscriptionRegistry())
+                .isInstanceOfSatisfying(DefaultSubscriptionRegistry.class,
+                        registry -> assertThat(registry.getCacheLimit()).isZero());
+    }
+
+    @Test
+    void rejectedSubscriptionReceivesNoMessageUntilItsIdIsReleased() throws Exception {
+        long broadcast = f.liveBroadcast();
+        long own = f.liveBroadcast();
+        RawStompClient rejected = f.memberReady(f.accessToken(f.member("viewer01")), own); // "e"는 개인 오류 큐가 쓴다
+        RawStompClient sender = f.memberReady(f.accessToken(f.member("sender01")), broadcast);
+        awaitHandled(SimpMessageType.SUBSCRIBE, "e", () -> rejected.subscribe("e", "/topic/chat/" + broadcast));
+
+        ChatSendFixtures.send(sender, broadcast, ChatSendFixtures.body(UUID.randomUUID(), "등록된 구독만"));
+        ChatSendFixtures.assertChatMessage(sender, broadcast, "등록된 구독만");
+        ChatSendFixtures.assertNothing(rejected);
+
+        UUID key = UUID.randomUUID();
+        ChatSendFixtures.send(rejected, own, ChatSendFixtures.body(key, " ")); // 먼저 등록된 개인 오류 큐는 그대로 쓴다
+        ChatSendFixtures.assertPersonalError(rejected, "COMMON_INVALID_INPUT", key);
+        ChatSendFixtures.assertNothing(sender);
+
+        awaitHandled(SimpMessageType.UNSUBSCRIBE, "e",
+                () -> rejected.send("UNSUBSCRIBE", Map.of("id", "e"), null));
+        awaitHandled(SimpMessageType.SUBSCRIBE, "e", () -> rejected.subscribe("e", "/topic/chat/" + broadcast));
+        ChatSendFixtures.send(sender, broadcast, ChatSendFixtures.body(UUID.randomUUID(), "해제 뒤"));
+        ChatSendFixtures.assertChatMessage(rejected, broadcast, "해제 뒤");
     }
 
     @Test
@@ -371,6 +425,64 @@ class ChatPresenceIntegrationTest {
             redis.delete(key(tracked));
             presence.requestRefresh();
             awaitConnections(tracked, 1);
+        }
+    }
+
+    /**
+     * {@code action}이 보낸 그 ID의 프레임을 브로커와 접속 집계가 모두 처리할 때까지 기다린다. 거부된 구독은 브로커 조회로 확인할 수 없어 처리
+     * 완료를 직접 본다.
+     */
+    private void awaitHandled(SimpMessageType type, String subscriptionId, Runnable action) throws Exception {
+        CountDownLatch handled = handledFrames.expect(type, subscriptionId);
+        action.run();
+        assertThat(handled.await(10, TimeUnit.SECONDS)).as("브로커 처리 완료").isTrue();
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ProbeConfiguration {
+
+        @Bean
+        static HandledFrames handledFrames() {
+            return new HandledFrames();
+        }
+    }
+
+    /**
+     * 실행 중인 채널의 인터셉터를 바꾸지 않으려고 인바운드 채널이 만들어질 때 한 번 건다. 처리 뒤 알림은 인터셉터의 역순이라, 맨 앞에 두어 접속
+     * 집계 다음에 불리게 한다.
+     */
+    static class HandledFrames implements ExecutorChannelInterceptor, BeanPostProcessor {
+
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String beanName) {
+            if (beanName.equals("clientInboundChannel") && bean instanceof AbstractMessageChannel inbound) {
+                List<ChannelInterceptor> interceptors = new ArrayList<>(inbound.getInterceptors());
+                interceptors.add(0, this);
+                inbound.setInterceptors(interceptors);
+            }
+            return bean;
+        }
+
+        private record Expected(SimpMessageType type, String subscriptionId, CountDownLatch handled) {
+        }
+
+        private volatile Expected expected;
+
+        CountDownLatch expect(SimpMessageType type, String subscriptionId) {
+            CountDownLatch handled = new CountDownLatch(1);
+            expected = new Expected(type, subscriptionId, handled);
+            return handled;
+        }
+
+        @Override
+        public void afterMessageHandled(Message<?> message, MessageChannel channel, MessageHandler handler,
+                                        Exception failure) {
+            Expected now = expected;
+            if (now != null && handler instanceof SimpleBrokerMessageHandler
+                    && SimpMessageHeaderAccessor.getMessageType(message.getHeaders()) == now.type()
+                    && now.subscriptionId().equals(SimpMessageHeaderAccessor.getSubscriptionId(message.getHeaders()))) {
+                now.handled().countDown();
+            }
         }
     }
 
