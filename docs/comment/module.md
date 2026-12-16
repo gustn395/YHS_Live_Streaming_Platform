@@ -77,7 +77,7 @@ PATCH·DELETE는 원안(원문 4.1)이고 POST·GET은 확정 계약이다. 확�
 | --- | --- | --- | --- |
 | 200 | — | 한 페이지. 댓글이 없거나 마지막 페이지를 넘으면 빈 items | [CM-D014](decisions.md#1-확정-결정) |
 | 400 | `COMMON_INVALID_INPUT` | page·size 범위 위반, page×size 초과 | [CM-D014](decisions.md#1-확정-결정) |
-| 400 | `COMMON_BAD_REQUEST` | 숫자가 아니거나 숫자 범위를 넘는 page·size·방송 ID | 공통 처리([G-D003](../policy.md#3-공통-결정-이력)) |
+| 400 | `COMMON_BAD_REQUEST` | 숫자가 아니거나 숫자 범위를 넘는 page·size, 숫자 범위를 넘는 방송 ID | 공통 처리([G-D003](../policy.md#3-공통-결정-이력)) |
 | 404 | `BROADCAST_NOT_FOUND` | 없는 방송·삭제된 방송 | [CM-D016](decisions.md#1-확정-결정) |
 | 500 | `COMMON_INTERNAL_ERROR` | 작성자 누락, 회원 조회 장애 등 처리하지 않은 오류 | [CM-D015](decisions.md#1-확정-결정) |
 

@@ -59,7 +59,7 @@ public interface ApiV1CommentSpec {
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = CommentPageResponse.class))),
             @ApiResponse(responseCode = "400", description = "page·size 범위 위반 또는 page×size 초과(code=COMMON_INVALID_INPUT), "
-                    + "숫자가 아니거나 범위를 넘는 page·size·방송 ID(code=COMMON_BAD_REQUEST)",
+                    + "숫자가 아니거나 범위를 넘는 page·size, 범위를 넘는 방송 ID(code=COMMON_BAD_REQUEST)",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
