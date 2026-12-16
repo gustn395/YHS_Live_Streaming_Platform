@@ -93,6 +93,8 @@ chat:
   # limit·window 또는 환경변수 CHAT_RATELIMIT_SHORT_LIMIT·_SHORT_WINDOW·_LONG_LIMIT·_LONG_WINDOW를 쓴다(재시작 반영).
   # 접속 기록 만료·갱신 주기(CH-D045, 기본 60초·20초)와 STOMP heartbeat 간격(CH-D046, 기본 10초)도 코드 기본값을 쓴다. 바꿀 때는
   # chat.presence.ttl·refresh-interval과 chat.websocket.heartbeat-interval을 쓴다(재시작 반영).
+  # 30일 지난 메시지의 만료 삭제(CH-D050~CH-D052, 매일 04:00 Asia/Seoul)도 코드 기본값(ChatRetentionCleanupProperties)을 쓴다. 바꿀 때는
+  # chat.retention.cleanup.enabled·cron·batch-size·retry-interval·max-retries를 쓴다(재시작 반영).
 
 server:
   port: ${BACKEND_PORT:8080}

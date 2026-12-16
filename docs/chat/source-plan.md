@@ -44,7 +44,7 @@ Chat 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 기�
 | 4.6 "400/401/403/404/409" | 오류 응답은 ProblemDetail + `code` + `errors[]` 형식이다([G-D003](../policy.md#3-공통-결정-이력)) |
 | 4.1 `DELETE /api/v1/broadcasts/{id}/chats/{messageId}` | 상태 변경 API는 Access 쿠키 인증과 CSRF 토큰(SPA 이중 제출)이 필요하다([G-D004](../policy.md#3-공통-결정-이력)·[G-D014](../policy.md#3-공통-결정-이력)) |
 | C-10 "JWT 상태 재검증", 5.1 "JWT 만료 및 로그인 세션 폐기 정책 적용" | 로그인 세션은 허용 목록으로 검증한다(없으면 401, 저장소 오류면 503, [G-D007](../policy.md#3-공통-결정-이력)). 공개 경로는 저장소 장애 때 익명으로 계속한다([G-D018](../policy.md#3-공통-결정-이력)). 세션 유효성과 Access Token 유효기간은 별개 검증 대상이다([CH-D002](decisions.md#1-확정-결정) (1)). WebSocket은 전송마다 둘을 따로 다시 확인하고 실패하면 연결을 끊는다([CH-D016](decisions.md#1-확정-결정)) |
-| C-11·5.3 정기 Scheduler | 스케줄링 활성화는 global에 있고 각 작업의 자동 실행은 모듈 설정값으로 끈다. 분산 잠금은 두지 않고 작업을 조건부·멱등으로 만든다([G-D016](../policy.md#3-공통-결정-이력)) |
+| C-11·5.3 정기 Scheduler | 스케줄링 활성화는 global에 있고 각 작업의 자동 실행은 모듈 설정값으로 끈다. 분산 잠금은 두지 않고 작업을 조건부·멱등으로 만든다([G-D016](../policy.md#3-공통-결정-이력)). 실행 시각·처리 단위·재시도·삭제 경쟁은 [CH-D050](decisions.md#1-확정-결정)~[CH-D053](decisions.md#1-확정-결정)다 |
 | "구현 우선순위 및 순서" CH-BE-12·CH-FE-06 | 후속 연동이며 선행은 Donation의 `DonationCompletedEvent` 계약이다. Chat 독립 완료는 CH-BE-11·CH-FE-05다([CH-D004](decisions.md#1-확정-결정)). 후원 전용 스키마는 Donation 계약 뒤 추가가 기본 방향이다([CH-D002](decisions.md#1-확정-결정) (4)) |
 | 3장 `chat_messages`의 `source_donation_id`·UNIQUE(source_donation_id), `message_type` TEXT/SYSTEM/DONATION, "시스템 메시지는 sender_id NULL 가능" | 초기 스키마에는 후원 전용 컬럼이 없고 유형은 TEXT만이며 `sender_id`·`client_message_id`는 NOT NULL이다. 다른 유형은 그 기능의 Issue가 Flyway로 추가한다([CH-D010](decisions.md#1-확정-결정)) |
 | 3장 "메시지 ID 및 방송 ID 인덱스", 11장 메시지 순서 | 같은 방송 저장은 ID 발급 전 방송별 잠금으로 직렬화해 messageId 순서와 커밋 순서를 같게 하고, messageId는 직접 삽입하지 않는다([CH-D008](decisions.md#1-확정-결정)) |
