@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
-import { expect, test, type Page, type WebSocket } from '@playwright/test';
+import { expect, test, type Page, type WebSocket, type WebSocketRoute } from '@playwright/test';
 import { createReadyBroadcast } from './support/broadcasts';
 import { applyBroadcastState, insertChatHistory } from './support/dbFixture';
 import { buildChatClientBundle, type ChatClientBundle } from './support/chatClientBundle';
@@ -14,8 +14,8 @@ import { ACCESS_COOKIE, logInToApp } from './support/session';
  * 판정 근거(Backend 계약 안):
  * - HTTP Upgrade: 브라우저 WebSocket이 열려 클라이언트가 CONNECT 프레임을 보냈다(열리지 않으면 프레임을 보낼 수 없다).
  * - STOMP CONNECT: CONNECTED 프레임을 받았다.
- * - SUBSCRIBE: 구독 응답 프레임은 계약에 없다. 클라이언트를 닫을 때 보내는 DISCONNECT(receipt)에 ERROR 없이 RECEIPT가 오면, 그보다
- *   먼저 받은 SUBSCRIBE가 인가를 통과했다는 뜻이다(인가는 받은 순서대로 처리하고 거부는 ERROR와 연결 종료다). 없는 방송의 거부를 대조로 둔다.
+ * - SUBSCRIBE: 그 구독의 receipt에 대한 RECEIPT를 받았다(CH-D041, FE-D167 (1)). 없는 방송의 거부를 대조로 둔다.
+ * - 정리: DISCONNECT의 receipt에 대한 RECEIPT를 받고 소켓이 닫혔다.
  * 한계: Topic 메시지 도착은 E2E-21이 확인한다. 로그인 연결 여부는 서버 내부 판정이라 화면에서 볼 수 없고,
  * 인증 쿠키가 있는 페이지에서 연결했다는 것만 확인한다.
  */
@@ -26,9 +26,11 @@ interface Frames {
   received: string[];
 }
 
+/** 명령 이름. heartbeat(줄바꿈만 있는 프레임)는 빈 문자열이다. */
 function command(frame: string): string {
   return frame.split('\n')[0] ?? '';
 }
+const commands = (frames: string[]) => frames.map(command).filter((name) => name !== '');
 
 function header(frame: string, name: string): string | undefined {
   const line = frame.split('\n\n')[0]!.split('\n').find((l) => l.startsWith(`${name}:`));
@@ -122,13 +124,15 @@ test.describe('E2E-20 채팅 연결 기반', () => {
     const subscribe = frames.sent.find((f) => command(f) === 'SUBSCRIBE');
     expect(subscribe && header(subscribe, 'destination')).toBe(`/topic/chat/${broadcastId}`);
 
-    await page.evaluate((h) => window.chatE2e!.close(h), handle);
-    await expect.poll(() => frames.received.map(command)).toContain('RECEIPT');
+    const receipts = () => frames.received.filter((f) => command(f) === 'RECEIPT').map((f) => header(f, 'receipt-id'));
+    const requested = (name: string) => header(frames.sent.find((f) => command(f) === name)!, 'receipt');
+    expect(requested('SUBSCRIBE'), '구독 확인 요청').toBeDefined();
+    expect(receipts(), 'SUBSCRIBE에 대한 RECEIPT').toEqual([requested('SUBSCRIBE')]);
 
-    const disconnect = frames.sent.find((f) => command(f) === 'DISCONNECT');
-    const receipt = frames.received.find((f) => command(f) === 'RECEIPT');
-    expect(frames.sent.map(command)).toEqual(['CONNECT', 'SUBSCRIBE', 'UNSUBSCRIBE', 'DISCONNECT']);
-    expect(header(receipt!, 'receipt-id'), 'DISCONNECT에 대한 RECEIPT').toBe(header(disconnect!, 'receipt'));
+    await page.evaluate((h) => window.chatE2e!.close(h), handle);
+    await expect.poll(receipts, 'DISCONNECT에 대한 RECEIPT').toHaveLength(2);
+    expect(commands(frames.sent)).toEqual(['CONNECT', 'SUBSCRIBE', 'UNSUBSCRIBE', 'DISCONNECT']);
+    expect(receipts()[1]).toBe(requested('DISCONNECT'));
     expect(frames.received.map(command), 'SUBSCRIBE 거부 없음').not.toContain('ERROR');
     await expect.poll(() => frames.socket()?.isClosed()).toBe(true);
   }
@@ -394,5 +398,97 @@ test('E2E-22 로그인 회원이 채팅을 보내고, 작성자와 방송 소유
     });
   } finally {
     await viewerContext.close();
+  }
+});
+
+/**
+ * E2E-23 재연결과 누락 복구(FE-T107, FE-D169). 시청자의 `/ws/chat`만 브라우저와 서버 사이에서 끊고, 그동안의 새 메시지·삭제가 다시 연결된 뒤
+ * 중복 없이 반영되는지 제품 화면으로 확인한다. 실패 횟수·시간 제한·늦은 응답은 Vitest가 확인한다.
+ * 한계: 정상 종료 프레임 없이 멈춘 연결(heartbeat 감지)은 만들지 않는다.
+ */
+test('E2E-23 연결이 끊긴 동안의 새 메시지와 삭제를 다시 연결한 뒤 중복 없이 반영한다', async ({ page: owner, browser }) => {
+  await logInToApp(owner);
+  const ownerId = await owner.evaluate(async () => ((await (await fetch('/api/v1/members/me')).json()) as { memberId: number }).memberId);
+  const broadcastId = await createReadyBroadcast(owner, `E2E-CH-${randomBytes(4).toString('hex')}`);
+  await applyBroadcastState({ broadcastId, ownerId, state: 'LIVE' });
+  await insertChatHistory({ broadcastId, senderId: ownerId, count: 5 });
+  await owner.goto(`/broadcasts/${broadcastId}`);
+  await expect(owner.getByRole('log').getByText('기록 5', { exact: true })).toBeVisible();
+
+  const anonymous = await browser.newContext();
+  try {
+    const guest = await anonymous.newPage();
+    const network: { down: boolean; refused: number; links: WebSocketRoute[]; subscribed: number } = { down: false, refused: 0, links: [], subscribed: 0 };
+    await guest.routeWebSocket(
+      (url) => url.pathname === '/ws/chat',
+      (ws) => {
+        if (network.down) {
+          network.refused += 1;
+          void ws.close();
+          return;
+        }
+        const server = ws.connectToServer();
+        server.onMessage((message) => {
+          if (command(String(message)) === 'RECEIPT') network.subscribed += 1;
+          ws.send(message);
+        });
+        network.links.push(ws);
+      },
+    );
+    const recoveries: string[] = [];
+    guest.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === `/api/v1/broadcasts/${broadcastId}/chats` && url.searchParams.has('after')) recoveries.push(url.search);
+    });
+
+    await guest.goto(`/broadcasts/${broadcastId}`);
+    const log = guest.getByRole('log');
+    const lines = log.getByRole('listitem');
+    const shown = (text: string) => log.getByText(text, { exact: true });
+    const reconnecting = guest.getByText('실시간 채팅에 다시 연결하고 있습니다.');
+    await expect.poll(() => network.subscribed).toBe(1);
+    await expect(lines).toHaveCount(5);
+    await sendChat(owner, broadcastId, '끊기기 전 채팅');
+    await expect(shown('끊기기 전 채팅')).toHaveCount(1);
+
+    await test.step('끊기면 보던 채팅을 유지하고 다시 연결하고 있음을 알린다', async () => {
+      network.down = true;
+      await network.links[0]!.close();
+      await expect(reconnecting).toBeVisible();
+      await expect(lines).toHaveCount(6);
+      await expect.poll(() => network.refused, '자동 재시도').toBeGreaterThan(0);
+    });
+
+    await test.step('끊긴 동안 새 메시지와 삭제가 생긴다', async () => {
+      await sendChat(owner, broadcastId, '끊긴 동안 온 채팅');
+      const target = owner.getByRole('log').getByRole('listitem').filter({ has: owner.getByText('기록 3', { exact: true }) });
+      await target.getByRole('button', { name: /의 채팅 삭제$/ }).click();
+      await target.getByRole('button', { name: '삭제', exact: true }).click();
+      await expect(target).toHaveCount(0);
+      // 시청자 화면은 아직 모른다
+      await expect(shown('끊긴 동안 온 채팅')).toHaveCount(0);
+      await expect(shown('기록 3')).toHaveCount(1);
+      expect(recoveries).toEqual([]);
+    });
+
+    await test.step('다시 연결되면 빠진 메시지를 채우고 지워진 메시지를 없앤다', async () => {
+      network.down = false;
+      await expect(shown('끊긴 동안 온 채팅')).toHaveCount(1, { timeout: 30_000 });
+      await expect(shown('기록 3')).toHaveCount(0);
+      await expect(reconnecting).toHaveCount(0);
+      await expect(lines).toHaveCount(6);
+      await expect(lines.first()).toContainText('기록 1');
+      await expect(lines.last()).toContainText('끊긴 동안 온 채팅');
+      expect(recoveries).toHaveLength(1);
+      expect(network.subscribed).toBe(2);
+    });
+
+    await test.step('새 연결로 실시간 채팅을 한 번씩 받는다', async () => {
+      await sendChat(owner, broadcastId, '다시 연결된 뒤 채팅');
+      await expect(shown('다시 연결된 뒤 채팅')).toHaveCount(1);
+      await expect(lines).toHaveCount(7);
+    });
+  } finally {
+    await anonymous.close();
   }
 });

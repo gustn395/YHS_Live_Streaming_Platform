@@ -51,6 +51,11 @@ export class FakeWebSocket {
     this.onmessage?.({ data: frame });
   }
 
+  /** 마지막 SUBSCRIBE(Topic)의 등록 확인을 보낸다. */
+  confirmSubscription() {
+    this.receive(stompFrame('RECEIPT', { 'receipt-id': this.headersOf('SUBSCRIBE').receipt! }));
+  }
+
   serverClose(code = 1000) {
     this.readyState = FakeWebSocket.CLOSED;
     this.onclose?.({ code, reason: '', wasClean: code === 1000 });

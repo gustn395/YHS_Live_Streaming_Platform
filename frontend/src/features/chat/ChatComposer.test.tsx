@@ -1,18 +1,30 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../shared/api/apiError';
-import { chatMessage, createChatHarness, historyPage, memberAuth } from '../../test/chatHarness';
+import { chatMessage, createChatHarness, historyPage, memberAuth, recoveredPage } from '../../test/chatHarness';
 import { FakeWebSocket } from '../../test/fakeStompSocket';
 import { ChatPanel } from './ChatPanel';
 import { CHAT_TEXT as T, SEND_ERROR_TEXT } from './chatText';
+import { RECOVERY_LIMIT_MS } from './chatRecovery';
 import { SEND_RESULT_WAIT_MS } from './useChatComposer';
+import { SPREAD_MS } from './useChatLog';
 
-// FE-T106: 메시지 작성·삭제·오류 처리 화면(FE-D155~FE-D160). 로그인 회원은 3, 방송 소유자는 9다.
+// FE-T106: 메시지 작성·삭제·오류 처리 화면(FE-D155~FE-D160). FE-T107: 연결이 끊긴 전송의 결과 확인(FE-D166), 복구 중 전송 차단(FE-D167 (6)). 로그인 회원은 3, 방송 소유자는 9다.
 let chat: ReturnType<typeof createChatHarness>;
 let view: ReturnType<typeof render>;
 let props: { broadcastId: number; status: 'READY' | 'LIVE' | 'INTERRUPTED' | 'ENDED' };
 
-const panel = () => <ChatPanel key={props.broadcastId} client={chat.client} ownerId={9} loginHref="/login?from=%2Fbroadcasts%2F7" {...props} />;
+const panel = () => (
+  <ChatPanel
+    key={props.broadcastId}
+    client={chat.client}
+    ownerId={9}
+    loginHref="/login?from=%2Fbroadcasts%2F7"
+    onStatusSignal={() => {}}
+    onBroadcastDeleted={() => {}}
+    {...props}
+  />
+);
 const rerender = async () => {
   view.rerender(panel());
   await act(() => vi.advanceTimersByTimeAsync(0));
@@ -33,9 +45,17 @@ const echo = (messageId: number, content: string, senderId = 3) => chat.live(mes
 async function open(options: Parameters<typeof createChatHarness>[0] = { auth: memberAuth() }, history = historyPage([10, 9])) {
   chat = createChatHarness(options);
   view = render(panel(), { wrapper: (p) => chat.wrapper(p) });
+  chat.onProfileChange(() => view.rerender(panel()));
   await act(() => vi.advanceTimersByTimeAsync(0));
   await chat.connect();
   await chat.calls[0]!.resolve(history);
+}
+/** 끊긴 뒤 첫 대기(최대 1초)와 회원 재확인을 거쳐 다시 연결한다. */
+async function reconnect() {
+  await wait(1_000);
+  await chat.settleProfile('ready');
+  await wait(0);
+  await chat.connect();
 }
 async function send(content: string) {
   type(content);
@@ -175,6 +195,7 @@ describe('전송과 결과 판정 (FE-D155)', () => {
     view = render(panel(), { wrapper: (p) => chat.wrapper(p) });
     await act(() => vi.advanceTimersByTimeAsync(0));
     await chat.connect();
+    await chat.calls[0]!.reject();
     await send('안녕');
     await wait(SEND_RESULT_WAIT_MS);
     await chat.calls.at(-1)!.resolve({ ...historyPage([]), items: [chatMessage(11, { content: '안녕' })] });
@@ -423,25 +444,160 @@ describe('이전 입력 내용 복원 (FE-D156)', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('연결이 끊기면 입력 내용을 유지하고 새로고침을 안내하며 보낼 수 없다', async () => {
+  it('다시 연결하는 동안 입력 내용을 유지하고 보낼 수 없다', async () => {
     await open();
     type('쓰던 글');
     await chat.disconnect();
     expect(input()).toHaveValue('쓰던 글');
-    expect(notices()).toContain(T.disconnected);
+    expect(notices()).toContain(T.reconnecting);
     expect(button(T.send)).toHaveAttribute('aria-disabled', 'true');
     press(T.send);
     expect(notices()).not.toContain(T.unknownResult);
-    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(chat.sent()).toEqual([]);
   });
+});
 
-  it('보낸 뒤 끊겨도 조회로 결과를 확인한다', async () => {
+describe('보낸 뒤 연결이 끊긴 전송 (FE-D166)', () => {
+  /** 안녕을 보내고 결과가 오기 전에 끊긴다. */
+  async function interrupted() {
     await open();
     await send('안녕');
+    const [first] = chat.sent();
     await chat.disconnect();
-    await wait(SEND_RESULT_WAIT_MS);
-    await chat.calls.at(-1)!.resolve({ ...historyPage([]), items: [chatMessage(11, { content: '안녕' })] });
+    return first!;
+  }
+  async function reconnected() {
+    await reconnect();
+    return chat.calls.at(-1)!;
+  }
+  const mine = (messageId: number) => ({ ...recoveredPage([9, 10]), items: [chatMessage(9), chatMessage(10), chatMessage(messageId, { content: '안녕' })] });
+
+  it('끊긴 동안 결과 확인 조회를 하지 않고, 복구에서 찾으면 성공으로 본다. 자동으로 다시 보내지 않는다', async () => {
+    await interrupted();
+    await wait(400);
+    expect(chat.calls).toHaveLength(1);
+    expect(input()).toHaveAttribute('readonly');
+    const recovery = await reconnected();
+    await wait(SEND_RESULT_WAIT_MS * 2);
+    expect(chat.calls).toHaveLength(2);
+    await recovery.resolve(mine(11));
     expect(input()).toHaveValue('');
+    expect(texts()).toContain('안녕');
+    expect(chat.sent()).toEqual([]);
+  });
+
+  it('복구에 없으면 다시 보내기를 보이고, 같은 요청 ID와 첫 기준을 쓴다', async () => {
+    const first = await interrupted();
+    const recovery = await reconnected();
+    await recovery.resolve(recoveredPage([9, 10, 30]));
+    expect(notices()).toContain(T.unknownResult);
+    expect(chat.sent()).toEqual([]);
+    press(T.resend);
+    expect(chat.sent()).toEqual([first]);
+    // 복구로 최대 ID가 30이 됐어도 첫 전송 때의 기준(10)으로 찾는다
+    await echo(20, '안녕');
+    expect(input()).toHaveValue('');
+  });
+
+  it('복구가 실패하면 최신 기록을 한 번 조회해 확인한다', async () => {
+    await interrupted();
+    await (await reconnected()).reject();
+    expect(chat.calls).toHaveLength(3);
+    expect(chat.calls[2]).toMatchObject({ before: undefined, after: undefined });
+    await chat.calls[2]!.resolve({ ...historyPage([]), items: [chatMessage(11, { content: '안녕' })] });
+    expect(input()).toHaveValue('');
+  });
+
+  it('최신 기록으로 다시 구성했으면 그 페이지로 확인하고 따로 조회하지 않는다', async () => {
+    await interrupted();
+    await reconnected();
+    await wait(RECOVERY_LIMIT_MS);
+    expect(chat.calls).toHaveLength(3);
+    await chat.calls[2]!.resolve({ ...historyPage([]), items: [chatMessage(11, { content: '안녕' })] });
+    expect(input()).toHaveValue('');
+    await wait(SEND_RESULT_WAIT_MS * 2);
+    expect(chat.calls).toHaveLength(3);
+  });
+
+  it('재연결이 멈추면 한 번 조회해 확인하고, 찾지 못하면 입력을 풀어 준다', async () => {
+    await open();
+    await send('안녕');
+    await chat.stompError('AUTH_ACCESS_DENIED');
+    expect(chat.calls).toHaveLength(2);
+    await chat.calls[1]!.resolve(historyPage([10, 9]));
+    expect(notices()).toContain(T.unknownResult);
+    expect(input()).not.toHaveAttribute('readonly');
+  });
+
+  it('ENDED면 마지막 최신 기록 조회로 확인하고 따로 조회하지 않는다', async () => {
+    await open();
+    await send('안녕');
+    props = { ...props, status: 'ENDED' };
+    await rerender();
+    await wait(SPREAD_MS);
+    expect(chat.calls).toHaveLength(2);
+    await chat.calls[1]!.resolve({ ...historyPage([]), items: [chatMessage(11, { content: '안녕' }), chatMessage(10)] });
+    expect(input()).toHaveValue('');
+    await wait(SEND_RESULT_WAIT_MS * 2);
+    expect(chat.calls).toHaveLength(2);
+  });
+
+  it('ENDED의 마지막 조회가 실패하면 결과를 모른다고 안내하고 입력을 풀어 준다', async () => {
+    await open();
+    await send('안녕');
+    props = { ...props, status: 'ENDED' };
+    await rerender();
+    await wait(SPREAD_MS);
+    await chat.calls[1]!.reject();
+    expect(notices()).toContain(T.unknownResult);
+    expect(input()).not.toHaveAttribute('readonly');
+    expect(chat.calls).toHaveLength(2);
+  });
+
+  it('끊긴 적 없는 전송은 그 사이 다시 한 복구의 결과로 판정하지 않는다', async () => {
+    await open();
+    await chat.disconnect();
+    await (await reconnected()).reject();
+    await send('안녕');
+    press(T.retry);
+    await chat.calls.at(-1)!.resolve(recoveredPage([9, 10]));
+    expect(notices()).not.toContain(T.unknownResult);
+    expect(input()).toHaveAttribute('readonly');
+    await echo(11, '안녕');
+    expect(input()).toHaveValue('');
+  });
+
+  it('진행 중이던 확인 조회는 끊길 때 취소하고 늦은 응답을 무시한다', async () => {
+    await open();
+    await send('안녕');
+    await wait(SEND_RESULT_WAIT_MS);
+    await chat.disconnect();
+    expect(chat.calls[1]!.signal.aborted).toBe(true);
+    await chat.calls[1]!.reject();
+    expect(notices()).not.toContain(T.unknownResult);
+    await (await reconnected()).resolve(mine(11));
+    expect(input()).toHaveValue('');
+  });
+
+  it.each<[string, () => void]>([
+    ['인증이 바뀌면', () => (chat.auth.state = memberAuth(4, 2))],
+    ['방송이 바뀌면', () => (props = { ...props, broadcastId: 8 })],
+  ])('끊긴 뒤 %s 결과를 확인하지 않고 버린다', async (_name, change) => {
+    await interrupted();
+    change();
+    await rerender();
+    expect(input()).toHaveValue('');
+    await chat.connect();
+    for (const call of chat.calls.slice(1)) await call.resolve(mine(11));
+    expect(button(T.restore)).toBeNull();
+    expect(notices()).not.toContain(T.unknownResult);
+  });
+
+  it('화면이 사라지면(이탈·방송 삭제) 확인 조회를 하지 않는다', async () => {
+    await interrupted();
+    view.unmount();
+    await wait(60_000);
+    expect(chat.calls).toHaveLength(1);
   });
 });
 
@@ -490,7 +646,7 @@ describe('입력 영역과 전송 허용 조건 (FE-D158)', () => {
     expect(button(T.delete)).toBeNull();
   });
 
-  it.each(['READY', 'INTERRUPTED', 'ENDED'] as const)('%s 방송이면 이유를 보이고 보내지 않으며, LIVE가 되면 쓰던 내용을 보낼 수 있다', async (status) => {
+  it.each(['READY', 'INTERRUPTED'] as const)('%s 방송이면 이유를 보이고 보내지 않으며, LIVE가 되면 쓰던 내용을 보낼 수 있다', async (status) => {
     props = { ...props, status };
     await open();
     type('안녕');
@@ -503,12 +659,48 @@ describe('입력 영역과 전송 허용 조건 (FE-D158)', () => {
     expect(chat.sent()).toHaveLength(1);
   });
 
-  it('회원을 확인하지 못한 읽기 전용 연결이면 이유를 보이고 보내지 않는다', async () => {
-    await open({ auth: memberAuth(), profile: 'error' });
+  it('ENDED면 이유를 보이고 보내지 않는다', async () => {
+    chat = createChatHarness({ auth: memberAuth() });
+    props = { ...props, status: 'ENDED' };
+    view = render(panel(), { wrapper: (p) => chat.wrapper(p) });
+    await wait(0);
     type('안녕');
-    expect(screen.getByText(T.readOnly)).toBeInTheDocument();
+    expect(screen.getByText(T.notLive)).toBeInTheDocument();
+    expect(button(T.send)).toHaveAttribute('aria-disabled', 'true');
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it('연결됐어도 복구가 끝나기 전에는 이유를 보이고 보내지 않는다', async () => {
+    await open();
+    type('안녕');
+    await chat.disconnect();
+    await reconnect();
+    expect(screen.getByText(T.syncing)).toBeInTheDocument();
     press(T.send);
     expect(chat.sent()).toEqual([]);
+    await chat.calls[1]!.resolve(recoveredPage([9, 10]));
+    expect(screen.queryByText(T.syncing)).toBeNull();
+    press(T.send);
+    expect(chat.sent()).toHaveLength(1);
+  });
+
+  it('회원을 확인하지 못한 읽기 전용 연결이면 이유와 다시 연결을 보이고, 누르면 다시 확인해 보낼 수 있다', async () => {
+    await open({ auth: memberAuth(), profile: 'error' });
+    type('안녕');
+    expect(screen.getByText(T.readOnlyUnchecked)).toBeInTheDocument();
+    press(T.send);
+    expect(chat.sent()).toEqual([]);
+
+    press(T.reconnect);
+    expect(chat.profileChecks.count).toBe(1);
+    expect(screen.getByRole('log')).toHaveFocus();
+    await chat.settleProfile('ready');
+    await wait(0);
+    await chat.connect();
+    await chat.calls.at(-1)!.resolve(recoveredPage([9, 10]));
+    expect(input()).toHaveValue('안녕');
+    press(T.send);
+    expect(chat.sent()).toHaveLength(1);
   });
 
   it('연결하기 전에는 연결 중임을 보인다', async () => {
