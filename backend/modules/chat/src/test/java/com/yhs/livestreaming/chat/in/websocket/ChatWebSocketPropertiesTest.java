@@ -17,6 +17,26 @@ class ChatWebSocketPropertiesTest {
             .withUserConfiguration(PropertiesConfig.class);
 
     @Test
+    void heartbeatIntervalDefaultsTo10SecondsAndIsConfigurable() { // CH-D046 (3)
+        runner.withPropertyValues("chat.websocket.allowed-origins=https://app.example.com")
+                .run(context -> assertThat(context.getBean(ChatWebSocketProperties.class).heartbeatInterval())
+                        .isEqualTo(java.time.Duration.ofSeconds(10)));
+        runner.withPropertyValues("chat.websocket.allowed-origins=https://app.example.com",
+                        "chat.websocket.heartbeat-interval=250ms")
+                .run(context -> assertThat(context.getBean(ChatWebSocketProperties.class).heartbeatInterval())
+                        .isEqualTo(java.time.Duration.ofMillis(250)));
+    }
+
+    @Test
+    void nonPositiveHeartbeatIntervalFailsStartup() {
+        for (String value : new String[] {"0s", "-1s", "100us", "PT9223372036854775807S"}) {
+            runner.withPropertyValues("chat.websocket.allowed-origins=https://app.example.com",
+                            "chat.websocket.heartbeat-interval=" + value)
+                    .run(context -> assertThat(context).as(value).hasFailed());
+        }
+    }
+
+    @Test
     void acceptsSchemeHostAndOptionalPort() {
         runner.withPropertyValues(
                         "chat.websocket.allowed-origins=https://app.example.com,http://localhost:5173,https://[::1]:8443")

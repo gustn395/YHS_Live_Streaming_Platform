@@ -206,6 +206,19 @@ final class ChatSendFixtures {
         awaitRegistered(broadcastId);
     }
 
+    /**
+     * {@link #memberReady}로 만든 연결이 개인 오류 큐 구독을 해제한 뒤 브로커에서 빠질 때까지 기다린다(최대 5초). 다음 프레임이 해제보다 먼저
+     * 처리되지 않게 할 때 쓴다.
+     */
+    void awaitErrorQueuesReleased() throws InterruptedException {
+        Instant limit = Instant.now().plusSeconds(5);
+        while (!missingErrorQueues().equals(errorQueueSessions) && Instant.now().isBefore(limit)) {
+            Thread.sleep(20);
+        }
+        assertThat(missingErrorQueues()).isEqualTo(errorQueueSessions);
+        errorQueueSessions.clear();
+    }
+
     private final java.util.Map<Long, Integer> expectedTopic = new java.util.HashMap<>();
     /** 이 fixture가 {@link #memberReady}로 만든 연결의 서버 WebSocket 세션 ID. */
     private final Set<String> errorQueueSessions = new HashSet<>();
@@ -227,7 +240,8 @@ final class ChatSendFixtures {
                 + expectedTopic.get(broadcastId) + ", 등록 안 된 오류 큐 세션=" + missingErrorQueues());
     }
 
-    private int topicSubscriptions(long broadcastId) {
+    /** 브로커 조회로 보이는 그 방송 Topic의 구독 수. */
+    int topicSubscriptions(long broadcastId) {
         return brokerSubscriptions("/topic/chat/" + broadcastId);
     }
 

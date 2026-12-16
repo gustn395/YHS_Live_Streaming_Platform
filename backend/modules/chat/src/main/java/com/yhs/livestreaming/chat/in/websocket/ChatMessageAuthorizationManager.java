@@ -38,8 +38,9 @@ class ChatMessageAuthorizationManager implements AuthorizationManager<Message<?>
 
     static final String CONNECTED_ATTRIBUTE = ChatMessageAuthorizationManager.class.getName() + ".CONNECTED";
 
-    /** 채팅 Topic. 구독 등록 확인({@link ChatSubscriptionReceiptInterceptor})도 같은 규칙을 쓴다. */
-    static final Pattern TOPIC = Pattern.compile("/topic/chat/([1-9][0-9]{0,18})");
+    static final String TOPIC_PREFIX = "/topic/chat/";
+    /** 채팅 Topic. 구독 등록 확인({@link ChatSubscriptionReceiptInterceptor})와 접속 집계({@link ChatPresenceInterceptor})도 같은 규칙을 쓴다. */
+    static final Pattern TOPIC = Pattern.compile(TOPIC_PREFIX + "([1-9][0-9]{0,18})");
     private static final Pattern SEND = Pattern.compile("/app/chat/([1-9][0-9]{0,18})/send");
     /** 개인 오류 큐(CH-D022 (5)). 정확히 이 경로만 허용하고 다른 {@code /user/**}는 거부한다. */
     static final String PERSONAL_ERRORS = "/user/queue/errors";

@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.chat.in;
 
+import com.yhs.livestreaming.chat.in.dto.ChatConnectionCountResponse;
 import com.yhs.livestreaming.chat.in.dto.ChatHistoryResponse;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
@@ -17,7 +18,7 @@ import org.springframework.http.ResponseEntity;
  * 채팅 REST API의 Swagger Spec(원문 4.6, G-D008). 컨트롤러가 이 인터페이스를 구현하고, 문서와 실제 응답이 같은지는 통합 테스트로
  * 확인한다. STOMP 계약은 여기에 두지 않는다(stomp-protocol.md, CH-D001).
  */
-@Tag(name = "Chat", description = "채팅 기록 조회·메시지 삭제")
+@Tag(name = "Chat", description = "채팅 기록 조회·메시지 삭제·접속자 수")
 public interface ApiV1ChatSpec {
 
     String PROBLEM_DETAIL_REF = "#/components/schemas/ProblemDetail";
@@ -52,6 +53,20 @@ public interface ApiV1ChatSpec {
                     + "가장 큰 messageId 이상이면 빈 목록", example = "1001")
             Long after,
             @Parameter(description = "페이지 크기(1~100, 기본 30)", example = "30") Integer size);
+
+    @Operation(summary = "채팅 접속자 수 조회",
+            description = "누구나 조회할 수 있다. 방송 채팅을 지금 구독 중인 연결 수이며 사람 수나 시청자 수가 아니다. 같은 사람이 탭을 "
+                    + "두 개 열면 2이고 비로그인 연결도 센다. 방송 상태와 관계없이 실제 값을 준다. 값은 조금 늦게 반영되며, 서버 재시작이나 "
+                    + "저장소 장애 뒤에는 잠시 실제보다 많거나 적을 수 있다. 지금 집계할 수 없으면 connectionCount가 null이다.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "채팅 접속자 수. 집계할 수 없으면 connectionCount가 null"),
+            @ApiResponse(responseCode = "400", description = "방송 ID가 범위 밖. code=COMMON_INVALID_INPUT",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<ChatConnectionCountResponse> getConnectionCount(
+            @Parameter(description = "방송 ID", example = "10") long broadcastId);
 
     // 두 요구사항은 애너테이션만으로는 "또는"으로 나가므로 ChatOpenApiConfig가 "쿠키 그리고 CSRF" 하나로 합친다
     @Operation(summary = "채팅 메시지 삭제",
