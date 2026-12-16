@@ -2,8 +2,9 @@ package com.yhs.livestreaming.comment.app;
 
 import com.yhs.livestreaming.comment.domain.Comment;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
 
-/** 댓글 저장소 포트(out 계층이 구현). 조회 메서드는 사용하는 Issue에서 더한다. */
+/** 댓글 저장소 포트(out 계층이 구현). */
 public interface CommentRepository {
 
     /**
@@ -20,4 +21,10 @@ public interface CommentRepository {
 
     /** 논리 삭제된 댓글도 돌려준다. 없는 댓글과 삭제된 댓글을 호출자가 구분한다. */
     Optional<Comment> findById(Long id);
+
+    /**
+     * 방송의 논리 삭제되지 않은 댓글 한 페이지를 최신순(작성 시각 내림차순, 같으면 ID 내림차순)으로 돌려준다. 전체 수도 같은
+     * 기준이다(CM-D014). 인자 범위는 호출자가 검증한다.
+     */
+    Page<Comment> findVisibleByBroadcast(long broadcastId, int page, int size);
 }

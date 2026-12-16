@@ -15,13 +15,17 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import testsupport.AppIntegrationTest;
 
-/** CM-T029(CM-W03 몫): 작성 Spec이 실제 응답({@link CommentCreateApiIntegrationTest})과 같은 상태·코드·보안 요구사항을 문서화한다(G-D008). */
+/**
+ * CM-T029(CM-W03·CM-W04 몫): 작성·목록 Spec이 실제 응답({@link CommentCreateApiIntegrationTest},
+ * {@link CommentListApiIntegrationTest})과 같은 상태·코드·보안 요구사항을 문서화한다(G-D008).
+ */
 @SpringBootTest(properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
 @AppIntegrationTest
 class CommentOpenApiIntegrationTest {
 
     private static final String CREATE = "$.paths['/api/v1/broadcasts/{broadcastId}/comments'].post";
+    private static final String LIST = "$.paths['/api/v1/broadcasts/{broadcastId}/comments'].get";
     private static final String SCHEMAS = "$.components.schemas.";
 
     @Autowired
@@ -41,21 +45,46 @@ class CommentOpenApiIntegrationTest {
                 .andExpect(jsonPath(CREATE + ".responses['201'].headers").doesNotExist())
                 .andExpect(jsonPath(CREATE + ".responses['201'].content['application/json'].schema['$ref']")
                         .value("#/components/schemas/CommentResponse"));
-        expectProblem(docs, "400", Matchers.allOf(Matchers.containsString("COMMON_INVALID_INPUT"),
+        expectProblem(docs, CREATE, "400", Matchers.allOf(Matchers.containsString("COMMON_INVALID_INPUT"),
                 Matchers.containsString("COMMON_BAD_REQUEST")));
-        expectProblem(docs, "401", Matchers.containsString("AUTH_UNAUTHENTICATED"));
-        expectProblem(docs, "403", Matchers.allOf(Matchers.containsString("AUTH_ACCESS_DENIED"),
+        expectProblem(docs, CREATE, "401", Matchers.containsString("AUTH_UNAUTHENTICATED"));
+        expectProblem(docs, CREATE, "403", Matchers.allOf(Matchers.containsString("AUTH_ACCESS_DENIED"),
                 Matchers.containsString("AUTH_CSRF_INVALID")));
-        expectProblem(docs, "404", Matchers.containsString("BROADCAST_NOT_FOUND"));
-        expectProblem(docs, "500", Matchers.containsString("COMMON_INTERNAL_ERROR"));
-        expectProblem(docs, "503", Matchers.containsString("AUTH_SESSION_STORE_UNAVAILABLE"));
+        expectProblem(docs, CREATE, "404", Matchers.containsString("BROADCAST_NOT_FOUND"));
+        expectProblem(docs, CREATE, "500", Matchers.containsString("COMMON_INTERNAL_ERROR"));
+        expectProblem(docs, CREATE, "503", Matchers.containsString("AUTH_SESSION_STORE_UNAVAILABLE"));
     }
 
-    private static void expectProblem(ResultActions docs, String status, Matcher<String> description) throws Exception {
-        String response = CREATE + ".responses['" + status + "']";
+    private static void expectProblem(ResultActions docs, String operation, String status, Matcher<String> description)
+            throws Exception {
+        String response = operation + ".responses['" + status + "']";
         docs.andExpect(jsonPath(response + ".content['application/problem+json'].schema['$ref']")
                         .value("#/components/schemas/ProblemDetail"))
                 .andExpect(jsonPath(response + ".description", description));
+    }
+
+    @Test
+    void listSpecIsPublicAndDocumentsPagingAndResponses() throws Exception {
+        ResultActions docs = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(LIST + ".tags[0]").value("Comment"))
+                .andExpect(jsonPath(LIST + ".security").doesNotExist())
+                .andExpect(jsonPath(LIST + ".parameters[*].name",
+                        Matchers.containsInAnyOrder("broadcastId", "page", "size")))
+                .andExpect(jsonPath(LIST + ".parameters[?(@.name == 'page')].required", Matchers.contains(false)))
+                .andExpect(jsonPath(LIST + ".parameters[?(@.name == 'size')].required", Matchers.contains(false)))
+                .andExpect(jsonPath(LIST + ".responses.keys()", Matchers.containsInAnyOrder("200", "400", "404", "500")))
+                .andExpect(jsonPath(LIST + ".responses['200'].content['application/json'].schema['$ref']")
+                        .value("#/components/schemas/CommentPageResponse"))
+                .andExpect(jsonPath(SCHEMAS + "CommentPageResponse.properties.keys()", Matchers.containsInAnyOrder(
+                        "items", "page", "size", "totalElements", "totalPages")))
+                .andExpect(jsonPath(SCHEMAS + "CommentPageResponse.properties.items.items['$ref']")
+                        .value("#/components/schemas/CommentResponse"));
+        expectProblem(docs, LIST, "400", Matchers.allOf(Matchers.containsString("COMMON_INVALID_INPUT"),
+                Matchers.containsString("COMMON_BAD_REQUEST")));
+        expectProblem(docs, LIST, "404", Matchers.containsString("BROADCAST_NOT_FOUND"));
+        expectProblem(docs, LIST, "500", Matchers.allOf(Matchers.containsString("COMMON_INTERNAL_ERROR"),
+                Matchers.containsString("작성자")));
     }
 
     @Test

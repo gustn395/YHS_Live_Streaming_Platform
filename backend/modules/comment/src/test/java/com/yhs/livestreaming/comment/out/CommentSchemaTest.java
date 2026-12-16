@@ -95,7 +95,7 @@ class CommentSchemaTest {
 
     /**
      * 방송별 목록 SQL이 인덱스로 찾고 정렬까지 대신할 수 있는지만 본다. 데이터가 적으면 플래너가 Sequential Scan을 고르는 것이 정상이므로
-     * 이 트랜잭션에서만 끈다(SET LOCAL). 성능 검증이 아니다. 실제 목록 쿼리는 CM-BE-03이 만든다.
+     * 이 트랜잭션에서만 끈다(SET LOCAL). 성능 검증이 아니다. 실제 목록 쿼리는 {@link CommentListPlanTest}가 본다.
      */
     @Test
     void broadcastListCanUseIndexWithoutSorting() {
