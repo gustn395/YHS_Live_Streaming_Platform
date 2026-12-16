@@ -6,7 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.yhs.livestreaming.comment.domain.Comment;
 import com.yhs.livestreaming.comment.domain.CommentContent;
 import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
+import jakarta.persistence.EntityManager;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Optional;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -15,8 +18,10 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.auditing.AuditingHandler;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
@@ -52,13 +57,29 @@ class CommentRepositoryAdapterTest {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @Autowired
+    private AuditingHandler auditing;
+
+    @Autowired
+    private EntityManager entityManager;
+
     @AfterEach
     void cleanUp() {
+        auditing.setDateTimeProvider(null); // 기본 공급자로 되돌린다
         jdbc.update("DELETE FROM comments");
     }
 
     private Long save(String content) {
         return repository.save(Comment.create(10L, 20L, CommentContent.of(content))).getId();
+    }
+
+    private Comment append(String content) {
+        return new TransactionTemplate(transactionManager).execute(
+                status -> repository.append(Comment.create(10L, 20L, CommentContent.of(content))));
+    }
+
+    private Instant storedInstant(String column, Long id) {
+        return jdbc.queryForObject("SELECT " + column + " FROM comments WHERE id = ?", OffsetDateTime.class, id).toInstant();
     }
 
     private Comment find(Long id) {
@@ -87,6 +108,38 @@ class CommentRepositoryAdapterTest {
         assertThat(found.getDeletedAt()).isNull();
         assertThat(found.getCreatedAt()).isNotNull();
         assertThat(found.getUpdatedAt()).isEqualTo(found.getCreatedAt());
+    }
+
+    @Test
+    void appendReturnsTheStoredTimesNotTheInMemoryOnes() { // CM-T003, CM-D012 (2)
+        Instant finerThanMicros = Instant.parse("2026-12-16T05:00:00.123456789Z"); // TIMESTAMPTZ는 마이크로초까지다
+        auditing.setDateTimeProvider(() -> Optional.of(finerThanMicros));
+
+        Comment appended = append("본문");
+
+        assertThat(appended.getCreatedAt()).isEqualTo(storedInstant("created_at", appended.getId()));
+        assertThat(appended.getUpdatedAt()).isEqualTo(storedInstant("updated_at", appended.getId()));
+        assertThat(appended.getCreatedAt()).isNotEqualTo(finerThanMicros);
+        assertThat(appended.getContent()).isEqualTo("본문");
+        assertThat(appended.getVersion()).isZero();
+    }
+
+    @Test
+    void appendKeepsOtherEntitiesManaged() { // 영속성 컨텍스트 전체를 비우지 않는다
+        Long other = save("다른 댓글");
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            Comment managed = find(other);
+            repository.append(Comment.create(10L, 20L, CommentContent.of("본문")));
+            assertThat(entityManager.contains(managed)).isTrue();
+        });
+    }
+
+    @Test
+    void appendRequiresTheCallersTransaction() {
+        assertThatThrownBy(() -> repository.append(Comment.create(10L, 20L, CommentContent.of("본문"))))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM comments", Integer.class)).isZero();
     }
 
     @Test

@@ -19,13 +19,21 @@
 
 | 필요 | 쓰는 계약 | 원본 | 비고 |
 | --- | --- | --- | --- |
-| 현재 회원 | `@CurrentMember`(`AuthenticatedMember`: memberId·role·sessionId) | [G-D006](../policy.md#3-공통-결정-이력) | 작성자 ID를 정한다. 요청마다 계정 상태를 다시 확인한다([MB-D028](../member/decisions.md#1-확정-결정)) |
+| 현재 회원 | `@CurrentMember`(`AuthenticatedMember`: memberId·role·sessionId) | [G-D006](../policy.md#3-공통-결정-이력) | 작성자 ID를 정한다. 여기까지 검증하는 것은 JWT와 로그인 세션뿐이고 회원 계정 상태는 확인하지 않는다(아래 "인증과 계정 상태의 책임") |
 | 비로그인 허용 경로 | global `PublicEndpointContributor` | [G-D004](../policy.md#3-공통-결정-이력), [G-D018](../policy.md#3-공통-결정-이력) | 목록 조회 경로 등록(CM-BE-03) |
-| 회원 닉네임 | `member.app.api.MemberQueryApi`(`findById`, `findAllByIds` 최대 100개) | [member module.md](../member/module.md) 3장, [MB-D029](../member/decisions.md#1-확정-결정) | 탈퇴 회원은 고정 닉네임. 사용 방식은 [CM-U06](decisions.md#2-미결) |
-| 방송 존재·삭제·상태 | `broadcast.app.api.BroadcastQueryApi.findStatus` | [broadcast module.md](../broadcast/module.md) 3장, [BC-D056](../broadcast/decisions.md#1-확정-결정) | 없거나 삭제된 방송은 빈 결과. 현재 코드는 잠금 없이 읽는다([CM-U03](decisions.md#2-미결)) |
+| 회원 닉네임 | `member.app.api.MemberQueryApi`(`findById`, `findAllByIds` 최대 100개) | [member module.md](../member/module.md) 3장, [MB-D029](../member/decisions.md#1-확정-결정) | 탈퇴 회원은 고정 닉네임. 작성은 회원 상태 확인과 응답 닉네임에 `findById`를 쓴다([CM-D011](decisions.md#1-확정-결정)·[CM-D012](decisions.md#1-확정-결정)). 목록의 사용 방식은 [CM-U06](decisions.md#2-미결) |
+| 방송 존재·삭제·상태 | `broadcast.app.api.BroadcastQueryApi.findStatus` | [broadcast module.md](../broadcast/module.md) 3장, [BC-D056](../broadcast/decisions.md#1-확정-결정) | 없거나 삭제된 방송은 빈 결과. 잠금 없이 읽는다. 작성의 허용 기준은 [CM-D010](decisions.md#1-확정-결정) |
 | 오류 응답 | global ProblemDetail 형식 | [G-D003](../policy.md#3-공통-결정-이력) | REST |
 | 상태 변경 보호 | CSRF 이중 제출 | [G-D014](../policy.md#3-공통-결정-이력) | 작성·수정·삭제 |
 | 모듈 경계 검사 | ArchUnit `ModuleBoundaryTest`(app 모듈 테스트) | [G-D015](../policy.md#3-공통-결정-이력) | comment도 broadcast·member 공개 패키지 규칙의 대상이다 |
+
+인증과 계정 상태의 책임(코드 기준 2026-12-16):
+
+| 확인 | 담당 | 내용 |
+| --- | --- | --- |
+| JWT | global `AccessTokenAuthenticationFilter` | Access 쿠키의 토큰을 검증한다. 없거나 잘못·만료됐으면 익명으로 계속하고 보호 API는 뒤에서 401이 된다 |
+| 로그인 세션 | 같은 필터가 `LoginSessionVerifier`(구현은 member, Redis)를 호출 | 세션이 있고 그 회원이 JWT의 memberId와 같을 때만 인증 주체를 만든다. 저장소 장애는 보호 API에서 503이다([G-D007](../policy.md#3-공통-결정-이력)) |
+| 회원 계정 상태(ACTIVE 등) | 필터와 `@CurrentMember`는 확인하지 않는다. 필요한 유스케이스가 member 계약으로 확인한다 | 댓글 작성은 [CM-D011](decisions.md#1-확정-결정), 내 정보 API는 member가 [MB-D028](../member/decisions.md#1-확정-결정)로 확인한다 |
 
 ### 1.3 다른 모듈 계약 부족·변경 필요
 
@@ -36,18 +44,32 @@
 | 방송 삭제 이벤트 소비 | — | — | 필요 없음([CM-D006](decisions.md#1-확정-결정)). [BC-U06](../broadcast/decisions.md#2-미결)의 Comment 몫은 "소비 불필요"이고 broadcast 문서는 바꾸지 않는다 |
 | 방송 상세 화면의 댓글 영역 연결 | Comment(CM-FE-01), 화면 파일은 frontend | CM-FE-01 | 대기([BC-D013](../broadcast/decisions.md#1-확정-결정), [CM-U13](decisions.md#2-미결)) |
 
-### 1.4 REST API (원안, 원문 4.1)
+### 1.4 REST API
 
-확정 계약은 구현 때 Swagger Spec(`ApiV1CommentSpec`, Tag Comment)과 이 표에 적는다. 오류 형식은 [G-D003](../policy.md#3-공통-결정-이력)이다.
+GET·PATCH·DELETE는 원안(원문 4.1)이고 POST는 확정 계약이다. 확정 계약은 구현 때 Swagger Spec(`ApiV1CommentSpec`, Tag Comment)과 이 표에 적는다. 오류 형식은 [G-D003](../policy.md#3-공통-결정-이력)이다.
 
-| Method | 경로 | 원안 권한 | 결정 시점 |
+| Method | 경로 | 권한 | 결정 |
 | --- | --- | --- | --- |
-| POST | `/api/v1/broadcasts/{id}/comments` | 로그인, Access 쿠키 + CSRF | CM-BE-02([CM-U03](decisions.md#2-미결)·[CM-U04](decisions.md#2-미결)) |
+| POST | `/api/v1/broadcasts/{id}/comments` | 로그인, Access 쿠키 + CSRF | 확정: [CM-D010](decisions.md#1-확정-결정)~[CM-D013](decisions.md#1-확정-결정)(아래) |
 | GET | `/api/v1/broadcasts/{id}/comments` | 공개 | CM-BE-03([CM-U05](decisions.md#2-미결)·[CM-U06](decisions.md#2-미결)) |
 | PATCH | `/api/v1/broadcasts/{id}/comments/{commentId}` | 작성자, Access 쿠키 + CSRF | CM-BE-04([CM-U07](decisions.md#2-미결)·[CM-U08](decisions.md#2-미결)·[CM-U09](decisions.md#2-미결)) |
 | DELETE | `/api/v1/broadcasts/{id}/comments/{commentId}` | 작성자, Access 쿠키 + CSRF | CM-BE-04([CM-U08](decisions.md#2-미결)·[CM-U09](decisions.md#2-미결)) |
 
-삭제된 방송에서 신규 작성(POST)과 공개 조회(GET)는 막는다([CM-D006](decisions.md#1-확정-결정)). 응답 상태는 위 미결에서 정한다.
+삭제된 방송에서 신규 작성(POST)과 공개 조회(GET)는 막는다([CM-D006](decisions.md#1-확정-결정)). GET·PATCH·DELETE의 응답 상태는 위 미결에서 정한다.
+
+작성(POST) 응답. 판정 기준과 이유의 원본은 표의 결정이다.
+
+| 상태 | 코드 | 경우 | 결정 |
+| --- | --- | --- | --- |
+| 201 | — | 저장 커밋 뒤. 저장된 댓글과 작성자 닉네임, `Location` 없음 | [CM-D012](decisions.md#1-확정-결정) |
+| 400 | `COMMON_INVALID_INPUT` + `errors[]`(field=content) | 본문 규칙(1.5) 위반 | [CM-D013](decisions.md#1-확정-결정) |
+| 401 | `AUTH_UNAUTHENTICATED` | 인증 없음·로그인 세션 없음, 회원 조회 결과 없음 | [CM-D011](decisions.md#1-확정-결정) |
+| 403 | `AUTH_ACCESS_DENIED` | ACTIVE가 아닌 회원 | [CM-D011](decisions.md#1-확정-결정) |
+| 403 | `AUTH_CSRF_INVALID` | CSRF 토큰 없음·불일치 | [G-D014](../policy.md#3-공통-결정-이력) |
+| 404 | `BROADCAST_NOT_FOUND` | 없는 방송·삭제된 방송 | [CM-D013](decisions.md#1-확정-결정) |
+| 500 | `COMMON_INTERNAL_ERROR` | 회원 조회 장애 등 처리하지 않은 오류 | [CM-D011](decisions.md#1-확정-결정) |
+| 503 | `AUTH_SESSION_STORE_UNAVAILABLE` | 로그인 세션 저장소 장애(공통 보안 체인) | [G-D007](../policy.md#3-공통-결정-이력) |
+| 400 | `COMMON_BAD_REQUEST` | 요청 본문 없음·JSON 오류, 숫자 범위를 넘는 방송 ID | 공통 처리([G-D003](../policy.md#3-공통-결정-이력)) |
 
 ### 1.5 본문 입력 계약
 
@@ -61,16 +83,22 @@
 
 ## 2. As-Is
 
-2026-12-16 코드 기준(CM-W02, Issue #175). 저장 기반만 있고 서비스·REST API(`in`)는 아직 없다.
+2026-12-16 코드 기준(CM-W03, Issue #178). 저장 기반과 작성 API가 있고 목록·수정·삭제 API는 아직 없다.
 
-- 빌드: [modules/comment/build.gradle.kts](../../backend/modules/comment/build.gradle.kts) — global·broadcast·member 의존과 영속성 테스트 의존.
+- 빌드: [modules/comment/build.gradle.kts](../../backend/modules/comment/build.gradle.kts) — global·broadcast·member 의존, Swagger 어노테이션(springdoc), 영속성 테스트 의존.
 - `domain`: `CommentContent`(본문 규칙, 1.5), `InvalidCommentContentException`(거부 사유), `Comment`(Entity).
   - `edit`: 본문을 바꾼다. 삭제된 댓글이면 `IllegalStateException`이다.
   - `softDelete`: 삭제 시각을 마이크로초로 기록하고 본문은 남긴다. 이미 삭제됐으면 최초 시각을 유지한다.
-- `app`: `CommentRepository` 포트(`save`, `findById`). `findById`는 논리 삭제된 댓글도 돌려준다. 목록 조회 메서드는 없다(CM-BE-03).
+- `app`:
+  - `CommentCreateService`: 쓰기 트랜잭션 하나에서 본문 → 회원 → 방송 → 저장 순서로 처리하고 앞에서 거부되면 뒤를 조회하지 않는다. 결과는 `CommentDetail`(댓글과 닉네임)이다.
+  - `CommentErrorCode`: `BROADCAST_NOT_FOUND`. 401·403은 global `CommonErrorCode`를 쓴다.
+  - `CommentRepository` 포트(`save`, `append`, `findById`). `append`는 새 댓글을 저장하고 실제 저장된 값을 돌려주며 호출자 트랜잭션이 필요하다. `findById`는 논리 삭제된 댓글도 돌려준다. 목록 조회 메서드는 없다(CM-BE-03).
 - `out`: `CommentJpaRepository`, `CommentRepositoryAdapter`. 버전 충돌은 `ObjectOptimisticLockingFailureException`으로 올라간다.
-- 테스트: `CommentContentTest`, `CommentTest`, `CommentRepositoryAdapterTest`, `CommentSchemaTest`(뒤 둘은 Testcontainers PostgreSQL). 모듈 경계는 app의
-  `ModuleBoundaryTest`가 검사한다.
+  `append`는 flush 뒤 그 댓글만 refresh한다. 감사 시각이 메모리에서는 마이크로초보다 세밀할 수 있지만 TIMESTAMPTZ는 마이크로초까지 저장하기 때문이다.
+- `in`: `ApiV1CommentController`(작성)·`ApiV1CommentSpec`, `CommentOpenApiConfig`(보안 요구사항을 "쿠키 그리고 CSRF"로 합침), `in/dto`의 요청·응답.
+  본문 예외는 이 컨트롤러의 `@ExceptionHandler`가 `CommentContentProblems`로 바꾼다. 호출 코드의 오류(`NOT_NORMALIZED`)는 500이다.
+- 테스트: 모듈의 `CommentContentTest`, `CommentTest`, `CommentCreateServiceTest`, `CommentContentProblemsTest`, `CommentRepositoryAdapterTest`, `CommentSchemaTest`(뒤 둘은
+  Testcontainers PostgreSQL)와 app의 `CommentCreateApiIntegrationTest`, `CommentOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
 
 ## 3. 공개 API
 
@@ -80,8 +108,9 @@
 
 | 모듈 | 현재 사용 |
 | --- | --- |
-| global | `BaseTimeEntity`·JPA 감사 설정([G-D010](../policy.md#3-공통-결정-이력)) |
-| broadcast·member | Gradle 의존만 연결했고 코드에서는 아직 쓰지 않는다([CM-D005](decisions.md#1-확정-결정) (3)). 쓸 계약은 1.2다 |
+| global | `BaseTimeEntity`·JPA 감사 설정([G-D010](../policy.md#3-공통-결정-이력)), `@CurrentMember`, 오류 계약(`BusinessException`·`ErrorCode`·`CommonErrorCode`), OpenAPI 보안 스킴 이름 |
+| broadcast | `BroadcastQueryApi.findStatus`(작성할 방송의 존재 확인) |
+| member | `MemberQueryApi.findById`(작성 회원의 상태와 닉네임) |
 
 ## 5. 데이터 모델
 
