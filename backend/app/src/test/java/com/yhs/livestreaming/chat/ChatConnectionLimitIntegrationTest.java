@@ -42,14 +42,14 @@ import testsupport.RawStompClient.HandshakeRejected;
  * 기대는 실제 순서(101 응답 → 연결 성립 → 종료)는 chat 모듈 {@code ChatConnectionSlotServerTest}가 실제 Tomcat으로 확인한다.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "chat.websocket.max-connections-per-ip=3", "chat.websocket.max-subscriptions-per-connection=5",
+        "chat.websocket.max-connections-per-ip=3", "chat.websocket.max-subscriptions-per-connection=2",
         "member.client-ip.trusted-proxies=127.0.0.1/32,::1/128"})
 @AppIntegrationTest
 @ExtendWith(OutputCaptureExtension.class)
 class ChatConnectionLimitIntegrationTest {
 
     private static final int MAX = 3;
-    private static final int MAX_SUBSCRIPTIONS = 5; // 기본값(20)이 아닌 설정이 실제로 적용되는지 본다
+    private static final int MAX_SUBSCRIPTIONS = 2; // 허용 최솟값. 기본값(20)이 아닌 설정이 실제로 적용되는지도 본다
     private static int nextIp;
 
     @LocalServerPort
@@ -238,6 +238,13 @@ class ChatConnectionLimitIntegrationTest {
     }
 
     // ---- CH-T050
+
+    @Test
+    void loggedInConnectionCompletesAtTheMinimumSubscriptionLimit() throws Exception {
+        long broadcast = f.liveBroadcast();
+
+        f.memberReadyInScreenOrder(f.accessToken(f.member("viewer02")), broadcast); // 개인 오류 큐와 Topic이 모두 등록된다
+    }
 
     @Test
     void connectionIsClosedAfterTheSubscriptionLimitAndItsSubscriptionsAreRemoved() throws Exception {

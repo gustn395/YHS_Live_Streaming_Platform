@@ -285,7 +285,7 @@
 
 **구독·연결 제한([CH-D054](decisions.md#1-확정-결정)·[CH-D055](decisions.md#1-확정-결정), CH-BE-13 ④ 설계 세부)**
 
-- 설정: `chat.websocket.max-subscriptions-per-connection`·`max-connections-per-ip`(기본값은 위 결정). 1 미만·정수 아님은 기동 실패.
+- 설정: `chat.websocket.max-subscriptions-per-connection`·`max-connections-per-ip`(기본값과 구독 수의 최솟값은 위 결정, 연결 수는 1 이상). 범위를 벗어나거나 정수가 아니면 기동 실패.
 - 구독: `ChatMessageAuthorizationManager`가 SUBSCRIBE를 받으면 Destination·방송 검사보다 먼저 `SubscriptionCounter`(세션 속성, 원자적 증가)를 센다. 인터셉터를 더하지
   않아 SecurityContext → CSRF → 인가 순서가 그대로다. 카운터는 CONNECT가 인가를 통과할 때 만들고 CONNECT를 다시 보내도 바꾸지 않는다. 연결된 세션에 카운터가 없으면 새로 만들지 않고
   `AUTH_ACCESS_DENIED`로 거부한다. 상한이 100 이하면 구독 ID 이력의 100개 한도([CH-D041](decisions.md#1-확정-결정) (6))에는 닿지 않는다.

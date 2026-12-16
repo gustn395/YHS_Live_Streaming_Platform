@@ -192,6 +192,18 @@ final class ChatSendFixtures {
         return client;
     }
 
+    /** 화면(chatConnection.ts)과 같은 순서로 구독하고, 화면의 완료 기준인 Topic의 RECEIPT와 두 구독의 등록을 모두 확인한다. */
+    RawStompClient memberReadyInScreenOrder(String accessToken, long broadcastId) throws Exception {
+        Set<String> before = userSessionIds();
+        RawStompClient client = memberConnected(accessToken);
+        errorQueueSessions.add(newSessionId(before));
+        client.subscribe("e", ERRORS);
+        client.subscribeWithReceipt("t", "/topic/chat/" + broadcastId, "ready");
+        assertReceipt(client, "ready");
+        awaitExtraTopicSubscription(broadcastId);
+        return client;
+    }
+
     RawStompClient anonymousReady(long broadcastId) throws Exception {
         RawStompClient client = anonymousConnected();
         client.subscribe("t", "/topic/chat/" + broadcastId);

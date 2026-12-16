@@ -64,6 +64,16 @@ class ChatWebSocketPropertiesTest {
     }
 
     @Test
+    void subscriptionLimitMustAllowTheTwoSubscriptionsOfALoggedInConnection() { // 개인 오류 큐 + 방송 Topic. 2의 허용은 limitsHaveDefaultsAndAreConfigurable
+        runner.withPropertyValues("chat.websocket.allowed-origins=https://app.example.com",
+                        "chat.websocket.max-subscriptions-per-connection=1")
+                .run(context -> assertThat(context).hasFailed());
+        runner.withPropertyValues("chat.websocket.allowed-origins=https://app.example.com",
+                        "chat.websocket.max-connections-per-ip=1") // 연결 수의 최솟값은 그대로 1이다
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
     void acceptsSchemeHostAndOptionalPort() {
         runner.withPropertyValues(
                         "chat.websocket.allowed-origins=https://app.example.com,http://localhost:5173,https://[::1]:8443")
