@@ -10,17 +10,17 @@
 오류 코드·페이지 형식·입력 규칙 등)은 결정한 Issue가 이 표에 더한다. FE 화면 합격 기준의 원본은 [FE comment test-spec](../frontend/comment/test-spec.md)의
 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)). 테스트 클래스 이름은 구현할 때 더한다.
 
-이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적으며, 2026-12-14 기준 모든 행은
-구현 전이라 **미실행**이다.
+이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적으며, 2026-12-16 기준 CM-W02 담당분
+(CM-T001, CM-T002의 인덱스 구성·사용 가능 여부, CM-T006의 Domain 규칙, CM-T030의 현재 코드)만 실행했고 나머지는 구현 전이라 **미실행**이다.
 
 | ID | 요구사항 | 합격 기준 | 원문 | 근거 | 담당 |
 | --- | --- | --- | --- | --- | --- |
-| CM-T001 | 댓글 영속 모델 | 댓글은 방송 ID·작성자 ID·본문·version·작성·수정·삭제 시각을 PostgreSQL에 저장한다(시각은 TIMESTAMPTZ). 방송·회원 ID는 ID 참조이고 다른 모듈 테이블 FK·Entity 연관이 없다. 논리 삭제 기반(`deleted_at`)과 `@Version`이 동작한다. 입력 규칙은 결정 값으로 검증한다(실제 PostgreSQL, Flyway) | 3장, 원안 CM-BE-01 | CM-D001, CM-D003, CM-U01 | CM-W02 |
-| CM-T002 | 조회 인덱스 | 방송별 목록 쿼리가 `(broadcast_id, created_at DESC, id DESC)` 인덱스를 쓰는지 실행 계획으로 확인한다. 작성자 조회 인덱스는 결정에 따라 두거나 두지 않는다 | 3장, 11장, 원안 CM-BE-01·CM-BE-07(조회 쿼리·인덱스) | CM-U02 | CM-W02, CM-W04, CM-W06 |
+| CM-T001 | 댓글 영속 모델 | 댓글은 방송 ID·작성자 ID·본문·version·작성·수정·삭제 시각을 PostgreSQL에 저장한다(시각은 TIMESTAMPTZ). 방송·회원 ID는 ID 참조이고 다른 모듈 테이블 FK·Entity 연관이 없다. 논리 삭제 기반(`deleted_at`)이 동작한다. `@Version` 충돌 감지는 실제 PostgreSQL의 독립된 트랜잭션에서 검증한다: 두 트랜잭션이 같은 version의 댓글을 읽으면 먼저 커밋한 변경만 남고 나중 변경은 낙관적 잠금 예외로 실패한다. 입력 규칙은 CM-D008로 검증한다(실제 PostgreSQL, Flyway). 테스트: `CommentContentTest`·`CommentTest`·`CommentRepositoryAdapterTest`·`CommentSchemaTest` | 3장, 원안 CM-BE-01 | CM-D001, CM-D003, CM-D008 | CM-W02 |
+| CM-T002 | 조회 인덱스 | 방송별 목록 쿼리가 `(broadcast_id, created_at DESC, id DESC)` 인덱스를 쓸 수 있는지 실행 계획으로 확인한다. 테스트 데이터가 적어 PostgreSQL이 Sequential Scan을 선택하는 것 자체는 실패가 아니다. 작성자 조회 인덱스는 없다. 테스트: `CommentSchemaTest`(대표 SQL. 실제 목록 쿼리는 CM-W04) | 3장, 11장, 원안 CM-BE-01·CM-BE-07(조회 쿼리·인덱스) | CM-D003, CM-D009 | CM-W02, CM-W04, CM-W06 |
 | CM-T003 | 정상 작성 | 로그인 회원이 존재하는 방송에 댓글을 쓰면 저장되고 작성 시각이 기록된다 | CM-01, CMT-01, 10장 | CM-U04 | CM-W03 |
 | CM-T004 | 비로그인 작성 거부 | 로그인하지 않은 작성 요청은 유효한 CSRF 토큰이 있으면 401 `AUTH_UNAUTHENTICATED`, CSRF 토큰이 없으면 공통 CSRF 보호의 403 `AUTH_CSRF_INVALID`이고 두 경우 모두 저장되지 않는다(참고 [BC-T002](../broadcast/test-spec.md#1-요구사항과-합격-기준)) | CM-01, CMT-02 | G-D003, G-D014 | CM-W03 |
 | CM-T005 | 작성자 위조 차단 | 작성자는 서버가 인증한 회원으로만 정해지고 요청 본문의 작성자 값은 쓰이지 않는다 | CM-01, 5장 | CM-D003 | CM-W03 |
-| CM-T006 | 본문 검증 | 빈 본문은 400, 1,000자를 넘는 본문은 400이고 저장·변경되지 않는다. 1,000자 경계는 허용한다. 작성·수정에 같은 규칙을 쓴다 | CM-01, CM-03, CMT-09, CMT-10, 5장 | CM-U01 | CM-W03, CM-W05 |
+| CM-T006 | 본문 검증 | 빈 본문은 400, 1,000자를 넘는 본문은 400이고 저장·변경되지 않는다. 1,000자 경계는 허용한다. 작성·수정에 같은 규칙(CM-D008)을 쓴다. 규칙의 경계값은 Domain 테스트로 확인한다: 1,000·1,001 코드 포인트, 보조 평면 문자, `\r\n`·`\r` 통일, NBSP만·Cf만 있는 본문 거부, 결합 이모지 허용, 제어 문자·짝 없는 surrogate 거부. 테스트: `CommentContentTest`(Domain 규칙) | CM-01, CM-03, CMT-09, CMT-10, 5장 | CM-D008 | CM-W02(Domain 규칙), CM-W03, CM-W05 |
 | CM-T007 | 방송 상태별 작성 | READY·LIVE·INTERRUPTED·ENDED 방송 모두에 작성할 수 있다(Chat과 달리 LIVE에 묶이지 않는다) | CM-01, CM-05, CMT-11, CMT-12, 10장 | CM-D003 | CM-W03 |
 | CM-T008 | 없는·삭제된 방송 작성 차단 | 없는 방송과 논리 삭제된 방송에 대한 작성은 저장되지 않는다(응답은 결정 값) | CM-01, CM-06, CMT-13, 원안 CM-BE-02 | CM-D006, CM-U04 | CM-W03 |
 | CM-T009 | 공개 조회 | 비로그인 사용자가 방송별 댓글 목록을 조회하고 항목마다 작성자 닉네임·작성 시각·수정 시각을 받는다. 다른 방송의 댓글은 섞이지 않는다 | CM-02, CMT-03, 4.3, 10장 | CM-U06 | CM-W04 |
@@ -41,7 +41,7 @@ FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../front
 | CM-T024 | 방송 삭제와 댓글 요청 경쟁 | 방송 삭제와 댓글 작성·조회가 겹쳐도 결정한 허용 기준을 지킨다(실제 PostgreSQL) | 원안 CM-BE-07 | CM-U03 | CM-W03, CM-W06 |
 | CM-T025 | 동시 수정·삭제 경쟁 | 같은 댓글의 수정과 삭제가 겹쳐도 삭제된 댓글이 수정되지 않고 결과가 일관된다(실제 PostgreSQL) | 원안 CM-BE-07 | CM-U07, CM-U08 | CM-W06 |
 | CM-T026 | 인증·인가·CSRF | 작성·수정·삭제는 Access 쿠키와 CSRF 토큰이 필요하고 목록 조회만 공개다 | 4.1, 원안 CM-BE-07(인증·인가) | G-D004, G-D014, G-D018 | CM-W03, CM-W04, CM-W05, CM-W06 |
-| CM-T027 | XSS 안전(서버) | 서버는 본문을 실행 가능한 코드로 해석하지 않는다. 안전 출력(화면 렌더링)은 CM-T031·CM-T032(FE-T)다. 앞뒤 공백 제거 등 입력 정규화 결과를 저장·반환하는 방식은 결정 값이다 | 5장, CMT-15 | CM-U01 | CM-W03 |
+| CM-T027 | XSS 안전(서버) | 서버는 본문을 실행 가능한 코드로 해석하지 않는다. 안전 출력(화면 렌더링)은 CM-T031·CM-T032(FE-T)다. 저장·반환하는 값은 CM-D008로 정규화한 본문이다 | 5장, CMT-15 | CM-D008 | CM-W03 |
 | CM-T028 | 보관 정책 | 작성 뒤 30일이 지난 댓글도 자동 삭제되지 않고 조회된다. Chat 만료 삭제 작업이 댓글을 지우지 않는다 | CM-07, CMT-16, 10장, 원안 CM-BE-07(댓글 보관 정책) | CM-D003 | CM-W06 |
 | CM-T029 | REST 명세 일치 | 4개 API의 요청·응답·오류(400·401·403·404·409 중 해당하는 것)가 Swagger Spec과 일치한다 | CMT-17, 4.4, 10장, 원안 CM-BE-02~05·CM-BE-07(API 계약) | G-D003 | CM-W03, CM-W04, CM-W05, CM-W06 |
 | CM-T030 | 모듈 등록·경계 | comment 모듈이 애플리케이션에 등록되고 계층 패키지가 [backend/README.md 5장](../../backend/README.md#5-모듈과-패키지-규칙) 구조를 따른다. Comment는 member·broadcast의 공개 패키지만 참조하고 다른 모듈의 Repository·Entity를 쓰지 않는다 | 6장, 11장, 원안 CM-BE-01(모듈 등록·패키지 구조)·CM-BE-07(모듈 경계) | G-D015, CM-D001 | CM-W02, CM-W06 |
@@ -51,12 +51,12 @@ FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../front
 
 ## 2. 집계
 
-2026-12-14 CM-W00(Issue #150) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-16 CM-W02(Issue #175) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
 | CM-T 전체 | 33 (BE 합격 기준 30, FE 추적 3) |
-| 실행 | 0 (모두 미실행, 구현 전) |
+| 실행 | 전부 1(CM-T001), 일부 3(CM-T002·CM-T006·CM-T030, 남은 몫은 뒤 담당 작업) |
 | 원문 기능 요구사항 CM-01~CM-07 | 7/7 추적 |
 | 원문 테스트 명세 CMT-01~CMT-17 | 17/17 추적 |
 | 원문 10장 완료 기준 4문장 | 4/4 추적 |
