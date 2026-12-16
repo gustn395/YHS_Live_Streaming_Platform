@@ -25,6 +25,7 @@ class ChatOpenApiIntegrationTest {
 
     private static final String HISTORY = "$.paths['/api/v1/broadcasts/{broadcastId}/chats'].get";
     private static final String DELETE = "$.paths['/api/v1/broadcasts/{broadcastId}/chats/{messageId}'].delete";
+    private static final String CONNECTIONS = "$.paths['/api/v1/broadcasts/{broadcastId}/chats/connections'].get";
     private static final String PROBLEM = ".content['application/problem+json'].schema['$ref']";
     private static final String PROBLEM_REF = "#/components/schemas/ProblemDetail";
     private static final String RESPONSE = "$.components.schemas.ChatHistoryResponse.properties";
@@ -94,5 +95,24 @@ class ChatOpenApiIntegrationTest {
                 .andExpect(jsonPath(RESPONSE + ".keys()", Matchers.hasSize(3)))
                 .andExpect(jsonPath(ITEM + ".keys()", Matchers.containsInAnyOrder("messageId", "broadcastId",
                         "senderId", "senderNickname", "messageType", "content", "createdAt")));
+    }
+
+    @Test
+    void connectionsSpecIsPublicAndDocumentsResponses() throws Exception { // CH-D047
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(CONNECTIONS + ".tags[0]").value("Chat"))
+                .andExpect(jsonPath(CONNECTIONS + ".security").doesNotExist())
+                .andExpect(jsonPath(CONNECTIONS + ".parameters[*].name", Matchers.contains("broadcastId")))
+                .andExpect(jsonPath(CONNECTIONS + ".responses.keys()",
+                        Matchers.containsInAnyOrder("200", "400", "404")))
+                .andExpect(jsonPath(CONNECTIONS + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(CONNECTIONS + ".responses['400'].description",
+                        Matchers.containsString("COMMON_INVALID_INPUT")))
+                .andExpect(jsonPath(CONNECTIONS + ".responses['404']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(CONNECTIONS + ".responses['404'].description",
+                        Matchers.containsString("BROADCAST_NOT_FOUND")))
+                .andExpect(jsonPath("$.components.schemas.ChatConnectionCountResponse.properties.keys()",
+                        Matchers.containsInAnyOrder("broadcastId", "connectionCount")));
     }
 }

@@ -1,6 +1,5 @@
 package com.yhs.livestreaming.chat.in.websocket;
 
-import java.util.List;
 import java.util.Map;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -58,7 +57,7 @@ class ChatSubscriptionReceiptInterceptor implements ExecutorChannelInterceptor {
                 || !ChatMessageAuthorizationManager.TOPIC.matcher(destination).matches()) {
             return;
         }
-        if (registered(broker, destination, subscribe.getSessionId(), subscriptionId)) {
+        if (BrokerSubscriptions.registered(broker, destination, subscribe.getSessionId(), subscriptionId)) {
             idHistory(message).confirmIfUsedOnce(subscriptionId, () -> sendReceipt(
                     broker.getClientOutboundChannel(), subscribe.getSessionId(), subscribe.getReceipt()));
         }
@@ -70,16 +69,6 @@ class ChatSubscriptionReceiptInterceptor implements ExecutorChannelInterceptor {
             throw new IllegalStateException("session attributes missing");
         }
         return (SubscriptionIdHistory) session.computeIfAbsent(ID_HISTORY, key -> new SubscriptionIdHistory());
-    }
-
-    private static boolean registered(SimpleBrokerMessageHandler broker, String destination, String sessionId,
-                                      String subscriptionId) {
-        SimpMessageHeaderAccessor lookup = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
-        lookup.setDestination(destination);
-        List<String> subscriptionIds = broker.getSubscriptionRegistry()
-                .findSubscriptions(MessageBuilder.createMessage(new byte[0], lookup.getMessageHeaders()))
-                .get(sessionId);
-        return subscriptionIds != null && subscriptionIds.contains(subscriptionId);
     }
 
     private static void sendReceipt(MessageChannel clientOutbound, String sessionId, String receipt) {
