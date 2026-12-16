@@ -35,4 +35,4 @@ comment 모듈 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md](../.
 
 ## 6. 미정 규칙 상태
 
-- 미결과 결정할 Issue는 [docs/comment/decisions.md](../../../docs/comment/decisions.md) 2장(CM-U01~CM-U13)이 원본이다. 작업 시작 전 그 Issue의 미결 행을 확인한다.
+- 미결과 결정할 Issue는 [docs/comment/decisions.md](../../../docs/comment/decisions.md) 2장(CM-U01~CM-U14)이 원본이다. 작업 시작 전 그 Issue의 미결 행을 확인한다.

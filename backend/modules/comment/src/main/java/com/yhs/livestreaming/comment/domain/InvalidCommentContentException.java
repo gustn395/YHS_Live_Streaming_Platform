@@ -1,7 +1,7 @@
 package com.yhs.livestreaming.comment.domain;
 
 /**
- * 댓글 본문이 입력 규칙(CM-D008)을 어겼을 때 던진다. 응답 형식·오류 코드로 바꾸는 일은 입력 계층이 한다(CM-U04).
+ * 댓글 본문이 입력 규칙(CM-D008)을 어겼을 때 던진다. 응답 형식·오류 코드로 바꾸는 일은 입력 계층이 한다(CM-D013).
  * 메시지에 입력 원문을 넣지 않는다.
  */
 public class InvalidCommentContentException extends RuntimeException {
