@@ -7,10 +7,16 @@ import java.util.Optional;
 public interface CommentRepository {
 
     /**
-     * 저장한다. 낡은 version이면 낙관적 잠금 예외가 난다(CM-D003). 같은 트랜잭션에서 읽어 바꾼 댓글은 이 호출이 아니라 flush·커밋 때
+     * 저장한다. 새 댓글은 저장된 시각을 돌려주는 {@link #append}를 쓴다. 낡은 version이면 낙관적 잠금 예외가 난다(CM-D003). 같은 트랜잭션에서 읽어 바꾼 댓글은 이 호출이 아니라 flush·커밋 때
      * 예외가 나므로, 충돌을 처리하려면 트랜잭션 밖에서 받는다.
      */
     Comment save(Comment comment);
+
+    /**
+     * 새 댓글을 저장하고 저장소에 실제로 저장된 값(작성·수정 시각 포함)으로 돌려준다(CM-D012). 호출자의 쓰기 트랜잭션 안에서만 부르며,
+     * 저장은 그 트랜잭션이 커밋돼야 확정된다.
+     */
+    Comment append(Comment comment);
 
     /** 논리 삭제된 댓글도 돌려준다. 없는 댓글과 삭제된 댓글을 호출자가 구분한다. */
     Optional<Comment> findById(Long id);
