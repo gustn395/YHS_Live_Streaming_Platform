@@ -3,6 +3,7 @@ package com.yhs.livestreaming.comment.in;
 import com.yhs.livestreaming.comment.in.dto.CommentCreateRequest;
 import com.yhs.livestreaming.comment.in.dto.CommentPageResponse;
 import com.yhs.livestreaming.comment.in.dto.CommentResponse;
+import com.yhs.livestreaming.comment.in.dto.CommentUpdateRequest;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
 import io.swagger.v3.oas.annotations.Operation;
@@ -69,4 +70,65 @@ public interface ApiV1CommentSpec {
     CommentPageResponse list(@Parameter(description = "방송 ID") long broadcastId,
                              @Parameter(description = "페이지 번호(0부터, 기본 0)") Integer page,
                              @Parameter(description = "페이지 크기(1~100, 기본 20)") Integer size);
+
+    @Operation(summary = "댓글 수정",
+            description = "작성자가 본문을 바꾼다. 삭제되지 않은 방송이면 방송 상태와 관계없다. 정규화한 본문이 같으면 아무것도 바꾸지 않고 "
+                    + "성공한다. 요청에 버전을 받지 않으므로 오래된 화면에서 나중에 저장하면 앞선 수정을 덮어쓸 수 있다. 응답은 저장된 값이다.",
+            security = {@SecurityRequirement(name = OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME),
+                    @SecurityRequirement(name = OpenApiConfig.CSRF_HEADER_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "저장된 댓글",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = CommentResponse.class))),
+            @ApiResponse(responseCode = "400", description = "본문 규칙 위반(code=COMMON_INVALID_INPUT, errors[] field=content) 또는 "
+                    + "본문 없음·JSON 오류·방송 ID나 댓글 ID 범위 초과(code=COMMON_BAD_REQUEST)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료 또는 회원을 찾을 수 없음. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "활성 회원이 아니거나 작성자가 아님(AUTH_ACCESS_DENIED) "
+                    + "또는 CSRF 실패(AUTH_CSRF_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없거나 삭제된 방송(BROADCAST_NOT_FOUND), 없거나 삭제된 댓글 "
+                    + "또는 다른 방송의 댓글(COMMENT_NOT_FOUND)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "다른 변경과 겹쳐 반영되지 않음. 최신 상태를 확인한 뒤 다시 요청한다. "
+                    + "code=COMMENT_CHANGE_CONFLICT",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "500", description = "회원 조회·저장 장애 등 서버 오류. 변경되지 않는다. code=COMMON_INTERNAL_ERROR",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    CommentResponse edit(@Parameter(description = "방송 ID") long broadcastId,
+                         @Parameter(description = "댓글 ID") long commentId,
+                         @Parameter(hidden = true) AuthenticatedMember me, CommentUpdateRequest request);
+
+    @Operation(summary = "댓글 삭제",
+            description = "작성자가 댓글을 논리 삭제한다. 삭제되지 않은 방송이면 방송 상태와 관계없다. 작성자가 이미 삭제한 댓글을 다시 삭제하면 "
+                    + "아무것도 바꾸지 않고 성공한다. 방송 소유자는 다른 회원의 댓글을 삭제할 수 없다.",
+            security = {@SecurityRequirement(name = OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME),
+                    @SecurityRequirement(name = OpenApiConfig.CSRF_HEADER_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "삭제됨(이미 삭제된 댓글 포함)", content = @Content),
+            @ApiResponse(responseCode = "400", description = "방송 ID나 댓글 ID 범위 초과. code=COMMON_BAD_REQUEST",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료 또는 회원을 찾을 수 없음. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "활성 회원이 아니거나 작성자가 아님(AUTH_ACCESS_DENIED) "
+                    + "또는 CSRF 실패(AUTH_CSRF_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없거나 삭제된 방송(BROADCAST_NOT_FOUND), 없는 댓글 "
+                    + "또는 다른 방송의 댓글(COMMENT_NOT_FOUND)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "다른 변경과 겹쳐 반영되지 않음. 최신 상태를 확인한 뒤 다시 요청한다. "
+                    + "code=COMMENT_CHANGE_CONFLICT",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "500", description = "회원 조회·저장 장애 등 서버 오류. 변경되지 않는다. code=COMMON_INTERNAL_ERROR",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<Void> delete(@Parameter(description = "방송 ID") long broadcastId,
+                                @Parameter(description = "댓글 ID") long commentId,
+                                @Parameter(hidden = true) AuthenticatedMember me);
 }

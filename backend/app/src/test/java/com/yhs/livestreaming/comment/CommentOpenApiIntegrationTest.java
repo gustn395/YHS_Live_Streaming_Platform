@@ -16,8 +16,8 @@ import org.springframework.test.web.servlet.ResultActions;
 import testsupport.AppIntegrationTest;
 
 /**
- * CM-T029(CM-W03·CM-W04 몫): 작성·목록 Spec이 실제 응답({@link CommentCreateApiIntegrationTest},
- * {@link CommentListApiIntegrationTest})과 같은 상태·코드·보안 요구사항을 문서화한다(G-D008).
+ * CM-T029(CM-W03~CM-W05 몫): 네 API의 Spec이 실제 응답({@link CommentCreateApiIntegrationTest},
+ * {@link CommentListApiIntegrationTest}, {@link CommentChangeApiIntegrationTest})과 같은 상태·코드·보안 요구사항을 문서화한다(G-D008).
  */
 @SpringBootTest(properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
@@ -26,6 +26,8 @@ class CommentOpenApiIntegrationTest {
 
     private static final String CREATE = "$.paths['/api/v1/broadcasts/{broadcastId}/comments'].post";
     private static final String LIST = "$.paths['/api/v1/broadcasts/{broadcastId}/comments'].get";
+    private static final String EDIT = "$.paths['/api/v1/broadcasts/{broadcastId}/comments/{commentId}'].patch";
+    private static final String DELETE = "$.paths['/api/v1/broadcasts/{broadcastId}/comments/{commentId}'].delete";
     private static final String SCHEMAS = "$.components.schemas.";
 
     @Autowired
@@ -85,6 +87,49 @@ class CommentOpenApiIntegrationTest {
         expectProblem(docs, LIST, "404", Matchers.containsString("BROADCAST_NOT_FOUND"));
         expectProblem(docs, LIST, "500", Matchers.allOf(Matchers.containsString("COMMON_INTERNAL_ERROR"),
                 Matchers.containsString("작성자")));
+    }
+
+    @Test
+    void editSpecRequiresCookieAndCsrfAndDocumentsResponses() throws Exception {
+        ResultActions docs = expectChangeSpec(EDIT, "200");
+        docs.andExpect(jsonPath(EDIT + ".responses['200'].content['application/json'].schema['$ref']")
+                        .value("#/components/schemas/CommentResponse"))
+                .andExpect(jsonPath(EDIT + ".requestBody.content['application/json'].schema['$ref']")
+                        .value("#/components/schemas/CommentUpdateRequest"))
+                .andExpect(jsonPath(SCHEMAS + "CommentUpdateRequest.properties.keys()", Matchers.contains("content")))
+                .andExpect(jsonPath(SCHEMAS + "CommentUpdateRequest.required", Matchers.contains("content")));
+        expectProblem(docs, EDIT, "400", Matchers.allOf(Matchers.containsString("COMMON_INVALID_INPUT"),
+                Matchers.containsString("COMMON_BAD_REQUEST")));
+    }
+
+    @Test
+    void deleteSpecRequiresCookieAndCsrfAndDocumentsResponses() throws Exception {
+        ResultActions docs = expectChangeSpec(DELETE, "204");
+        docs.andExpect(jsonPath(DELETE + ".responses['204'].content").doesNotExist())
+                .andExpect(jsonPath(DELETE + ".requestBody").doesNotExist());
+        expectProblem(docs, DELETE, "400", Matchers.containsString("COMMON_BAD_REQUEST"));
+    }
+
+    private ResultActions expectChangeSpec(String operation, String success) throws Exception {
+        ResultActions docs = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(operation + ".tags[0]").value("Comment"))
+                .andExpect(jsonPath(operation + ".security", Matchers.hasSize(1))) // 원소 하나 = "쿠키 그리고 CSRF"
+                .andExpect(jsonPath(operation + ".security[0].keys()", Matchers.containsInAnyOrder(
+                        OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME, OpenApiConfig.CSRF_HEADER_SCHEME)))
+                .andExpect(jsonPath(operation + ".parameters[*].name",
+                        Matchers.containsInAnyOrder("broadcastId", "commentId")))
+                .andExpect(jsonPath(operation + ".responses.keys()",
+                        Matchers.containsInAnyOrder(success, "400", "401", "403", "404", "409", "500", "503")));
+        expectProblem(docs, operation, "401", Matchers.containsString("AUTH_UNAUTHENTICATED"));
+        expectProblem(docs, operation, "403", Matchers.allOf(Matchers.containsString("AUTH_ACCESS_DENIED"),
+                Matchers.containsString("AUTH_CSRF_INVALID")));
+        expectProblem(docs, operation, "404", Matchers.allOf(Matchers.containsString("BROADCAST_NOT_FOUND"),
+                Matchers.containsString("COMMENT_NOT_FOUND")));
+        expectProblem(docs, operation, "409", Matchers.containsString("COMMENT_CHANGE_CONFLICT"));
+        expectProblem(docs, operation, "500", Matchers.containsString("COMMON_INTERNAL_ERROR"));
+        expectProblem(docs, operation, "503", Matchers.containsString("AUTH_SESSION_STORE_UNAVAILABLE"));
+        return docs;
     }
 
     @Test

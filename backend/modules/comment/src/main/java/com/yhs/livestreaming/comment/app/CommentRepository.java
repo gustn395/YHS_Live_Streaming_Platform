@@ -19,6 +19,14 @@ public interface CommentRepository {
      */
     Comment append(Comment comment);
 
+    /**
+     * 호출자의 쓰기 트랜잭션에서 읽어 바꾼 댓글의 변경을 바로 내보내고, 실제로 저장된 값(수정 시각 포함)으로 돌려준다(CM-D017 (2)). 저장은 그
+     * 트랜잭션이 커밋돼야 확정된다. 다른 트랜잭션이 먼저 바꿨으면 이 호출에서 낙관적 잠금 예외가 난다.
+     *
+     * @param comment 같은 트랜잭션에서 {@link #findById}로 읽은 댓글. 트랜잭션 밖에서 읽은 댓글은 받지 않는다
+     */
+    Comment update(Comment comment);
+
     /** 논리 삭제된 댓글도 돌려준다. 없는 댓글과 삭제된 댓글을 호출자가 구분한다. */
     Optional<Comment> findById(Long id);
 
