@@ -348,6 +348,11 @@ class ChatHistoryServiceTest {
         }
 
         @Override
+        public int deleteExpired(Instant expiryCutoff, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public ChatMessage append(ChatMessage message) {
             throw new UnsupportedOperationException();
         }
