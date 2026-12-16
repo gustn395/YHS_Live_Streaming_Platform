@@ -4,7 +4,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 [module.md](module.md) 1장과 Swagger Spec, 결정 이유는 [decisions.md](decisions.md), 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
 
-연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 전송 처리·Topic 전파·개인 오류는 CH-BE-04([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정))에서 정했고 CH-W05(#153)에서 구현했다. 전송 제한은 CH-BE-05([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정))에서 정했고 CH-W06(#157)에서 구현했다. 방송 상태·삭제 알림은 CH-BE-06([CH-D028](decisions.md#1-확정-결정)~[CH-D032](decisions.md#1-확정-결정))에서 정했고 CH-W07(#161)에서 구현했다. 구독 등록 확인과 복구 계약은 CH-BE-08([CH-D040](decisions.md#1-확정-결정)~[CH-D043](decisions.md#1-확정-결정))에서 정했고 서버 몫은 CH-W09(#167)에서 구현했다(화면 복구는 [FE-D167](../frontend/chat/decisions.md#1-확정-결정), CH-FE-04).
+연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 전송 처리·Topic 전파·개인 오류는 CH-BE-04([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정))에서 정했고 CH-W05(#153)에서 구현했다. 전송 제한은 CH-BE-05([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정))에서 정했고 CH-W06(#157)에서 구현했다. 방송 상태·삭제 알림은 CH-BE-06([CH-D028](decisions.md#1-확정-결정)~[CH-D032](decisions.md#1-확정-결정))에서 정했고 CH-W07(#161)에서 구현했다. 구독 등록 확인과 복구 계약은 CH-BE-08([CH-D040](decisions.md#1-확정-결정)~[CH-D043](decisions.md#1-확정-결정))에서 정했고 서버 몫은 CH-W09(#167)에서 구현했다(화면 복구는 [FE-D167](../frontend/chat/decisions.md#1-확정-결정), CH-FE-04). 구독·연결 제한은 CH-BE-13([CH-D054](decisions.md#1-확정-결정)·[CH-D055](decisions.md#1-확정-결정))에서 정했고 CH-W14(#180)에서 구현했다.
 값이 "원안"인 항목은 확정 계약이 아니며 그 항목을 구현하는 Issue가 정한다([CH-D002](decisions.md#1-확정-결정)).
 
 ## 1. 구성
@@ -37,6 +37,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 | --- | --- |
 | `Origin` 헤더가 허용 출처 목록에 정확히 있음 | 다음 단계로 진행 |
 | `Origin` 없음, 값이 `null`, 목록에 없음(같은 출처 포함) | 핸드셰이크 거부(HTTP 403, Upgrade 안 함) |
+| 같은 클라이언트 IP의 동시 연결이 상한(기본 100, 핸드셰이크 중인 자리 포함)에 이름 | 핸드셰이크 거부(HTTP 429, Upgrade 안 함). 서버 전체 연결 수의 상한이 아니다([CH-D055](decisions.md#1-확정-결정)) |
 | Access 쿠키 인증 성공(global 인증 필터, 세션 ACTIVE) | 로그인 연결. Principal은 `AuthenticatedMember`, 토큰 만료 시각은 [G-D023](../policy.md#3-공통-결정-이력) details |
 | 쿠키 없음·무효·세션 없음, 또는 세션 저장소 장애(공개 경로, [G-D018](../policy.md#3-공통-결정-이력)) | 비로그인 읽기 연결 |
 
@@ -54,7 +55,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 | UNSUBSCRIBE·DISCONNECT, heartbeat | Destination 검사 없이 허용 | |
 | Destination이 없는 SEND·SUBSCRIBE, `/topic/**`로의 SEND, 그 밖의 Destination, 지원하지 않는 명령(ACK·NACK·BEGIN·COMMIT·ABORT 등) | 거부 | |
 
-거부는 4장의 ERROR 프레임과 연결 종료다. SEND하지 않는 연결은 연결 중에 다시 검증하지 않는다.
+거부는 4장의 ERROR 프레임과 연결 종료다. 한 연결의 SUBSCRIBE가 누적 상한(기본 20회)을 넘으면 Destination을 검사하기 전에 거부한다. 거부된 구독도 횟수에 들어가고 UNSUBSCRIBE로 줄지 않는다([CH-D054](decisions.md#1-확정-결정)). SEND하지 않는 연결은 연결 중에 다시 검증하지 않는다.
 
 **heartbeat** ([CH-D046](decisions.md#1-확정-결정))
 
@@ -66,7 +67,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 - `/topic/chat/{broadcastId}` SUBSCRIBE에 `receipt` 헤더를 실으면, 브로커가 그 구독을 등록한 뒤 요청한 세션에만 RECEIPT 프레임을 한 번 보낸다. `receipt-id`는 요청한 `receipt` 값과 같다.
 - 구독이 거부되거나 브로커 등록이 실패하면 보내지 않는다. `receipt` 헤더가 없는 구독과 `/user/queue/errors` 구독에는 보내지 않는다.
 - 구독 ID는 구독마다 새로 쓴다. 쓰고 있는 ID를 다시 쓴 구독은 브로커가 등록하지 않아 메시지 수신을 기대할 수 없고, 채팅 접속자 수에도 잘못 반영될 수 있다(예외 조건은 [CH-D049](decisions.md#1-확정-결정) (3)). 한 연결에서 두 번 이상 쓴 ID에는 연결이 끝날 때까지 RECEIPT를 보내지 않는다(`receipt` 없이 쓴 적이 있거나, UNSUBSCRIBE했거나, 같은 방송이어도 같다).
-- 한 연결에서 서로 다른 구독 ID를 100개 넘게 쓰거나 128자보다 긴 ID를 쓰면, 그 연결에는 이후 RECEIPT를 보내지 않는다([CH-D041](decisions.md#1-확정-결정) (6)). 구독과 메시지 수신은 그대로이고, 다시 연결하면 확인을 받을 수 있다.
+- 한 연결에서 서로 다른 구독 ID를 100개 넘게 쓰거나 128자보다 긴 ID를 쓰면, 그 연결에는 이후 RECEIPT를 보내지 않는다([CH-D041](decisions.md#1-확정-결정) (6)). 구독과 메시지 수신은 그대로이고, 다시 연결하면 확인을 받을 수 있다. 누적 구독 상한(기본 20회, [CH-D054](decisions.md#1-확정-결정))이 먼저 걸리므로 기본 설정에서는 100개에 닿지 않는다.
 - `SUBSCRIBE`를 보낸 것은 등록 완료가 아니다. RECEIPT를 받지 못한 클라이언트는 복구가 끝났다고 판단하지 않는다.
 
 ## 3. 메시지 형식
@@ -136,6 +137,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 | 구분 | 전달 | 연결 | 내용 |
 | --- | --- | --- | --- |
 | 핸드셰이크 거부(Origin) | HTTP 403 | 성립 안 함 | — |
+| 핸드셰이크 거부(IP별 연결 상한) | HTTP 429 | 성립 안 함 | 브라우저 스크립트는 상태 코드를 알 수 없어 일반 연결 실패로 본다([CH-D055](decisions.md#1-확정-결정)) |
 | 인증·인가 실패와 예상하지 못한 처리 오류 | STOMP ERROR 프레임 | 서버가 끊는다 | `message` 헤더에 아래 code만 담고 본문은 비운다. 예외 메시지·Stack Trace·인증 정보 등 내부 데이터·구현 정보는 담지 않는다([CH-D016](decisions.md#1-확정-결정) (3)) |
 | 업무 오류(입력·방송 상태·멱등 충돌·잠금 대기 초과·전송 제한) | 개인 오류 Destination `/user/queue/errors`, 보낸 연결 하나에만 | 유지 | 아래 개인 오류 형식([CH-D022](decisions.md#1-확정-결정)) |
 
@@ -147,6 +149,7 @@ ERROR 프레임 code(global 오류 코드와 같은 의미로 재사용, [G-D003
 | `AUTH_SESSION_STORE_UNAVAILABLE` | SEND 재검증 중 세션 저장소 장애 |
 | `AUTH_CSRF_INVALID` | CONNECT의 CSRF 토큰 없음·불일치 |
 | `AUTH_ACCESS_DENIED` | 허용 밖 Destination·명령, Destination 없는 SEND·SUBSCRIBE, CONNECT 전 프레임, 없는 방송·삭제된 방송 구독 |
+| `COMMON_TOO_MANY_REQUESTS` | 한 연결의 누적 구독 상한 초과([CH-D054](decisions.md#1-확정-결정)). 아래 개인 오류의 같은 code(전송 제한)와 달리 연결이 끊긴다 |
 | `COMMON_INTERNAL_ERROR` | 위에 해당하지 않는 예상하지 못한 내부 오류(전송 처리 중 포함, 커밋 뒤 전파 실패는 제외 [CH-D024](decisions.md#1-확정-결정)) |
 
 개인 오류 형식([CH-D022](decisions.md#1-확정-결정)):

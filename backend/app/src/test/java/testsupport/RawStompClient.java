@@ -72,6 +72,11 @@ public final class RawStompClient implements WebSocket.Listener {
      * @throws HandshakeRejected 서버가 업그레이드를 거부했을 때(HTTP 상태 포함)
      */
     public static RawStompClient open(int port, String origin, String cookie) {
+        return open(port, origin, cookie, Map.of());
+    }
+
+    /** 핸드셰이크 요청에 헤더를 더 싣는다(예: 신뢰 프록시가 붙이는 {@code X-Forwarded-For}). */
+    public static RawStompClient open(int port, String origin, String cookie, Map<String, String> extraHeaders) {
         RawStompClient client = new RawStompClient();
         WebSocket.Builder builder = HttpClient.newHttpClient().newWebSocketBuilder().connectTimeout(WAIT);
         if (origin != null) {
@@ -80,6 +85,7 @@ public final class RawStompClient implements WebSocket.Listener {
         if (cookie != null) {
             builder.header("Cookie", cookie);
         }
+        extraHeaders.forEach(builder::header);
         try {
             client.socket = builder.buildAsync(URI.create("ws://localhost:" + port + "/ws/chat"), client)
                     .get(WAIT.toSeconds(), TimeUnit.SECONDS);

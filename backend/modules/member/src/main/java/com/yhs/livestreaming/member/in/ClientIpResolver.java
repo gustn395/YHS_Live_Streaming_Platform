@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.member.in;
 
+import com.yhs.livestreaming.member.app.api.ClientIpApi;
 import com.yhs.livestreaming.member.app.limit.ClientAddress;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
@@ -15,8 +16,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * 요청 제한에 쓰는 클라이언트 IP 판정(MB-D050). 전역 forward-headers·Tomcat RemoteIpValve는 쓰지 않고 member 인증 경로만 이
- * 판정기를 쓴다(⑧).
+ * 요청 제한에 쓰는 클라이언트 IP 판정(MB-D050). 전역 forward-headers·Tomcat RemoteIpValve는 쓰지 않고 member 인증 경로와, 공개 계약
+ * {@link ClientIpApi}를 쓰는 채팅 연결 제한(MB-D053)만 이 판정기를 쓴다(⑧).
  * <ol>
  *     <li>직전 홉({@code getRemoteAddr()})이 신뢰 대역이 아니면 그 주소다. {@code Forwarded}는 읽지 않는다.</li>
  *     <li>신뢰 대역이면 {@code X-Forwarded-For} 줄을 도착 순서대로 이어 오른쪽부터 읽고, 신뢰 주소는 건너뛰어 처음 만난 비신뢰 주소를 쓴다.</li>
@@ -25,7 +26,7 @@ import org.slf4j.LoggerFactory;
  * </ol>
  * 비정상 헤더 WARN은 사유만 남기고(값 미기록) 사유별 60초에 한 번으로 억제한다(⑦).
  */
-class ClientIpResolver {
+class ClientIpResolver implements ClientIpApi {
 
     static final String FORWARDED_FOR = "X-Forwarded-For";
     static final int MAX_ENTRIES = 10;
@@ -44,16 +45,21 @@ class ClientIpResolver {
         this.clock = clock;
     }
 
+    @Override
+    public String rateLimitSubject(String remoteAddress, List<String> forwardedForValues) {
+        return resolve(remoteAddress, forwardedForValues).rateLimitSubject();
+    }
+
     ClientAddress resolve(HttpServletRequest request) {
-        ClientAddress peer = ClientAddress.ofRemote(request.getRemoteAddr());
-        if (!properties.isTrusted(peer)) {
-            return peer;
-        }
         Enumeration<String> headers = request.getHeaders(FORWARDED_FOR);
-        if (headers == null || !headers.hasMoreElements()) {
+        return resolve(request.getRemoteAddr(), headers == null ? List.of() : Collections.list(headers));
+    }
+
+    private ClientAddress resolve(String remoteAddress, List<String> lines) {
+        ClientAddress peer = ClientAddress.ofRemote(remoteAddress);
+        if (!properties.isTrusted(peer) || lines.isEmpty()) {
             return peer;
         }
-        List<String> lines = Collections.list(headers);
         int examined = 0;
         for (int line = lines.size() - 1; line >= 0; line--) {
             String value = lines.get(line);

@@ -30,7 +30,7 @@
 - Access Token은 HS256 JWT(15분), Refresh Token은 256비트 난수(7일 절대 만료, 해시만 저장)이고 HttpOnly·Secure·SameSite=Strict 쿠키로 전달한다([MB-D012](member/decisions.md#1-확정-결정)~[MB-D014](member/decisions.md#1-확정-결정)).
 - OTP 메일은 SMTP로 동기 발송하고 실패하면 503이다([MB-D016](member/decisions.md#1-확정-결정)).
 - 로그인 실패·회원 단위 OTP·IP 기준 요청 수를 제한하고(429), Redis를 쓸 수 없으면 인증 관련 요청을 503으로 거부한다([MB-D017](member/decisions.md#1-확정-결정)~[MB-D019](member/decisions.md#1-확정-결정)) 단, 인증이 필요 없는 공개 경로는 로그인 세션을 확인할 수 없어도 비로그인으로 처리한다([G-D018](#3-공통-결정-이력)).
-- IP 요청 제한의 클라이언트 IP는 직접 연결한 주소이고, 그 주소가 설정한 신뢰 프록시일 때만 `X-Forwarded-For`를 오른쪽부터 읽는다(기본은 신뢰 프록시 없음). IPv6는 /64 단위로 센다([MB-D050](member/decisions.md#1-확정-결정)~[MB-D052](member/decisions.md#1-확정-결정)). 운영 환경 값과 검증은 미결([MB-U12](member/decisions.md#2-미결)).
+- IP 요청 제한의 클라이언트 IP는 직접 연결한 주소이고, 그 주소가 설정한 신뢰 프록시일 때만 `X-Forwarded-For`를 오른쪽부터 읽는다(기본은 신뢰 프록시 없음). IPv6는 /64 단위로 센다([MB-D050](member/decisions.md#1-확정-결정)~[MB-D052](member/decisions.md#1-확정-결정)). 채팅의 IP별 연결 제한도 같은 판정을 쓴다([MB-D053](member/decisions.md#1-확정-결정)). 운영 환경 값과 검증은 미결([MB-U12](member/decisions.md#2-미결)).
 - Google 로그인은 OIDC 인증을 1차 인증으로만 쓰고 LOCAL과 같이 이메일 OTP를 거친다. 처음 로그인하면 PENDING GOOGLE 회원으로 자동 가입하며 LOCAL 계정과 병합하지 않는다([MB-D023](member/decisions.md#1-확정-결정)~[MB-D025](member/decisions.md#1-확정-결정)).
 - 로그인한 회원은 자기 정보를 조회하고 닉네임만 바꿀 수 있다. 요청마다 계정 상태를 다시 확인해 정지·없는 회원의 세션을 폐기한다. 다른 모듈은 member의 공개 인터페이스로만 회원을 조회하고 이메일·username은 받지 않는다([MB-D028](member/decisions.md#1-확정-결정), [MB-D029](member/decisions.md#1-확정-결정)).
 - 만료 PENDING 회원은 1시간마다 배치로 정리하고, 그 회원이 쥔 username·이메일로 LOCAL 가입하면 그 자리에서 회수한다. 반복 가입은 IP 가입 제한과 24시간 만료로 대응한다([MB-D030](member/decisions.md#1-확정-결정), [MB-D031](member/decisions.md#1-확정-결정)).
@@ -79,7 +79,7 @@
 
 ### chat
 
-구현 중인 확정 규칙이다(메시지 도메인·저장 기반 CH-BE-01, 기록 조회 CH-BE-02, WebSocket 연결·인증·인가 CH-BE-03, 메시지 작성·전파 CH-BE-04, 전송 제한 CH-BE-05, 방송 상태 알림 CH-BE-06, 메시지 삭제 CH-BE-07, 재연결·누락 복구 CH-BE-08, 채팅 접속자 수 CH-BE-09). 기획안 원문([source-plan.md](chat/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([CH-D001](chat/decisions.md#1-확정-결정)). 이유·이력은 [chat decisions.md](chat/decisions.md#1-확정-결정)에 둔다.
+구현 중인 확정 규칙이다(메시지 도메인·저장 기반 CH-BE-01, 기록 조회 CH-BE-02, WebSocket 연결·인증·인가 CH-BE-03, 메시지 작성·전파 CH-BE-04, 전송 제한 CH-BE-05, 방송 상태 알림 CH-BE-06, 메시지 삭제 CH-BE-07, 재연결·누락 복구 CH-BE-08, 채팅 접속자 수 CH-BE-09, 만료 삭제 CH-BE-10, 구독·연결 제한 CH-BE-13). 기획안 원문([source-plan.md](chat/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([CH-D001](chat/decisions.md#1-확정-결정)). 이유·이력은 [chat decisions.md](chat/decisions.md#1-확정-결정)에 둔다.
 
 - 메시지 본문은 제어 문자·짝 없는 surrogate를 거부하고(앞뒤 공백 제거 전 검사), 앞뒤 공백을 지운 뒤 비어 있지 않고 300자(코드 포인트) 이하여야 한다. 규칙은 Domain 한 곳에만 둔다([CH-D006](chat/decisions.md#1-확정-결정)).
 - 같은 회원의 같은 clientMessageId 재전송은 방송·본문이 같으면 기존 메시지 한 건으로 처리하고 다르면 거부한다. 논리 삭제된 메시지는 되살리거나 다시 내보내지 않는다([CH-D007](chat/decisions.md#1-확정-결정)).
@@ -112,6 +112,8 @@
 - 채팅 접속자 수는 방송 채팅의 구독이 실제로 등록된 연결 수이고 사람 수가 아니다. 로그인 여부와 관계없이 탭마다 세며, 같은 연결의 중복 구독은 한 번만 센다. 시청자 수와 분리한다([CH-D044](chat/decisions.md#1-확정-결정)).
 - 채팅 접속자 수는 공개로 조회하고 모든 방송 상태에서 실제 집계 값을 준다. 없는 방송과 삭제된 방송은 구분하지 않고 찾을 수 없음으로 응답한다. 방송이 삭제되면 연결은 유지하고 접속 기록의 갱신만 멈춘다([CH-D047](chat/decisions.md#1-확정-결정)).
 - 접속 기록은 갱신이 끊기면 만료된다(기본 60초). 집계할 수 없으면 값 없음(null)이고, 이 장애는 채팅 연결·구독·수신을 막지 않는다. 복구와 만료 정리 전까지 실제보다 많거나 적을 수 있다. 인증과 전송 제한은 기존대로 확인할 수 없으면 거부한다([CH-D045](chat/decisions.md#1-확정-결정), [CH-D048](chat/decisions.md#1-확정-결정)).
+- 채팅 연결 하나가 요청할 수 있는 구독은 거부된 것까지 누적해 기본 20회다(설정값). 구독을 해제해도 줄지 않고, 넘으면 오류를 보내고 연결을 끊는다. 다시 연결하면 처음부터 센다([CH-D054](chat/decisions.md#1-확정-결정)).
+- 같은 클라이언트 IP의 동시 채팅 연결은 로그인 여부와 관계없이 기본 100개까지다(설정값). 연결을 맺는 중인 자리도 세며, 넘으면 연결을 거부한다(429). 서버 전체 연결 수의 상한은 아니다([CH-D055](chat/decisions.md#1-확정-결정)).
 
 ### comment
 
