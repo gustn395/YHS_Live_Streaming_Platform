@@ -10,6 +10,8 @@ import { HISTORY_WAIT_MS } from './useChatLog';
 const LINE = 20;
 const VIEW = 100;
 let chat: ReturnType<typeof createChatHarness>;
+const onStatusSignal = vi.fn();
+const onBroadcastDeleted = vi.fn();
 
 const log = () => screen.getByRole('log');
 const lines = () => within(log()).queryAllByRole('listitem');
@@ -26,7 +28,7 @@ function scrollTo(top: number) {
 const descending = (from: number, count: number) => Array.from({ length: count }, (_, i) => from - i);
 
 async function open(ids = descending(120, 20), older = true) {
-  render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" />, { wrapper: chat.wrapper });
+  render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" onStatusSignal={onStatusSignal} onBroadcastDeleted={onBroadcastDeleted} />, { wrapper: chat.wrapper });
   await act(() => vi.advanceTimersByTimeAsync(0));
   await chat.connect();
   await chat.calls[0]!.resolve(historyPage(ids, older));
@@ -73,7 +75,7 @@ describe('메시지 표시 (FE-D152)', () => {
   });
 
   it('첫 조회 중에는 불러오는 중을, 메시지가 없으면 빈 안내를 보인다', async () => {
-    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" />, { wrapper: chat.wrapper });
+    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" onStatusSignal={onStatusSignal} onBroadcastDeleted={onBroadcastDeleted} />, { wrapper: chat.wrapper });
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(log()).toHaveTextContent(T.loading);
     await chat.connect();
@@ -195,17 +197,40 @@ describe('보관 건수 (FE-D150)', () => {
 });
 
 describe('실패 안내 (FE-D151·FE-D152)', () => {
-  it('연결이 끊기면 메시지를 유지하고 새로고침을 안내한다. 다시 연결 버튼은 없다', async () => {
+  it('연결이 끊기면 메시지를 유지하고 다시 연결하고 있음을 안내한다. 시도를 되풀이해도 문구는 그대로다', async () => {
     await open([2, 1], false);
     expect(notices()).toEqual(['', '']);
     await chat.disconnect();
-    expect(notices()).toEqual([T.disconnected, '']);
+    expect(notices()).toEqual([T.reconnecting, '']);
     expect(texts()).toEqual(['메시지 1', '메시지 2']);
     expect(screen.queryAllByRole('button')).toHaveLength(0);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(notices()).toEqual([T.reconnecting, '']);
+    await chat.connect();
+    expect(notices()).toEqual(['', '']);
+  });
+
+  it('재연결이 멈추면 다시 연결 버튼을 보이고, 누르면 포커스를 목록에 두고 다시 연결한다', async () => {
+    await open([2, 1], false);
+    await chat.stompError('AUTH_ACCESS_DENIED');
+    expect(notices()).toEqual([T.stopped, '']);
+    fireEvent.click(button(T.reconnect)!);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(log()).toHaveFocus();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(button(T.reconnect)).toBeNull();
+    expect(onStatusSignal).toHaveBeenCalledTimes(1);
+  });
+
+  it('방송 삭제 알림을 화면에 바로 전한다', async () => {
+    await open([1], false);
+    await chat.broadcastDeleted();
+    expect(onBroadcastDeleted).toHaveBeenCalledTimes(1);
   });
 
   it('최신 조회가 실패하면 연결과 따로 안내하고 다시 시도한다', async () => {
-    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" />, { wrapper: chat.wrapper });
+    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" onStatusSignal={onStatusSignal} onBroadcastDeleted={onBroadcastDeleted} />, { wrapper: chat.wrapper });
     await act(() => vi.advanceTimersByTimeAsync(0));
     await chat.connect();
     await chat.calls[0]!.reject();
@@ -233,7 +258,7 @@ describe('실패 안내 (FE-D151·FE-D152)', () => {
   });
 
   it('최신 조회 실패를 안내하는 중에도 이전 기록 조회 실패를 안내한다', async () => {
-    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" />, { wrapper: chat.wrapper });
+    render(<ChatPanel client={chat.client} broadcastId={7} ownerId={9} status="LIVE" loginHref="/login" onStatusSignal={onStatusSignal} onBroadcastDeleted={onBroadcastDeleted} />, { wrapper: chat.wrapper });
     await act(() => vi.advanceTimersByTimeAsync(HISTORY_WAIT_MS));
     await chat.calls[0]!.resolve(historyPage([2, 1], true));
     await chat.connect();

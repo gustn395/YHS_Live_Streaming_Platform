@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { ApiError } from '../../shared/api/apiError';
 import { FakeWebSocket, stompFrame } from '../../test/fakeStompSocket';
-import { CHAT_CLOSE_TIMEOUT_MS, openChatConnection, type ChatConnectionState } from './chatConnection';
+import { CHAT_CLOSE_TIMEOUT_MS, CONNECT_TIMEOUT_MS, openChatConnection, RECEIPT_TIMEOUT_MS, type ChatConnectionState } from './chatConnection';
 import type { ChatSendError } from './chatSend';
 import type { ChatTopicEvent } from './chatTopic';
 
-// FE-T104: 연결·구독·정리(FE-D142), 재연결 없음(FE-D143), 형식 오류 버림(FE-D144), CSRF 토큰(FE-D140).
+// FE-T104: 연결·구독·정리(FE-D142), 형식 오류 버림(FE-D144), CSRF 토큰(FE-D140). FE-T107: 시간 제한·구독 확인(FE-D164·FE-D167), heartbeat(FE-D168).
+// 다시 연결하는 것은 useChatConnection이 정한다.
 const MESSAGE = {
   messageId: 1001,
   broadcastId: 10,
@@ -47,11 +48,12 @@ async function connected() {
   const ws = await socket();
   ws.open();
   ws.receive(CONNECTED);
+  ws.confirmSubscription();
   return { ...opened, ws };
 }
 
 const message = (destination: string, body: string) =>
-  stompFrame('MESSAGE', { destination, subscription: 'sub-0', 'message-id': 'm-1', 'content-type': 'application/json' }, body);
+  stompFrame('MESSAGE', { destination, subscription: FakeWebSocket.instances.at(-1)!.headersOf('SUBSCRIBE').id!, 'message-id': 'm-1', 'content-type': 'application/json' }, body);
 
 beforeEach(() => {
   FakeWebSocket.instances = [];
@@ -63,20 +65,25 @@ afterEach(() => {
 });
 
 describe('연결과 구독', () => {
-  it('공통 Client로 얻은 토큰을 CONNECT X-XSRF-TOKEN에 싣고, heartbeat는 0,0이다', async () => {
+  it('공통 Client로 얻은 토큰을 CONNECT X-XSRF-TOKEN에 싣고, heartbeat는 송수신 10초다', async () => {
     const { ws, obtainCsrfToken } = await connected();
 
     expect(obtainCsrfToken).toHaveBeenCalledTimes(1);
     expect(new URL(ws.url).pathname).toBe('/ws/chat');
     expect(new URL(ws.url).protocol).toBe('ws:');
-    expect(ws.headersOf('CONNECT')).toMatchObject({ 'X-XSRF-TOKEN': 'csrf-token', 'heart-beat': '0,0' });
+    expect(ws.headersOf('CONNECT')).toMatchObject({ 'X-XSRF-TOKEN': 'csrf-token', 'heart-beat': '10000,10000' });
   });
 
-  it('CONNECTED를 받으면 이 방송의 Topic 하나만 구독하고 connected가 된다', async () => {
-    const { ws, states } = await connected();
+  it('CONNECTED를 받으면 이 방송의 Topic 하나만 구독하고, 구독 확인(RECEIPT)을 받아야 connected가 된다', async () => {
+    const { states } = open();
+    const ws = await socket();
+    ws.open();
+    ws.receive(CONNECTED);
 
     expect(ws.commands()).toEqual(['CONNECT', 'SUBSCRIBE']);
     expect(ws.headersOf('SUBSCRIBE').destination).toBe('/topic/chat/10');
+    expect(states).toEqual([{ status: 'connecting' }]);
+    ws.confirmSubscription();
     expect(states).toEqual([{ status: 'connecting' }, { status: 'connected' }]);
   });
 
@@ -212,13 +219,16 @@ describe('로그인 연결', () => {
     const sentEarly = connection.send('이르다', 'id-0');
     ws.open();
     ws.receive(CONNECTED);
-    return { connection, ws, errors, states, sentEarly };
+    const sentUnconfirmed = connection.send('아직 이르다', 'id-0');
+    ws.confirmSubscription();
+    return { connection, ws, errors, sentUnconfirmed, states, sentEarly };
   }
   const subscriptions = (ws: FakeWebSocket) => ws.sent.filter((f) => f.startsWith('SUBSCRIBE\n')).map((f) => /destination:(.*)/.exec(f)![1]);
 
   it('connected를 알리기 전에 개인 오류 큐와 Topic을 구독하고, 그 뒤에만 SEND한다', async () => {
-    const { connection, ws, sentEarly } = await connectedMember();
+    const { connection, ws, sentEarly, sentUnconfirmed } = await connectedMember();
     expect(sentEarly).toBe(false);
+    expect(sentUnconfirmed).toBe(false);
     expect(subscriptions(ws)).toEqual(['/user/queue/errors', '/topic/chat/10']);
 
     expect(connection.send('안녕', 'id-1')).toBe(true);
@@ -261,7 +271,7 @@ describe('로그인 연결', () => {
   });
 });
 
-describe('끊김·서버 오류(재연결 없음)', () => {
+describe('끊김·서버 오류(이 연결은 다시 열지 않는다)', () => {
   it('ERROR 프레임의 message code를 알리고 다시 연결하지 않는다', async () => {
     vi.useFakeTimers();
     const { ws, states } = await connected();
@@ -281,5 +291,87 @@ describe('끊김·서버 오류(재연결 없음)', () => {
 
     expect(states.at(-1)).toEqual({ status: 'ended', cause: 'connection-lost' });
     expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+});
+
+// FE-T107: 시도 하나는 정해진 시간 안에 끝난다(FE-D164 (3), FE-D167 (1)).
+describe('시간 제한과 구독 확인', () => {
+  const LOST = { status: 'ended', cause: 'connection-lost' };
+
+  it('구독 ID와 receipt를 연결마다 새로 쓴다', async () => {
+    const first = (await connected()).ws.headersOf('SUBSCRIBE');
+    FakeWebSocket.instances = [];
+    const second = (await connected()).ws.headersOf('SUBSCRIBE');
+    expect(first.receipt).toBeTruthy();
+    expect(second.id).not.toBe(first.id);
+    expect(second.receipt).not.toBe(first.receipt);
+  });
+
+  it('10초 안에 CONNECTED가 없으면 소켓을 버리고 끝난다. 늦은 CONNECTED는 무시한다', async () => {
+    vi.useFakeTimers();
+    const { states } = open();
+    const ws = await socket();
+    ws.open();
+    await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS - 1_000);
+    expect(states).toEqual([{ status: 'connecting' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(states.at(-1)).toEqual(LOST);
+    expect(ws.closeCalls).toBeGreaterThan(0);
+    ws.receive(CONNECTED);
+    expect(ws.commands()).not.toContain('SUBSCRIBE');
+    expect(states).toHaveLength(2);
+  });
+
+  it('구독 뒤 5초 안에 RECEIPT가 없으면 끝난다. 늦은 RECEIPT는 무시하고 소켓을 남기지 않는다', async () => {
+    vi.useFakeTimers();
+    const { states } = open();
+    const ws = await socket();
+    ws.open();
+    ws.receive(CONNECTED);
+    await vi.advanceTimersByTimeAsync(RECEIPT_TIMEOUT_MS - 1_000);
+    expect(states).toEqual([{ status: 'connecting' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(states.at(-1)).toEqual(LOST);
+    ws.confirmSubscription();
+    expect(states).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(CHAT_CLOSE_TIMEOUT_MS);
+    expect(ws.closeCalls).toBeGreaterThan(0);
+  });
+
+  it('확인을 받은 연결은 앞 단계의 시간 제한으로 끊기지 않는다', async () => {
+    vi.useFakeTimers();
+    const { ws, states } = await connected();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(states.at(-1)).toEqual({ status: 'connected' });
+    expect(ws.closeCalls).toBe(0);
+  });
+
+  it('RECEIPT를 기다리는 중에 닫으면 대기도 정리한다', async () => {
+    vi.useFakeTimers();
+    const { connection, states } = open();
+    const ws = await socket();
+    ws.open();
+    ws.receive(CONNECTED);
+    connection.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(states).toEqual([{ status: 'connecting' }]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('서버 heartbeat가 끊기면 소켓의 닫힘을 기다리지 않고 끊김으로 알린다', async () => {
+    vi.useFakeTimers();
+    const { states } = open();
+    const ws = await socket();
+    ws.open();
+    ws.receive(stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '10000,10000' }));
+    ws.confirmSubscription();
+    await vi.advanceTimersByTimeAsync(15_000);
+    ws.receive('\n');
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(states.at(-1)).toEqual({ status: 'connected' });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(states.at(-1)).toEqual(LOST);
   });
 });

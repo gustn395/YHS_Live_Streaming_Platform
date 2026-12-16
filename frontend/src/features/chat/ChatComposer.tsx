@@ -16,13 +16,13 @@ interface ChatInputAreaProps {
   status: BroadcastStatus;
   loginHref: string;
   connection: ChatConnectionView;
-  /** 로그인 연결인지(useChatConnection). */
-  member: boolean | null;
+  /** 이 연결의 복구가 끝나거나 멈췄는지(useChatLog). */
+  synced: boolean;
   channel: ChatSendChannel;
 }
 
 /** 채팅 입력 영역(FE-D158). 비로그인은 로그인 안내만 본다. 회원·인증 세대가 바뀌면 key로 새로 시작한다(FE-D156 (3)). */
-export function ChatInputArea({ loginHref, status, connection, member, ...rest }: ChatInputAreaProps) {
+export function ChatInputArea({ loginHref, status, connection, synced, ...rest }: ChatInputAreaProps) {
   const { state } = useAuth();
   if (state.status === 'initializing') {
     return <p className={styles.placeholder}>{state.initError === null ? CHAT_TEXT.checkingLogin : CHAT_TEXT.readOnly}</p>;
@@ -37,7 +37,7 @@ export function ChatInputArea({ loginHref, status, connection, member, ...rest }
   const memberId = principalMemberId(state.principal);
   if (memberId === null) return <p className={styles.placeholder}>{CHAT_TEXT.readOnly}</p>;
 
-  const allowed = status === 'LIVE' && connection.status === 'connected' && member === true;
+  const allowed = status === 'LIVE' && connection.status === 'connected' && connection.member && synced;
   const reason = allowed ? '' : blockedReason(status, connection);
   return <ChatComposer key={`${state.epoch}:${memberId}`} {...rest} senderId={memberId} allowed={allowed} reason={reason} />;
 }
@@ -45,8 +45,10 @@ export function ChatInputArea({ loginHref, status, connection, member, ...rest }
 function blockedReason(status: BroadcastStatus, connection: ChatConnectionView): string {
   if (status !== 'LIVE') return CHAT_TEXT.notLive;
   if (connection.status === 'connecting') return CHAT_TEXT.connecting;
-  // 연결이 끝난 이유는 패널이 따로 안내한다(FE-D151)
-  return connection.status === 'ended' ? '' : CHAT_TEXT.readOnly;
+  // 다시 연결하거나 멈춘 것은 패널이 따로 안내한다(FE-D151)
+  if (connection.status !== 'connected') return '';
+  // 초기화 실패와 회원 ID가 없는 주체는 위에서 걸렀다. 여기의 읽기 전용은 회원 확인이 실패한 것이다
+  return connection.member ? CHAT_TEXT.syncing : CHAT_TEXT.readOnlyUnchecked;
 }
 
 interface ChatComposerProps {

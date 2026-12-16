@@ -4,7 +4,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 [module.md](module.md) 1장과 Swagger Spec, 결정 이유는 [decisions.md](decisions.md), 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
 
-연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 전송 처리·Topic 전파·개인 오류는 CH-BE-04([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정))에서 정했고 CH-W05(#153)에서 구현했다. 전송 제한은 CH-BE-05([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정))에서 정했고 CH-W06(#157)에서 구현했다. 방송 상태·삭제 알림은 CH-BE-06([CH-D028](decisions.md#1-확정-결정)~[CH-D032](decisions.md#1-확정-결정))에서 정했고 CH-W07(#161)에서 구현했다. 구독 등록 확인과 복구 계약은 CH-BE-08([CH-D040](decisions.md#1-확정-결정)~[CH-D043](decisions.md#1-확정-결정))에서 정했고 서버 몫은 CH-W09(#167)에서 구현했다(화면 복구는 CH-FE-04).
+연결·인증·인가·형식 구분·경로는 CH-BE-03([CH-D015](decisions.md#1-확정-결정)~[CH-D019](decisions.md#1-확정-결정))에서 정했고 CH-W04(#149)에서 구현했다. 전송 처리·Topic 전파·개인 오류는 CH-BE-04([CH-D020](decisions.md#1-확정-결정)~[CH-D024](decisions.md#1-확정-결정))에서 정했고 CH-W05(#153)에서 구현했다. 전송 제한은 CH-BE-05([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정))에서 정했고 CH-W06(#157)에서 구현했다. 방송 상태·삭제 알림은 CH-BE-06([CH-D028](decisions.md#1-확정-결정)~[CH-D032](decisions.md#1-확정-결정))에서 정했고 CH-W07(#161)에서 구현했다. 구독 등록 확인과 복구 계약은 CH-BE-08([CH-D040](decisions.md#1-확정-결정)~[CH-D043](decisions.md#1-확정-결정))에서 정했고 서버 몫은 CH-W09(#167)에서 구현했다(화면 복구는 [FE-D167](../frontend/chat/decisions.md#1-확정-결정), CH-FE-04).
 값이 "원안"인 항목은 확정 계약이 아니며 그 항목을 구현하는 Issue가 정한다([CH-D002](decisions.md#1-확정-결정)).
 
 ## 1. 구성
@@ -89,7 +89,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 
 방송 상태·삭제 알림의 계약:
 
-- 순서: 서버는 전파 순서를 보장하지 않는다. 클라이언트는 이미 반영한 것보다 `occurredAt`이 오래된 상태 알림을 무시한다. `occurredAt`은 순서 판정의 보조 정보이고 커밋 순서·단조 증가를 보장하지 않으며, 최종 상태 기준은 서버의 현재 상태다([CH-D029](decisions.md#1-확정-결정)). 동일 시각·시계 역행·REST 응답과의 경쟁 처리는 CH-FE-04가 정한다([CH-U18](decisions.md#2-미결)).
+- 순서: 서버는 전파 순서를 보장하지 않는다. 클라이언트는 이미 반영한 것보다 `occurredAt`이 오래된 상태 알림을 무시한다. `occurredAt`은 순서 판정의 보조 정보이고 커밋 순서·단조 증가를 보장하지 않으며, 최종 상태 기준은 서버의 현재 상태다([CH-D029](decisions.md#1-확정-결정)). 이 저장소의 화면은 알림 값을 반영하지 않고 REST 재조회 신호로만 쓰므로 순서·동일 시각을 판정하지 않는다([FE-D162](../frontend/chat/decisions.md#1-확정-결정)).
 - 삭제: `BROADCAST_DELETED`는 최종이다. 반영한 뒤 도착한 `BROADCAST_STATUS_CHANGED`는 `occurredAt`과 관계없이 무시한다. 서버는 연결·구독을 끊지 않는다([CH-D030](decisions.md#1-확정-결정)).
 - 전달: 유실될 수 있고 재전송하지 않는다. 종료 뒤의 삭제 알림이 유실되면 새로고침이나 이후 상세 조회 전까지 화면에 반영되지 않을 수 있다([CH-D032](decisions.md#1-확정-결정)).
 
@@ -124,7 +124,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 2. RECEIPT를 받은 뒤 조회를 시작한다([CH-D041](decisions.md#1-확정-결정) (4)).
 3. 화면의 가장 오래된 메시지부터 `after`로 조회해 새 메시지를 더하고, 확인한 구간에 없는 기존 메시지를 지운다. 구간 판정, 복구 중 받은 메시지, 실패·중단 처리는 [CH-D042](decisions.md#1-확정-결정)다.
 
-복구 범위와 한계(연결 유지 중 전파 실패, 대량 누락, 복구 도중의 삭제)는 [CH-D042](decisions.md#1-확정-결정) (7)·[CH-D043](decisions.md#1-확정-결정)이다. 자동 재연결, RECEIPT 대기 실패 처리, 중단 기준은 CH-FE-04가 정한다.
+복구 범위와 한계(연결 유지 중 전파 실패, 대량 누락, 복구 도중의 삭제)는 [CH-D042](decisions.md#1-확정-결정) (7)·[CH-D043](decisions.md#1-확정-결정)이다. 화면의 자동 재연결은 [FE-D164](../frontend/chat/decisions.md#1-확정-결정), RECEIPT 대기 실패 처리와 중단 기준은 [FE-D167](../frontend/chat/decisions.md#1-확정-결정)이다.
 
 ## 4. 오류
 

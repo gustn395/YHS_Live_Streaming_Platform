@@ -28,9 +28,17 @@ export const historyPage = (ids: number[], older = false): ChatHistoryPage => ({
   nextCursor: older ? ids.at(-1)! : null,
 });
 
+/** after 조회의 오름차순 페이지. more면 뒤에 더 있다. */
+export const recoveredPage = (ids: number[], more = false): ChatHistoryPage => ({
+  items: ids.map((id) => chatMessage(id)),
+  hasNext: more,
+  nextCursor: more ? ids.at(-1)! : null,
+});
+
 export interface HistoryCall {
   path: string;
   before: number | undefined;
+  after: number | undefined;
   signal: AbortSignal;
   resolve: (value: ChatHistoryPage) => Promise<void>;
   reject: () => Promise<void>;
@@ -52,7 +60,7 @@ export function createChatHarness(initial: { auth?: AuthState<unknown>; profile?
   const client = {
     attachAuthBridge: vi.fn(),
     obtainCsrfToken: () => csrf.current(),
-    request: (options: { method: string; path: string; params?: { before?: number }; signal: AbortSignal }) =>
+    request: (options: { method: string; path: string; params?: { before?: number; after?: number }; signal: AbortSignal }) =>
       new Promise((resolve, reject) => {
         if (options.method === 'delete') {
           deletes.push({ path: options.path, resolve: () => act(async () => resolve(undefined)), reject: (error) => act(async () => reject(error)) });
@@ -61,6 +69,7 @@ export function createChatHarness(initial: { auth?: AuthState<unknown>; profile?
         calls.push({
           path: options.path,
           before: options.params?.before,
+          after: options.params?.after,
           signal: options.signal,
           resolve: (value) => act(async () => resolve(value)),
           reject: () => act(async () => reject(new Error('조회 실패'))),
@@ -71,6 +80,21 @@ export function createChatHarness(initial: { auth?: AuthState<unknown>; profile?
   const auth: { state: AuthState<unknown>; profile: MemberProfileContextValue['status'] } = {
     state: initial.auth ?? { status: 'unauthenticated', epoch: 0, reason: 'initial' },
     profile: initial.profile ?? 'ready',
+  };
+  /** 회원 재확인 요청 수. 요청하면 실제 Provider처럼 loading이 되고, settleProfile로 끝낸다. */
+  const profileChecks = { count: 0 };
+  const notify: { rerender: () => void } = { rerender: () => undefined };
+  let profileValue = {} as MemberProfileContextValue;
+  const retry = () => {
+    profileChecks.count += 1;
+    auth.profile = 'loading';
+    profileValue = { status: 'loading', retry } as MemberProfileContextValue;
+    notify.rerender();
+  };
+  /** 실제 Provider처럼 상태가 바뀔 때만 값의 신원이 바뀐다. */
+  const currentProfile = () => {
+    if (profileValue.status !== auth.profile) profileValue = { status: auth.profile, retry } as MemberProfileContextValue;
+    return profileValue;
   };
   const socket = () => FakeWebSocket.instances.at(-1)!;
   const frames = (command: string) => socket().sent.filter((frame) => frame.startsWith(`${command}\n`));
@@ -85,6 +109,17 @@ export function createChatHarness(initial: { auth?: AuthState<unknown>; profile?
     calls,
     deletes,
     csrf,
+    profileChecks,
+    /** 회원 재확인이 화면을 다시 그리게 한다. render·renderHook의 rerender를 넘긴다. */
+    onProfileChange: (rerender: () => void) => {
+      notify.rerender = rerender;
+    },
+    /** 진행 중인 회원 확인을 끝낸다. */
+    settleProfile: (status: 'ready' | 'error') =>
+      act(async () => {
+        auth.profile = status;
+        notify.rerender();
+      }),
     client,
     socket,
     wrapper: ({ children }: { children: ReactNode }) => createElement(
@@ -93,15 +128,20 @@ export function createChatHarness(initial: { auth?: AuthState<unknown>; profile?
         createElement(
           AuthContext.Provider,
           { value: { state: auth.state } as AuthContextValue },
-          createElement(MemberProfileContext.Provider, { value: { status: auth.profile } as MemberProfileContextValue }, children),
+          createElement(MemberProfileContext.Provider, { value: currentProfile() }, children),
         ),
       ),
-    /** CONNECTED까지 받아 구독한다. */
+    /** CONNECTED와 구독 확인(RECEIPT)까지 받는다. */
     connect: () =>
       act(async () => {
         socket().open();
         socket().receive(stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }));
+        socket().confirmSubscription();
       }),
+    status: (status: string) =>
+      push('/topic/chat/7', { type: 'BROADCAST_STATUS_CHANGED', data: { broadcastId: 7, status, occurredAt: '2026-12-16T01:00:00Z' } }),
+    broadcastDeleted: () => push('/topic/chat/7', { type: 'BROADCAST_DELETED', data: { broadcastId: 7, occurredAt: '2026-12-16T01:00:00Z' } }),
+    stompError: (code: string) => act(async () => socket().receive(stompFrame('ERROR', { message: code }))),
     live: (messageId: number, over: Partial<ChatMessage> = {}) =>
       act(async () => {
         const body = JSON.stringify({ type: 'CHAT_MESSAGE', data: chatMessage(messageId, over) });

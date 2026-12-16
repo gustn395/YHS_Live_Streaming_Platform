@@ -3,14 +3,18 @@ import { isPositiveId, parseChatMessage, type ChatMessage } from './chatApi';
 /** `/topic/chat/{broadcastId}`에서 받는 이벤트(CH-D018, stomp-protocol 3.1). 다른 type은 그 기능의 Issue가 더한다. */
 export type ChatTopicEvent =
   | { type: 'CHAT_MESSAGE'; message: ChatMessage }
-  | { type: 'MESSAGE_DELETED'; broadcastId: number; messageId: number };
+  | { type: 'MESSAGE_DELETED'; broadcastId: number; messageId: number }
+  /** 방송 상태가 바뀌었다는 신호. 화면의 상태는 REST 응답만 쓰므로 알림의 값은 넘기지 않는다(FE-D162). */
+  | { type: 'BROADCAST_STATUS_CHANGED' }
+  | { type: 'BROADCAST_DELETED' };
 
 function parseEvent(type: unknown, data: unknown, broadcastId: number): ChatTopicEvent | null {
   if (type === 'CHAT_MESSAGE') return { type, message: parseChatMessage(data, broadcastId) };
-  if (type === 'MESSAGE_DELETED') {
+  if (type === 'MESSAGE_DELETED' || type === 'BROADCAST_STATUS_CHANGED' || type === 'BROADCAST_DELETED') {
     if (typeof data !== 'object' || data === null) throw new Error('data 형식 오류');
     const { broadcastId: owner, messageId } = data as Record<string, unknown>;
     if (owner !== broadcastId) throw new Error('방송 ID 불일치');
+    if (type !== 'MESSAGE_DELETED') return { type };
     if (!isPositiveId(messageId)) throw new Error('messageId 형식 오류');
     return { type, broadcastId, messageId };
   }

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { fetchChatHistory, type ChatMessage } from './chatApi';
+import { fetchChatHistory, type ChatHistoryPage, type ChatMessage } from './chatApi';
 import { CHAT_CONTENT_MAX, contentLength, findSentMessage, isSentMessage, stripContent, type ChatSendError, type SendAttempt } from './chatSend';
 import { CHAT_TEXT, SEND_ERROR_TEXT } from './chatText';
 
-/** 전송 결과를 기다리는 한도. 넘으면 최신 기록을 한 번 조회한다(FE-D155 (4)). */
+/** 전송 결과를 기다리는 한도. 넘으면 최신 기록을 한 번 조회한다(FE-D155 (4)). 연결이 끊기면 복구 결과로 확인한다(FE-D166). */
 export const SEND_RESULT_WAIT_MS = 5_000;
 
 const CHAT_MESSAGE_ID_CONFLICT = 'CHAT_MESSAGE_ID_CONFLICT';
@@ -13,6 +13,12 @@ export interface ChatSendListener {
   /** 실시간으로 받은 메시지. 삭제 ID로 거르기 전이다. */
   onMessage: (message: ChatMessage) => void;
   onSendError: (error: ChatSendError) => void;
+  /** 연결이 끝났다. 실시간 메시지와 개인 오류를 더 받지 못한다. */
+  onInterrupted: () => void;
+  /** 복구·최신 기록 조회로 받은 페이지. */
+  onPage: (page: ChatHistoryPage) => void;
+  /** 끊긴 동안의 기록 확인이 끝났다. checked는 더 조회하지 않는 것(끝까지 확인했거나 종료된 방송의 마지막 조회를 마침), unchecked는 최신 기록을 따로 조회해야 하는 것이다(FE-D166 (3)). */
+  onChecked: (result: 'checked' | 'unchecked') => void;
 }
 
 /** 입력 영역이 쓰는 채팅 연결과 목록(useChatLog가 준다). */
@@ -39,7 +45,10 @@ interface Flight {
   /** 저장 여부를 확정하지 못한 채 받은 개인 오류의 안내. 결과를 확인하지 못하면 함께 보인다. */
   errorText?: string;
   timer?: ReturnType<typeof setTimeout>;
-  readonly abort: AbortController;
+  /** 진행 중인 확인 조회. */
+  abort?: AbortController;
+  /** 기다리는 중에 연결이 끊겼다. 타이머와 확인 조회를 멈추고 복구가 끝나기를 기다린다(FE-D166 (2)). */
+  interrupted: boolean;
 }
 
 export interface ChatComposerState {
@@ -80,7 +89,7 @@ export function useChatComposer(client: ApiClient, broadcastId: number, senderId
 
   const stop = useCallback(() => {
     clearTimeout(flightRef.current?.timer);
-    flightRef.current?.abort.abort();
+    flightRef.current?.abort?.abort();
   }, []);
 
   const settle = useCallback(
@@ -106,9 +115,58 @@ export function useChatComposer(client: ApiClient, broadcastId: number, senderId
     [stop, setText],
   );
 
+  const giveUp = useCallback(
+    (flight: Flight) => settle(flight, 'unknown', [flight.errorText, CHAT_TEXT.unknownResult].filter(Boolean).join(' ')),
+    [settle],
+  );
+
+  /** 최신 기록을 한 번 조회해 결과를 확인한다. 그 사이 멈추거나 바뀐 조회의 응답은 반영하지 않는다. */
+  const confirm = useCallback(
+    (flight: Flight) => {
+      const mine = new AbortController();
+      flight.abort = mine;
+      const isMine = () => flightRef.current === flight && flight.phase === 'waiting' && !mine.signal.aborted;
+      fetchChatHistory(client, broadcastId, {}, mine.signal).then(
+        (page) => {
+          if (!isMine()) return;
+          const found = findSentMessage(page, flight.attempt);
+          if (found === null) {
+            giveUp(flight);
+            return;
+          }
+          addConfirmed(found);
+          succeed(flight);
+        },
+        () => {
+          if (isMine()) giveUp(flight);
+        },
+      );
+    },
+    [client, broadcastId, addConfirmed, giveUp, succeed],
+  );
+
   useEffect(
     () =>
       listen({
+        onInterrupted: () => {
+          const flight = flightRef.current;
+          if (flight?.phase !== 'waiting') return;
+          stop();
+          flight.interrupted = true;
+          setNotice(CHAT_TEXT.checkingResult);
+        },
+        // 목록에는 조회한 쪽이 이미 넣었다
+        onPage: (page) => {
+          const flight = flightRef.current;
+          if (flight !== null && findSentMessage(page, flight.attempt) !== null) succeed(flight);
+        },
+        onChecked: (result) => {
+          const flight = flightRef.current;
+          if (flight?.phase !== 'waiting' || !flight.interrupted) return;
+          flight.interrupted = false;
+          if (result === 'checked') giveUp(flight);
+          else confirm(flight);
+        },
         onMessage: (message) => {
           const flight = flightRef.current;
           // 거부된 뒤에도 본다: 같은 ID로 다시 보내면 첫 요청의 늦은 오류와 재시도의 오류를 구분할 수 없고, 어느 쪽이든 저장됐을 수 있다
@@ -139,7 +197,7 @@ export function useChatComposer(client: ApiClient, broadcastId: number, senderId
           }
         },
       }),
-    [listen, succeed, settle],
+    [listen, succeed, settle, stop, giveUp, confirm],
   );
 
   useEffect(
@@ -149,25 +207,6 @@ export function useChatComposer(client: ApiClient, broadcastId: number, senderId
     },
     [stop],
   );
-
-  const confirm = (flight: Flight) => {
-    const giveUp = () => settle(flight, 'unknown', [flight.errorText, CHAT_TEXT.unknownResult].filter(Boolean).join(' '));
-    fetchChatHistory(client, broadcastId, {}, flight.abort.signal).then(
-      (page) => {
-        if (flightRef.current !== flight || flight.phase !== 'waiting') return;
-        const found = findSentMessage(page, flight.attempt);
-        if (found === null) {
-          giveUp();
-          return;
-        }
-        addConfirmed(found);
-        succeed(flight);
-      },
-      () => {
-        if (flightRef.current === flight && flight.phase === 'waiting') giveUp();
-      },
-    );
-  };
 
   const content = stripContent(text);
   const length = contentLength(content);
@@ -182,7 +221,7 @@ export function useChatComposer(client: ApiClient, broadcastId: number, senderId
     const same = previous?.attempt.content === content ? previous : null;
     const attempt = same?.attempt ?? { clientMessageId: crypto.randomUUID(), content, senderId, baseline: maxSeen };
     const unsure = same !== null && (same.unsure || same.phase === 'unknown');
-    const flight: Flight = { attempt, raw: text, phase: 'waiting', unsure, abort: new AbortController() };
+    const flight: Flight = { attempt, raw: text, phase: 'waiting', unsure, interrupted: false };
     flightRef.current = flight;
     setRestorable(null);
     setSentContent(content);
