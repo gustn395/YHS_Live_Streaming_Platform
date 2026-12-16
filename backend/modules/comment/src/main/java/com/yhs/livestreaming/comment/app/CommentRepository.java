@@ -1,0 +1,17 @@
+package com.yhs.livestreaming.comment.app;
+
+import com.yhs.livestreaming.comment.domain.Comment;
+import java.util.Optional;
+
+/** 댓글 저장소 포트(out 계층이 구현). 조회 메서드는 사용하는 Issue에서 더한다. */
+public interface CommentRepository {
+
+    /**
+     * 저장한다. 낡은 version이면 낙관적 잠금 예외가 난다(CM-D003). 같은 트랜잭션에서 읽어 바꾼 댓글은 이 호출이 아니라 flush·커밋 때
+     * 예외가 나므로, 충돌을 처리하려면 트랜잭션 밖에서 받는다.
+     */
+    Comment save(Comment comment);
+
+    /** 논리 삭제된 댓글도 돌려준다. 없는 댓글과 삭제된 댓글을 호출자가 구분한다. */
+    Optional<Comment> findById(Long id);
+}

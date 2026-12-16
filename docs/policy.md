@@ -114,7 +114,7 @@
 구현 전의 확정 규칙이다. 기획안 원문([source-plan.md](comment/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([CM-D001](comment/decisions.md#1-확정-결정)). 이유·이력은 [comment decisions.md](comment/decisions.md#1-확정-결정)에 둔다.
 
 - 댓글은 방송별로 비로그인도 조회하고 로그인 회원만 쓴다. 수정·삭제는 작성자만 하며 방송 소유자에게 다른 회원의 댓글 삭제 권한을 주지 않는다. 작성자는 서버 인증 정보로만 정한다([CM-D003](comment/decisions.md#1-확정-결정)).
-- 방송 상태(READY·LIVE·INTERRUPTED·ENDED)와 관계없이 댓글을 쓰고 조회한다. 본문은 비어 있지 않고 1,000자 이하이며, 세부 입력 규칙은 미결이다([CM-D003](comment/decisions.md#1-확정-결정), [CM-U01](comment/decisions.md#2-미결)).
+- 방송 상태(READY·LIVE·INTERRUPTED·ENDED)와 관계없이 댓글을 쓰고 조회한다. 본문은 앞뒤 공백을 지운 뒤 비어 있지 않고 1,000자(코드 포인트) 이하여야 한다. 개행·탭은 허용하고 그 밖의 제어 문자와 공백류·서식 문자만 있는 본문은 거부한다([CM-D003](comment/decisions.md#1-확정-결정), [CM-D008](comment/decisions.md#1-확정-결정)).
 - 삭제는 논리 삭제이고 삭제된 댓글은 공개 목록에서 제외한다. 동시 수정은 낙관적 잠금으로 막는다. 댓글은 자동 만료되지 않으며 Chat 보관기간을 적용하지 않는다([CM-D003](comment/decisions.md#1-확정-결정)).
 - 삭제된 방송의 댓글은 신규 작성과 공개 조회를 막고, 방송 상태를 요청마다 직접 확인한다(방송 삭제 이벤트는 소비하지 않는다). 방송이 삭제돼도 댓글 데이터는 바꾸지 않으며, 작성자의 수정·삭제 허용 여부는 미결이다([CM-D006](comment/decisions.md#1-확정-결정), [CM-U09](comment/decisions.md#2-미결)).
 

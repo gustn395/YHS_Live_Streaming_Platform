@@ -28,6 +28,7 @@ import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
 import com.yhs.livestreaming.broadcast.in.archfixture.ReadingEntry;
 import com.yhs.livestreaming.broadcast.in.archfixture.RepositoryAccessingEntry;
 import com.yhs.livestreaming.broadcast.in.archfixture.StateChangingEntry;
+import com.yhs.livestreaming.comment.domain.Comment;
 import com.yhs.livestreaming.global.archfixture.ForbiddenGlobalDependency;
 import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
@@ -149,6 +150,7 @@ class ModuleBoundaryTest {
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain( // BC-D072 규칙 대상(패키지 전용 클래스라 이름으로 확인)
                 BASE + ".broadcast.in.ManageBroadcastViewController")).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(BASE + ".broadcast.in.ApiV1BroadcastController")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(Comment.class)).isTrue(); // CM-T030 comment 운영 코드
     }
 
     @Test
