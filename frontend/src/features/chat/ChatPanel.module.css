@@ -12,9 +12,26 @@
   min-height: 44px;
 }
 
+.heading,
+.connections {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
 .title {
   margin: 0;
   font-size: 1.125rem;
+}
+
+.connections {
+  margin: 0;
+}
+
+.connectionsBasis {
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
 }
 
 /* 메시지 줄의 offsetTop이 이 상자 기준이 되게 하고(position), 위치 유지는 코드가 하므로 브라우저의 자동 보정을 끈다(FE-D149) */

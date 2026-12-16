@@ -403,10 +403,12 @@ test('E2E-22 로그인 회원이 채팅을 보내고, 작성자와 방송 소유
 
 /**
  * E2E-23 재연결과 누락 복구(FE-T107, FE-D169). 시청자의 `/ws/chat`만 브라우저와 서버 사이에서 끊고, 그동안의 새 메시지·삭제가 다시 연결된 뒤
- * 중복 없이 반영되는지 제품 화면으로 확인한다. 실패 횟수·시간 제한·늦은 응답은 Vitest가 확인한다.
- * 한계: 정상 종료 프레임 없이 멈춘 연결(heartbeat 감지)은 만들지 않는다.
+ * 중복 없이 반영되는지 제품 화면으로 확인한다. 실제 접속자 수 표시(FE-T108)와 heartbeat 협상 값(FE-D175)도 함께 본다. 실패 횟수·시간 제한·늦은 응답은 Vitest가 확인한다.
+ * 한계: 정상 종료 프레임 없이 멈춘 연결(heartbeat 감지)은 만들지 않는다. 방향별 실측은 regression-log에 있다(FE-D175 (2)).
  */
 test('E2E-23 연결이 끊긴 동안의 새 메시지와 삭제를 다시 연결한 뒤 중복 없이 반영한다', async ({ page: owner, browser }) => {
+  // 접속자 수가 다음 주기에 맞춰질 수 있어 기본 30초보다 길게 둔다
+  test.setTimeout(60_000);
   await logInToApp(owner);
   const ownerId = await owner.evaluate(async () => ((await (await fetch('/api/v1/members/me')).json()) as { memberId: number }).memberId);
   const broadcastId = await createReadyBroadcast(owner, `E2E-CH-${randomBytes(4).toString('hex')}`);
@@ -419,6 +421,8 @@ test('E2E-23 연결이 끊긴 동안의 새 메시지와 삭제를 다시 연결
   try {
     const guest = await anonymous.newPage();
     const network: { down: boolean; refused: number; links: WebSocketRoute[]; subscribed: number } = { down: false, refused: 0, links: [], subscribed: 0 };
+    /** 연결마다 주고받은 heartbeat 제안 [보낼 수 있는 간격, 받고 싶은 간격](STOMP 1.2). */
+    const heartbeats: { client: string[]; server: string[] } = { client: [], server: [] };
     await guest.routeWebSocket(
       (url) => url.pathname === '/ws/chat',
       (ws) => {
@@ -428,7 +432,12 @@ test('E2E-23 연결이 끊긴 동안의 새 메시지와 삭제를 다시 연결
           return;
         }
         const server = ws.connectToServer();
+        ws.onMessage((message) => {
+          if (command(String(message)) === 'CONNECT') heartbeats.client.push(header(String(message), 'heart-beat') ?? '');
+          server.send(message);
+        });
         server.onMessage((message) => {
+          if (command(String(message)) === 'CONNECTED') heartbeats.server.push(header(String(message), 'heart-beat') ?? '');
           if (command(String(message)) === 'RECEIPT') network.subscribed += 1;
           ws.send(message);
         });
@@ -450,6 +459,23 @@ test('E2E-23 연결이 끊긴 동안의 새 메시지와 삭제를 다시 연결
     await expect(lines).toHaveCount(5);
     await sendChat(owner, broadcastId, '끊기기 전 채팅');
     await expect(shown('끊기기 전 채팅')).toHaveCount(1);
+
+    await test.step('heartbeat를 양방향 10초로 협상한다 (FE-D175)', () => {
+      const [clientSends, clientWants] = heartbeats.client[0]!.split(',').map(Number);
+      const [serverSends, serverWants] = heartbeats.server[0]!.split(',').map(Number);
+      // 방향마다 보내는 쪽과 받는 쪽의 값이 모두 0이 아니어야 동작하고, 간격은 둘 중 큰 값이다
+      for (const value of [clientSends, clientWants, serverSends, serverWants]) expect(value).toBeGreaterThan(0);
+      expect(Math.max(clientSends!, serverWants!), '클라이언트 → 서버').toBe(10_000);
+      expect(Math.max(serverSends!, clientWants!), '서버 → 클라이언트').toBe(10_000);
+    });
+
+    await test.step('두 화면의 채팅 연결을 접속자 수로 보이고 시청자 수와 구분한다 (FE-T108)', async () => {
+      // 첫 조회가 집계 반영보다 빠르면 다음 주기(10초)에 맞춰진다
+      const chat = guest.getByRole('region', { name: '실시간 채팅' });
+      await expect(chat.getByText('채팅 접속 2', { exact: true })).toBeVisible({ timeout: 25_000 });
+      await expect(chat.getByText('채팅 연결 기준', { exact: true })).toBeVisible();
+      await expect(chat.getByText(/^시청/)).toHaveCount(0);
+    });
 
     await test.step('끊기면 보던 채팅을 유지하고 다시 연결하고 있음을 알린다', async () => {
       network.down = true;

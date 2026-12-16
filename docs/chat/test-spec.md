@@ -60,7 +60,7 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | CH-T040 | 채팅 화면(FE 추적) | [FE-T105](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-02, C-04, C-05, CHAT-19 | — | CH-FE-02 |
 | CH-T041 | 작성·삭제 화면(FE 추적) | [FE-T106](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-03, C-06, C-07 | — | CH-FE-03 |
 | CH-T042 | 상태 연동·재연결 화면(FE 추적) | [FE-T107](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-08, C-10, 10장 | — | CH-FE-04 |
-| CH-T043 | 채팅 접속자 수 표시(FE 추적) | [FE-T108](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-12 | — | CH-FE-08 |
+| CH-T043 | 채팅 접속자 수 표시(FE 추적) | [FE-T108](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-12 | [FE-D170](../frontend/chat/decisions.md#1-확정-결정)~[FE-D175](../frontend/chat/decisions.md#1-확정-결정) | CH-FE-08 |
 | CH-T044 | 통합 E2E(FE 추적) | [FE-T109](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | 10장, CH-FE-05 완료 기준 | — | CH-FE-05 |
 | CH-T045 | 후원 메시지 화면(FE 추적) | [FE-T110](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-09 | CH-D004 | CH-FE-06 |
 | CH-T046 | 같은 방송 저장 직렬화 | 같은 방송의 메시지 저장은 ID 발급 전에 방송별 잠금을 얻어, 동시에 저장해도 messageId 순서와 커밋 순서가 같다. 다른 방송의 저장은 서로 기다리지 않고, 잠금 키가 다른 모듈의 advisory lock과 겹치지 않는다. 실제 PostgreSQL 통합 테스트로 검증한다(잠금 대기·처리량 측정은 CH-T034) | 11장, CH-BE-01 완료 기준 | CH-D008 | CH-W02, CH-W12 |

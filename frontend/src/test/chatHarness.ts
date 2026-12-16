@@ -44,6 +44,13 @@ export interface HistoryCall {
   reject: () => Promise<void>;
 }
 
+export interface CountCall {
+  path: string;
+  signal: AbortSignal;
+  resolve: (connectionCount: number | null) => Promise<void>;
+  reject: (error?: Error) => Promise<void>;
+}
+
 export interface DeleteCall {
   path: string;
   resolve: () => Promise<void>;
@@ -56,6 +63,8 @@ export const memberAuth = (memberId = 3, epoch = 1): AuthState<unknown> => ({ st
 export function createChatHarness(initial: { auth?: AuthState<unknown>; profile?: MemberProfileContextValue['status'] } = {}) {
   const calls: HistoryCall[] = [];
   const deletes: DeleteCall[] = [];
+  /** 접속자 수 조회. 기록 조회(calls)와 섞지 않는다. */
+  const counts: CountCall[] = [];
   const csrf = { current: () => Promise.resolve('csrf-token') };
   const client = {
     attachAuthBridge: vi.fn(),
@@ -64,6 +73,15 @@ export function createChatHarness(initial: { auth?: AuthState<unknown>; profile?
       new Promise((resolve, reject) => {
         if (options.method === 'delete') {
           deletes.push({ path: options.path, resolve: () => act(async () => resolve(undefined)), reject: (error) => act(async () => reject(error)) });
+          return;
+        }
+        if (options.path.endsWith('/chats/connections')) {
+          counts.push({
+            path: options.path,
+            signal: options.signal,
+            resolve: (connectionCount) => act(async () => resolve(connectionCount)),
+            reject: (error = new Error('접속자 수 조회 실패')) => act(async () => reject(error)),
+          });
           return;
         }
         calls.push({
@@ -108,6 +126,7 @@ export function createChatHarness(initial: { auth?: AuthState<unknown>; profile?
     auth,
     calls,
     deletes,
+    counts,
     csrf,
     profileChecks,
     /** 회원 재확인이 화면을 다시 그리게 한다. render·renderHook의 rerender를 넘긴다. */

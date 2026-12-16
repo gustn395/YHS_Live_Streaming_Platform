@@ -15,10 +15,11 @@ const ACCESS_DENIED = 'AUTH_ACCESS_DENIED';
 /**
  * 화면이 보는 연결 상태(FE-D164). connected는 구독이 확인된 상태이고 놓친 메시지의 복구가 끝났다는 뜻은 아니다. id는 연결마다 다르고,
  * member는 확인된 회원의 로그인 연결인지다(아니면 읽기 전용). reconnecting은 대기·보류·재시도, stopped는 사용자가 다시 시작해야 하는 상태,
- * closed는 종료된 방송이라 연결하지 않는 상태다.
+ * closed는 종료된 방송이라 연결하지 않는 상태다. unreachable은 멈추게 한 마지막 실패가 CONNECTED 전의 원인 불명 끊김인지다(FE-D173 (2)).
  */
 export type ChatConnectionView =
-  | { status: 'connecting' | 'reconnecting' | 'stopped' | 'closed' }
+  | { status: 'connecting' | 'reconnecting' | 'closed' }
+  | { status: 'stopped'; connectFailed: boolean }
   | { status: 'connected'; id: number; member: boolean };
 
 export interface ChatConnectionHandlers {
@@ -80,11 +81,16 @@ export function useChatConnection(client: ApiClient, broadcastId: number, handle
   useEffect(() => {
     if (!initialized || ended) return undefined;
     let member = false;
+    /** 마지막으로 끝난 시도가 CONNECTED를 받지 못했다. */
+    let connectFailed = false;
     const reconnector = createReconnector({
       blocked: environmentBlocked,
       onPhase: (phase) => {
-        if (phase === 'connected') connectionSeqRef.current += 1;
-        setView(phase === 'connected' ? { status: 'connected', id: connectionSeqRef.current, member } : { status: phase });
+        if (phase === 'connected') {
+          connectionSeqRef.current += 1;
+          setView({ status: 'connected', id: connectionSeqRef.current, member });
+        } else if (phase === 'stopped') setView({ status: 'stopped', connectFailed });
+        else setView({ status: phase });
       },
       attempt: (first, events) => {
         let connection: ChatConnection | null = null;
@@ -99,6 +105,7 @@ export function useChatConnection(client: ApiClient, broadcastId: number, handle
             onStateChange: (state) => {
               if (state.status === 'connected') events.connected();
               if (state.status !== 'ended') return;
+              connectFailed = state.cause === 'connect-failed';
               if (state.cause === 'server-error' && state.code === ACCESS_DENIED) {
                 events.denied();
                 handlersRef.current.onDenied();
