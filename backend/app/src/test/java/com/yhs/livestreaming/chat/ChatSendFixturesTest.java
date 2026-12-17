@@ -12,6 +12,7 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 
@@ -20,16 +21,17 @@ class ChatSendFixturesTest {
     @Test
     void historyThatStallsInTheBodyFailsWithinTheLimitAndIsCancelled() throws Exception {
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("localhost"))) {
+            server.setSoTimeout(5_000);
             CompletableFuture<Boolean> closed = CompletableFuture.supplyAsync(() -> stallInTheBody(server));
 
             assertThatThrownBy(() -> ChatSendFixtures.history(server.getLocalPort(), 1, "", null, Duration.ofSeconds(1)))
                     .isInstanceOf(TimeoutException.class);
 
-            assertThat(closed.join()).as("취소하면 연결이 닫힌다").isTrue();
+            assertThat(closed.get(20, TimeUnit.SECONDS)).as("요청이 연결되고, 취소하면 그 연결이 닫힌다").isTrue();
         }
     }
 
-    /** 본문의 앞부분만 보내고 멈춘다. 5초 안에 클라이언트가 연결을 닫으면 true다. */
+    /** 본문의 앞부분만 보내고 멈춘다. 5초 안에 클라이언트가 연결을 닫으면 true, 연결이 오지 않거나 닫히지 않으면 false다. */
     private static boolean stallInTheBody(ServerSocket server) {
         try (Socket socket = server.accept()) {
             socket.setSoTimeout(5_000);

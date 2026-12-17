@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -51,12 +54,16 @@ class ServerProcessTest {
     }
 
     @Test
-    void environmentIsNotClearedWhileItsServerIsStillAlive() {
+    void environmentIsNotClearedWhileItsServerIsStillAlive() throws Exception {
         ServerProcess server = ServerProcess.start(environment, 0, "512m", LOGS.resolve("alive.log"));
         try {
-            environment.member("kept");
+            long kept = environment.member("kept");
             assertThatThrownBy(environment::reset).isInstanceOf(IllegalStateException.class).hasMessageContaining("서버");
-            assertThatThrownBy(() -> environment.member("kept")).isInstanceOf(IllegalStateException.class); // 그대로 있다
+            try (Connection db = environment.connect(); Statement sql = db.createStatement();
+                    ResultSet row = sql.executeQuery("SELECT username FROM members WHERE id = " + kept)) {
+                assertThat(row.next()).as("거부하면 저장한 회원이 그대로 있다").isTrue();
+                assertThat(row.getString(1)).isEqualTo("kept");
+            }
         } finally {
             server.kill();
         }

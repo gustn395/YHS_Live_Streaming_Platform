@@ -167,6 +167,8 @@ CH-W02(CH-BE-01)부터 기능 테스트를 실행한다. 실행하지 않은 CH-
 | 2026-12-17 14:47~14:50 | (#186 CH-W12, CodeRabbit 2차 대응, 도구 동작 확인) `--runs=50x10@0,,50x10@0 --consistency=bad,,bad --seconds=5/10/3`, `--runs=50x10@0 --seconds=5/900/3` | 50x10 2회 PASS, 빈 항목과 잘못된 한도는 `ABORTED`. 900초 실행은 토큰 수명 부족(필요 918초, 남은 895초)으로 시작하지 않음 | 성능 근거로 쓰지 않는다. 2장의 측정은 다시 하지 않았다 |
 | 2026-12-17 14:50~14:58 | (#186 CH-W12, CodeRabbit 2차 대응, S6 전) `:app:test`의 `com.yhs.livestreaming.chat.*`, `chatload.*`, 모듈 경계 테스트 | 264건 통과, 실패·건너뜀 0 | — |
 | 2026-12-17 15:00~15:23 | (#186 CH-W12, CodeRabbit 2차 대응, S6 리뷰 반영, Commit 직전) `ChatConcurrentUsersIntegrationTest` 3회, `chatload.*`, `./gradlew :app:build` | 모두 통과. 빌드는 exit 0(BUILD SUCCESSFUL in 16m 43s), 40 actionable tasks 중 4개 실행·36개 up-to-date, app 1,038건 통과, 실패·건너뜀 0 | WAR 2개에 `chatload`와 Testcontainers가 없음. CodeRabbit CLI·E2E·clean·전체 build·부하와 구독 경쟁 재측정은 미실행 |
+| 2026-12-17 16:42 이전 | (#186 CH-W12, CodeRabbit 3차 대응) `ServerProcessTest`, `ChatSendFixturesTest` | 6건 통과, 실패·건너뜀 0 | 거부 검사를 DB 삭제 뒤로 옮긴 변이를 기존 테스트는 놓쳤고 고친 테스트는 실패로 검출. 연결 없이 시간 초과된 상황도 제한 시간 안에 실패. 두 변이는 원복(`LoadEnvironment.java`는 앞뒤 SHA-256 일치) |
+| 2026-12-17 16:43~17:01 | (#186 CH-W12, CodeRabbit 3차 대응, Commit 직전) `./gradlew :app:build` | 성공(exit 0, BUILD SUCCESSFUL in 17m 53s). 40 actionable tasks 중 2개 실행·38개 up-to-date. app 1,038건 통과, 실패·건너뜀 0 | WAR 2개에 `chatload`와 Testcontainers가 없음. 부하 재측정·CodeRabbit CLI·E2E·clean·전체 build는 미실행 |
 
 ## 2. 부하 측정 결과 (CH-T034, Issue #186)
 
