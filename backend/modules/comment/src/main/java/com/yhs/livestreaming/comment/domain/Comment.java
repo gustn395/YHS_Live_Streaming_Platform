@@ -59,13 +59,21 @@ public class Comment extends BaseTimeEntity {
         return comment;
     }
 
-    /** 본문을 바꾼다. 삭제된 댓글은 바꿀 수 없다(CM-D003). */
-    public void edit(CommentContent content) {
+    /**
+     * 본문을 바꾼다. 삭제된 댓글은 바꿀 수 없다(CM-D003).
+     *
+     * @return 정규화한 본문이 달라 실제로 바뀌었으면 true(CM-D017 (3))
+     */
+    public boolean edit(CommentContent content) {
         require(content, "content");
         if (isDeleted()) {
             throw new IllegalStateException("deleted comment cannot be edited");
         }
+        if (this.content.equals(content.value())) {
+            return false;
+        }
         this.content = content.value();
+        return true;
     }
 
     /** 논리 삭제한다. 이미 삭제됐으면 최초 삭제 시각을 유지한다. 본문은 남긴다. */
