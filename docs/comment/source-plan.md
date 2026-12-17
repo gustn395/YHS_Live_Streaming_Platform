@@ -16,6 +16,7 @@ Comment 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 �
   [PROGRESS.md](PROGRESS.md)로 추적한다.
 - **Issue 안**: 12장의 BE·FE 표는 기획 당시 초안이다. 확정 구성은 [CM-D004](decisions.md#1-확정-결정)·[CM-D005](decisions.md#1-확정-결정)와
   [PROGRESS.md](PROGRESS.md)다. 원안 CM-BE-04·05는 확정 CM-BE-04로, 원안 CM-BE-06·07은 확정 CM-BE-05로 합쳐 별칭 번호가 원안과 다르다.
+  CM-FE-04([CM-D022](decisions.md#1-확정-결정))는 원안에 없는 추가 작업이다.
 - **11장 "상태" 열**: 11장 표의 "확정" 표시는 기획 당시 표시다. 저장소에서 채택한 범위와 예외는 [CM-D003](decisions.md#1-확정-결정)이고,
   결정 상태의 원본은 decisions.md다.
 - **공개 저장소 검토**: 비밀 값·실제 개인정보·내부 주소가 없다(예시 닉네임·예시 시각·예시 ID만 있음).
@@ -43,7 +44,7 @@ Comment 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 �
 | Overview 13장 ERD의 `members`·`broadcasts` → `comments` 관계선 | 다른 모듈 테이블로 가는 물리 FK를 두지 않고 ID로만 참조한다(원문 3장 "ID 참조 우선", Overview 13.1). 다른 모듈 Entity와 JPA 연관을 두지 않는다([CM-D001](decisions.md#1-확정-결정)) |
 | CM-06 "BroadcastDeletedEvent 연계", 6장 `in/BroadcastDeletedEventListener`, 7장 "소비: BroadcastDeletedEvent", 11장 "방송 삭제 이벤트" | 이벤트를 소비하지 않는다. 삭제된 방송의 댓글 신규 작성·공개 조회는 요청마다 방송 상태를 직접 확인해 막고, 댓글 데이터는 바꾸지 않는다. 작성자의 수정·삭제도 같은 방식으로 막는다([CM-D006](decisions.md#1-확정-결정), [CM-D019](decisions.md#1-확정-결정)) |
 | 3장 인덱스·11장 "작성자 조회 인덱스 (author_id, created_at DESC)" | 이 인덱스를 쓰는 API가 계획에 없어, CM-BE-01에서 실제 사용처를 기준으로 유지 필요성을 다시 검토한다([CM-U02](decisions.md#2-미결)) |
-| 12장 BE 7개·FE 3개 Issue 안 | 문서 1·BE 5·FE 3, 합계 9개다. 합친 Issue는 원안 완료 기준을 모두 옮긴다([CM-D004](decisions.md#1-확정-결정)·[CM-D005](decisions.md#1-확정-결정)) |
+| 12장 BE 7개·FE 3개 Issue 안 | 문서 1·BE 5·FE 4, 합계 10개다(원안에 없는 추가 작업 CM-FE-04 포함, [CM-D022](decisions.md#1-확정-결정)). 합친 Issue는 원안 완료 기준을 모두 옮긴다([CM-D004](decisions.md#1-확정-결정)·[CM-D005](decisions.md#1-확정-결정)) |
 
 ---
 

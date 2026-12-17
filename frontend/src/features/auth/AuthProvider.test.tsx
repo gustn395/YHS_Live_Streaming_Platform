@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
-import { StrictMode, Suspense, useEffect, useLayoutEffect, type ReactNode } from 'react';
+import { StrictMode, Suspense, useLayoutEffect, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { createApiClient, type ApiClient } from '../../shared/api/apiClient';
 import { ApiError } from '../../shared/api/apiError';
@@ -281,7 +281,8 @@ describe('재시도·재초기화', () => {
     const holder: { retry?: () => void } = {};
     function Capture() {
       const { retry } = useAuth();
-      useEffect(() => {
+      // DOM 커밋과 같은 단계에서 저장한다. useEffect면 먼저 깨어난 waitFor가 이전 렌더의 retry를 읽을 수 있다.
+      useLayoutEffect(() => {
         holder.retry = retry;
       });
       return null;
