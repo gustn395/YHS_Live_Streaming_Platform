@@ -351,9 +351,11 @@ test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 �
     // 댓글·채팅 공존 확인(FE-T111, FE-D180). 페이지 이동·오류는 Vitest(CommentSection.test.tsx)가 본다
     await test.step('댓글을 채팅과 함께 보고, HTML은 글자로, 줄바꿈은 그대로 보이며 좁은 화면에서도 가로로 넘치지 않는다', async () => {
       const content = `<img src=x onerror="alert(3)">\n둘째 줄 \u202E${'W'.repeat(300)}`;
-      await writeComment(page, broadcastId, content);
       const comments = guest.getByRole('region', { name: '댓글', exact: true });
-      await expect(comments.getByText('아직 댓글이 없습니다.')).toBeVisible(); // 새로고침해야 보인다(FE-D178)
+      const empty = comments.getByText('아직 댓글이 없습니다.');
+      await expect(empty).toBeVisible(); // 첫 조회가 끝난 뒤에 쓴다. 늦은 첫 조회가 새 댓글을 읽지 않게 한다
+      await writeComment(page, broadcastId, content);
+      await expect(empty).toBeVisible(); // 새로고침해야 보인다(FE-D178)
       await comments.getByRole('button', { name: '댓글 새로고침' }).click();
       const body = comments.getByRole('listitem').locator('[data-part="content"]');
       await expect(body).toHaveCount(1);
