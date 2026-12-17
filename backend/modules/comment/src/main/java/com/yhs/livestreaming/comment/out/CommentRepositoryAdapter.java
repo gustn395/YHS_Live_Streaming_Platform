@@ -43,6 +43,18 @@ public class CommentRepositoryAdapter implements CommentRepository {
         return saved;
     }
 
+    /** 관리 상태라 변경 감지로 충분하므로 save·merge를 부르지 않는다. 트랜잭션 밖에서 읽은 댓글은 합치지 않고 거부한다. */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Comment update(Comment comment) {
+        if (!entityManager.contains(comment)) {
+            throw new IllegalArgumentException("comment must be managed by the current transaction");
+        }
+        jpa.flush();
+        entityManager.refresh(comment);
+        return comment;
+    }
+
     @Override
     public Optional<Comment> findById(Long id) {
         return jpa.findById(id);

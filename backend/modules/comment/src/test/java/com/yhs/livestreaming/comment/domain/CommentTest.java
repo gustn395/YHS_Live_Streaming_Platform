@@ -39,9 +39,18 @@ class CommentTest {
     void editsContent() {
         Comment comment = comment();
 
-        comment.edit(CommentContent.of("수정"));
+        assertThat(comment.edit(CommentContent.of("수정"))).isTrue();
 
         assertThat(comment.getContent()).isEqualTo("수정");
+    }
+
+    @Test
+    void editWithTheSameNormalizedContentIsNotAChange() { // CM-T014, CM-D017 (3)
+        Comment comment = comment();
+
+        assertThat(comment.edit(CommentContent.of("  처음\r\n"))).isFalse();
+
+        assertThat(comment.getContent()).isEqualTo("처음");
     }
 
     @Test
@@ -81,6 +90,7 @@ class CommentTest {
         comment.softDelete(T0);
 
         assertThatThrownBy(() -> comment.edit(CommentContent.of("수정"))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> comment.edit(CommentContent.of("처음"))).isInstanceOf(IllegalStateException.class);
         assertThat(comment.getContent()).isEqualTo("처음");
     }
 }

@@ -28,7 +28,7 @@ Comment 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 �
 | --- | --- | --- | --- | --- |
 | 1 | 2장 CM-02 "삭제된 댓글 본문 제외", CM-04·11장 "공개 목록에서 제외" | 삭제 댓글을 본문만 빼고 보일지 목록에서 뺄지 두 표현이 섞여 있다 | 삭제된 댓글은 공개 목록에서 제외한다(11장 확정 항목) | [CM-D001](decisions.md#1-확정-결정), [CM-D003](decisions.md#1-확정-결정) |
 | 2 | 4.5 처리 흐름 "CommentController", 4.4·6장 "ApiV1CommentController" | 같은 구성 요소의 이름이 두 가지다 | Controller 이름은 4.4의 `ApiV1CommentController`이다(11장 확정 항목) | 원문 4.4·11장 |
-| 3 | 5장 "JPA @Version 또는 조건부 UPDATE", 3장·11장 "JPA @Version" | 동시 수정 제어 방식이 두 가지로 적혀 있다 | 동시 수정 제어는 `@Version` 낙관적 잠금이다(11장 확정 항목). 요청 계약 세부는 [CM-U07](decisions.md#2-미결) | [CM-D003](decisions.md#1-확정-결정) |
+| 3 | 5장 "JPA @Version 또는 조건부 UPDATE", 3장·11장 "JPA @Version" | 동시 수정 제어 방식이 두 가지로 적혀 있다 | 동시 수정 제어는 `@Version` 낙관적 잠금이다(11장 확정 항목). 요청 계약 세부는 [CM-D017](decisions.md#1-확정-결정) | [CM-D003](decisions.md#1-확정-결정), [CM-D017](decisions.md#1-확정-결정) |
 | 4 | 12장 표의 "Issue" 열 | CM-BE-xx·CM-FE-xx를 Issue로 적었다 | CM-BE-xx·CM-FE-xx는 별칭이고 작업 ID(`CM-W##`)가 따로 붙는다 | [CM-D004](decisions.md#1-확정-결정), [docs/INDEX.md](../INDEX.md) 3장 |
 | 5 | 12장 CM-BE-01 선행 "Member, Broadcast" | 선행이 남은 작업처럼 적혀 있다 | Member·Broadcast는 main에 구현돼 있어 CM-BE-01의 실제 선행은 CM-W00뿐이다 | [PROGRESS.md](PROGRESS.md) 1장 |
 
@@ -41,7 +41,7 @@ Comment 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 �
 | 4.5 Architecture·6장 패키지 구조·11장 "요청 처리 흐름 Controller → Facade → UseCase → Domain → Repository", `out/CommentRepository` | `app`에 서비스와 Repository 포트, `out`에 JPA 어댑터를 두고 `app`은 `out`을 직접 참조하지 않는다([backend/README.md 5장](../../backend/README.md#5-모듈과-패키지-규칙)). Facade·UseCase 클래스를 따로 두지 않는다. 11장의 `ApiV1CommentController`·`ApiV1CommentSpec`·`in/dto`는 그대로 쓰고 서비스·포트·어댑터 클래스 이름은 구현 Issue에서 정한다([CM-D001](decisions.md#1-확정-결정)) |
 | Overview 4.3 "모듈별 API는 Swagger UI에서 그룹으로 구분" | Swagger 그룹(`GroupedOpenApi`)을 두지 않고 기존 모듈과 같이 Tag(원문 4.4 "Tag: Comment")로 구분한다. 그룹 도입은 global 공통 설정 변경이라 Comment 범위가 아니다([CM-D001](decisions.md#1-확정-결정)) |
 | Overview 13장 ERD의 `members`·`broadcasts` → `comments` 관계선 | 다른 모듈 테이블로 가는 물리 FK를 두지 않고 ID로만 참조한다(원문 3장 "ID 참조 우선", Overview 13.1). 다른 모듈 Entity와 JPA 연관을 두지 않는다([CM-D001](decisions.md#1-확정-결정)) |
-| CM-06 "BroadcastDeletedEvent 연계", 6장 `in/BroadcastDeletedEventListener`, 7장 "소비: BroadcastDeletedEvent", 11장 "방송 삭제 이벤트" | 이벤트를 소비하지 않는다. 삭제된 방송의 댓글 신규 작성·공개 조회는 요청마다 방송 상태를 직접 확인해 막고, 댓글 데이터는 바꾸지 않는다. 작성자의 수정·삭제 허용 여부는 미결이다([CM-D006](decisions.md#1-확정-결정), [CM-U09](decisions.md#2-미결)) |
+| CM-06 "BroadcastDeletedEvent 연계", 6장 `in/BroadcastDeletedEventListener`, 7장 "소비: BroadcastDeletedEvent", 11장 "방송 삭제 이벤트" | 이벤트를 소비하지 않는다. 삭제된 방송의 댓글 신규 작성·공개 조회는 요청마다 방송 상태를 직접 확인해 막고, 댓글 데이터는 바꾸지 않는다. 작성자의 수정·삭제도 같은 방식으로 막는다([CM-D006](decisions.md#1-확정-결정), [CM-D019](decisions.md#1-확정-결정)) |
 | 3장 인덱스·11장 "작성자 조회 인덱스 (author_id, created_at DESC)" | 이 인덱스를 쓰는 API가 계획에 없어, CM-BE-01에서 실제 사용처를 기준으로 유지 필요성을 다시 검토한다([CM-U02](decisions.md#2-미결)) |
 | 12장 BE 7개·FE 3개 Issue 안 | 문서 1·BE 5·FE 3, 합계 9개다. 합친 Issue는 원안 완료 기준을 모두 옮긴다([CM-D004](decisions.md#1-확정-결정)·[CM-D005](decisions.md#1-확정-결정)) |
 

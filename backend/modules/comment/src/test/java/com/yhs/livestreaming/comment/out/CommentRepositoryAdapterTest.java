@@ -34,7 +34,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * CM-T001, CM-T009~T011(목록): 저장소 Adapter. 실제 PostgreSQL에서 저장·재조회 왕복, 작성·수정 시각, 논리 삭제, 독립된 트랜잭션의 버전 충돌을 본다. 각
+ * CM-T001, CM-T009~T011(목록), CM-T014·T017·T020(수정·삭제): 저장소 Adapter. 실제 PostgreSQL에서 저장·재조회 왕복, 작성·수정 시각, 논리 삭제, 독립된 트랜잭션의 버전 충돌을 본다. 각
  * 트랜잭션이 커밋되도록 테스트 트랜잭션을 끈다.
  */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
@@ -204,6 +204,80 @@ class CommentRepositoryAdapterTest {
         Comment survived = find(id);
         assertThat(survived.getContent()).isEqualTo("먼저 커밋");
         assertThat(survived.getVersion()).isEqualTo(1L);
+    }
+
+    @Test
+    void updateReturnsTheStoredTimesNotTheInMemoryOnes() { // CM-T014, CM-D017 (2)
+        Long id = save("처음");
+        Instant finerThanMicros = Instant.parse("2026-12-17T05:00:00.123456789Z");
+        auditing.setDateTimeProvider(() -> Optional.of(finerThanMicros));
+
+        Comment updated = new TransactionTemplate(transactionManager).execute(status -> {
+            Comment managed = find(id);
+            managed.edit(CommentContent.of("수정"));
+            return repository.update(managed);
+        });
+
+        assertThat(updated.getContent()).isEqualTo("수정");
+        assertThat(updated.getVersion()).isEqualTo(1L);
+        assertThat(updated.getUpdatedAt()).isEqualTo(storedInstant("updated_at", id)).isNotEqualTo(finerThanMicros);
+        assertThat(updated.getCreatedAt()).isEqualTo(storedInstant("created_at", id));
+    }
+
+    @Test
+    void updateRequiresTheCallersTransaction() {
+        Comment detached = find(save("처음"));
+        detached.edit(CommentContent.of("수정"));
+
+        assertThatThrownBy(() -> repository.update(detached)).isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(find(detached.getId()).getContent()).isEqualTo("처음");
+    }
+
+    @Test
+    void updateDoesNotMergeADetachedComment() {
+        Comment detached = find(save("처음"));
+        detached.edit(CommentContent.of("수정"));
+
+        assertThatThrownBy(() -> new TransactionTemplate(transactionManager)
+                .executeWithoutResult(status -> repository.update(detached)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("managed");
+        assertThat(find(detached.getId()).getContent()).isEqualTo("처음");
+    }
+
+    /** 커밋 전 flush에서 전달되는 예외 타입. 커밋 때의 타입은 {@link #laterCommitFailsWhenIndependentTransactionsReadTheSameVersion}. */
+    @Test
+    void updateFailsAtFlushWhenAnotherTransactionChangedTheSameVersion() { // CM-T017, CM-D017 (4)
+        Long id = save("처음");
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            Comment stale = find(id);
+            inNewTransaction(id, comment -> comment.edit(CommentContent.of("먼저 커밋")));
+            stale.edit(CommentContent.of("나중 수정"));
+
+            assertThatThrownBy(() -> repository.update(stale)).isInstanceOf(ObjectOptimisticLockingFailureException.class);
+            status.setRollbackOnly();
+        });
+
+        assertThat(find(id).getContent()).isEqualTo("먼저 커밋");
+    }
+
+    /** PostgreSQL은 UPDATE마다 행의 xmin을 바꾼다. 그대로면 UPDATE가 없었다. */
+    @Test
+    void sameContentAndRepeatedDeletionDoNotIssueAnUpdate() { // CM-T014, CM-T020
+        Long id = save("처음");
+        String untouched = rowVersion(id);
+        inNewTransaction(id, comment -> comment.edit(CommentContent.of(" 처음 ")));
+        assertThat(rowVersion(id)).isEqualTo(untouched);
+
+        inNewTransaction(id, comment -> comment.softDelete(DELETED_AT));
+        String deleted = rowVersion(id);
+        assertThat(deleted).isNotEqualTo(untouched); // 장치 확인: 실제 UPDATE는 xmin을 바꾼다
+        inNewTransaction(id, comment -> comment.softDelete(DELETED_AT.plusSeconds(60)));
+        assertThat(rowVersion(id)).isEqualTo(deleted);
+    }
+
+    private String rowVersion(Long id) {
+        return jdbc.queryForObject("SELECT xmin::text FROM comments WHERE id = ?", String.class, id);
     }
 
     private Long insert(long broadcastId, String createdAt, boolean deleted) {
