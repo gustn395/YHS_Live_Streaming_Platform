@@ -1768,6 +1768,52 @@ describe('댓글 영역 (FE-T111)', () => {
     expect(commentCalls).toEqual(['5:0']);
   });
 
+  it('비로그인은 댓글에서도 이 방송으로 돌아오는 로그인 링크를 본다', async () => {
+    onComments();
+    onDetail(() => HttpResponse.json(body(5, live)));
+    renderApp('/broadcasts/5?from=list');
+    expect(await screen.findByRole('link', { name: C.login })).toHaveAttribute('href', '/login?from=%2Fbroadcasts%2F5%3Ffrom%3Dlist');
+  });
+
+  // FE-T112: 쓰기 응답과 상세 화면의 연결. 쓰기 자체는 CommentSection.write.test.tsx가 본다
+  async function writeComment(respond: () => Response | Promise<Response>) {
+    document.cookie = 'XSRF-TOKEN=test-token; path=/';
+    onComments();
+    onDetail((_n, id) => HttpResponse.json(body(Number(id), live)));
+    const posts: unknown[] = [];
+    server.use(
+      http.get(ME, () => HttpResponse.json({ memberId: 7, email: 'a@b.co', nickname: '닉', role: 'USER' })),
+      http.post(COMMENTS, async ({ request }) => {
+        posts.push(await request.json());
+        return respond();
+      }),
+    );
+    const view = renderApp('/broadcasts/5', { initialize: async () => ({ authenticated: true, principal: { memberId: 7, role: 'USER' } }) });
+    await view.user.type(await screen.findByRole('textbox', { name: C.createInput }), '새 댓글');
+    await view.user.click(screen.getByRole('button', { name: C.create }));
+    await waitFor(() => expect(posts).toEqual([{ content: '새 댓글' }]));
+    return view;
+  }
+
+  it('댓글 작성이 BROADCAST_NOT_FOUND면 화면 전체를 찾을 수 없음으로 바꾼다', async () => {
+    await writeComment(notFound);
+    expect(await screen.findByText(T.notFound)).toBeInTheDocument();
+    expect(section()).toBeNull();
+  });
+
+  it('방송이 바뀐 뒤에 온 이전 방송의 작성 응답은 새 방송의 입력과 화면을 바꾸지 않는다', async () => {
+    const slow = deferred();
+    const { router, user } = await writeComment(() => slow.promise);
+    await act(() => router.navigate('/broadcasts/6'));
+    await screen.findByText('방송 6 댓글 1쪽');
+    await user.type(screen.getByRole('textbox', { name: C.createInput }), '여섯 번째 방송에 쓰는 글');
+    slow.resolve(notFound());
+    await settle();
+    expect(screen.queryByText(T.notFound)).toBeNull();
+    expect(screen.getByRole('textbox', { name: C.createInput })).toHaveValue('여섯 번째 방송에 쓰는 글');
+    expect(commentCalls).toEqual(['5:0', '6:0']);
+  });
+
   it('방송이 바뀌면 1페이지부터 조회하고, 이전 방송의 늦은 BROADCAST_NOT_FOUND는 새 방송을 닫지 않는다', async () => {
     const slow = deferred();
     onComments((id, page) => (id === '5' && page === 1 ? slow.promise : HttpResponse.json(commentPage(Number(id), page))));

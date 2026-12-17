@@ -104,7 +104,7 @@
 
 - 저장·반환하는 값은 정규화한 값이다. 허용 문자·정규화·빈 본문·길이 규칙과 검사 순서는 [CM-D008](decisions.md#1-확정-결정) (1)~(4)다.
 - FE의 빈 본문·길이 검증은 서버와 같은 정규화와 코드 포인트 계산을 쓴다. JavaScript의 `trim()`과 `length`는 서버 계산과 달라 그대로 쓰지 않는다
-  ([CM-D008](decisions.md#1-확정-결정) (6), [FE-T112](../frontend/comment/test-spec.md#1-요구사항과-합격-기준)).
+  ([CM-D008](decisions.md#1-확정-결정) (6), FE 구현 위치 [FE-D182](../frontend/comment/decisions.md#1-확정-결정) (6), [FE-T112](../frontend/comment/test-spec.md#1-요구사항과-합격-기준)).
 - 본문에는 방향 제어 문자가 있을 수 있다. 화면은 댓글 표시 영역을 격리한다([CM-D008](decisions.md#1-확정-결정) (7),
   [FE-T111·FE-T112](../frontend/comment/test-spec.md#1-요구사항과-합격-기준)).
 

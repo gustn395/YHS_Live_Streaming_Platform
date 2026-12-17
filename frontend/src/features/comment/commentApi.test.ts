@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../../shared/api/apiClient';
 import { isApiError } from '../../shared/api/apiError';
 import { server } from '../../test/msw/server';
-import { fetchComments, parseCommentPage } from './commentApi';
+import { createComment, deleteComment, fetchComments, parseCommentPage, updateComment } from './commentApi';
 
 // FE-T111: 공개 댓글 목록 계약(CM-D014~CM-D016, CommentPageResponse)과 응답 검사. 응답은 Backend 계약을 옮긴 테스트 값이다.
 const item = (over: Record<string, unknown> = {}) => ({
@@ -62,5 +62,54 @@ describe('parseCommentPage', () => {
     ['시각 형식 오류', body({ items: [item({ updatedAt: '2026-12-17 10:00' })] }), 200],
   ])('%s는 거부한다', (_, data, status) => {
     expect(() => parseCommentPage(data, status, 5, 0)).toThrow();
+  });
+});
+
+describe('작성·수정·삭제 (FE-T112, CM-D012·CM-D017·CM-D018)', () => {
+  function recorded(method: 'post' | 'patch' | 'delete', path: string, respond: () => Response) {
+    const seen: { body: string }[] = [];
+    document.cookie = 'XSRF-TOKEN=test-token; path=/';
+    server.use(
+      http[method](path, async ({ request }) => {
+        seen.push({ body: await request.text() });
+        return respond();
+      }),
+    );
+    const client = createApiClient();
+    client.attachAuthBridge({ currentEpoch: () => 1, sessionSignal: () => new AbortController().signal, recoverSession: async () => 'unavailable' });
+    return { client, request: vi.spyOn(client, 'request'), seen };
+  }
+  const kind = async (promise: Promise<unknown>) => {
+    const error = await promise.catch((e: unknown) => e);
+    return isApiError(error) ? error.failure.kind : error;
+  };
+
+  it('작성은 session 범위로 본문만 보내고 201의 저장된 댓글을 돌려준다', async () => {
+    const { client, request, seen } = recorded('post', '*/api/v1/broadcasts/5/comments', () => HttpResponse.json(item(), { status: 201 }));
+    await expect(createComment(client, 5, '방송 잘 봤습니다!')).resolves.toEqual(item());
+    expect(request.mock.calls[0]![0].authScope).toBe('session');
+    expect(seen).toEqual([{ body: JSON.stringify({ content: '방송 잘 봤습니다!' }) }]);
+  });
+
+  it('수정은 200의 저장된 댓글을 돌려준다', async () => {
+    const { client, request, seen } = recorded('patch', '*/api/v1/broadcasts/5/comments/100', () => HttpResponse.json(item({ content: '고침' })));
+    await expect(updateComment(client, 5, 100, '고침')).resolves.toEqual(item({ content: '고침' }));
+    expect(request.mock.calls[0]![0].authScope).toBe('session');
+    expect(seen).toEqual([{ body: JSON.stringify({ content: '고침' }) }]);
+  });
+
+  it('삭제는 204만 성공이다', async () => {
+    const ok = recorded('delete', '*/api/v1/broadcasts/5/comments/100', () => new HttpResponse(null, { status: 204 }));
+    await expect(deleteComment(ok.client, 5, 100)).resolves.toBeUndefined();
+    expect(ok.request.mock.calls[0]![0].authScope).toBe('session');
+    const other = recorded('delete', '*/api/v1/broadcasts/5/comments/100', () => HttpResponse.json({}));
+    expect(await kind(deleteComment(other.client, 5, 100))).toBe('invalid-response');
+  });
+
+  it('상태나 대상이 계약과 다른 성공 응답은 invalid-response다', async () => {
+    const created = recorded('post', '*/api/v1/broadcasts/5/comments', () => HttpResponse.json(item()));
+    expect(await kind(createComment(created.client, 5, '글'))).toBe('invalid-response');
+    const updated = recorded('patch', '*/api/v1/broadcasts/5/comments/100', () => HttpResponse.json(item({ id: 101 })));
+    expect(await kind(updateComment(updated.client, 5, 100, '글'))).toBe('invalid-response');
   });
 });

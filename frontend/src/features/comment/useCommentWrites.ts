@@ -1,0 +1,220 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { ApiClient } from '../../shared/api/apiClient';
+import { COMMON_TEXT } from '../../shared/ui/commonText';
+import { createComment, deleteComment, updateComment, type Comment } from './commentApi';
+import { checkCommentContent } from './commentContent';
+import { COMMENT_TEXT } from './commentText';
+import { classifyWriteFailure, type WriteFailure } from './commentWriteOutcome';
+import type { CommentListView } from './useCommentList';
+
+/** 버릴지 확인한 뒤에 할 일(FE-D186 (2)·(3)·(5)). 확인받는 동안 바뀔 수 있는 값은 담지 않고 실행할 때 다시 읽는다. */
+type DiscardAction = { kind: 'page'; page: number } | { kind: 'edit'; id: number } | { kind: 'close' } | { kind: 'create' };
+
+interface WriteState {
+  /** 이 상태의 주인(인증 세대와 회원). 바뀌면 쓰던 내용과 안내를 모두 버린다. */
+  subject: string | null;
+  draft: { text: string; error: string };
+  /** 수정 중인 댓글. 목록 항목과 생명주기를 나눠, 목록에서 사라져도 남는다(FE-D186 (4)). */
+  edit: { comment: Comment; text: string; error: string } | null;
+  discard: DiscardAction | null;
+  /** 삭제 확인을 받는 중인 댓글. */
+  confirming: number | null;
+  /** 끝나지 않은 쓰기. id는 수정·삭제 대상이다. */
+  pending: { kind: 'create' | 'edit' | 'delete'; id: number | null } | null;
+  /** 성공 안내. */
+  notice: string;
+  /** 입력창에 붙지 않는 실패 안내(삭제, 이미 삭제된 댓글). */
+  error: string;
+}
+
+const initial = (subject: string | null): WriteState => ({
+  subject,
+  draft: { text: '', error: '' },
+  edit: null,
+  discard: null,
+  confirming: null,
+  pending: null,
+  notice: '',
+  error: '',
+});
+
+/** 어느 쓰기든 문구가 같은 거부. 나머지는 쓰기마다 따로 정한다. */
+const REFUSED_TEXT: Partial<Record<WriteFailure, string>> = {
+  notSaved: COMMENT_TEXT.notSaved,
+  cookieBlocked: COMMON_TEXT.csrfUnavailable,
+  renewed: COMMENT_TEXT.renewed,
+  invalid: COMMENT_TEXT.invalid,
+  forbidden: COMMENT_TEXT.forbidden,
+};
+
+const isDirty = (edit: WriteState['edit']) => edit !== null && edit.text !== edit.comment.content;
+
+/**
+ * 댓글 작성·수정·삭제의 실행과 상태(FE-D182~FE-D186).
+ *
+ * - 쓰기는 댓글 영역에서 한 번에 한 건이다. 화면이 다시 그려지기 전의 두 번째 실행도 lock이 막는다.
+ * - 인증 세대·회원이 바뀌거나 화면을 떠나면 lock을 비운다. 그 뒤에 끝난 이전 요청은 자기 lock이 아니므로
+ *   입력·목록·안내뿐 아니라 잠금 해제와 진행 표시도 건드리지 않는다. 서버의 저장이 취소됐다고 보지도 않는다.
+ * - 어떤 실패도 자동으로 다시 보내지 않는다.
+ *
+ * subject가 null이면 쓸 수 없는 상태(비로그인·확인 중)다.
+ */
+export function useCommentWrites(client: ApiClient, broadcastId: number, subject: string | null, list: CommentListView, onBroadcastNotFound: () => void) {
+  const [state, setState] = useState(() => initial(subject));
+  if (state.subject !== subject) setState(initial(subject));
+  const lock = useRef<object | null>(null);
+  useLayoutEffect(
+    () => () => {
+      lock.current = null;
+    },
+    [client, broadcastId, subject],
+  );
+
+  const patch = (change: Partial<WriteState>) => setState((current) => ({ ...current, ...change }));
+  const { draft, edit, discard, pending } = state;
+
+  function run<T>(next: NonNullable<WriteState['pending']>, request: () => Promise<T>, onSaved: (value: T) => void, onFailed: (failure: WriteFailure) => void) {
+    if (subject === null || lock.current !== null) return;
+    const mine = {};
+    lock.current = mine;
+    // 다시 보내는 입력의 이전 실패 안내는 지운다. 다른 입력의 안내는 남긴다
+    setState((current) => ({
+      ...current,
+      pending: next,
+      discard: null,
+      confirming: null,
+      notice: '',
+      error: '',
+      draft: next.kind === 'create' ? { ...current.draft, error: '' } : current.draft,
+      edit: next.kind === 'edit' && current.edit !== null ? { ...current.edit, error: '' } : current.edit,
+    }));
+    const settle = (apply: () => void) => {
+      if (lock.current !== mine) return;
+      lock.current = null;
+      patch({ pending: null });
+      apply();
+    };
+    request().then(
+      (value) => settle(() => onSaved(value)),
+      (error: unknown) =>
+        settle(() => {
+          const failure = classifyWriteFailure(error);
+          if (failure === 'broadcastGone') onBroadcastNotFound();
+          else if (failure !== 'canceled') onFailed(failure);
+        }),
+    );
+  }
+
+  const create = (content: string, discardAgreed: boolean) => {
+    const leavesPage = list.targetPage > 1;
+    if (leavesPage && isDirty(edit) && !discardAgreed) {
+      if (lock.current === null) patch({ discard: { kind: 'create' } });
+      return;
+    }
+    run(
+      { kind: 'create', id: null },
+      () => createComment(client, broadcastId, content),
+      () => {
+        setState((current) => ({
+          ...current,
+          draft: { text: '', error: '' },
+          // 동의 없이 새로 고친 내용은 버리지 않는다(등록을 기다리는 동안 고치기 시작한 경우)
+          edit: leavesPage && (discardAgreed || !isDirty(current.edit)) ? null : current.edit,
+          notice: COMMENT_TEXT.created,
+        }));
+        list.goTo(1);
+      },
+      (failure) => {
+        const refused = REFUSED_TEXT[failure];
+        setState((current) => ({ ...current, draft: { ...current.draft, error: refused ?? COMMENT_TEXT.createUnknown } }));
+        if (refused === undefined) list.goTo(1);
+      },
+    );
+  };
+
+  const save = (content: string) => {
+    if (edit === null) return;
+    const { id } = edit.comment;
+    const fail = (error: string) => setState((current) => ({ ...current, edit: current.edit && { ...current.edit, error } }));
+    run(
+      { kind: 'edit', id },
+      () => updateComment(client, broadcastId, id, content),
+      (saved) => {
+        patch({ edit: null, notice: COMMENT_TEXT.updated });
+        list.replace(saved);
+      },
+      (failure) => {
+        const refused = REFUSED_TEXT[failure];
+        if (refused !== undefined) return fail(refused);
+        if (failure === 'commentGone') patch({ edit: null, error: COMMENT_TEXT.commentGone });
+        else fail(failure === 'conflict' ? COMMENT_TEXT.editConflict : COMMENT_TEXT.editUnknown);
+        list.reloadAfterWrite();
+      },
+    );
+  };
+
+  const remove = (id: number) =>
+    run(
+      { kind: 'delete', id },
+      () => deleteComment(client, broadcastId, id),
+      () => {
+        patch({ notice: COMMENT_TEXT.deleted });
+        list.reloadAfterWrite();
+      },
+      (failure) => {
+        const refused = REFUSED_TEXT[failure];
+        if (refused !== undefined) return patch({ error: refused });
+        patch({
+          error: failure === 'commentGone' ? COMMENT_TEXT.commentGone : failure === 'conflict' ? COMMENT_TEXT.deleteConflict : COMMENT_TEXT.deleteUnknown,
+        });
+        list.reloadAfterWrite();
+      },
+    );
+
+  /** 수정창을 닫거나 바꾸는 일. 호출하는 쪽이 고친 내용을 버려도 되는지 먼저 확인한다. */
+  const leaveEdit = (action: Exclude<DiscardAction, { kind: 'create' }>) => {
+    const comment = action.kind === 'edit' ? list.shown?.items.find(({ id }) => id === action.id) : undefined;
+    patch({
+      // 확인받는 사이 목록에서 사라졌으면 열 댓글이 없다. 쓰던 수정창은 이미 버리기로 했으므로 닫는다
+      edit: comment === undefined ? null : { comment, text: comment.content, error: '' },
+      discard: null,
+      confirming: null,
+      notice: '',
+      error: '',
+    });
+    if (action.kind === 'page') list.goTo(action.page);
+  };
+  const guarded = (action: Exclude<DiscardAction, { kind: 'create' }>) => (isDirty(edit) ? patch({ discard: action }) : leaveEdit(action));
+
+  /** 수정창이 열린 채 쓰기를 기다리는 동안에는 옮기지 않는다. 결과에 따라 수정 내용을 남길지 정해야 한다. */
+  const pageLocked = pending !== null && edit !== null;
+  return {
+    ...state,
+    pageLocked,
+    setDraft: (text: string) => patch({ draft: { ...draft, text } }),
+    create: (content: string) => create(content, false),
+    /** 다른 쓰기를 기다리는 동안에는 새 수정창을 열지 않는다. */
+    startEdit: (comment: Comment) => pending === null && guarded({ kind: 'edit', id: comment.id }),
+    setEditText: (text: string) => edit !== null && patch({ edit: { ...edit, text } }),
+    save,
+    cancelEdit: () => pending?.kind !== 'edit' && guarded({ kind: 'close' }),
+    askDelete: (id: number) => pending === null && patch({ confirming: id }),
+    cancelDelete: () => patch({ confirming: null }),
+    remove,
+    goTo: (page: number) => !pageLocked && guarded({ kind: 'page', page }),
+    refresh: () => {
+      patch({ notice: '', error: '' });
+      list.reload();
+    },
+    keepEditing: () => patch({ discard: null }),
+    discardEdit: () => {
+      if (discard?.kind === 'create') {
+        const { content, problem } = checkCommentContent(draft.text);
+        if (problem === null) create(content, true);
+        else patch({ discard: null });
+      } else if (discard !== null) leaveEdit(discard);
+    },
+  };
+}
+
+export type CommentWrites = ReturnType<typeof useCommentWrites>;

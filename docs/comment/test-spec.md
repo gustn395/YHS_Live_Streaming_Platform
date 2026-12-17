@@ -11,7 +11,7 @@
 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)). 테스트 클래스 이름은 구현할 때 더한다.
 
 이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적으며, 2026-12-17 기준 CM-W02~CM-W05 담당분과
-CM-T031(CM-FE-01, 결과는 [FE comment regression-log](../frontend/comment/regression-log.md))만 실행했고(전부·일부 구분은 2장) 나머지는 구현 전이라 **미실행**이다.
+CM-T031(CM-FE-01)·CM-T032(CM-FE-02)(결과는 [FE comment regression-log](../frontend/comment/regression-log.md))만 실행했고(전부·일부 구분은 2장) 나머지는 구현 전이라 **미실행**이다.
 
 | ID | 요구사항 | 합격 기준 | 원문 | 근거 | 담당 |
 | --- | --- | --- | --- | --- | --- |
@@ -46,7 +46,7 @@ CM-T031(CM-FE-01, 결과는 [FE comment regression-log](../frontend/comment/regr
 | CM-T029 | REST 명세 일치 | 4개 API의 요청·응답·오류(400·401·403·404·409 중 해당하는 것)가 Swagger Spec과 일치한다. 테스트: `CommentOpenApiIntegrationTest` | CMT-17, 4.4, 10장, 원안 CM-BE-02~05·CM-BE-07(API 계약) | G-D003 | CM-W03, CM-W04, CM-W05, CM-W06 |
 | CM-T030 | 모듈 등록·경계 | comment 모듈이 애플리케이션에 등록되고 계층 패키지가 [backend/README.md 5장](../../backend/README.md#5-모듈과-패키지-규칙) 구조를 따른다. Comment는 member·broadcast의 공개 패키지만 참조하고 다른 모듈의 Repository·Entity를 쓰지 않는다 | 6장, 11장, 원안 CM-BE-01(모듈 등록·패키지 구조)·CM-BE-07(모듈 경계) | G-D015, CM-D001 | CM-W02, CM-W06 |
 | CM-T031 | 댓글 목록 화면(FE 추적) | [FE-T111](../frontend/comment/test-spec.md#1-요구사항과-합격-기준) | CM-02, CMT-15, 원안 CM-FE-01 | CM-D014, [FE-D176](../frontend/comment/decisions.md#1-확정-결정)~[FE-D180](../frontend/comment/decisions.md#1-확정-결정) | CM-FE-01 |
-| CM-T032 | 작성·수정·삭제 화면(FE 추적) | [FE-T112](../frontend/comment/test-spec.md#1-요구사항과-합격-기준) | CM-01, CM-03, CM-04, CMT-15, 원안 CM-FE-02 | — | CM-FE-02 |
+| CM-T032 | 작성·수정·삭제 화면(FE 추적) | [FE-T112](../frontend/comment/test-spec.md#1-요구사항과-합격-기준) | CM-01, CM-03, CM-04, CMT-15, 원안 CM-FE-02 | [FE-D182](../frontend/comment/decisions.md#1-확정-결정)~[FE-D187](../frontend/comment/decisions.md#1-확정-결정) | CM-FE-02 |
 | CM-T033 | Comment 독립 E2E(FE 추적) | [FE-T113](../frontend/comment/test-spec.md#1-요구사항과-합격-기준) | 10장, 원안 CM-FE-03 | CM-D005 (2) | CM-FE-03(댓글·채팅 공존 확인은 CM-FE-01, [FE-D180](../frontend/comment/decisions.md#1-확정-결정)) |
 | CM-T034 | 작성 회원의 상태 확인 | ACTIVE가 아닌 회원의 작성은 403 `AUTH_ACCESS_DENIED`, 회원 조회 결과가 없으면 401 `AUTH_UNAUTHENTICATED`, 회원 조회 장애는 401이 아니라 500 `COMMON_INTERNAL_ERROR`다. 세 경우 모두 저장되지 않는다. 테스트: `CommentCreateServiceTest`, `CommentCreateApiIntegrationTest` | 원문에 없음(CM-BE-02 사용자 조건) | CM-D011 | CM-W03 |
 | CM-T035 | 회원 상태 변경과 작성의 경쟁 | 회원 상태 확인 전에 탈퇴·정지가 커밋됐으면 거부하고, 확인 뒤에 커밋됐으면 저장·201이다. CM-W03은 서비스 수준에서, CM-W06은 실제 트랜잭션 경쟁(실제 PostgreSQL)으로 확인한다. 테스트: `CommentCreateServiceTest`(CM-W03) | 원문에 없음(CM-BE-02 사용자 조건) | CM-D011 | CM-W03, CM-W06 |
@@ -54,12 +54,12 @@ CM-T031(CM-FE-01, 결과는 [FE comment regression-log](../frontend/comment/regr
 
 ## 2. 집계
 
-2026-12-17 CM-W05(Issue #188)와 CM-FE-01(Issue #191) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)와 FE comment 기록에 둔다.
+2026-12-17 CM-W05(Issue #188)와 CM-FE-01(Issue #191)·CM-FE-02(Issue #195) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)와 FE comment 기록에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
 | CM-T 전체 | 36 (BE 합격 기준 33, FE 추적 3) |
-| 실행 | 전부 21(CM-T001·T003~T010·T012~T016·T018~T020·T022·T027·T031·T034), 일부 10(CM-T002·T011·T017·T021·T024·T026·T029·T030·T035·T036, 남은 몫은 뒤 담당 작업) |
+| 실행 | 전부 22(CM-T001·T003~T010·T012~T016·T018~T020·T022·T027·T031·T032·T034), 일부 10(CM-T002·T011·T017·T021·T024·T026·T029·T030·T035·T036, 남은 몫은 뒤 담당 작업) |
 | 원문 기능 요구사항 CM-01~CM-07 | 7/7 추적 |
 | 원문 테스트 명세 CMT-01~CMT-17 | 17/17 추적 |
 | 원문 10장 완료 기준 4문장 | 4/4 추적 |
