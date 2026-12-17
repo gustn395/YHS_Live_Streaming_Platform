@@ -10,6 +10,15 @@ base {
     archivesName = rootProject.name
 }
 
+// 채팅 부하 측정 도구와 별도 프로세스 서버 실행기(CH-D059). 수동 태스크 chatLoadTest로만 측정하고 build·check·WAR에는 넣지 않는다.
+// 컴포넌트 스캔에 테스트 구성이 섞이지 않도록 test와 다른 소스 세트로 둔다. 판정 코드의 단위 테스트와 서버 재시작 테스트(CH-T038)가 이 코드를 쓴다.
+val loadTest: SourceSet by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations["loadTestImplementation"].extendsFrom(configurations.implementation.get())
+configurations["loadTestRuntimeOnly"].extendsFrom(configurations.runtimeOnly.get(), configurations["providedRuntime"])
+
 dependencies {
     // 공통 기반 + 도메인 모듈 조립
     implementation(project(":modules:global"))
@@ -49,6 +58,11 @@ dependencies {
     // 모듈 경계 검사(G-D015): 다른 모듈은 member.app.api만 참조, global은 도메인 모듈을 참조하지 않음
     testImplementation(libs.archunit.junit5)
 
+    // 부하 측정 도구: 측정 전용 PostgreSQL·Redis 컨테이너, 브로커 조회 캐시·구독 확인(CH-D059). test는 판정 코드와 서버 실행기를 쓴다
+    "loadTestImplementation"("org.testcontainers:testcontainers-postgresql")
+    "loadTestImplementation"("org.springframework:spring-messaging")
+    testImplementation(loadTest.output)
+
     // 외부 Tomcat에 배포할 때 컨테이너가 제공하는 런타임은 plain WAR에서 빠지도록 providedRuntime으로 둔다.
     // (실행 가능한 WAR에는 WEB-INF/lib-provided로 포함되어 java -jar 실행이 된다)
     providedRuntime(platform(libs.spring.boot.dependencies))
@@ -58,4 +72,22 @@ dependencies {
 // WAR 모듈이므로 쓰지 않는 -plain.jar는 만들지 않는다.
 tasks.named<Jar>("jar") {
     enabled = false
+}
+
+// 별도 프로세스로 띄우는 서버의 클래스패스. 테스트 클래스를 뺀 운영 코드 + 서버 실행기다.
+val loadTestClasspath = loadTest.runtimeClasspath
+tasks.test {
+    inputs.files(loadTestClasspath).withNormalizer(ClasspathNormalizer::class)
+    doFirst { systemProperty("chatload.server-classpath", loadTestClasspath.asPath) }
+}
+
+// 채팅 부하 측정(CH-T034). 실행 방법은 docs/chat/module.md "부하 측정 도구". 예: ./gradlew :app:chatLoadTest --args="--runs=1000x20@0"
+tasks.register<JavaExec>("chatLoadTest") {
+    group = "verification"
+    description = "채팅 부하 측정(수동 실행 전용, Docker 필요)"
+    classpath = loadTestClasspath
+    mainClass = "chatload.ChatLoadMain"
+    jvmArgs("-Xms2g", "-Xmx2g")
+    doFirst { systemProperty("chatload.server-classpath", loadTestClasspath.asPath) }
+    outputs.upToDateWhen { false }
 }

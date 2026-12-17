@@ -13,7 +13,7 @@ Chat 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 기�
 - **추적**: 기능 요구사항 C-01~C-12, 테스트 명세 CHAT-01~CHAT-22, 10장 완료 기준은 [test-spec.md](test-spec.md)의 `CH-T###`(FE 화면은
   [FE chat test-spec](../frontend/chat/test-spec.md)의 `FE-T###`)로, 구현 순서는 [PROGRESS.md](PROGRESS.md)로 추적한다.
 - **Issue 안**: "구현 우선순위 및 순서"의 BE·FE 표는 기획 당시 초안이다. 확정 구성은 [CH-D003](decisions.md#1-확정-결정)~[CH-D005](decisions.md#1-확정-결정)와
-  [PROGRESS.md](PROGRESS.md)다. 별칭 번호(CH-BE-01~12·CH-FE-01~06)는 원안과 같고, 작업 ID(`CH-W##`)가 따로 붙는다. CH-FE-07([CH-D033](decisions.md#1-확정-결정))과 CH-BE-13·CH-FE-08([CH-D056](decisions.md#1-확정-결정))은 원안에 없는 추가 작업이고, 원안 CH-FE-05의 접속자 수 표시 구현은 CH-FE-08로 옮겼다.
+  [PROGRESS.md](PROGRESS.md)다. 별칭 번호(CH-BE-01~12·CH-FE-01~06)는 원안과 같고, 작업 ID(`CH-W##`)가 따로 붙는다. CH-FE-07([CH-D033](decisions.md#1-확정-결정))과 CH-BE-13·CH-FE-08([CH-D056](decisions.md#1-확정-결정)), CH-BE-14·CH-BE-15([CH-D061](decisions.md#1-확정-결정))는 원안에 없는 추가 작업이고, 원안 CH-FE-05의 접속자 수 표시 구현은 CH-FE-08로 옮겼다.
 - **11장 "상태" 열과 CH-U 번호**: 11장 표의 "확정"·"미확정"·"권장"·"계획" 표시는 기획 당시 표시다. 저장소의 결정 상태는 decisions.md가 원본이다.
   11장의 CH-U01~CH-U15는 [decisions.md](decisions.md) 2장의 같은 번호 행이다(CH-U16~CH-U19는 CH-W00 탐색에서 더했다).
 - **공개 저장소 검토**: 비밀 값·실제 개인정보·내부 주소가 없다(예시 UUID·예시 닉네임·예시 시각만 있음).
@@ -45,7 +45,7 @@ Chat 모듈 기획안 원문을 **수정하지 않고** 보관하는 입력 기�
 | 4.1 `DELETE /api/v1/broadcasts/{id}/chats/{messageId}` | 상태 변경 API는 Access 쿠키 인증과 CSRF 토큰(SPA 이중 제출)이 필요하다([G-D004](../policy.md#3-공통-결정-이력)·[G-D014](../policy.md#3-공통-결정-이력)) |
 | C-10 "JWT 상태 재검증", 5.1 "JWT 만료 및 로그인 세션 폐기 정책 적용" | 로그인 세션은 허용 목록으로 검증한다(없으면 401, 저장소 오류면 503, [G-D007](../policy.md#3-공통-결정-이력)). 공개 경로는 저장소 장애 때 익명으로 계속한다([G-D018](../policy.md#3-공통-결정-이력)). 세션 유효성과 Access Token 유효기간은 별개 검증 대상이다([CH-D002](decisions.md#1-확정-결정) (1)). WebSocket은 전송마다 둘을 따로 다시 확인하고 실패하면 연결을 끊는다([CH-D016](decisions.md#1-확정-결정)) |
 | C-11·5.3 정기 Scheduler | 스케줄링 활성화는 global에 있고 각 작업의 자동 실행은 모듈 설정값으로 끈다. 분산 잠금은 두지 않고 작업을 조건부·멱등으로 만든다([G-D016](../policy.md#3-공통-결정-이력)). 실행 시각·처리 단위·재시도·삭제 경쟁은 [CH-D050](decisions.md#1-확정-결정)~[CH-D053](decisions.md#1-확정-결정)다 |
-| "구현 우선순위 및 순서" CH-BE-12·CH-FE-06 | 후속 연동이며 선행은 Donation의 `DonationCompletedEvent` 계약이다. Chat 독립 완료는 CH-BE-11·CH-FE-05다([CH-D004](decisions.md#1-확정-결정)). 후원 전용 스키마는 Donation 계약 뒤 추가가 기본 방향이다([CH-D002](decisions.md#1-확정-결정) (4)) |
+| "구현 우선순위 및 순서" CH-BE-12·CH-FE-06 | 후속 연동이며 선행은 Donation의 `DonationCompletedEvent` 계약이다. Chat 독립 완료는 CH-BE-11·CH-BE-14·CH-BE-15·CH-FE-05다([CH-D061](decisions.md#1-확정-결정)). 후원 전용 스키마는 Donation 계약 뒤 추가가 기본 방향이다([CH-D002](decisions.md#1-확정-결정) (4)) |
 | 3장 `chat_messages`의 `source_donation_id`·UNIQUE(source_donation_id), `message_type` TEXT/SYSTEM/DONATION, "시스템 메시지는 sender_id NULL 가능" | 초기 스키마에는 후원 전용 컬럼이 없고 유형은 TEXT만이며 `sender_id`·`client_message_id`는 NOT NULL이다. 다른 유형은 그 기능의 Issue가 Flyway로 추가한다([CH-D010](decisions.md#1-확정-결정)) |
 | 3장 "메시지 ID 및 방송 ID 인덱스", 11장 메시지 순서 | 같은 방송 저장은 ID 발급 전 방송별 잠금으로 직렬화해 messageId 순서와 커밋 순서를 같게 하고, messageId는 직접 삽입하지 않는다([CH-D008](decisions.md#1-확정-결정)) |
 | C-03 "메시지 최대 300자"·"빈 메시지 거부", 3장 멱등 UNIQUE | 입력 규칙은 [CH-D006](decisions.md#1-확정-결정), 같은 키 재전송 판정은 [CH-D007](decisions.md#1-확정-결정)이다 |

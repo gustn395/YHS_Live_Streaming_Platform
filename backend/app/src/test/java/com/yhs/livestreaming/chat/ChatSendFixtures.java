@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.Message;
@@ -46,6 +47,7 @@ final class ChatSendFixtures {
     static final String ORIGIN = "https://app.test";
     static final int PROTOCOL_ERROR = 1002;
     static final String ERRORS = "/user/queue/errors";
+    private static final Duration HISTORY_LIMIT = Duration.ofSeconds(20);
     static final String CHAT_MESSAGE = "CHAT_MESSAGE";
     static final String STATUS_CHANGED = "BROADCAST_STATUS_CHANGED";
     static final String DELETED = "BROADCAST_DELETED";
@@ -326,15 +328,26 @@ final class ChatSendFixtures {
 
     /** 실제 포트로 기록을 조회한다. {@code accessToken}이 null이면 비로그인이다. 200이 아니면 실패한다. */
     static String history(int port, long broadcastId, String query, String accessToken) throws Exception {
+        return history(port, broadcastId, query, accessToken, HISTORY_LIMIT);
+    }
+
+    /** 본문까지 {@code limit} 안에 받지 못하면 요청을 취소하고 실패한다. */
+    static String history(int port, long broadcastId, String query, String accessToken, Duration limit)
+            throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(
                 URI.create("http://localhost:" + port + "/api/v1/broadcasts/" + broadcastId + "/chats" + query));
         if (accessToken != null) {
             request.header("Cookie", AuthCookieNames.ACCESS_TOKEN + "=" + accessToken);
         }
-        HttpResponse<String> response = HttpClient.newHttpClient().send(request.build(),
+        CompletableFuture<HttpResponse<String>> pending = HttpClient.newHttpClient().sendAsync(request.build(),
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        assertThat(response.statusCode()).isEqualTo(200);
-        return response.body();
+        try {
+            HttpResponse<String> response = pending.get(limit.toMillis(), TimeUnit.MILLISECONDS);
+            assertThat(response.statusCode()).isEqualTo(200);
+            return response.body();
+        } finally {
+            pending.cancel(true); // 시간 초과·인터럽트로 끝나면 진행 중인 요청도 멈춘다. 이미 끝났으면 아무 일도 없다
+        }
     }
 
     static List<Long> messageIds(String historyBody) {
