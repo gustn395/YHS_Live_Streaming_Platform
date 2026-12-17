@@ -259,6 +259,23 @@ async function sendChat(page: Page, broadcastId: number, content: string): Promi
   expect(received, 'SEND가 거부되지 않음').toEqual(['CONNECTED', 'RECEIPT']);
 }
 
+/** 로그인한 페이지에서 댓글 한 건을 쓴다. 작성 화면은 CM-FE-02이므로 실제 쿠키·CSRF를 거친 API로 준비한다. */
+async function writeComment(page: Page, broadcastId: number, content: string): Promise<void> {
+  const status = await page.evaluate(
+    async ({ id, text }) => {
+      const csrf = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie)?.[1] ?? '';
+      const response = await fetch(`/api/v1/broadcasts/${id}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(csrf) },
+        body: JSON.stringify({ content: text }),
+      });
+      return response.status;
+    },
+    { id: broadcastId, text: content },
+  );
+  expect(status, '댓글 작성').toBe(201);
+}
+
 test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 채팅을 안전하게 본다', async ({ page, browser }) => {
   await logInToApp(page);
   const ownerId = await page.evaluate(async () => ((await (await fetch('/api/v1/members/me')).json()) as { memberId: number }).memberId);
@@ -329,6 +346,31 @@ test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 �
       await expect.poll(fromBottom).toBeLessThanOrEqual(1);
       await expect(log.getByText('위를 볼 때 온 채팅', { exact: true })).toHaveCount(1);
       await expect(jump).toHaveCount(0);
+    });
+
+    // 댓글·채팅 공존 확인(FE-T111, FE-D180). 페이지 이동·오류는 Vitest(CommentSection.test.tsx)가 본다
+    await test.step('댓글을 채팅과 함께 보고, HTML은 글자로, 줄바꿈은 그대로 보이며 좁은 화면에서도 가로로 넘치지 않는다', async () => {
+      const content = `<img src=x onerror="alert(3)">\n둘째 줄 \u202E${'W'.repeat(300)}`;
+      const comments = guest.getByRole('region', { name: '댓글', exact: true });
+      const empty = comments.getByText('아직 댓글이 없습니다.');
+      await expect(empty).toBeVisible(); // 첫 조회가 끝난 뒤에 쓴다. 늦은 첫 조회가 새 댓글을 읽지 않게 한다
+      await writeComment(page, broadcastId, content);
+      await expect(empty).toBeVisible(); // 새로고침해야 보인다(FE-D178)
+      await comments.getByRole('button', { name: '댓글 새로고침' }).click();
+      const body = comments.getByRole('listitem').locator('[data-part="content"]');
+      await expect(body).toHaveCount(1);
+      expect(await body.evaluate((el: HTMLElement) => el.innerText), '줄바꿈 유지').toBe(content);
+      await expect(comments.locator('img, script')).toHaveCount(0);
+      for (const el of [body, comments.getByRole('listitem').locator('bdi')]) {
+        await expect(el, '방향 문자의 영향을 요소 안에 가둔다').toHaveCSS('unicode-bidi', 'isolate');
+      }
+      await expect(lines, '댓글을 새로 읽어도 채팅은 그대로다').toHaveCount(37);
+
+      await guest.setViewportSize({ width: 320, height: 800 });
+      const overflow = (el: Element) => el.scrollWidth - el.clientWidth;
+      expect(await body.evaluate(overflow), '본문 가로 넘침').toBeLessThanOrEqual(0);
+      expect(await guest.locator('html').evaluate(overflow), '화면 가로 넘침').toBeLessThanOrEqual(0);
+      await expect(log).toBeVisible();
     });
     expect(dialogs, '본문의 스크립트가 실행되지 않음').toEqual([]);
   } finally {

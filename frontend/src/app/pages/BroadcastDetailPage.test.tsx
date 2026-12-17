@@ -14,6 +14,7 @@ import { DETAIL_POLL_MS } from '../../features/broadcast/useBroadcastDetail';
 import { startPlayback, type MediaConnectionState, type PlaybackOptions, type SessionCleanup } from '../../features/streaming/mediaConnection';
 import { CHAT_TEXT } from '../../features/chat/chatText';
 import { SPREAD_MS } from '../../features/chat/useChatLog';
+import { COMMENT_TEXT } from '../../features/comment/commentText';
 import { VIEWER_TEXT, WATCH_TEXT } from '../../features/streaming/watchText';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createFakeLocks } from '../../test/fakeLocks';
@@ -30,6 +31,7 @@ import { appRoutes } from '../router';
 const DETAIL = '*/api/v1/broadcasts/:id';
 const LIST = '*/api/v1/broadcasts';
 const ME = '*/api/v1/members/me';
+const COMMENTS = '*/api/v1/broadcasts/:id/comments';
 const REFRESH = '*/api/v1/auth/refresh';
 const PROBLEM = { 'Content-Type': 'application/problem+json' };
 const T = BROADCAST_DETAIL_TEXT;
@@ -71,6 +73,8 @@ let playbackCalls: string[] = [];
 let viewerCalls: string[] = [];
 /** 채팅 기록 요청(방송 ID). */
 let chatCalls: string[] = [];
+/** 댓글 목록 요청(방송 ID와 0부터의 페이지). */
+let commentCalls: string[] = [];
 let closes: ReturnType<typeof vi.fn<() => Promise<SessionCleanup>>>[] = [];
 const play = vi.fn<() => Promise<void>>();
 
@@ -138,6 +142,7 @@ beforeEach(() => {
   playbackCalls = [];
   viewerCalls = [];
   chatCalls = [];
+  commentCalls = [];
   closes = [];
   // 채팅 연결(FE-D142)은 가짜 소켓으로 바꾼다. 채팅을 다루지 않는 테스트에서는 열리지 않은 채로 둔다
   FakeWebSocket.instances = [];
@@ -166,6 +171,8 @@ beforeEach(() => {
       chatCalls.push(String(params.id));
       return HttpResponse.json({ items: [], nextCursor: null, hasNext: false });
     }),
+    // 댓글(FE-T111)은 기본으로 없다
+    http.get(COMMENTS, () => HttpResponse.json({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
   );
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date(at('10:06:00')));
@@ -1689,5 +1696,153 @@ describe('채팅 패널 (FE-T105, FE-T107)', () => {
       await advance(DETAIL_POLL_MS);
       expect(await screen.findByRole('button', { name: C.deleteLabel('시청자') })).toBeInTheDocument();
     });
+  });
+});
+
+// 댓글 영역 안의 표시·페이지·오류는 CommentSection.test.tsx가 본다. 여기서는 상세 화면과의 연결과 댓글·채팅 공존 확인(FE-D180)만 본다.
+describe('댓글 영역 (FE-T111)', () => {
+  const C = COMMENT_TEXT;
+  const section = () => screen.queryByRole('region', { name: C.title });
+  const chatPanel = () => screen.queryByRole('region', { name: CHAT_TEXT.title });
+  const commentPage = (broadcastId: number, page: number) => ({
+    items: [
+      {
+        id: broadcastId * 10 + page,
+        broadcastId,
+        authorId: 3,
+        authorNickname: '댓글 작성자',
+        content: `방송 ${broadcastId} 댓글 ${page + 1}쪽`,
+        createdAt: at('09:30:00'),
+        updatedAt: at('09:30:00'),
+      },
+    ],
+    page,
+    size: 20,
+    totalElements: 21,
+    totalPages: 2,
+  });
+  function onComments(resolver: (id: string, page: number) => Response | Promise<Response> = (id, page) => HttpResponse.json(commentPage(Number(id), page))) {
+    server.use(
+      http.get(COMMENTS, ({ params, request }) => {
+        const page = Number(new URL(request.url).searchParams.get('page'));
+        commentCalls.push(`${String(params.id)}:${page}`);
+        return resolver(String(params.id), page);
+      }),
+    );
+  }
+  async function connectChat() {
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0]!;
+    await act(async () => {
+      socket.open();
+      socket.receive(stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }));
+      socket.confirmSubscription();
+    });
+    await waitFor(() => expect(chatCalls).toEqual(['5']));
+    return socket;
+  }
+
+  it.each([
+    ['READY', {}],
+    ['LIVE', live],
+    ['INTERRUPTED', interrupted('10:08:00')],
+    ['ENDED', ended],
+  ])('%s 방송의 맨 아래(채팅·방송 정보 다음)에 비로그인으로도 보인다', async (_status, over) => {
+    onComments();
+    onDetail(() => HttpResponse.json(body(5, over)));
+    renderApp('/broadcasts/5');
+    expect(await screen.findByText('방송 5 댓글 1쪽')).toBeInTheDocument();
+    expect(commentCalls).toEqual(['5:0']);
+    const order = [chatPanel()!, screen.getByText('설명 5'), section()!];
+    expect([...order].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))).toEqual(order);
+    expect(section()!.parentElement!.lastElementChild).toBe(section());
+  });
+
+  it('로그인한 사용자도 같은 댓글을 본다', async () => {
+    onComments();
+    onDetail(() => HttpResponse.json(body(5, live)));
+    server.use(http.get(ME, () => HttpResponse.json({ memberId: 7, email: 'a@b.co', nickname: '닉', role: 'USER' })));
+    renderApp('/broadcasts/5', { initialize: async () => ({ authenticated: true, principal: { memberId: 7, role: 'USER' } }) });
+    expect(await screen.findByRole('textbox', { name: CHAT_TEXT.input })).toBeInTheDocument(); // 로그인 상태다
+    expect(await screen.findByText('방송 5 댓글 1쪽')).toBeInTheDocument();
+    expect(commentCalls).toEqual(['5:0']);
+  });
+
+  it('방송이 바뀌면 1페이지부터 조회하고, 이전 방송의 늦은 BROADCAST_NOT_FOUND는 새 방송을 닫지 않는다', async () => {
+    const slow = deferred();
+    onComments((id, page) => (id === '5' && page === 1 ? slow.promise : HttpResponse.json(commentPage(Number(id), page))));
+    onDetail((_n, id) => HttpResponse.json(body(Number(id), live)));
+    const { router, user } = renderApp('/broadcasts/5');
+    await screen.findByText('방송 5 댓글 1쪽');
+    await user.click(screen.getByRole('button', { name: C.next }));
+    await waitFor(() => expect(commentCalls).toEqual(['5:0', '5:1']));
+
+    await act(() => router.navigate('/broadcasts/6'));
+    expect(await screen.findByText('방송 6 댓글 1쪽')).toBeInTheDocument();
+    expect(commentCalls).toEqual(['5:0', '5:1', '6:0']);
+    slow.resolve(notFound());
+    await settle();
+    expect(screen.queryByText(T.notFound)).toBeNull();
+    expect(screen.getByText('방송 6 댓글 1쪽')).toBeInTheDocument();
+  });
+
+  it('댓글 조회가 BROADCAST_NOT_FOUND면 화면 전체를 찾을 수 없음으로 바꾸고 채팅·시청 연결과 조회를 끝낸다', async () => {
+    const slow = deferred();
+    onComments(() => slow.promise);
+    onDetail(() => HttpResponse.json(body(5, live)));
+    renderApp('/broadcasts/5');
+    const socket = await connectChat();
+    await waitFor(() => expect(closes).toHaveLength(1));
+    slow.resolve(notFound());
+    expect(await screen.findByText(T.notFound)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '방송 5' })).toBeNull();
+    expect(section()).toBeNull();
+    expect(socket.commands()).toContain('UNSUBSCRIBE');
+    expect(closes[0]).toHaveBeenCalled();
+    const detailCalls = calls.length;
+    await advance(20_000);
+    expect(calls).toHaveLength(detailCalls);
+  });
+
+  it('댓글 조회가 실패해도 방송 상세와 채팅은 그대로 동작한다', async () => {
+    onComments(serverError);
+    onDetail(() => HttpResponse.json(body(5, live)));
+    renderApp('/broadcasts/5');
+    const socket = await connectChat();
+    expect(await screen.findByText(C.loadError)).toBeInTheDocument();
+    await act(async () =>
+      socket.receive(
+        stompFrame(
+          'MESSAGE',
+          { subscription: socket.headersOf('SUBSCRIBE').id!, 'message-id': 'n', destination: '/topic/chat/5' },
+          JSON.stringify({ type: 'CHAT_MESSAGE', data: chatMessage(20, { broadcastId: 5, content: '댓글 오류 뒤에 온 채팅' }) }),
+        ),
+      ),
+    );
+    expect(await screen.findByText('댓글 오류 뒤에 온 채팅')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '방송 5' })).toBeInTheDocument();
+    expect(screen.queryByText(T.notFound)).toBeNull();
+    expect(socket.commands()).not.toContain('UNSUBSCRIBE');
+    await advance(20_000);
+    expect(commentCalls).toEqual(['5:0']); // 자동으로 다시 시도하지 않는다
+  });
+
+  it('채팅 기록 조회가 실패하고 연결이 끊겨도 댓글을 보고 넘길 수 있다', async () => {
+    server.use(
+      http.get('*/api/v1/broadcasts/:id/chats', ({ params }) => {
+        chatCalls.push(String(params.id));
+        return serverError();
+      }),
+    );
+    onComments();
+    onDetail(() => HttpResponse.json(body(5, live)));
+    const { user } = renderApp('/broadcasts/5');
+    const socket = await connectChat();
+    expect(await screen.findByText(CHAT_TEXT.latestFailed)).toBeInTheDocument();
+    await act(async () => socket.serverClose(1006));
+    expect(screen.getByText('방송 5 댓글 1쪽')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: C.next }));
+    expect(await screen.findByText('방송 5 댓글 2쪽')).toBeInTheDocument();
+    expect(commentCalls).toEqual(['5:0', '5:1']);
   });
 });
