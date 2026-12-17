@@ -11,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -31,10 +30,12 @@ public final class ServerProcess implements AutoCloseable {
     private final BufferedWriter commands;
     private final BlockingQueue<String> replies = new LinkedBlockingQueue<>();
     private final Path log;
+    /** 서버 로그 파일을 열거나 쓰지 못한 원인. */
+    private volatile IOException logFailure;
     private final int port;
     private final int cacheLimit;
 
-    private ServerProcess(Map<String, String> variables, int cacheLimit, String heap, Path log) throws IOException {
+    private ServerProcess(LoadEnvironment environment, int cacheLimit, String heap, Path log) throws IOException {
         this.log = log;
         Files.createDirectories(log.toAbsolutePath().getParent());
         // 클래스패스가 Windows 명령줄 길이 제한을 넘을 수 있어 인자 파일로 준다
@@ -50,8 +51,9 @@ public final class ServerProcess implements AutoCloseable {
                     "-Xms" + heap, "-Xmx" + heap, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
                     "@" + arguments, ServerMain.class.getName(), String.valueOf(cacheLimit)).redirectErrorStream(true);
             builder.environment().keySet().removeIf(key -> NOT_INHERITED.stream().anyMatch(key.toUpperCase()::startsWith));
-            builder.environment().putAll(variables);
+            builder.environment().putAll(environment.serverVariables());
             started = builder.start();
+            environment.startedServer(started);
             process = started;
             commands = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
             Thread reader = new Thread(this::readOutput, "chatload-server-output");
@@ -77,7 +79,7 @@ public final class ServerProcess implements AutoCloseable {
     /** 서버를 띄우고 요청을 받을 수 있을 때까지 기다린다. */
     public static ServerProcess start(LoadEnvironment environment, int cacheLimit, String heap, Path log) {
         try {
-            return new ServerProcess(environment.serverVariables(), cacheLimit, heap, log);
+            return new ServerProcess(environment, cacheLimit, heap, log);
         } catch (IOException ex) {
             throw new UncheckedIOException(ex);
         }
@@ -150,7 +152,8 @@ public final class ServerProcess implements AutoCloseable {
             String reply = replies.poll(seconds, TimeUnit.SECONDS);
             if (reply == null || reply.equals(CLOSED)) {
                 process.destroyForcibly();
-                throw new IllegalStateException("서버가 답하지 않는다. 로그: " + log.toAbsolutePath());
+                throw new IllegalStateException((logFailure == null ? "서버가 답하지 않는다. 로그: "
+                        : "서버 로그를 쓰지 못했다: ") + log.toAbsolutePath(), logFailure);
             }
             return reply;
         } catch (InterruptedException ex) {
@@ -160,10 +163,10 @@ public final class ServerProcess implements AutoCloseable {
     }
 
     private void readOutput() {
-        try (BufferedReader output = new BufferedReader(
+        BufferedReader output = new BufferedReader(
                 new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
-                Writer file = Files.newBufferedWriter(log)) {
-            for (String line = output.readLine(); line != null; line = output.readLine()) {
+        try (Writer file = Files.newBufferedWriter(log)) {
+            for (String line = nextLine(output); line != null; line = nextLine(output)) {
                 if (line.startsWith(ServerMain.REPLY)) {
                     replies.add(line.substring(ServerMain.REPLY.length()));
                 } else {
@@ -172,9 +175,18 @@ public final class ServerProcess implements AutoCloseable {
                     file.flush();
                 }
             }
-        } catch (IOException closed) {
-            // 강제 종료로 파이프가 끊겼다
+        } catch (IOException failed) {
+            logFailure = failed;
         }
         replies.add(CLOSED);
+    }
+
+    /** 강제 종료로 파이프가 끊긴 것도 출력의 끝으로 본다. */
+    private static String nextLine(BufferedReader output) {
+        try {
+            return output.readLine();
+        } catch (IOException closed) {
+            return null;
+        }
     }
 }

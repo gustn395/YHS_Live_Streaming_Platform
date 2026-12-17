@@ -68,15 +68,27 @@ public final class ServerMain {
                     lockCalls = new LatencyHistogram();
                     reply("ok");
                 }
-                case "lock" -> reply(lockCalls.count() + " " + lockCalls.percentileNanos(50) + " "
-                        + lockCalls.percentileNanos(95) + " " + lockCalls.percentileNanos(99) + " "
-                        + lockCalls.maxNanos());
+                case "lock" -> reply(lockStatistics(lockCalls));
                 case "samples" -> reply(sampler.csv());
                 case "registered" -> reply(registered(registry, command[1]));
                 default -> reply("unknown");
             }
         }
         System.exit(0);
+    }
+
+    static void record(LatencyHistogram histogram, long nanos) {
+        synchronized (histogram) {
+            histogram.record(nanos);
+        }
+    }
+
+    /** "호출 수 p50 p95 p99 최댓값"(ns). 읽는 동안 기록을 막아 모두 같은 표본의 값이다. */
+    static String lockStatistics(LatencyHistogram histogram) {
+        synchronized (histogram) {
+            return histogram.count() + " " + histogram.percentileNanos(50) + " " + histogram.percentileNanos(95) + " "
+                    + histogram.percentileNanos(99) + " " + histogram.maxNanos();
+        }
     }
 
     private static void reply(String text) {
@@ -136,7 +148,7 @@ public final class ServerMain {
                             throw failure.getCause();
                         } finally {
                             if (lock) {
-                                histogram.record(System.nanoTime() - start);
+                                ServerMain.record(histogram, System.nanoTime() - start);
                             }
                         }
                     });

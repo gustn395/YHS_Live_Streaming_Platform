@@ -38,11 +38,12 @@ class ChatServerRestartRecoveryTest {
 
     @AfterEach
     void stop() {
-        clients.forEach(RawStompClient::abort);
-        if (server != null) {
-            server.kill();
+        try (environment) { // 서버 종료가 실패해도 컨테이너를 정리한다. 둘 다 실패하면 먼저 난 예외에 덧붙는다
+            clients.forEach(RawStompClient::abort);
+            if (server != null) {
+                server.kill();
+            }
         }
-        environment.close();
     }
 
     @Test

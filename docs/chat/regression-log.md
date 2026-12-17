@@ -163,6 +163,10 @@ CH-W02(CH-BE-01)부터 기능 테스트를 실행한다. 실행하지 않은 CH-
 | 2026-12-17 13:30 무렵 | (#186 CH-W12, CodeRabbit 대응 S6 리뷰 반영) 업그레이드 중 실패하면 소켓이 닫히는지 테스트 추가. 중간 입장 테스트는 입장 뒤 보낸 메시지를 ID로 대조하게 바꾸고 실시간 수신 하나를 빼는 변이 | RED: `StompConnectionTest` 1건, 변이에서 `ChatConcurrentUsersIntegrationTest` 실패. 수정·원복 뒤 `chatload.*`·`ChatConcurrentUsersIntegrationTest`·`ChatServerRestartRecoveryTest` 통과 | — |
 | 2026-12-17 13:41~13:46 | (#186 CH-W12, S6 반영 뒤 도구 확인) `./gradlew :app:chatLoadTest --args="--consistency=0"` | 성공(exit 0). 등록·해제 경쟁에서 집계 +65, +38, +54, 조합별 전달 오류·개인 오류·늦은 수신 0 | 최종 도구로 한도 0만 다시 확인했다 |
 | 2026-12-17 13:46~14:04 | (#186 CH-W12, CodeRabbit 대응, Commit 직전) main 5bf2ee6(#188)을 합친 내용으로 `./gradlew :app:build` | 성공(exit 0, BUILD SUCCESSFUL in 17m 25s). 40 actionable tasks 모두 실행. app 1,026건 통과, 실패·건너뜀 0 | 브랜치를 바꾸지 않고 임시 폴더에 만든 병합 결과로 실행. WAR 2개에 `chatload`와 Testcontainers가 없음. CodeRabbit CLI·E2E·clean·전체 build·기준 부하 재측정은 미실행 |
+| 2026-12-17 14:30~14:50 | (#186 CH-W12, CodeRabbit 2차 대응) 부하 도구의 판정 시점·오류 구간·토큰 수명·환경 재사용·정리와 동시 사용자 테스트의 대조 보완. `chatload.*`, `ChatConcurrentUsersIntegrationTest`(3회 반복), `ChatServerRestartRecoveryTest`, `ChatSendFixturesTest` | RED: `chatload.*` 72건 중 13건 실패. 수정 뒤 통과. 작성자·본문·삭제 ID를 바꾼 변이 3개와 요청 취소를 뺀 변이 1개는 실패로 검출하고 원복 | 환경 표지가 사라지면 재사용하지 않는 테스트는 기존 코드에서도 통과했다. 재시작 테스트의 정리 실패와 기록 커서 전진 단언은 전용 테스트 없이 코드로 확인 |
+| 2026-12-17 14:47~14:50 | (#186 CH-W12, CodeRabbit 2차 대응, 도구 동작 확인) `--runs=50x10@0,,50x10@0 --consistency=bad,,bad --seconds=5/10/3`, `--runs=50x10@0 --seconds=5/900/3` | 50x10 2회 PASS, 빈 항목과 잘못된 한도는 `ABORTED`. 900초 실행은 토큰 수명 부족(필요 918초, 남은 895초)으로 시작하지 않음 | 성능 근거로 쓰지 않는다. 2장의 측정은 다시 하지 않았다 |
+| 2026-12-17 14:50~14:58 | (#186 CH-W12, CodeRabbit 2차 대응, S6 전) `:app:test`의 `com.yhs.livestreaming.chat.*`, `chatload.*`, 모듈 경계 테스트 | 264건 통과, 실패·건너뜀 0 | — |
+| 2026-12-17 15:00~15:23 | (#186 CH-W12, CodeRabbit 2차 대응, S6 리뷰 반영, Commit 직전) `ChatConcurrentUsersIntegrationTest` 3회, `chatload.*`, `./gradlew :app:build` | 모두 통과. 빌드는 exit 0(BUILD SUCCESSFUL in 16m 43s), 40 actionable tasks 중 4개 실행·36개 up-to-date, app 1,038건 통과, 실패·건너뜀 0 | WAR 2개에 `chatload`와 Testcontainers가 없음. CodeRabbit CLI·E2E·clean·전체 build·부하와 구독 경쟁 재측정은 미실행 |
 
 ## 2. 부하 측정 결과 (CH-T034, Issue #186)
 
@@ -215,6 +219,11 @@ CH-W02(CH-BE-01)부터 기능 테스트를 실행한다. 실행하지 않은 CH-
 - 실패한 3회는 실패가 유지된다(세 번 모두 전달 처리량이 목표의 99%에 못 미친다). 다만 저장·전파 누락과 끊김 **건수는 정확한 값이 아니라 참고값이다.** 한도 0의 실패 실행은 마감 뒤 수신 24,103건이 섞여 전파 누락이 그만큼까지 적게 세졌을 수 있고,
   전송이 밀린 실행은 구간 안에 시작하지 못한 SEND도 대상에 들어갔을 수 있다. 그래서 [CH-D060](decisions.md#1-확정-결정) (4)의 "저장·전파 누락"이 구간 안에 시작한 SEND에서 얼마나 생겼는지는 이 원자료로 확정하지 못한다.
   실패 판정, 한도 0 유지, 원인·캐시 영향 미확정이라는 결론은 이 건수에 기대지 않는다.
+- 2차 리뷰에서 찾은 도구 결함도 위 판정을 바꾸지 않는다. 다시 측정하지 않았다.
+  - 처리 중인 수신을 기다리지 않고 판정: 통과한 12회는 마지막 수신이 마감보다 약 9초 이상 앞서고, 판정 뒤에 쓴 `per-second.csv`의 합계가 저장 기준 예상 전달량과 같아 판정에서 빠진 수신이 없다.
+  - 오류를 도착 시각으로만 구분: 12회는 워밍업과 본 측정 오류가 모두 0건이다. 실패한 3회의 오류는 ERROR 프레임이고 개인 오류는 없다.
+  - 토큰 수명·표본 한도: 12회는 서버 시작부터 측정 종료까지 약 250초이고 표본은 최대 257개다(토큰 15분, 표본 3,600개).
+  - 잠금 통계: 12회는 전달이 끝난 뒤에 읽었다. 실패한 3회의 잠금 값은 참고값이다.
 
 ### 2.2 구독 경쟁 때의 집계와 전달 (2026-12-16 23:34~23:44, 재측정 2026-12-17 13:09~13:20)
 

@@ -3,7 +3,6 @@ package com.yhs.livestreaming.chat;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.assertNothing;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.body;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.history;
-import static com.yhs.livestreaming.chat.ChatSendFixtures.messageIds;
 import static com.yhs.livestreaming.chat.ChatSendFixtures.send;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -19,6 +18,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -113,7 +113,7 @@ class ChatConcurrentUsersIntegrationTest {
         private final Map<Long, RawStompClient> senders = new HashMap<>();
         private final RawStompClient moderator; // 방송자. 받은 메시지 중 일부를 작성자와 동시에 지운다
         private final Map<UUID, Sent> sent = new ConcurrentHashMap<>();
-        private final Set<UUID> sentAfterLateJoin = ConcurrentHashMap.newKeySet();
+        private final Set<String> sentAfterLateJoin = ConcurrentHashMap.newKeySet();
         private final CountDownLatch lateJoined = new CountDownLatch(LATE_VIEWERS_PER_BROADCAST);
 
         private Room(String name) throws Exception {
@@ -126,12 +126,16 @@ class ChatConcurrentUsersIntegrationTest {
         }
     }
 
-    /** 연결 하나가 받은 것. 같은 알림을 두 번 받으면 목록에 두 번 남는다. */
-    private record Received(List<Long> messages, List<Long> deletions) {
+    /** 연결 하나가 받은 것. 같은 알림을 두 번 받으면 목록에 두 번 남는다. {@code originals}는 messageId별 작성자와 본문이다. */
+    private record Received(List<Long> messages, List<Long> deletions, Map<Long, Sent> originals) {
+
+        private Received() {
+            this(new ArrayList<>(), new ArrayList<>(), new HashMap<>());
+        }
     }
 
-    /** 중간에 들어온 화면에 마지막으로 보이는 메시지와 실시간으로 받은 것. */
-    private record Late(Set<Long> visible, Received live) {
+    /** 중간에 들어온 화면에 마지막으로 보이는 메시지, 실시간으로 받은 것, 입장하고 조회한 기록. */
+    private record Late(Set<Long> visible, Received live, Map<Long, Sent> history) {
     }
 
     @Test
@@ -162,18 +166,22 @@ class ChatConcurrentUsersIntegrationTest {
             Set<Long> deleted = deletedIds(room);
             assertThat(deleted).hasSize(MESSAGES_PER_BROADCAST / 2);
 
-            assertReceivedExactlyOnce(byModerator, stored.keySet(), deleted);
+            Map<Long, Sent> originals = new HashMap<>();
+            stored.forEach((messageId, id) -> originals.put(messageId, room.sent.get(id)));
+            assertReceivedExactlyOnce(byModerator, originals, deleted);
             for (RawStompClient sender : room.senders.values()) {
-                assertReceivedExactlyOnce(drain(sender, room, deleted.size()), stored.keySet(), deleted);
+                assertReceivedExactlyOnce(drain(sender, room, deleted.size()), originals, deleted);
                 assertNothing(sender); // 더 온 것도, 개인 오류도 없다
             }
             assertNothing(room.moderator);
 
             Set<Long> visible = new HashSet<>(stored.keySet());
             visible.removeAll(deleted);
-            assertThat(allHistory(room.id)).containsExactlyElementsOf(visible.stream().sorted().toList());
+            Map<Long, Sent> history = allHistory(room.id);
+            assertThat(history.keySet()).containsExactlyElementsOf(visible.stream().sorted().toList());
+            assertThat(originals).containsAllEntriesOf(history);
             Set<Long> afterJoin = new HashSet<>(stored.keySet());
-            afterJoin.removeIf(id -> !room.sentAfterLateJoin.contains(stored.get(id)));
+            afterJoin.removeIf(id -> !room.sentAfterLateJoin.contains(originals.get(id).content));
             Set<Long> deletedAfterJoin = new HashSet<>(afterJoin);
             deletedAfterJoin.retainAll(deleted);
             assertThat(deletedAfterJoin).hasSize(SENDERS_PER_BROADCAST * SENT_AFTER_LATE_JOIN / 2);
@@ -182,7 +190,8 @@ class ChatConcurrentUsersIntegrationTest {
                 assertThat(joined.visible).containsExactlyInAnyOrderElementsOf(visible);
                 // 입장한 뒤의 전송과 삭제는 모두 실시간으로 받았다(기록 조회만으로 맞은 것이 아니다)
                 assertThat(joined.live.messages).containsAll(afterJoin);
-                assertThat(joined.live.deletions).containsAll(deletedAfterJoin);
+                assertThat(joined.live.deletions).containsAll(deletedAfterJoin).isSubsetOf(deleted);
+                assertThat(originals).containsAllEntriesOf(joined.live.originals).containsAllEntriesOf(joined.history);
             }
         }
     }
@@ -199,7 +208,7 @@ class ChatConcurrentUsersIntegrationTest {
             String content = (i % 2 == 0 ? DELETE_MARK : "남길 메시지") + " " + member + "-" + i;
             room.sent.put(id, new Sent(member, content));
             if (i >= MESSAGES_PER_SENDER - SENT_AFTER_LATE_JOIN) {
-                room.sentAfterLateJoin.add(id);
+                room.sentAfterLateJoin.add(content);
             }
             send(client, room.id, body(id, content));
         }
@@ -208,7 +217,7 @@ class ChatConcurrentUsersIntegrationTest {
     /** 받은 메시지 중 절반을 작성자와 방송자가 동시에 지운다. 알림은 한 번이어야 한다. */
     private Received moderate(Room room) throws Exception {
         List<Future<Integer>> deletions = new ArrayList<>();
-        Received received = new Received(new ArrayList<>(), new ArrayList<>());
+        Received received = new Received();
         while (received.messages.size() < MESSAGES_PER_BROADCAST
                 || received.deletions.size() < MESSAGES_PER_BROADCAST / 2) {
             Frame frame = room.moderator.poll(WAIT);
@@ -240,15 +249,22 @@ class ChatConcurrentUsersIntegrationTest {
         assertThat(client.next().command()).isEqualTo("CONNECTED");
         client.subscribeWithReceipt("late", "/topic/chat/" + room.id, "late");
         // RECEIPT는 브로커가 구독을 등록한 뒤에 보내므로(CH-D041) 그 사이에 전파된 메시지는 RECEIPT보다 먼저 온다. 이것도 실시간 수신이다
-        Received live = new Received(new ArrayList<>(), new ArrayList<>());
+        Received live = new Received();
         Frame next = client.next();
         for (; !next.command().equals("RECEIPT"); next = client.next()) {
             record(next, room.id, live);
         }
         assertThat(next.header("receipt-id")).isEqualTo("late");
         room.lateJoined.countDown();
-        Set<Long> visible = new HashSet<>(allHistory(room.id));
+        Map<Long, Sent> history = allHistory(room.id);
+        Set<Long> visible = new HashSet<>(history.keySet());
 
+        for (long limit = System.nanoTime() + WAIT.toNanos(); !receivedEverythingExpected(room, live, history); ) {
+            Frame frame = client.poll(Duration.ofNanos(Math.max(0, limit - System.nanoTime())));
+            assertThat(frame).as("입장한 뒤에 받은 것: %s", live).isNotNull();
+            record(frame, room.id, live);
+        }
+        // 와야 할 것은 모두 받았다. 더 오는 것(잘못 온 중복·다른 알림)이 있는지만 본다
         for (Frame frame = client.poll(Duration.ofSeconds(5)); frame != null; frame = client.poll(Duration.ofSeconds(5))) {
             record(frame, room.id, live);
         }
@@ -256,13 +272,23 @@ class ChatConcurrentUsersIntegrationTest {
         assertThat(live.deletions).doesNotHaveDuplicates();
         visible.addAll(live.messages);
         live.deletions.forEach(visible::remove);
-        return new Late(visible, live);
+        return new Late(visible, live, history);
+    }
+
+    /** 입장한 뒤에 보낸 메시지를 모두 받았고, 기록이나 실시간으로 본 지울 메시지의 삭제 알림도 모두 받았는지. */
+    private static boolean receivedEverythingExpected(Room room, Received live, Map<Long, Sent> history) {
+        Map<Long, Sent> seen = new HashMap<>(history);
+        seen.putAll(live.originals);
+        return live.originals.values().stream().filter(sent -> room.sentAfterLateJoin.contains(sent.content)).count()
+                == SENDERS_PER_BROADCAST * SENT_AFTER_LATE_JOIN
+                && seen.entrySet().stream().filter(message -> message.getValue().content.startsWith(DELETE_MARK))
+                .allMatch(message -> live.deletions.contains(message.getKey()));
     }
 
     // ---- 수신·대조 ----
 
     private static Received drain(RawStompClient client, Room room, int deletions) {
-        Received received = new Received(new ArrayList<>(), new ArrayList<>());
+        Received received = new Received();
         for (int i = 0; i < MESSAGES_PER_BROADCAST + deletions; i++) {
             Frame frame = client.poll(WAIT);
             assertThat(frame).as("받은 것: %s", received).isNotNull();
@@ -281,11 +307,19 @@ class ChatConcurrentUsersIntegrationTest {
         assertThat(type).isIn(ChatSendFixtures.CHAT_MESSAGE, "MESSAGE_DELETED");
         boolean message = type.equals(ChatSendFixtures.CHAT_MESSAGE);
         (message ? received.messages : received.deletions).add(messageId);
+        if (message) {
+            received.originals.put(messageId, original(JsonPath.read(frame.body(), "$.data")));
+        }
         return message;
     }
 
-    private static void assertReceivedExactlyOnce(Received received, Set<Long> stored, Set<Long> deleted) {
-        assertThat(received.messages).containsExactlyInAnyOrderElementsOf(stored);
+    private static Sent original(Map<String, Object> message) {
+        return new Sent(((Number) message.get("senderId")).longValue(), (String) message.get("content"));
+    }
+
+    private static void assertReceivedExactlyOnce(Received received, Map<Long, Sent> stored, Set<Long> deleted) {
+        assertThat(received.messages).containsExactlyInAnyOrderElementsOf(stored.keySet());
+        assertThat(received.originals).isEqualTo(stored);
         assertThat(received.deletions).containsExactlyInAnyOrderElementsOf(deleted);
     }
 
@@ -314,17 +348,23 @@ class ChatConcurrentUsersIntegrationTest {
         return deleted;
     }
 
-    /** {@code after} 방향으로 끝까지 읽은 메시지 ID(오름차순). */
-    private List<Long> allHistory(long broadcastId) throws Exception {
-        List<Long> ids = new ArrayList<>();
+    /** {@code after} 방향으로 끝까지 읽은 기록(받은 순서). messageId → 작성자와 본문. */
+    private Map<Long, Sent> allHistory(long broadcastId) throws Exception {
+        Map<Long, Sent> items = new LinkedHashMap<>();
         Number cursor = 0;
         while (cursor != null) {
             String page = history(port, broadcastId, "?size=30&after=" + cursor, null);
-            ids.addAll(messageIds(page));
-            cursor = JsonPath.read(page, "$.nextCursor");
+            List<Map<String, Object>> read = JsonPath.read(page, "$.items");
+            for (Map<String, Object> item : read) {
+                assertThat(items.put(((Number) item.get("messageId")).longValue(), original(item))).isNull();
+            }
+            Number next = JsonPath.read(page, "$.nextCursor");
+            if (next != null) {
+                assertThat(next.longValue()).as("다음 커서").isGreaterThan(cursor.longValue());
+            }
+            cursor = next;
         }
-        assertThat(ids).doesNotHaveDuplicates();
-        return ids;
+        return items;
     }
 
     private int delete(String token, long broadcastId, long messageId) throws Exception {

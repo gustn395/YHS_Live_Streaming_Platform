@@ -30,6 +30,10 @@ final class StompConnection implements WebSocket.Listener {
     final int index;
     private final Listener listener;
     private final StringBuilder partial = new StringBuilder();
+    /**
+     * 수신과 종료 알림을 시각 기록부터 {@link Listener} 처리까지 묶는 잠금. 잡은 채로 네트워크나 Future의 완료를 기다리지 않는다.
+     */
+    private final Object receiving = new Object();
     private final CompletableFuture<Void> connected = new CompletableFuture<>();
     private volatile CompletableFuture<Void> receipt = new CompletableFuture<>();
     private volatile boolean closing;
@@ -67,9 +71,15 @@ final class StompConnection implements WebSocket.Listener {
 
     /** 구독하고 등록 확인(RECEIPT, CH-D041)을 기다린다. */
     void subscribeConfirmed(String id, String destination) throws Exception {
-        receipt = new CompletableFuture<>();
+        CompletableFuture<Void> confirmed = new CompletableFuture<>();
+        synchronized (receiving) {
+            receipt = confirmed;
+            if (lost.get()) { // 종료 알림은 이미 지나갔다
+                confirmed.completeExceptionally(new IllegalStateException("이미 끊긴 연결이다"));
+            }
+        }
         send("SUBSCRIBE\nid:" + id + "\ndestination:" + destination + "\nreceipt:" + id + "\n\n\0");
-        receipt.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        confirmed.get(WAIT.toSeconds(), TimeUnit.SECONDS);
     }
 
     void subscribe(String id, String destination) {
@@ -102,6 +112,13 @@ final class StompConnection implements WebSocket.Listener {
         socket.abort();
     }
 
+    /** 처리 중인 수신·종료 알림이 끝나면 돌아온다. 그 뒤에 처리하는 것의 시각은 이 호출보다 늦다. */
+    void finishReceiving() {
+        synchronized (receiving) {
+            // 잠금을 얻은 것으로 충분하다
+        }
+    }
+
     private void send(String frame) {
         send(frame, nanos -> { });
     }
@@ -118,13 +135,15 @@ final class StompConnection implements WebSocket.Listener {
     }
 
     private void lost(String detail) {
-        if (closing || !lost.compareAndSet(false, true)) { // 종료 콜백이 겹쳐도 한 번만 알린다
-            return;
+        synchronized (receiving) {
+            if (closing || !lost.compareAndSet(false, true)) { // 종료 콜백이 겹쳐도 한 번만 알린다
+                return;
+            }
+            IllegalStateException cause = new IllegalStateException(detail);
+            connected.completeExceptionally(cause);
+            receipt.completeExceptionally(cause);
+            listener.failure(this, true, detail);
         }
-        IllegalStateException cause = new IllegalStateException(detail);
-        connected.completeExceptionally(cause);
-        receipt.completeExceptionally(cause);
-        listener.failure(this, true, detail);
     }
 
     @Override
@@ -134,14 +153,16 @@ final class StompConnection implements WebSocket.Listener {
 
     @Override
     public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
-        if (!last) {
-            partial.append(data);
-        } else if (partial.length() == 0) {
-            frame(data, System.nanoTime());
-        } else {
-            partial.append(data);
-            frame(partial, System.nanoTime());
-            partial.setLength(0);
+        synchronized (receiving) {
+            if (!last) {
+                partial.append(data);
+            } else if (partial.length() == 0) {
+                frame(data, System.nanoTime());
+            } else {
+                partial.append(data);
+                frame(partial, System.nanoTime());
+                partial.setLength(0);
+            }
         }
         webSocket.request(1);
         return null;

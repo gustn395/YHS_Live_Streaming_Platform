@@ -1,6 +1,7 @@
 package chatload;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.InputStream;
 import java.lang.reflect.Proxy;
@@ -16,6 +17,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -54,6 +56,19 @@ class StompConnectionTest {
         sends.get(0).complete(null);
         assertThat(sends).hasSize(2);
         assertThat(started).containsExactly("first", "second");
+    }
+
+    @Test
+    void receiptOfAConnectionThatIsAlreadyLostFailsAtOnce() {
+        StompConnection connection = new StompConnection(0, listener);
+        connection.socket = (WebSocket) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {WebSocket.class}, (proxy, method, arguments) -> CompletableFuture.completedFuture(null));
+        connection.onClose(connection.socket, 1006, "");
+
+        long start = System.nanoTime();
+        assertThatThrownBy(() -> connection.subscribeConfirmed("t", "/topic/chat/1"))
+                .isInstanceOf(ExecutionException.class);
+        assertThat(System.nanoTime() - start).isLessThan(5_000_000_000L);
     }
 
     @Test

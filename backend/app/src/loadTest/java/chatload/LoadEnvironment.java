@@ -1,5 +1,8 @@
 package chatload;
 
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.sql.Connection;
@@ -29,9 +32,14 @@ public final class LoadEnvironment implements AutoCloseable {
 
     private final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine")
             .withDatabaseName("chatload").withUsername("chatload").withPassword(hex());
-    private final GenericContainer<?> redis = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
+    private final GenericContainer<?> redis = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379)
+            // 비밀번호가 없으므로 이 PC에서만 연결할 수 있게 한다
+            .withCreateContainerCmdModifier(command -> command.getHostConfig().withPortBindings(
+                    new PortBinding(Ports.Binding.bindIp("127.0.0.1"), ExposedPort.tcp(6379))));
     /** 이 환경을 만들 때 DB(별도 스키마)와 Redis에 남기는 표지. 초기화 전에 둘 다 확인한다. */
     private final String marker = hex();
+    /** 이 환경에 마지막으로 연결한 서버 프로세스. */
+    private volatile Process server;
     private final Map<String, String> secrets = new LinkedHashMap<>();
 
     public LoadEnvironment() {
@@ -96,11 +104,18 @@ public final class LoadEnvironment implements AutoCloseable {
         return env;
     }
 
+    void startedServer(Process process) {
+        server = process;
+    }
+
     /**
      * DB와 Redis를 비운다. 서버가 떠 있지 않을 때만 부른다(다음 기동의 Flyway가 스키마를 다시 만든다). 이 객체가 만든 측정 전용 환경이 아니면
      * 아무것도 지우지 않고 실패한다.
      */
     public void reset() {
+        if (server != null && server.isAlive()) { // 종료를 확인하지 못한 서버가 아직 쓰고 있을 수 있다
+            throw new IllegalStateException("이 환경의 서버가 아직 살아 있어 초기화하지 않았다: pid=" + server.pid());
+        }
         requireOwnEnvironment();
         try (Connection db = connect(); Statement sql = db.createStatement()) {
             db.setAutoCommit(false); // 다시 만들지 못하면 삭제도 되돌린다
@@ -110,8 +125,8 @@ public final class LoadEnvironment implements AutoCloseable {
         } catch (SQLException ex) {
             throw new IllegalStateException(ex);
         }
-        redis("FLUSHALL");
-        redis("SET", REDIS_MARKER, marker);
+        // 한 번에 실행하지만 되돌리지는 않는다. 비운 뒤 실패하면 표지가 없으므로 다음 초기화가 거부된다
+        redis("EVAL", "redis.call('FLUSHALL') return redis.call('SET', KEYS[1], ARGV[1])", "1", REDIS_MARKER, marker);
     }
 
     private void requireOwnEnvironment() {

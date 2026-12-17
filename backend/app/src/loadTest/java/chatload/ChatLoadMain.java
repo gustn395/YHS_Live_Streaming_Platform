@@ -31,8 +31,8 @@ public final class ChatLoadMain {
         for (String arg : args) {
             String value = arg.substring(arg.indexOf('=') + 1);
             switch (arg.substring(0, Math.max(0, arg.indexOf('=')))) {
-                case "--runs" -> runs.addAll(List.of(value.split(",")));
-                case "--consistency" -> consistency.addAll(List.of(value.split(",")));
+                case "--runs" -> runs.addAll(items(value));
+                case "--consistency" -> consistency.addAll(items(value));
                 case "--seconds" -> seconds = seconds(value);
                 default -> throw new IllegalArgumentException("알 수 없는 인자: " + arg);
             }
@@ -53,15 +53,18 @@ public final class ChatLoadMain {
                 }
                 append(output.resolve("summary.csv"), LoadRun.SUMMARY_HEADER, line + "\n");
             }
-            for (String limit : consistency) {
-                Path file = output.resolve("consistency.csv");
+            Path file = output.resolve("consistency.csv");
+            String header = "order," + ConsistencyRun.HEADER;
+            order = 0;
+            for (String limit : consistency) { // CSV의 order가 같은 번호의 로그 디렉터리를 가리킨다
+                int number = ++order;
                 try {
                     new ConsistencyRun(Integer.parseInt(limit)).execute(environment,
-                            output.resolve("consistency-cache" + limit),
-                            lines -> append(file, ConsistencyRun.HEADER, lines));
+                            output.resolve("consistency-%02d-cache%s".formatted(number, limit)),
+                            lines -> append(file, header, lines.replaceAll("(?m)^(?=.)", number + ",")));
                 } catch (Exception failed) { // 끝낸 회차는 이미 썼다. 실패를 남기고 다음 한도를 잇는다
                     failed.printStackTrace();
-                    append(file, ConsistencyRun.HEADER, limit + ",ABORTED\n");
+                    append(file, header, number + "," + limit + ",ABORTED\n");
                 }
             }
         }
@@ -72,6 +75,11 @@ public final class ChatLoadMain {
         Files.createDirectories(parent);
         return Files.createTempDirectory(parent,
                 LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-")));
+    }
+
+    /** 쉼표로 나눈 항목. 빈 항목도 남겨 실패(ABORTED)로 드러나게 한다. */
+    static List<String> items(String value) {
+        return List.of(value.split(",", -1));
     }
 
     private static int[] seconds(String value) {

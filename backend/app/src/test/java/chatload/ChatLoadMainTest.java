@@ -12,6 +12,12 @@ class ChatLoadMainTest {
     private Path parent;
 
     @Test
+    void emptyItemsAreKeptSoThatTheyAreReportedAsAborted() {
+        assertThat(ChatLoadMain.items(",")).containsExactly("", "");
+        assertThat(ChatLoadMain.items("10x10@0,")).containsExactly("10x10@0", "");
+    }
+
+    @Test
     void executionsStartedAtTheSameTimeDoNotShareAnOutputDirectory() throws Exception {
         Path first = ChatLoadMain.outputDirectory(parent.resolve("chatload"));
         Path second = ChatLoadMain.outputDirectory(parent.resolve("chatload"));

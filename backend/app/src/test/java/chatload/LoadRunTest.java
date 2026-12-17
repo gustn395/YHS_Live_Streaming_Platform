@@ -1,13 +1,23 @@
 package chatload;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import chatload.LoadRun.Spec;
 import chatload.LoadRun.Usage;
 import chatload.RunJudge.Result;
 import chatload.RunJudge.Verdict;
+import java.lang.reflect.Proxy;
+import java.net.http.WebSocket;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -115,14 +125,115 @@ class LoadRunTest {
         assertThat(run.judge(stored, 2).errors()).isEqualTo(1);
     }
 
-    @Test
-    void personalErrorBelongsToTheRunByItsReceiptTimeNotByWhenItWasProcessed() {
-        String error = "MESSAGE\ndestination:/user/queue/errors\n\n{\"code\":\"X\"}\0";
-        run.begin(start);
-        run.message(connections[0], error, deadline);
-        run.message(connections[0], error, deadline + 1);
+    private void personalError(UUID id, long nanos) {
+        run.message(connections[0], "MESSAGE\ndestination:/user/queue/errors\n\n{\"code\":\"X\",\"clientMessageId\":"
+                + (id == null ? "null" : "\"" + id + "\"") + "}\0", nanos);
+    }
 
+    @Test
+    void personalErrorBelongsToTheSendItAnswersAndNotToWhenItArrived() {
+        UUID warmup = UUID.randomUUID();
+        UUID target = UUID.randomUUID();
+        UUID outside = UUID.randomUUID();
+        run.sent(warmup, LoadRun.WARMUP_MESSAGE);
+        run.sent(target, 0);
+        run.sent(outside, 1);
+        run.begin(start);
+        run.started(0, start, start);
+        run.started(1, start, start + 10 * SECOND);
+
+        personalError(warmup, start + 1);
+        assertThat(run.judge(stored, 2).errors()).isZero();
+        assertThat(run.judge(stored, 2).warmupErrors()).isEqualTo(1);
+        personalError(outside, deadline);
+        assertThat(run.judge(stored, 2).errors()).isZero();
+        personalError(target, deadline);
         assertThat(run.judge(stored, 2).errors()).isEqualTo(1);
+
+        personalError(null, deadline);
+        personalError(UUID.randomUUID(), deadline); // 보낸 적 없는 식별자
+        assertThat(run.judge(stored, 2).errors()).isEqualTo(1);
+        assertThat(run.judge(stored, 2).unidentifiedErrors()).isEqualTo(2);
+
+        personalError(target, deadline + 1);
+        personalError(null, deadline + 1);
+        assertThat(run.judge(stored, 2).errors()).isEqualTo(1);
+        assertThat(run.judge(stored, 2).unidentifiedErrors()).isEqualTo(2);
+    }
+
+    /** 처리하는 도중에 멈춰 있는 프레임. */
+    private static final class HeldFrame implements CharSequence {
+
+        private final String text;
+        private final CountDownLatch reading = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+
+        private HeldFrame(String text) {
+            this.text = text;
+        }
+
+        @Override
+        public int length() {
+            reading.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException ex) {
+                throw new IllegalStateException(ex);
+            }
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int from, int to) {
+            return text.subSequence(from, to);
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
+
+    @Test
+    void verdictWaitsForAReceiptThatArrivedBeforeTheDeadlineButIsStillBeingProcessed() throws Exception {
+        WebSocket socket = (WebSocket) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {WebSocket.class}, (proxy, method, arguments) -> null);
+        long begin = System.nanoTime() - 11 * SECOND; // 마감까지 1초 남았다
+        run.begin(begin);
+        run.started(0, begin, begin);
+        HeldFrame frame = new HeldFrame("MESSAGE\n\n{\"data\":{\"messageId\":1000,\"content\":\"[m-0] x\"}}\0");
+        CompletableFuture<Void> receiving = CompletableFuture.runAsync(() -> connections[0].onText(socket, frame, true));
+        assertThat(frame.reading.await(900, TimeUnit.MILLISECONDS)).isTrue();
+
+        CompletableFuture<Long> received = CompletableFuture.supplyAsync(() -> {
+            try {
+                run.finishCollecting(List.of(connections));
+                return run.judge(stored, 2).verdict().received();
+            } catch (InterruptedException ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
+        assertThatThrownBy(() -> received.get(2, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+        frame.release.countDown();
+
+        assertThat(received.get(5, TimeUnit.SECONDS)).isEqualTo(1);
+        receiving.join();
+    }
+
+    @Test
+    void runThatWouldOutliveItsAccessTokensIsRefused() {
+        Instant now = Instant.parse("2026-12-17T00:00:00Z");
+        long needed = new Spec(2, 10, 0, 60, 180, 10).secondsWithTokens();
+        assertThat(needed).isGreaterThanOrEqualTo(250);
+
+        assertThatCode(() -> LoadSession.requireTokens(now.plusSeconds(needed), now, needed)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> LoadSession.requireTokens(now.plusSeconds(needed - 1), now, needed))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("Access Token");
     }
 
     @ParameterizedTest

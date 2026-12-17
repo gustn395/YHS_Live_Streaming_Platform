@@ -3,12 +3,17 @@ package chatload;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -38,10 +43,33 @@ class ServerProcessTest {
     }
 
     @Test
+    void logFileFailureIsReportedAsTheCause() throws Exception {
+        Path directory = Files.createDirectories(LOGS.resolve("log-is-a-directory"));
+
+        assertThatThrownBy(() -> ServerProcess.start(environment, 0, "512m", directory))
+                .isInstanceOf(IllegalStateException.class).hasCauseInstanceOf(IOException.class);
+    }
+
+    @Test
+    void environmentIsNotClearedWhileItsServerIsStillAlive() {
+        ServerProcess server = ServerProcess.start(environment, 0, "512m", LOGS.resolve("alive.log"));
+        try {
+            environment.member("kept");
+            assertThatThrownBy(environment::reset).isInstanceOf(IllegalStateException.class).hasMessageContaining("서버");
+            assertThatThrownBy(() -> environment.member("kept")).isInstanceOf(IllegalStateException.class); // 그대로 있다
+        } finally {
+            server.kill();
+        }
+        environment.reset();
+    }
+
+    @Test
     void personalErrorFromTheServerIsCountedByTheConsistencyRun() throws Exception {
         ConsistencyRun run = new ConsistencyRun(0);
         try (LoadSession session = new LoadSession(environment, 0, 1, LOGS.resolve("personal-error.log"))) {
             session.open(1, run, connection -> connection.subscribe("e", "/user/queue/errors"));
+            assertThat(Duration.between(Instant.now(), session.tokensExpireAt())) // 서버가 실제로 발급한 만료 시각
+                    .isBetween(Duration.ofMinutes(13), Duration.ofMinutes(15));
             Thread.sleep(1_000);
             session.connections.get(0).chat(environment.liveBroadcast(session.owner),
                     "{\"clientMessageId\":\"" + UUID.randomUUID() + "\",\"content\":\" \"}", nanos -> { });
@@ -49,6 +77,17 @@ class ServerProcessTest {
                 Thread.sleep(100);
             }
             assertThat(run.failures()).isEqualTo(1);
+        }
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch) {
+        while (true) {
+            try {
+                latch.await();
+                return;
+            } catch (InterruptedException ignored) {
+                // 계속 기다린다
+            }
         }
     }
 
@@ -65,13 +104,26 @@ class ServerProcessTest {
             }
         };
         try (LoadSession session = new LoadSession(environment, 0, 0, LOGS.resolve("batch.log"))) {
+            CountDownLatch openedLate = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            long start = System.nanoTime();
             assertThatThrownBy(() -> session.open(5, ignored, connection -> {
                 opened.add(connection);
                 if (connection.index == 2) {
+                    openedLate.await();
                     throw new IllegalStateException("준비 실패");
                 }
+                if (connection.index == 4) { // 인터럽트를 듣지 않고 실패가 정해진 뒤에 준비를 마친다
+                    openedLate.countDown();
+                    awaitUninterruptibly(release);
+                }
             })).isInstanceOf(IllegalStateException.class).hasMessageContaining("준비 실패");
+            assertThat(System.nanoTime() - start).isLessThan(20_000_000_000L);
+            release.countDown();
 
+            for (int i = 0; i < 50 && opened.stream().anyMatch(StompConnection::isOpen); i++) {
+                Thread.sleep(100);
+            }
             assertThat((Collection<StompConnection>) opened).isNotEmpty().noneMatch(StompConnection::isOpen);
             assertThat(session.connections).isEmpty();
         }

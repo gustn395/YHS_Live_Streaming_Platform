@@ -16,12 +16,13 @@ public final class RunJudge {
      * @param targets 예정한 SEND마다, 본 측정 구간 안에 전송을 실제로 시작했는지. 시작한 것만 대상 SEND다(CH-D058 (2))
      * @param storedRows 예정한 SEND(식별자)마다 DB에 있는 행 수
      * @param deliveriesInWindow 본 측정 구간에 받은 대상 메시지 수신 수(중복 포함)
+     * @param unidentifiedErrors 본 측정 중에 왔지만 어느 SEND의 오류인지 알 수 없는 개인 오류 수
      * @param identityMismatches 같은 대상 SEND가 DB의 messageId와 다른 ID로 전달된 수
      */
     public record Facts(int targetConnections, int targetRate, int measureSeconds, boolean[] targets,
                         int[] storedRows, DeliveryLedger ledger, long deliveriesInWindow, int connectedAtStart,
-                        int warmupDisconnects, int disconnects, long unexpectedErrors, long identityMismatches,
-                        long p95Nanos, long p99Nanos) {
+                        int warmupDisconnects, int disconnects, long unexpectedErrors, long unidentifiedErrors,
+                        long identityMismatches, long p95Nanos, long p99Nanos) {
     }
 
     /**
@@ -83,6 +84,8 @@ public final class RunJudge {
             result = Result.INVALID;
         } else if (!consistent) {
             result = Result.CONSISTENCY_FAILED;
+        } else if (facts.unidentifiedErrors() > 0) { // 확인된 정합성 실패가 먼저다. 실패가 없을 때만 판정 불가로 둔다
+            result = Result.INVALID;
         } else if (!targetReached) {
             result = Result.TARGET_NOT_REACHED;
         } else {

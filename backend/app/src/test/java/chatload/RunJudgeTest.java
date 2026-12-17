@@ -21,6 +21,7 @@ class RunJudgeTest {
     private int warmupDisconnects;
     private int disconnects;
     private long errors;
+    private long unidentified;
     private long mismatches;
     private long p95 = 500_000_000;
     private long p99 = 1_000_000_000;
@@ -53,7 +54,7 @@ class RunJudgeTest {
 
     private Verdict judge() {
         return RunJudge.judge(new Facts(CONNECTIONS, 10, 10, targets, stored, ledger, deliveries, connectedAtStart,
-                warmupDisconnects, disconnects, errors, mismatches, p95, p99));
+                warmupDisconnects, disconnects, errors, unidentified, mismatches, p95, p99));
     }
 
     @Test
@@ -145,7 +146,7 @@ class RunJudgeTest {
 
         DeliveryLedger empty = new DeliveryLedger(CONNECTIONS, MESSAGES);
         Verdict lost = RunJudge.judge(new Facts(CONNECTIONS, 10, 10, targets, stored, oneMissing(empty), deliveries,
-                connectedAtStart, 0, 0, 0, 0, p95, p99)); // 전달 0.5%만 빠져도 실패다
+                connectedAtStart, 0, 0, 0, 0, 0, p95, p99)); // 전달 0.5%만 빠져도 실패다
         assertThat(lost.targetReached()).isTrue();
         assertThat(lost.result()).isEqualTo(Result.CONSISTENCY_FAILED);
     }
@@ -191,6 +192,21 @@ class RunJudgeTest {
         assertThat(judge().result()).isEqualTo(Result.CONSISTENCY_FAILED);
         errors = 0;
         mismatches = 1;
+        assertThat(judge().result()).isEqualTo(Result.CONSISTENCY_FAILED);
+    }
+
+    @Test
+    void unidentifiedErrorIsNotAPassButDoesNotHideAConfirmedConsistencyFailure() {
+        unidentified = 1;
+        everythingArrives();
+        assertThat(judge().result()).isEqualTo(Result.INVALID);
+        deliveries = 100; // 정합성을 확인하지 못했으므로 "정합성은 맞고 목표만 미달"이라고 하지 않는다
+        assertThat(judge().result()).isEqualTo(Result.INVALID);
+
+        stored[3] = 2;
+        assertThat(judge().result()).isEqualTo(Result.CONSISTENCY_FAILED);
+        stored[3] = 1;
+        errors = 1;
         assertThat(judge().result()).isEqualTo(Result.CONSISTENCY_FAILED);
     }
 

@@ -5,16 +5,22 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** 실행 한 번에 쓰는 서버·방송·회원·연결. 실행마다 DB·Redis를 비우고 서버를 새로 띄운다. */
 final class LoadSession implements AutoCloseable {
@@ -23,6 +29,7 @@ final class LoadSession implements AutoCloseable {
     private static final int CONNECTIONS_PER_IP = 50;
     private static final int EXISTING_MESSAGES = 100_000;
     private static final int HTTP_SECONDS = 30;
+    private static final Pattern EXPIRY = Pattern.compile("\"exp\":(\\d+)");
     private static final String CSRF_COOKIE = "XSRF-TOKEN=";
 
     final ServerProcess server;
@@ -59,6 +66,28 @@ final class LoadSession implements AutoCloseable {
         }
     }
 
+    /** 발급받은 Access Token 중 가장 이른 만료 시각({@code exp}). */
+    Instant tokensExpireAt() {
+        return tokens.stream().map(LoadSession::expiresAt).min(Instant::compareTo).orElse(Instant.MAX);
+    }
+
+    private static Instant expiresAt(String token) {
+        Matcher exp = EXPIRY.matcher(new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]),
+                StandardCharsets.UTF_8));
+        if (!exp.find()) {
+            throw new IllegalStateException("Access Token에 만료 시각이 없다");
+        }
+        return Instant.ofEpochSecond(Long.parseLong(exp.group(1)));
+    }
+
+    /** 앞으로 {@code seconds}초 동안 보낼 수 없으면 시작하지 않는다. 토큰을 갱신하지 않으므로 도중에 만료되면 전송이 거부된다. */
+    static void requireTokens(Instant expireAt, Instant now, long seconds) {
+        if (now.plusSeconds(seconds).isAfter(expireAt)) {
+            throw new IllegalStateException("Access Token이 측정 중에 만료된다: 필요 " + seconds + "초, 남은 시간 "
+                    + Duration.between(now, expireAt).toSeconds() + "초");
+        }
+    }
+
     /** 기록이 쌓인 LIVE 방송. */
     long broadcast() {
         long id = environment.liveBroadcast(owner);
@@ -73,19 +102,27 @@ final class LoadSession implements AutoCloseable {
 
     /**
      * 연결을 {@code count}개 열어 {@link #connections}에 더한다. 처음 회원 수만큼은 로그인 연결이고 나머지는 비로그인이다. 한 번에 최대
-     * 32개씩 열고, 하나라도 실패하면 이번에 연 연결을 모두 닫고 예외를 던진다.
+     * 32개씩 열고, 하나라도 실패하면 이번에 연 연결을 모두 닫고 예외를 던진다. 그때까지 준비를 마치지 못한 연결은 준비가 끝나는 대로 닫힌다.
      */
     void open(int count, StompConnection.Listener listener, Step afterConnect) throws Exception {
         ExecutorService opening = Executors.newFixedThreadPool(32, daemon("chatload-open"));
-        List<Future<StompConnection>> opened = new ArrayList<>();
+        List<CompletableFuture<StompConnection>> opened = new ArrayList<>();
         List<StompConnection> ready = new ArrayList<>();
         try {
             int first = connections.size();
             for (int i = 0; i < count; i++) {
                 int index = first + i;
-                opened.add(opening.submit(() -> openOne(index, listener, afterConnect)));
+                CompletableFuture<StompConnection> connection = new CompletableFuture<>();
+                opened.add(connection);
+                opening.execute(() -> {
+                    try {
+                        connection.complete(openOne(index, listener, afterConnect));
+                    } catch (Throwable failed) { // 여기서 전하지 않으면 기다리는 쪽이 끝나지 않는다
+                        connection.completeExceptionally(failed);
+                    }
+                });
             }
-            for (Future<StompConnection> connection : opened) {
+            for (CompletableFuture<StompConnection> connection : opened) {
                 ready.add(connection.get());
             }
             connections.addAll(ready);
@@ -94,21 +131,7 @@ final class LoadSession implements AutoCloseable {
         } finally {
             opening.shutdownNow();
             if (ready.size() < count) {
-                closeOpened(opening, opened);
-            }
-        }
-    }
-
-    private static void closeOpened(ExecutorService opening, List<Future<StompConnection>> opened)
-            throws InterruptedException {
-        opening.awaitTermination(HTTP_SECONDS, TimeUnit.SECONDS); // 여는 중이던 작업은 인터럽트로 끝나고 스스로 닫는다
-        for (Future<StompConnection> connection : opened) {
-            if (connection.isDone()) {
-                try {
-                    connection.get().close();
-                } catch (ExecutionException closedByItself) {
-                    // 준비에 실패한 연결은 여는 작업이 이미 닫았다
-                }
+                opened.forEach(connection -> connection.thenAccept(StompConnection::close));
             }
         }
     }

@@ -9,8 +9,8 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.Instant;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -45,6 +45,11 @@ final class LoadRun implements StompConnection.Listener {
                     Integer.parseInt(parts.group(3)), warmup, measure, collect);
         }
 
+        /** 토큰이 유효해야 하는 시간: 워밍업부터 마지막 SEND까지의 최대 시간에 구간 사이의 자원 조회 몫 10초를 더했다. */
+        long secondsWithTokens() {
+            return 10L + warmup + collect + measure;
+        }
+
         /** 돌아가며 보내는 로그인 연결 수. */
         int senders() {
             return Math.min(MEMBERS, connections);
@@ -58,9 +63,10 @@ final class LoadRun implements StompConnection.Listener {
             + "lockP95Ms,lockP99Ms,lockMaxMs,serverCpuCores,serverHeapMaxMb,serverGcMs,serverInboundQueueMax,"
             + "serverOutboundQueueMax,toolCpuCores,toolHeapMaxMb,toolGcMs,sendLateP99Ms,sendLateMaxMs,postgresCpuCores,"
             + "redisCpuCores,pcCpuMaxPercent,"
-            + "sendsNotStartedInWindow,receivedAfterDeadline,warmupUndeliveredAtStart";
+            + "sendsNotStartedInWindow,receivedAfterDeadline,warmupUndeliveredAtStart,unidentifiedErrors";
 
     private static final int MEMBERS = 100;
+    static final int WARMUP_MESSAGE = -1;
     private static final long WARMUP_SEED = 1;
     private static final long MEASURE_SEED = 2;
     private static final long SECOND = 1_000_000_000L;
@@ -68,11 +74,14 @@ final class LoadRun implements StompConnection.Listener {
     private static final String MESSAGE_ID = "\"messageId\":";
     private static final String PADDING = " 부하 측정용 채팅 메시지입니다. 평범한 길이로 씁니다.";
 
-    private enum Phase { WARMUP, MEASURE, AFTER_DEADLINE }
+    private static final Pattern CLIENT_MESSAGE_ID = Pattern.compile("\"clientMessageId\":\"([0-9a-fA-F-]{36})\"");
+
+    private enum Phase { WARMUP, MEASURE, AFTER_DEADLINE, OUTSIDE_WINDOW, UNIDENTIFIED }
 
     private final Spec spec;
     private final int messages;
-    private final UUID[] ids;
+    /** 보낸 식별자 → 본 측정 메시지 번호. 워밍업 메시지는 {@link #WARMUP_MESSAGE}다. */
+    private final Map<UUID, Integer> sent = new ConcurrentHashMap<>();
     private final AtomicLongArray sentAt;
     /** 메시지마다 처음 받은 messageId. 다른 ID로 또 오면 불일치로 센다. */
     private final AtomicLongArray deliveredId;
@@ -89,6 +98,7 @@ final class LoadRun implements StompConnection.Listener {
     private final AtomicInteger disconnects = new AtomicInteger();
     private final AtomicInteger warmupErrors = new AtomicInteger();
     private final AtomicInteger errors = new AtomicInteger();
+    private final AtomicInteger unidentifiedErrors = new AtomicInteger();
     private final Map<String, Integer> failures = new ConcurrentHashMap<>();
     private volatile Phase phase = Phase.WARMUP;
     private volatile long measureStart;
@@ -98,7 +108,6 @@ final class LoadRun implements StompConnection.Listener {
     LoadRun(Spec spec) {
         this.spec = spec;
         messages = spec.rate() * spec.measure();
-        ids = new UUID[messages];
         sentAt = new AtomicLongArray(messages);
         deliveredId = new AtomicLongArray(messages);
         ledger = new DeliveryLedger(spec.connections(), messages);
@@ -120,6 +129,7 @@ final class LoadRun implements StompConnection.Listener {
                 }
                 connection.subscribeConfirmed("t", topic);
             });
+            LoadSession.requireTokens(session.tokensExpireAt(), Instant.now(), spec.secondsWithTokens());
             warmUp(session, broadcast);
 
             session.server.command("lock-reset");
@@ -129,7 +139,7 @@ final class LoadRun implements StompConnection.Listener {
             long wallStart = measure(session, broadcast);
             long postgresCpu = environment.postgresCpuMicros() - postgresBefore;
             long redisCpu = environment.redisCpuMicros() - redisBefore;
-            waitUntil(deadline);
+            finishCollecting(session.connections);
 
             String[] lock = session.server.command("lock").split(" ");
             String serverSamples = session.server.command("samples");
@@ -144,13 +154,12 @@ final class LoadRun implements StompConnection.Listener {
 
     /** 판정과 그 판정에 쓴 값. 한 번 읽어 고정하고 요약 CSV도 이 값만 쓴다. */
     record Outcome(Verdict verdict, long deliveriesInWindow, long identityMismatches, int disconnects, int errors,
-                   int warmupDisconnects, int warmupErrors, long p50Nanos, long p95Nanos, long p99Nanos, long maxNanos,
+                   int unidentifiedErrors, int warmupDisconnects, int warmupErrors, long p50Nanos, long p95Nanos, long p99Nanos, long maxNanos,
                    long latencyOverflow) {
     }
 
     /**
-     * 수집 마감 뒤에 부른다. 마감 뒤에 온 수신·오류는 기록에 들어가지 않으므로, 마감 전에 온 프레임의 처리만 끝나 있으면 된다(그 사이에 서버 통계
-     * 조회와 DB 대조가 있다).
+     * {@link #finishCollecting} 뒤에 부른다. 마감 뒤에 온 수신·오류는 기록에 들어가지 않으므로 값이 더 바뀌지 않는다.
      */
     Outcome judge(int[] storedRows, int connectedAtStart) {
         boolean[] targets = new boolean[messages];
@@ -161,13 +170,15 @@ final class LoadRun implements StompConnection.Listener {
         long mismatches = identityMismatches.sum();
         int lost = disconnects.get();
         int failed = errors.get();
+        int unidentified = unidentifiedErrors.get();
         int warmupLost = warmupDisconnects.get();
         long p95 = latency.percentileNanos(95);
         long p99 = latency.percentileNanos(99);
         Verdict verdict = RunJudge.judge(new Facts(spec.connections(), spec.rate(), spec.measure(), targets, storedRows,
-                ledger, deliveries, connectedAtStart, warmupLost, lost, failed, mismatches, p95, p99));
-        return new Outcome(verdict, deliveries, mismatches, lost, failed, warmupLost, warmupErrors.get(),
-                latency.percentileNanos(50), p95, p99, latency.maxNanos(), latency.overflowCount());
+                ledger, deliveries, connectedAtStart, warmupLost, lost, failed,
+                unidentified, mismatches, p95, p99));
+        return new Outcome(verdict, deliveries, mismatches, lost, failed, unidentified, warmupLost,
+                warmupErrors.get(), latency.percentileNanos(50), p95, p99, latency.maxNanos(), latency.overflowCount());
     }
 
     // ---- 전송 ----
@@ -176,7 +187,9 @@ final class LoadRun implements StompConnection.Listener {
         long start = System.nanoTime() + SECOND;
         for (Send send : SendSchedule.create(spec.rate(), spec.warmup(), spec.senders(), WARMUP_SEED)) {
             waitUntil(start + send.offsetNanos());
-            session.connections.get(send.sender()).chat(broadcast, body(UUID.randomUUID(), "[w]"), nanos -> { });
+            UUID id = UUID.randomUUID();
+            sent(id, WARMUP_MESSAGE);
+            session.connections.get(send.sender()).chat(broadcast, body(id, "[w]"), nanos -> { });
         }
         waitUntil(start + spec.warmup() * SECOND);
         // 워밍업의 서버 처리가 본 측정에 섞이지 않게 전달이 끝나기를 기다린다. 밀린 서버는 수집 시간까지만
@@ -199,8 +212,9 @@ final class LoadRun implements StompConnection.Listener {
         long wallStart = System.currentTimeMillis() + 200;
         for (int i = 0; i < schedule.size(); i++) {
             Send send = schedule.get(i);
-            ids[i] = UUID.randomUUID();
-            String body = body(ids[i], "[m-" + i + "]");
+            UUID id = UUID.randomUUID();
+            sent(id, i);
+            String body = body(id, "[m-" + i + "]");
             long due = measureStart + send.offsetNanos();
             waitUntil(due);
             int message = i;
@@ -208,6 +222,12 @@ final class LoadRun implements StompConnection.Listener {
         }
         waitUntil(windowEnd);
         return wallStart;
+    }
+
+    /** 수집 마감까지 기다리고, 마감 전에 온 수신의 처리가 모두 끝나면 돌아온다. 이 뒤의 수신은 마감 뒤의 것이라 판정을 바꾸지 않는다. */
+    void finishCollecting(List<StompConnection> connections) throws InterruptedException {
+        waitUntil(deadline + 1);
+        connections.forEach(StompConnection::finishReceiving);
     }
 
     void begin(long start) {
@@ -221,6 +241,11 @@ final class LoadRun implements StompConnection.Listener {
     private boolean isTarget(int message) {
         long started = sentAt.get(message);
         return started != 0 && started - windowEnd < 0;
+    }
+
+    /** 보내기 전에 적어 둔다. 개인 오류가 오면 어느 메시지의 오류인지 여기서 찾는다. */
+    void sent(UUID id, int message) {
+        sent.put(id, message);
     }
 
     /** 연결이 이 메시지를 실제로 보내기 시작했다. */
@@ -256,8 +281,8 @@ final class LoadRun implements StompConnection.Listener {
     public void message(StompConnection connection, CharSequence frame, long nanos) {
         int content = indexOf(frame, CONTENT, 0);
         if (content < 0) { // 개인 오류 큐
-            failure(false, frame.toString().lines().reduce((head, last) -> last).orElse("")
-                    .replaceAll("\"clientMessageId\":\"[^\"]*\"", ""), nanos);
+            String error = frame.toString().lines().reduce((head, last) -> last).orElse("");
+            failure(false, CLIENT_MESSAGE_ID.matcher(error).replaceAll(""), phaseOf(error, nanos));
             return;
         }
         int marker = content + CONTENT.length();
@@ -284,16 +309,38 @@ final class LoadRun implements StompConnection.Listener {
 
     @Override
     public void failure(StompConnection connection, boolean disconnected, String detail) {
-        failure(disconnected, detail, System.nanoTime());
+        failure(disconnected, detail, phaseAt(System.nanoTime()));
     }
 
-    private void failure(boolean disconnected, String detail, long nanos) {
-        Phase now = phase == Phase.MEASURE && nanos - deadline > 0 ? Phase.AFTER_DEADLINE : phase;
-        failures.merge(now + " " + detail, 1, Integer::sum);
-        if (now == Phase.MEASURE) {
+    private Phase phaseAt(long nanos) {
+        return phase == Phase.MEASURE && nanos - deadline > 0 ? Phase.AFTER_DEADLINE : phase;
+    }
+
+    /** 개인 오류는 그 SEND의 구간에 넣는다. 본 측정 중에 왔는데 보낸 메시지를 찾을 수 없으면 식별 불가로 따로 센다. */
+    private Phase phaseOf(String error, long nanos) {
+        Phase arrived = phaseAt(nanos);
+        if (arrived != Phase.MEASURE) {
+            return arrived;
+        }
+        Matcher id = CLIENT_MESSAGE_ID.matcher(error);
+        Integer message = id.find() ? sent.get(UUID.fromString(id.group(1))) : null;
+        if (message == null) {
+            return Phase.UNIDENTIFIED;
+        }
+        if (message == WARMUP_MESSAGE) {
+            return Phase.WARMUP;
+        }
+        return isTarget(message) ? Phase.MEASURE : Phase.OUTSIDE_WINDOW;
+    }
+
+    private void failure(boolean disconnected, String detail, Phase of) {
+        failures.merge(of + " " + detail, 1, Integer::sum);
+        if (of == Phase.MEASURE) {
             (disconnected ? disconnects : errors).incrementAndGet();
-        } else if (now == Phase.WARMUP) {
+        } else if (of == Phase.WARMUP) {
             (disconnected ? warmupDisconnects : warmupErrors).incrementAndGet();
+        } else if (of == Phase.UNIDENTIFIED) {
+            unidentifiedErrors.incrementAndGet();
         }
     }
 
@@ -335,17 +382,13 @@ final class LoadRun implements StompConnection.Listener {
 
     /** 예정한 SEND마다 DB 행 수를 센다. 전달된 messageId가 DB와 다르거나, 보낸 적 없는 식별자의 행이 있으면 불일치로 센다. */
     private int[] verifyStorage(LoadEnvironment environment, long broadcast) throws Exception {
-        Map<UUID, Integer> index = new HashMap<>();
-        for (int i = 0; i < messages; i++) {
-            index.put(ids[i], i);
-        }
         int[] rows = new int[messages];
         try (Connection db = environment.connect(); PreparedStatement sql = db.prepareStatement("SELECT id, "
                 + "client_message_id, content FROM chat_messages WHERE broadcast_id = ? AND content LIKE '[m-%'")) {
             sql.setLong(1, broadcast);
             try (ResultSet row = sql.executeQuery()) {
                 while (row.next()) {
-                    Integer message = index.get(row.getObject(2, UUID.class));
+                    Integer message = sent.get(row.getObject(2, UUID.class));
                     if (message == null || !row.getString(3).startsWith("[m-" + message + "]")) {
                         identityMismatches.increment();
                         continue;
@@ -400,7 +443,8 @@ final class LoadRun implements StompConnection.Listener {
                 server.gcMillis(), server.inboundMax(), server.outboundMax(), tool.cores(), tool.heapMaxMb(),
                 tool.gcMillis(), millis(lateness.percentileNanos(99)), millis(lateness.maxNanos()),
                 postgresCpu / 1e6 / seconds, redisCpu / 1e6 / seconds, Math.max(server.pcCpuMax(), tool.pcCpuMax()),
-                v.notStarted(), afterDeadline.sum(), warmupExpected() - warmupDeliveredAtStart};
+                v.notStarted(), afterDeadline.sum(), warmupExpected() - warmupDeliveredAtStart,
+                o.unidentifiedErrors()};
         StringBuilder line = new StringBuilder();
         for (Object value : values) {
             line.append(line.isEmpty() ? "" : ",")

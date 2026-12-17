@@ -3,9 +3,16 @@ package chatload;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.Socket;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.Collections;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -58,6 +65,48 @@ class LoadEnvironmentTest {
 
         assertThatThrownBy(() -> environment.redis("INCR", LoadEnvironment.REDIS_MARKER))
                 .isInstanceOf(IllegalStateException.class); // 서버가 오류로 답한 명령
+    }
+
+    /** Lua도 앞 명령을 되돌리지 않는다. 비운 뒤 표지를 적지 못한 환경은 다시 쓰지 않아야 한다. */
+    @Test
+    void environmentWhoseMarkerWasLostDuringResetIsNotReused() throws Exception {
+        environment.redis("ACL", "SETUSER", "default", "-set");
+        assertThatThrownBy(environment::reset).isInstanceOf(IllegalStateException.class);
+        environment.redis("ACL", "SETUSER", "default", "+set");
+        assertThat(environment.redis("EXISTS", LoadEnvironment.REDIS_MARKER)).isEqualTo("0");
+
+        seed();
+        assertThatThrownBy(environment::reset).isInstanceOf(IllegalStateException.class).hasMessageContaining("표지");
+        assertDataKept();
+    }
+
+    /** 초기화는 서버가 한 번에 실행하는 명령 하나다. 비우기와 표지 사이에서 도구가 멈춰도 표지가 빠지지 않는다. */
+    @Test
+    void resetClearsRedisAndWritesTheMarkerInOneCommand() {
+        environment.redis("CONFIG", "RESETSTAT");
+        environment.reset();
+
+        assertThat(environment.redis("INFO", "commandstats")).contains("cmdstat_eval:calls=1");
+        assertThat(environment.redis("EXISTS", LoadEnvironment.REDIS_MARKER)).isEqualTo("1");
+    }
+
+    @Test
+    void redisIsReachableOnlyFromThisMachine() throws Exception {
+        int port = Integer.parseInt(environment.serverVariables().get("SPRING_DATA_REDIS_PORT"));
+        try (Socket local = new Socket()) {
+            local.connect(new InetSocketAddress("127.0.0.1", port), 2_000);
+        }
+        for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            for (InetAddress address : Collections.list(network.getInetAddresses())) {
+                if (address instanceof Inet4Address && !address.isLoopbackAddress() && network.isUp()) {
+                    assertThatThrownBy(() -> {
+                        try (Socket other = new Socket()) {
+                            other.connect(new InetSocketAddress(address, port), 2_000);
+                        }
+                    }).isInstanceOf(IOException.class);
+                }
+            }
+        }
     }
 
     private void seed() throws Exception {
