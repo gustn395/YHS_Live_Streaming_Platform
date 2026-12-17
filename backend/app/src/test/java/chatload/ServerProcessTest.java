@@ -17,6 +17,7 @@ import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -113,20 +114,29 @@ class ServerProcessTest {
         try (LoadSession session = new LoadSession(environment, 0, 0, LOGS.resolve("batch.log"))) {
             CountDownLatch openedLate = new CountDownLatch(1);
             CountDownLatch release = new CountDownLatch(1);
+            IllegalStateException expected = new IllegalStateException("2번 준비 실패");
             long start = System.nanoTime();
-            assertThatThrownBy(() -> session.open(5, ignored, connection -> {
-                opened.add(connection);
-                if (connection.index == 2) {
-                    openedLate.await();
-                    throw new IllegalStateException("준비 실패");
-                }
-                if (connection.index == 4) { // 인터럽트를 듣지 않고 실패가 정해진 뒤에 준비를 마친다
-                    openedLate.countDown();
-                    awaitUninterruptibly(release);
-                }
-            })).isInstanceOf(IllegalStateException.class).hasMessageContaining("준비 실패");
-            assertThat(System.nanoTime() - start).isLessThan(20_000_000_000L);
-            release.countDown();
+            try {
+                assertThatThrownBy(() -> session.open(5, ignored, connection -> {
+                    opened.add(connection);
+                    if (connection.index == 2) {
+                        if (!openedLate.await(10, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("4번 연결이 준비를 시작하지 않았다");
+                        }
+                        throw expected;
+                    }
+                    if (connection.index == 4) { // 인터럽트를 듣지 않고 실패가 정해진 뒤에 준비를 마친다
+                        openedLate.countDown();
+                        awaitUninterruptibly(release);
+                    }
+                })).isInstanceOf(IllegalStateException.class).hasMessageContaining("연결 준비 실패")
+                        .cause().isSameAs(expected);
+                assertThat(System.nanoTime() - start).isLessThan(20_000_000_000L);
+                assertThat(opened).as("늦게 준비를 마치는 연결도 정리 대상이다")
+                        .anyMatch(connection -> connection.index == 4);
+            } finally {
+                release.countDown();
+            }
 
             for (int i = 0; i < 50 && opened.stream().anyMatch(StompConnection::isOpen); i++) {
                 Thread.sleep(100);
