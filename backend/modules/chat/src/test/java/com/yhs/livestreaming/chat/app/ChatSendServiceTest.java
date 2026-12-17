@@ -68,8 +68,11 @@ class ChatSendServiceTest {
     };
     private final PlatformTransactionManager transactions = new RecordingTransactionManager(events);
     private final RecordingRateLimiter limiter = new RecordingRateLimiter(events);
+    private int pendingDeliveries;
+    private final ChatSendOverloadPolicy overload = new ChatSendOverloadPolicy(() -> pendingDeliveries,
+            new ChatOutboundProperties(5, 10, null), Clock.fixed(NOW, ZoneOffset.UTC));
     private final ChatSendService service = new ChatSendService(repository, broadcasts, members, publisher, limiter,
-            transactions, Clock.fixed(NOW, ZoneOffset.UTC));
+            overload, transactions, Clock.fixed(NOW, ZoneOffset.UTC));
 
     private ListAppender<ILoggingEvent> logs;
 
@@ -171,7 +174,7 @@ class ChatSendServiceTest {
             throw new IllegalStateException("broker failed for 비밀본문");
         };
         ChatSendService withFailingPublisher = new ChatSendService(repository, broadcasts, members, failing, limiter,
-                transactions, Clock.fixed(NOW, ZoneOffset.UTC));
+                overload, transactions, Clock.fixed(NOW, ZoneOffset.UTC));
 
         ChatSendResult result = withFailingPublisher.send(command("비밀본문"));
 
@@ -323,6 +326,44 @@ class ChatSendServiceTest {
         assertThat(ChatErrorCode.MESSAGE_ID_CONFLICT.code()).isEqualTo("CHAT_MESSAGE_ID_CONFLICT");
         assertThat(ChatErrorCode.SEND_BUSY.code()).isEqualTo("CHAT_SEND_BUSY");
         assertThat(CommonErrorCode.INVALID_INPUT.code()).isEqualTo("COMMON_INVALID_INPUT");
+    }
+
+    // ---- 서버 과부하 (CH-T052, CH-D062·CH-D063) ----
+
+    @Test
+    void overloadIsCheckedBeforeRateLimitAndStorage() {
+        pendingDeliveries = 5;
+
+        assertRejected(command("hi"), "CHAT_SEND_BUSY");
+        assertThat(events).isEmpty(); // 전송 횟수를 세지 않고 DB·전파도 쓰지 않는다
+        assertThat(published).isEmpty();
+    }
+
+    @Test
+    void belowOverloadThresholdSendsNormally() {
+        pendingDeliveries = 4;
+
+        assertThat(service.send(command("hi"))).isEqualTo(ChatSendResult.SENT);
+        assertThat(events).startsWith("limit", "begin");
+    }
+
+    @Test
+    void invalidContentIsReportedEvenWhenOverloaded() {
+        pendingDeliveries = 5;
+
+        assertRejected(command(" "), "COMMON_INVALID_INPUT");
+        assertThat(events).isEmpty();
+    }
+
+    @Test
+    void retryOfStoredMessageIsAlsoRejectedWhileOverloadedAndSucceedsAfterwards() { // CH-D063 (2)
+        givenExisting(stored(BROADCAST, "hi"));
+        pendingDeliveries = 5;
+        assertRejected(command("hi"), "CHAT_SEND_BUSY");
+
+        pendingDeliveries = 0;
+        assertThat(service.send(command("hi"))).isEqualTo(ChatSendResult.DUPLICATE);
+        assertThat(published).isEmpty();
     }
 
     // ---- 전송 제한 (CH-T020, CH-D025~CH-D027) ----

@@ -55,12 +55,15 @@ dependencies {
     testImplementation("org.springframework.security:spring-security-oauth2-jose")
     // 채팅 WebSocket 통합 테스트(CH-D019 (2)): 서버 쪽 Topic 발행(SimpMessagingTemplate)·인바운드 채널 확인. 런타임은 chat 모듈이 가져온다
     testImplementation("org.springframework:spring-messaging")
+    // 느린 연결의 쓰기를 멈추는 세션 대역(CH-T052). spring-messaging처럼 컴파일에만 필요하고 런타임은 chat 모듈이 가져온다
+    testImplementation("org.springframework:spring-websocket")
     // 모듈 경계 검사(G-D015): 다른 모듈은 member.app.api만 참조, global은 도메인 모듈을 참조하지 않음
     testImplementation(libs.archunit.junit5)
 
     // 부하 측정 도구: 측정 전용 PostgreSQL·Redis 컨테이너, 브로커 조회 캐시·구독 확인(CH-D059). test는 판정 코드와 서버 실행기를 쓴다
     "loadTestImplementation"("org.testcontainers:testcontainers-postgresql")
     "loadTestImplementation"("org.springframework:spring-messaging")
+    "loadTestImplementation"("org.springframework:spring-websocket") // 서버가 한도 초과로 끊은 연결 수(CH-D065)
     testImplementation(loadTest.output)
 
     // 외부 Tomcat에 배포할 때 컨테이너가 제공하는 런타임은 plain WAR에서 빠지도록 providedRuntime으로 둔다.

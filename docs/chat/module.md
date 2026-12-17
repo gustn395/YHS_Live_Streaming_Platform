@@ -67,7 +67,7 @@
 ## 2. As-Is
 
 2026-12-16 CH-W14(CH-BE-13, Issue #180) 코드 기준. 기록 조회 REST(이전·이후 방향), 채팅 Topic 구독 등록 확인, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
-오류), 회원 단위 전송 제한(Redis), 방송 이벤트 소비와 상태·삭제 알림, 메시지 논리 삭제와 삭제 알림, 채팅 접속자 수 집계·조회(Redis), 만료 메시지 물리 삭제, 연결당 구독·IP별 연결 제한이 있다.
+오류), 회원 단위 전송 제한(Redis), 방송 이벤트 소비와 상태·삭제 알림, 메시지 논리 삭제와 삭제 알림, 채팅 접속자 수 집계·조회(Redis), 만료 메시지 물리 삭제, 연결당 구독·IP별 연결 제한, outbound 과부하 보호가 있다.
 
 - 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`(공개 계약만), springdoc,
   `spring-boot-starter-websocket`·`spring-security-messaging`(CH-BE-03), `spring-boot-starter-data-redis`(전송 제한 CH-BE-05, member와 같은 Redis 연결), 테스트용 data-jpa-test·Testcontainers PostgreSQL·Flyway(streaming과 같은 묶음).
@@ -81,21 +81,21 @@
   BROADCAST_NOT_LIVE·MESSAGE_ID_CONFLICT·SEND_BUSY, 뒤의 셋은 STOMP 개인 오류 code로만 쓴다),
   메시지 전송(아래 "메시지 전송": `ChatSendService`·`ChatSendCommand`·`ChatSendResult`·`ChatSendRejectedException`, 발행 포트
   `ChatMessagePublisher`, 저장소 포트 예외 `ChatMessageLockTimeoutException`·`ChatMessageIdConflictException`, `ChatMessageProperties`),
-  전송 제한(아래 "전송 제한": 포트 `ChatSendRateLimiter`·`ChatSendRateLimitUnavailableException`, `ChatRateLimitProperties`), 방송 상태 알림(아래 "방송 상태 알림": 포트 `ChatBroadcastNoticePublisher`), 메시지 삭제(아래 "메시지 삭제": `ChatDeleteService`, 포트 `ChatDeletionPublisher`), 접속자 수(아래 "접속 상태·접속자 수"),
+  전송 제한(아래 "전송 제한": 포트 `ChatSendRateLimiter`·`ChatSendRateLimitUnavailableException`, `ChatRateLimitProperties`), outbound 과부하 보호(아래 "outbound 과부하 보호": 포트 `ChatDeliveryBacklog`, `ChatSendOverloadPolicy`·`ChatOutboundProperties`), 방송 상태 알림(아래 "방송 상태 알림": 포트 `ChatBroadcastNoticePublisher`), 메시지 삭제(아래 "메시지 삭제": `ChatDeleteService`, 포트 `ChatDeletionPublisher`), 접속자 수(아래 "접속 상태·접속자 수"),
   `ChatRetentionProperties`(`chat.retention.period`, 기본 30일, 0 이하 기동 실패, 만료 기준 계산 `expiryCutoff(now)`, [CH-D013](decisions.md#1-확정-결정)), 만료 삭제(아래 "만료 삭제": `ChatRetentionCleanupService`·`ChatRetentionCleanupProperties`),
   `ChatSubscriptionService`(구독 대상 확인: `findStatus`가 있으면 구독 가능, 상태 무관, [CH-D017](decisions.md#1-확정-결정) (1)).
 - in: `ApiV1ChatController`·`ApiV1ChatSpec`(Tag Chat)·`dto`(`ChatHistoryResponse`·`ChatMessageResponse`·`ChatConnectionCountResponse`), `ChatPublicEndpoints`
   (`GET /api/v1/broadcasts/{id:\d+}/chats`·`GET /api/v1/broadcasts/{id:\d+}/chats/connections`와 WebSocket 핸드셰이크 `GET /ws/chat`만 공개), `ChatBroadcastEventListener`(방송 이벤트 소비), `ChatRetentionCleanupRunner`(만료 삭제 예약), `ChatOpenApiConfig`(삭제 Spec의 보안 요구사항을 "쿠키 그리고 CSRF"로 합침).
 - in/websocket: 아래 "WebSocket 연결·인증·인가"와 "메시지 전송"(`ChatSendController`·`ChatSendRequest`·`ChatPersonalErrorSender`).
-- out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`, Topic 발행 `StompChatMessagePublisher`·`StompChatBroadcastNoticePublisher`·`StompChatDeletionPublisher`(봉투 `ChatTopicEvent`), 전송 제한 `RedisChatSendRateLimiter`(Lua `resources/redis/chat/send_rate_limit.lua`). 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
+- out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`, Topic 발행 `StompChatMessagePublisher`·`StompChatBroadcastNoticePublisher`·`StompChatDeletionPublisher`(봉투 `ChatTopicEvent`), 전송 제한 `RedisChatSendRateLimiter`(Lua `resources/redis/chat/send_rate_limit.lua`), outbound 대기 작업 수 `OutboundChannelBacklog`. 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
   방향별 JPQL 메서드 3개(`findLatestVisible`·`findVisibleBefore`, 오름차순 `findVisibleAfter`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
 - 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`·
-  `ChatSendServiceTest`·`ChatDeleteServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`·`ChatPresencePropertiesTest`·`ChatPresenceTrackerTest`·`ChatPresenceSynchronizerTest`·`ChatPresenceServiceTest`·`ChatRetentionCleanupPropertiesTest`·`ChatRetentionCleanupServiceTest`), in 단위(`ChatRetentionCleanupRunnerTest`·`ChatBroadcastEventListenerTest`·`ChatPresenceBroadcastListenerTest`·`ChatPresenceRefreshSchedulerTest`), out 단위(`RedisChatSendRateLimiterTest`), Redis(`RedisChatSendRateLimitScriptTest`·`RedisChatPresenceStoreTest`),
+  `ChatSendServiceTest`·`ChatDeleteServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`·`ChatOutboundPropertiesTest`·`ChatSendOverloadPolicyTest`·`ChatPresencePropertiesTest`·`ChatPresenceTrackerTest`·`ChatPresenceSynchronizerTest`·`ChatPresenceServiceTest`·`ChatRetentionCleanupPropertiesTest`·`ChatRetentionCleanupServiceTest`), in 단위(`ChatRetentionCleanupRunnerTest`·`ChatBroadcastEventListenerTest`·`ChatPresenceBroadcastListenerTest`·`ChatPresenceRefreshSchedulerTest`), out 단위(`RedisChatSendRateLimiterTest`·`OutboundChannelBacklogTest`), Redis(`RedisChatSendRateLimitScriptTest`·`RedisChatPresenceStoreTest`),
   PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`·
   `ChatMessageSendFailureIntegrationTest`·`ChatMessageConcurrentConflictIntegrationTest`·`ChatRetentionCleanupPersistenceTest`·`ChatMessageExpiryPlanTest`),
   app 통합(`chat.ChatRetentionCleanupIntegrationTest`·`chat.ChatRetentionCleanupIsolationIntegrationTest`·`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
   `ChatOriginHandshakeInterceptorTest`·`ChatMessageAuthorizationManagerTest`·`ChatSendAuthenticationCheckTest`·`ChatStompErrorHandlerTest`·`ChatSubscriptionReceiptInterceptorTest`·`ChatPresenceInterceptorTest`·`ChatPresenceSessionListenerTest`·`ChatConnectionLimiterTest`·`ChatConnectionLimitInterceptorTest`·`ChatConnectionSlotHandlerTest`·`ChatLimitWarningsTest`), 실제 Tomcat(`ChatConnectionSlotServerTest`),
-  app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`·
+  app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatOutboundOverloadIntegrationTest`·`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`·
   `chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`·`chat.ChatSendRateLimitIntegrationTest`·`chat.ChatBroadcastEventIntegrationTest`·`chat.ChatMessageDeleteIntegrationTest`·`chat.ChatReconnectRecoveryIntegrationTest`·`chat.ChatPresenceIntegrationTest`·`chat.ChatPresenceOutageIntegrationTest`·`chat.ChatConnectionLimitIntegrationTest`·`chat.ChatConnectionLimitUntrustedProxyIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
 
 **WebSocket 연결·인증·인가([CH-D015](decisions.md#1-확정-결정)~[CH-D017](decisions.md#1-확정-결정), CH-BE-03 ④ 설계 세부)**
@@ -200,7 +200,7 @@
   `simpSessionId`가 같으면 `DefaultUserDestinationResolver`가 그 세션 하나(`/queue/errors-user{sessionId}`)로 보낸다(DQ1, spring-messaging 7.0.11
   바이트코드와 app 통합 테스트로 확인). Principal 이름은 `AuthenticatedMember` record 문자열이라 memberId로는 대상을 찾을 수 없다.
 - `ChatSendService`(DQ3): 이미 트랜잭션 안에서 부르면 `IllegalTransactionStateException`. 본문을 먼저 `MessageContent.of`로 정규화·검증(위반은
-  `COMMON_INVALID_INPUT`, 저장소·전송 제한을 부르지 않음)하고, 전송 제한(아래)을 통과한 뒤 `TransactionTemplate`으로 잠금 → 멱등 조회(같으면 조용한 성공 `DUPLICATE`, 다르면
+  `COMMON_INVALID_INPUT`, 저장소·전송 제한을 부르지 않음)하고, 서버 과부하 판정(아래 "outbound 과부하 보호")과 전송 제한(아래)을 통과한 뒤 `TransactionTemplate`으로 잠금 → 멱등 조회(같으면 조용한 성공 `DUPLICATE`, 다르면
   `CHAT_MESSAGE_ID_CONFLICT`) → `findStatus`(없음·삭제 `BROADCAST_NOT_FOUND`, LIVE 아님 `CHAT_BROADCAST_NOT_LIVE`) → `append`(`clock.instant()`).
   잠금 초과·멱등 키 제약 위반은 롤백 뒤 `CHAT_SEND_BUSY`(WARN, broadcastId만)·`CHAT_MESSAGE_ID_CONFLICT`. 커밋 뒤 닉네임을 `MemberQueryApi.findById`로
   찾아 `ChatMessagePublisher`로 보낸다. 닉네임 없음·발행 실패는 `SENT`로 끝내고 WARN 1건(broadcastId·messageId만, 예외 미첨부)을 남긴다.
@@ -209,7 +209,7 @@
 
 **전송 제한([CH-D025](decisions.md#1-확정-결정)~[CH-D027](decisions.md#1-확정-결정), CH-BE-05 ④ 설계 세부 DQ1·DQ2)**
 
-- `ChatSendService.acquireSendQuota`: 본문 검증 뒤, 트랜잭션·저장 잠금 전에 `ChatSendRateLimiter.tryAcquire(senderId)`를 한 번 부른다. false면
+- `ChatSendService.acquireSendQuota`: 본문 검증과 과부하 판정 뒤, 트랜잭션·저장 잠금 전에 `ChatSendRateLimiter.tryAcquire(senderId)`를 한 번 부른다. false면
   `COMMON_TOO_MANY_REQUESTS`, `ChatSendRateLimitUnavailableException`이면 WARN 1건(memberId·broadcastId·실패 종류, 예외 미첨부) 뒤
   `COMMON_RATE_LIMIT_UNAVAILABLE`. 둘 다 `ChatSendRejectedException`이라 컨트롤러가 개인 오류로 보낸다(연결 유지). 재호출·차감 복구 연산은 없다.
 - `ChatSendRateLimiter`(app 포트): `tryAcquire(long memberId)` 하나이고 시각 인자가 없다.
@@ -306,11 +306,22 @@
 - 한계: heartbeat를 협상하지 않은 클라이언트가 조용히 사라지면 서버가 끊김을 알 때까지 자리가 남는다. 자리를 확보한 뒤 핸드셰이크 처리 중에 `Error`(예: 메모리 부족)가 나면
   Spring이 완료를 알리지 않아 그 자리는 재시작까지 남는다(코드로 확인, 재현하지 않음).
 
+**outbound 과부하 보호([CH-D062](decisions.md#1-확정-결정)~[CH-D064](decisions.md#1-확정-결정), CH-BE-14)**
+
+- 설정 `ChatOutboundProperties`(`chat.outbound.*`): `send-reject-threshold`(50,000)·`queue-capacity`(100,000)·`session-buffer-size`(128KB). 거부 기준이 1 미만이거나 상한 이상, 버퍼가 1byte 미만이거나
+  int 범위를 넘으면 기동 실패. 버퍼 단위를 생략하면 byte다.
+- SEND 거부: `ChatSendService`가 본문 검증 뒤, 전송 제한 앞에서 `ChatSendOverloadPolicy`(app)에 묻는다. 정책은 포트 `ChatDeliveryBacklog`(app)가 주는 대기 작업 수만 보고 Spring 실행기를 모른다.
+  거부 WARN은 60초에 한 번, 사유와 억제 건수만 남긴다.
+- 실행기: `ChatWebSocketConfig.configureClientOutboundChannel`이 전용 `ThreadPoolTaskExecutor`를 등록한다(스레드 CPU×2로 고정, Spring 기본값과 같은 수). 대기열이 가득 차면 실행기가 거부하고, 채널이
+  그 거부를 받아 부른 스레드에서 바로 보낸다. 대기열만 제한하면 최대 스레드 수가 무제한이라 스레드가 계속 늘어난다.
+- 기동 검증: Spring Boot는 공용 `applicationTaskExecutor`가 있으면 채널 실행기를 그것으로 바꾸고, 그때 `taskExecutor()`로 준 상한은 오류 없이 무시된다. 그래서 실행기를 직접 등록하고,
+  `OutboundChannelBacklog`(out)가 기동할 때 자신이 읽는 실행기가 채널의 실행기인지, 대기열 용량이 설정과 같은지, 최대 스레드 수가 기본 수와 같은지 확인한다. 다르면 기동 실패.
+- 느린 연결: 버퍼 한도나 전송 시간 10초(내부 상수)를 넘으면 Spring이 4500으로 닫는다. 한도 검사는 다음 프레임을 보낼 때 하므로 보낼 것이 없으면 늦게 끊길 수 있다.
+- 한계: 거부 판정과 저장 사이에 다른 작업이 들어올 수 있어 거부 기준은 대기 수의 엄격한 상한이 아니다. 최종 상한에서는 직접 보낸 프레임이 대기열의 앞선 프레임보다 먼저 도착할 수 있다.
+
 **알려진 결함(CH-BE-11 측정, 수정 전)**
 
-- outbound 대기열에 상한이 없다: 구독자에게 보낼 프레임은 Spring 기본 `clientOutboundChannel` 실행기에 쌓이고, 이 모듈은 크기를 정하지 않는다. 전달이 밀리면 힙을 다 쓸 때까지
-  늘어나 전송·저장·Redis 호출까지 멈춘다. 근거는 [regression-log.md](regression-log.md) 2.3절, 후속은 CH-BE-14([CH-D061](decisions.md#1-확정-결정)).
-- 접속자 수를 실제보다 많게 셀 수 있다: 같은 구독의 등록과 해제가 경쟁할 때이며 그 연결이 끝나면 사라진다. 근거는 같은 문서 2.2절, 후속은 CH-BE-15.
+- 접속자 수를 실제보다 많게 셀 수 있다: 같은 구독의 등록과 해제가 경쟁할 때이며 그 연결이 끝나면 사라진다. 근거는 [regression-log.md](regression-log.md) 2.2절, 후속은 CH-BE-15.
 
 **부하 측정 도구([CH-D057](decisions.md#1-확정-결정)~[CH-D059](decisions.md#1-확정-결정), CH-BE-11 ④ 설계 세부)**
 
@@ -329,6 +340,13 @@
 - 구독 경쟁 대조: 확인용 메시지와 구독의 조합마다 누락·중복을 센다. 늦게 온 확인용 메시지(`lateProbes`)와 개인 오류(`failures`)는 따로 센다.
 - 지연: 0.1ms 구간 히스토그램(30초 미만)이며 분위수는 구간의 위쪽 경계다. 30초 이상은 따로 세고, 분위수가 거기에 걸리면 실제 최댓값을 적는다.
 - 잠금 값은 "Advisory Lock 획득 호출 소요 시간"(`lockBroadcast` 호출 전체)이며 순수 대기 시간이 아니다.
+- 과부하 측정([CH-D065](decisions.md#1-확정-결정), `OverloadRun`·`OverloadJudge`): `--runs=overload:2000x50@0`. 기준 부하와 섞어 적을 수 있고 결과는 `overload-summary.csv`에 따로 쓴다. 순서는 20건/s 워밍업 → 과부하 →
+  두 채널이 빌 때까지 대기(최대 60초) → 끊긴 연결 재연결과 `after` 조회 → 정상 전송 20건이다. `--outbound=거부 기준/최종 상한/버퍼`로 작은 한도를 주어 도구를 점검할 수 있다(생략하면 운영 기본값).
+  - SEND의 약 5%는 전달이 확인된 자기 메시지의 재전송이다. 일정의 한 자리를 대신하므로 회원별 요청 간격은 늘지 않고, 실제 전송 시각이 전송 제한을 넘었으면 그 실행은 `INVALID`다.
+  - 정책에 따른 거부·종료는 서버 근거가 있을 때만 인정한다. 거부는 서버가 센 과부하 판정 수, 종료는 Spring이 한도 초과로 끊으며 남긴 로그의 세션을 도구의 연결 번호와 맞춘 것이다. 근거가 없으면 실패로 센다.
+  - 서버가 답하지 않는 재전송은 성공을 직접 확인할 수 없어 `retryNotRejected`로만 적는다.
+- 원인 조사 자료: 1초 표본에 두 채널의 대기열과 활성 스레드 수가 있다. outbound 대기열이 10,000건을 넘으면 스레드 덤프를 10초 이상 간격으로 최대 5번 남긴다(`threads-*.txt`). 덤프는 서버를 잠깐 멈출 수 있어 횟수와 걸린 시간을 함께 적는다.
+- 한계: 측정 환경은 Redis 포트를 고정하므로 한 PC에서 동시에 둘을 띄울 수 없다(`LoadEnvironment`를 쓰는 테스트 포함).
 - 한계: 서버·도구·DB·Redis가 한 PC의 CPU를 나눠 쓴다. 네트워크 지연과 실제 브라우저는 포함하지 않는다.
 
 ## 3. 공개 API

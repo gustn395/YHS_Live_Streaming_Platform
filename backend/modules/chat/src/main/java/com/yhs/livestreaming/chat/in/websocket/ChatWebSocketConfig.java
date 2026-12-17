@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.chat.in.websocket;
 
+import com.yhs.livestreaming.chat.app.ChatOutboundProperties;
 import com.yhs.livestreaming.chat.app.ChatPresenceService;
 import com.yhs.livestreaming.chat.app.ChatSubscriptionService;
 import com.yhs.livestreaming.global.auth.LoginSessionVerifier;
@@ -17,6 +18,7 @@ import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.simp.config.SimpleBrokerRegistration;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.annotation.web.socket.EnableWebSocketSecurity;
 import org.springframework.security.messaging.web.csrf.CsrfChannelInterceptor;
@@ -37,7 +39,7 @@ import org.springframework.web.socket.config.annotation.WebSocketTransportRegist
 @Configuration(proxyBeanMethods = false)
 @EnableWebSocketMessageBroker
 @EnableWebSocketSecurity
-@EnableConfigurationProperties(ChatWebSocketProperties.class)
+@EnableConfigurationProperties({ChatWebSocketProperties.class, ChatOutboundProperties.class})
 class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     static final String ENDPOINT = "/ws/chat";
@@ -45,7 +47,11 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     /** 101 응답 뒤 연결 성립을 기다리는 시간(CH-BE-13 ④ 설계 세부). 보통 바로 성립하므로 넘으면 성립하지 않은 것으로 본다. */
     private static final Duration ESTABLISH_TIMEOUT = Duration.ofSeconds(10);
 
+    /** 한 연결에 메시지를 보내기 시작해 이 시간이 지나면 느린 연결로 본다(CH-D062). */
+    private static final int SEND_TIME_LIMIT_MS = 10_000;
+
     private final ChatWebSocketProperties properties;
+    private final ChatOutboundProperties outbound;
     private final ChatPresenceService presence;
     private final TaskScheduler brokerScheduler;
     private final ClientIpApi clientIp;
@@ -53,10 +59,12 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final ChatConnectionLimiter connections;
 
     /** {@code messageBrokerTaskScheduler}는 이 설정을 모아 만드는 프레임워크 구성이 등록하므로 순환을 피하려고 늦게 찾는다. */
-    ChatWebSocketConfig(ChatWebSocketProperties properties, ChatPresenceService presence,
+    ChatWebSocketConfig(ChatWebSocketProperties properties, ChatOutboundProperties outbound,
+                        ChatPresenceService presence,
                         @Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler brokerScheduler,
                         ClientIpApi clientIp, Clock clock) {
         this.properties = properties;
+        this.outbound = outbound;
         this.presence = presence;
         this.brokerScheduler = brokerScheduler;
         this.clientIp = clientIp;
@@ -75,10 +83,14 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
         registry.setErrorHandler(new ChatStompErrorHandler());
     }
 
-    /** 핸드셰이크에서 확보한 연결 자리를 연결이 끝날 때 반환한다(CH-D055). */
+    /**
+     * 핸드셰이크에서 확보한 연결 자리를 연결이 끝날 때 반환하고(CH-D055), 받는 속도가 느린 연결은 쌓인 전송 내용이나 보내는 시간이 한도를 넘으면
+     * 끊는다(CH-D062). 전송 시간 한도는 Spring 기본값과 같다.
+     */
     @Override
     public void configureWebSocketTransport(WebSocketTransportRegistration registration) {
         registration.addDecoratorFactory(ChatConnectionSlotHandler::new);
+        registration.setSendBufferSizeLimit(outbound.sessionBufferBytes()).setSendTimeLimit(SEND_TIME_LIMIT_MS);
     }
 
     @Override
@@ -102,6 +114,26 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
         registration.interceptors(new ChatSubscriptionReceiptInterceptor(), new ChatPresenceInterceptor(presence));
+    }
+
+    /**
+     * 구독자 전송 전용 실행기(CH-D062). 대기열이 가득 차면 채널이 거부를 받아, 넣으려던 스레드가 직접 보낸다(작업을 버리지 않는다). 대기열만
+     * 제한하면 스레드가 끝없이 늘 수 있어 최대 스레드 수를 기본 수와 같게 둔다. 스레드 수와 유휴 회수는 Spring 기본값과 같다.
+     *
+     * <p>{@code taskExecutor()}가 아니라 실행기를 직접 등록한다. Spring Boot는 공용 {@code applicationTaskExecutor}가 있으면 채널 실행기를
+     * 그것으로 바꾸고, 그때 {@code taskExecutor()} 설정은 무시되기 때문이다. 실제로 쓰이는지는 {@code OutboundChannelBacklog}가 기동할 때
+     * 확인한다.
+     */
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        int threads = 2 * Runtime.getRuntime().availableProcessors();
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setThreadNamePrefix("clientOutboundChannel-");
+        executor.setCorePoolSize(threads);
+        executor.setMaxPoolSize(threads);
+        executor.setAllowCoreThreadTimeOut(true);
+        executor.setQueueCapacity(outbound.queueCapacity());
+        registration.executor(executor);
     }
 
     /** Spring Security 메시징이 이 이름의 빈으로 기본 XOR CSRF 인터셉터를 바꾼다(CH-BE-03 ④ 설계 세부 Q2=a). */

@@ -63,9 +63,10 @@ final class LoadRun implements StompConnection.Listener {
             + "lockP95Ms,lockP99Ms,lockMaxMs,serverCpuCores,serverHeapMaxMb,serverGcMs,serverInboundQueueMax,"
             + "serverOutboundQueueMax,toolCpuCores,toolHeapMaxMb,toolGcMs,sendLateP99Ms,sendLateMaxMs,postgresCpuCores,"
             + "redisCpuCores,pcCpuMaxPercent,"
-            + "sendsNotStartedInWindow,receivedAfterDeadline,warmupUndeliveredAtStart,unidentifiedErrors";
+            + "sendsNotStartedInWindow,receivedAfterDeadline,warmupUndeliveredAtStart,unidentifiedErrors,"
+            + "serverInboundActiveMax,serverOutboundActiveMax";
 
-    private static final int MEMBERS = 100;
+    static final int MEMBERS = 100;
     static final int WARMUP_MESSAGE = -1;
     private static final long WARMUP_SEED = 1;
     private static final long MEASURE_SEED = 2;
@@ -120,7 +121,7 @@ final class LoadRun implements StompConnection.Listener {
         Files.createDirectories(directory);
         try (LoadSession session = new LoadSession(environment, spec.cacheLimit(), MEMBERS,
                 directory.resolve("server.log"));
-                ResourceSampler tool = new ResourceSampler(() -> 0, () -> 0).start()) {
+                ResourceSampler tool = new ResourceSampler().start()) {
             long broadcast = session.broadcast();
             String topic = "/topic/chat/" + broadcast;
             session.open(spec.connections(), this, connection -> {
@@ -146,7 +147,7 @@ final class LoadRun implements StompConnection.Listener {
             String toolSamples = tool.csv();
             int[] storedRows = verifyStorage(environment, broadcast);
             Outcome outcome = judge(storedRows, connectedAtStart);
-            writeDetails(directory, serverSamples, toolSamples, wallStart);
+            writeDetails(directory, serverSamples, toolSamples, wallStart, session.server.command("counters"));
             return summary(outcome, lock, Usage.of(serverSamples, wallStart, spec.measure()),
                     Usage.of(toolSamples, wallStart, spec.measure()), postgresCpu, redisCpu);
         }
@@ -255,7 +256,7 @@ final class LoadRun implements StompConnection.Listener {
         sendsPerSecond.incrementAndGet(second(nanos));
     }
 
-    private static String body(UUID id, String marker) {
+    static String body(UUID id, String marker) {
         return "{\"clientMessageId\":\"" + id + "\",\"content\":\"" + marker + PADDING + "\"}";
     }
 
@@ -263,7 +264,7 @@ final class LoadRun implements StompConnection.Listener {
      * 예정 시각까지 기다린다. 마지막 20ms는 1ms씩 나눠 자고 2ms부터는 잠들지 않는다. Windows에서 {@code parkNanos}는 약 15ms 단위로만
      * 깨지만 {@code Thread.sleep(1)}은 더 정밀한 타이머를 쓴다.
      */
-    private static void waitUntil(long nanos) throws InterruptedException {
+    static void waitUntil(long nanos) throws InterruptedException {
         for (long left = nanos - System.nanoTime(); left > 0; left = nanos - System.nanoTime()) {
             if (left > 20_000_000) {
                 TimeUnit.NANOSECONDS.sleep(left - 18_000_000);
@@ -370,7 +371,7 @@ final class LoadRun implements StompConnection.Listener {
         return -1;
     }
 
-    private static long number(CharSequence text, int from) {
+    static long number(CharSequence text, int from) {
         long value = 0;
         for (int i = from; text.charAt(i) >= '0' && text.charAt(i) <= '9'; i++) {
             value = value * 10 + text.charAt(i) - '0';
@@ -407,9 +408,10 @@ final class LoadRun implements StompConnection.Listener {
     // ---- 기록 ----
 
     /** 본 측정 구간의 자원 사용(1초 표본). 표본이 모자라면 자원 값만 측정 불가(NaN·-1)이고 부하 판정은 그대로다. */
-    record Usage(double cores, long heapMaxMb, long gcMillis, long inboundMax, long outboundMax, long pcCpuMax) {
+    record Usage(double cores, long heapMaxMb, long gcMillis, long inboundMax, long outboundMax, long pcCpuMax,
+                 long inboundActiveMax, long outboundActiveMax) {
 
-        static final Usage UNAVAILABLE = new Usage(Double.NaN, -1, -1, -1, -1, -1);
+        static final Usage UNAVAILABLE = new Usage(Double.NaN, -1, -1, -1, -1, -1, -1, -1);
 
         static Usage of(String samples, long wallStart, int seconds) {
             long[][] in = Arrays.stream(samples.split(" ")).filter(sample -> !sample.isEmpty())
@@ -421,7 +423,7 @@ final class LoadRun implements StompConnection.Listener {
             long[] first = in[0];
             long[] last = in[in.length - 1];
             return new Usage((double) (last[1] - first[1]) / (last[0] - first[0]), max(in, 2), last[4] - first[4],
-                    max(in, 5), max(in, 6), max(in, 7));
+                    max(in, 5), max(in, 6), max(in, 7), max(in, 8), max(in, 9));
         }
 
         private static long max(long[][] samples, int column) {
@@ -444,7 +446,7 @@ final class LoadRun implements StompConnection.Listener {
                 tool.gcMillis(), millis(lateness.percentileNanos(99)), millis(lateness.maxNanos()),
                 postgresCpu / 1e6 / seconds, redisCpu / 1e6 / seconds, Math.max(server.pcCpuMax(), tool.pcCpuMax()),
                 v.notStarted(), afterDeadline.sum(), warmupExpected() - warmupDeliveredAtStart,
-                o.unidentifiedErrors()};
+                o.unidentifiedErrors(), server.inboundActiveMax(), server.outboundActiveMax()};
         StringBuilder line = new StringBuilder();
         for (Object value : values) {
             line.append(line.isEmpty() ? "" : ",")
@@ -453,11 +455,12 @@ final class LoadRun implements StompConnection.Listener {
         return line.toString();
     }
 
-    private static double millis(long nanos) {
+    static double millis(long nanos) {
         return nanos / 1e6;
     }
 
-    private void writeDetails(Path directory, String serverSamples, String toolSamples, long wallStart)
+    private void writeDetails(Path directory, String serverSamples, String toolSamples, long wallStart,
+                              String counters)
             throws IOException {
         StringBuilder perSecond = new StringBuilder("second,sends,deliveries\n");
         for (int i = 0; i < sendsPerSecond.length(); i++) {
@@ -471,7 +474,7 @@ final class LoadRun implements StompConnection.Listener {
                 ResourceSampler.HEADER + "\n" + toolSamples.replace(' ', '\n') + "\n");
         StringBuilder notes = new StringBuilder(spec + "\nmeasure epochMs " + wallStart + "~"
                 + (wallStart + spec.measure() * 1_000L) + "\nwarmup deliveries at measure start "
-                + warmupDeliveredAtStart + "/" + warmupExpected() + "\n");
+                + warmupDeliveredAtStart + "/" + warmupExpected() + "\nserver counters since startup: " + counters + "\n");
         failures.forEach((detail, count) -> notes.append(count).append(" x ").append(detail).append('\n'));
         Files.writeString(directory.resolve("notes.txt"), notes);
     }
