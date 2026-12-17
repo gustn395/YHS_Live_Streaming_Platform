@@ -121,6 +121,7 @@ function CommentEditor({ edit, writes }: { edit: NonNullable<CommentWrites['edit
         action={COMMENT_TEXT.editAction}
         text={edit.text}
         error={edit.error}
+        contentRefused={edit.contentRefused}
         sending={saving}
         sendingLabel={COMMENT_TEXT.saving}
         blocked={pending !== null}
@@ -240,6 +241,7 @@ export function CommentSection({ client, broadcastId, loginHref, onBroadcastNotF
             action={COMMENT_TEXT.createAction}
             text={writes.draft.text}
             error={writes.draft.error}
+            contentRefused={writes.draft.contentRefused}
             sending={pending?.kind === 'create'}
             sendingLabel={COMMENT_TEXT.creating}
             blocked={pending !== null}

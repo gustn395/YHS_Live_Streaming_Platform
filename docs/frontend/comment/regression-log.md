@@ -38,4 +38,6 @@ FE comment 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | RED·GREEN 자체 리뷰 반영 | `npx vitest run src/features/comment` | 지적 5건을 테스트로 재현(6건 실패) → 고친 뒤 172건 통과: 폐기 확인 중에 고친 글이 사라짐, 확인 뒤 옛 본문으로 수정창이 열림, 확인창이 자리를 옮기며 포커스를 빼앗음, 누르고 있는 Enter가 줄을 바꿈, 자리를 옮긴 수정창의 버튼 포커스를 잃음 |
 | 최종 코드 로컬 E2E-21·22(④ 승인 범위) | 같은 실행 조건과 기본 제한 시간(30초). PC 재부팅 뒤 `docker ps` 약 0.4초 | **2건 통과**(E2E-21 12.0s, E2E-22 9.0s) |
 | 최종 코드 전체 검증 | `npx vitest run` 2회, `npx eslint .`, `npx tsc -b --noEmit`, `npm run build`. 위 채팅 테스트의 대기 추가를 넣은 상태로 실행했고, 그 뒤 분리하며 되돌렸다 | 111파일 2356건. 1회는 전부 통과, 1회는 `eslintBoundaries.test.ts`의 같은 1건이 5초 제한을 넘겨 실패 / 0 / 0 / 0(`check-dist: 가안 표지 없음`) |
+| RED·GREEN CodeRabbit 리뷰 반영(aff5c8e 이후 작업 트리) | `npx vitest run src/features/comment` | 지적 3건을 테스트로 재현(6건 실패) → 고친 뒤 181건 통과: 서버의 본문 거부가 입력창과 연결되지 않음(`COMMON_BAD_REQUEST`는 본문 오류에서 제외), 폐기에 동의한 뒤 더 고친 내용이 사라짐, 저장 직후 화면이 다시 그려지기 전에 온 이전 조회가 저장한 본문을 덮음. 등록을 기다리는 동안 새 수정창이 열리지 않는 것은 기존 동작이며 테스트로 고정했다 |
+| CodeRabbit 리뷰 반영 뒤 전체 검증 | `npx vitest run` 2회, `npx eslint .`, `npx tsc -b --noEmit`, `npm run build`, 로컬 E2E-21·22 | 111파일 2365건 2회 모두 통과 / 0 / 0 / 0 / 2건 통과(12.0s, 7.8s). 그 뒤 함수 이름 두 개를 바꾸고 E2E를 뺀 검사를 한 번 더 실행해 같은 결과를 확인했다 |
 | 미실행 | — | 로컬 Full E2E, Backend 빌드(Backend 무변경), GitHub CI(PR 이후) |

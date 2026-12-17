@@ -554,6 +554,33 @@ describe('수정 내용 폐기 확인 (FE-D186 (2)·(3)·(5))', () => {
     expect(editInput()).toHaveValue('기다리며 고친 내용');
   });
 
+  it('동의한 뒤 기다리는 동안 더 고친 내용은 버리지 않는다', async () => {
+    const { user } = await open();
+    await toPage2(user, [comment(2)]);
+    await startEdit(user, '내 수정');
+    await submit(user, '새 댓글');
+    await user.click(button(T.discardYes));
+    write(editInput(), '동의한 뒤 더 고친 글');
+    await lastWrite().resolve(comment(10));
+    await lastList().resolve(pageOf(1, [comment(10)]));
+    expect(editItem()).toBeNull();
+    expect(editInput()).toHaveValue('동의한 뒤 더 고친 글');
+  });
+
+  // 동의한 수정과 성공했을 때의 수정이 같은 세션임을 이 동작이 보장한다
+  it('등록을 기다리는 동안 수정창을 닫아도 새 수정창은 열리지 않는다', async () => {
+    const { user } = await open();
+    await toPage2(user, [comment(2), comment(1)]);
+    await startEdit(user, '내 수정');
+    await submit(user, '새 댓글');
+    await user.click(button(T.discardYes));
+    write(editInput(), '댓글 2');
+    await user.click(button(T.cancelEdit));
+    expect(maybeEdit()).toBeNull();
+    for (const edit of screen.getAllByRole('button', { name: T.editLabel })) await user.click(edit);
+    expect(maybeEdit()).toBeNull();
+  });
+
   it('확인을 받는 동안 고친 글을 등록한다', async () => {
     const { user } = await open();
     await toPage2(user, [comment(2)]);
@@ -650,6 +677,55 @@ describe('수정 내용 폐기 확인 (FE-D186 (2)·(3)·(5))', () => {
     expect(lists()).toHaveLength(1);
     expect(button(T.next)).toHaveAttribute('aria-disabled', 'true');
     expect(maybeButton(T.discardYes)).toBeNull();
+  });
+});
+
+describe('서버가 거부한 본문 (FE-D028)', () => {
+  const refusals: [string, Error][] = [
+    ['요청 형식 오류', http(400, 'COMMON_BAD_REQUEST')],
+    ['권한', http(403, 'AUTH_ACCESS_DENIED')],
+    ['네트워크', fail({ kind: 'network' })],
+  ];
+
+  it('작성 입력창을 오류와 연결하고 포커스를 옮기며, 고치기 시작하면 지운다', async () => {
+    const { user } = await open();
+    await submit(user, '새 댓글');
+    await lastWrite().reject(http(400, 'COMMON_INVALID_INPUT'));
+    expect(draft()).toHaveAttribute('aria-invalid', 'true');
+    expect(draft()).toHaveAccessibleDescription(expect.stringContaining(T.invalid));
+    expect(draft()).toHaveFocus();
+    write(draft(), '고친 댓글');
+    expect(draft()).toHaveAttribute('aria-invalid', 'false');
+    expect(alerts()).toBe('');
+  });
+
+  it('수정 입력창도 같다', async () => {
+    const { user } = await open();
+    await startEdit(user, '내 수정');
+    await user.click(button(T.save));
+    await lastWrite().reject(http(400, 'COMMON_INVALID_INPUT'));
+    expect(editInput()).toHaveAttribute('aria-invalid', 'true');
+    expect(editInput()).toHaveAccessibleDescription(expect.stringContaining(T.invalid));
+    expect(editInput()).toHaveFocus();
+    expect(draft()).toHaveAttribute('aria-invalid', 'false');
+  });
+
+  it.each(refusals)('%s 실패는 본문 오류로 표시하지 않고 포커스도 옮기지 않는다', async (_name, error) => {
+    const { user } = await open();
+    await submit(user, '새 댓글');
+    await lastWrite().reject(error);
+    expect(alerts()).not.toBe('');
+    expect(draft()).toHaveAttribute('aria-invalid', 'false');
+    expect(button(T.create)).toHaveFocus();
+  });
+
+  it('기다리는 동안 다른 곳으로 옮긴 포커스는 빼앗지 않는다', async () => {
+    const { user } = await open();
+    await submit(user, '새 댓글');
+    await user.click(button(T.refresh));
+    await lastWrite().reject(http(400, 'COMMON_INVALID_INPUT'));
+    expect(draft()).toHaveAttribute('aria-invalid', 'true');
+    expect(button(T.refresh)).toHaveFocus();
   });
 });
 
@@ -768,5 +844,27 @@ describe('인증 세대·화면 이탈 (FE-D184 (5), FE-D186 (1))', () => {
     fireEvent.click(button(T.create));
     await lastWrite().resolve(comment(10));
     await waitFor(() => expect(draft()).toHaveValue(''));
+  });
+});
+
+describe('저장과 거의 동시에 도착한 이전 조회 (FE-D183 (3))', () => {
+  it('저장한 본문을 덮지 않고 방송 없음도 알리지 않는다', async () => {
+    const { user } = await open();
+    await startEdit(user, '고친 글');
+    await user.click(button(T.refresh));
+    const before = lastList();
+    await user.click(button(T.save));
+    const saving = lastWrite();
+    // 화면이 다시 그려지기 전에 두 응답이 이어서 온다
+    await act(async () => {
+      void saving.resolve(comment(9, { content: '고친 글', updatedAt: '2026-12-17T02:00:00Z' }));
+      for (let i = 0; i < 3; i++) await Promise.resolve();
+      void before.resolve(pageOf(1, [comment(9), comment(8, { authorId: 4 })]));
+    });
+    expect(before.signal?.aborted).toBe(true);
+    expect(contents()[0]).toBe('고친 글');
+    expect(onBroadcastNotFound).not.toHaveBeenCalled();
+    await lastList().resolve(pageOf(1, [comment(9, { content: '고친 글' })]));
+    expect(contents()).toEqual(['고친 글']);
   });
 });

@@ -77,7 +77,11 @@ export function useCommentList(client: ApiClient, broadcastId: number, onBroadca
         if (current?.data == null) return current;
         return { ...current, data: { ...current.data, items: current.data.items.map((item) => (item.id === comment.id ? comment : item)) } };
       });
-      if (inFlight.current !== null) setRequest(({ page, stepBack = false }) => ({ page, stepBack }));
+      if (inFlight.current !== null) {
+        // effect 정리는 다시 그린 뒤에야 취소한다. 그 전에 온 이전 응답이 저장 결과를 덮지 않게 여기서 바로 취소한다
+        inFlight.current.abort();
+        setRequest(({ page, stepBack = false }) => ({ page, stepBack }));
+      }
     },
   };
 }

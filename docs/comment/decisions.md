@@ -51,6 +51,7 @@ comment 모듈 결정 이력·이유·미결의 원본이다. 현재 유효한 �
 | CM-U12 | 다시보기 화면의 댓글 노출: 방송 댓글을 다시보기에서도 보일지와 그 화면 연결(모듈 역할 "방송·영상 댓글", [AGENTS.md](../../backend/modules/comment/AGENTS.md) 1장) | 미결 | CM-W00 탐색. 결정 시점: Recording 착수 때 |
 | CM-U13 | 방송 상세 화면의 댓글 영역 배치: Chat 패널과의 배치, 상세 화면 파일을 함께 고치는 작업 순서([BC-D013](../broadcast/decisions.md#1-확정-결정)) | 확정 ([FE-D176](../frontend/comment/decisions.md#1-확정-결정)) | 원문 12장 CM-FE-01, CM-W00 탐색. 결정 주체: frontend(FE 몫은 FE-D). 결정 시점: CM-FE-01 |
 | CM-U14 | 수정·삭제의 회원 상태 검증: 작성 규칙([CM-D011](#1-확정-결정))을 그대로 쓸지 | 확정 ([CM-D020](#1-확정-결정)) | CM-BE-02 1라운드 Q3 사용자 조건. 결정 시점: CM-BE-04 |
+| CM-U15 | 화면이 보여 준 회원과 댓글 쓰기를 인증한 회원의 일치: 인증 쿠키는 탭끼리 공유한다. 다른 탭에서 다른 회원이 로그인한 것을 이 탭이 알기 전([FE-D051](../frontend/decisions.md#1-확정-결정))에 쓰면 서버는 바뀐 쿠키의 회원을 작성자로 저장하고, 화면은 이를 커밋 전에 막지 못한다. 댓글만의 문제가 아니라 `session` 범위의 상태 변경 요청에 공통일 수 있다. 해결할 때 검토할 것: (1) FE 공통 인증과 Member의 책임 범위, (2) 예상 memberId 검증([FE-D079](../frontend/member/decisions.md#1-확정-결정), [MB-D048](../member/decisions.md#1-확정-결정))의 재사용 가능성, (3) 적용할 다른 쓰기 API. Backend 계약 변경이 필요할 수 있어 CM-FE-02에서는 바꾸지 않는다([FE-D184](../frontend/comment/decisions.md#1-확정-결정) (3)) | 미결 | CM-FE-02(Issue #195) PR의 CodeRabbit 리뷰(2026-12-17). 코드와 결정 문서로 확인했고 실제 재현은 미실행. 결정 주체: FE 공통 인증·Member·Comment 협의. 결정 시점: 후속 Issue 착수 때 |
 
 ## 3. 변경 이력
 
@@ -63,3 +64,4 @@ comment 모듈 결정 이력·이유·미결의 원본이다. 현재 유효한 �
 | 2026-12-17 | CM-D017~CM-D021 기록, CM-U07·CM-U08·CM-U09·CM-U14 확정, CM-D006·CM-D011·CM-D014에 참조 추가 | CM-BE-04(Issue #188) 1·2라운드와 사용자 조건, ② 보완, Phase 2-5 승인과 조건. CM-D021은 CM-BE-03 PR #185 리뷰 때 결정의 기록 보완 |
 | 2026-12-17 | CM-U13 확정 | CM-FE-01(Issue #191) 1라운드 Q2, Phase 2-5 승인. 결정 원본은 [FE-D176](../frontend/comment/decisions.md#1-확정-결정) |
 | 2026-12-17 | CM-D022 기록, CM-D005 부분 변경 표시 | CM-FE-04(Issue #193) 1라운드 Q1~Q3와 사용자 조건, Phase 2-5 승인 |
+| 2026-12-17 | CM-U15 등록 | CM-FE-02(Issue #195) CodeRabbit 리뷰와 사용자 승인 조건 |

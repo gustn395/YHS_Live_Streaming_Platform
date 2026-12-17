@@ -10,12 +10,22 @@ import type { CommentListView } from './useCommentList';
 /** 버릴지 확인한 뒤에 할 일(FE-D186 (2)·(3)·(5)). 확인받는 동안 바뀔 수 있는 값은 담지 않고 실행할 때 다시 읽는다. */
 type DiscardAction = { kind: 'page'; page: number } | { kind: 'edit'; id: number } | { kind: 'close' } | { kind: 'create' };
 
+/** 입력창의 글과 실패 안내. contentRefused는 서버가 본문을 거부했다는 뜻이고, 글을 고치면 안내와 함께 지운다. */
+interface Input {
+  text: string;
+  error: string;
+  contentRefused: boolean;
+}
+const freshInput = (text: string): Input => ({ text, error: '', contentRefused: false });
+const withText = (current: Input, text: string): Input => (current.contentRefused ? freshInput(text) : { ...current, text });
+const refusedWith = (failure: WriteFailure, error: string) => ({ error, contentRefused: failure === 'invalid' });
+
 interface WriteState {
   /** 이 상태의 주인(인증 세대와 회원). 바뀌면 쓰던 내용과 안내를 모두 버린다. */
   subject: string | null;
-  draft: { text: string; error: string };
+  draft: Input;
   /** 수정 중인 댓글. 목록 항목과 생명주기를 나눠, 목록에서 사라져도 남는다(FE-D186 (4)). */
-  edit: { comment: Comment; text: string; error: string } | null;
+  edit: (Input & { comment: Comment }) | null;
   discard: DiscardAction | null;
   /** 삭제 확인을 받는 중인 댓글. */
   confirming: number | null;
@@ -29,7 +39,7 @@ interface WriteState {
 
 const initial = (subject: string | null): WriteState => ({
   subject,
-  draft: { text: '', error: '' },
+  draft: freshInput(''),
   edit: null,
   discard: null,
   confirming: null,
@@ -85,8 +95,8 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
       confirming: null,
       notice: '',
       error: '',
-      draft: next.kind === 'create' ? { ...current.draft, error: '' } : current.draft,
-      edit: next.kind === 'edit' && current.edit !== null ? { ...current.edit, error: '' } : current.edit,
+      draft: next.kind === 'create' ? freshInput(current.draft.text) : current.draft,
+      edit: next.kind === 'edit' && current.edit !== null ? { ...current.edit, ...freshInput(current.edit.text) } : current.edit,
     }));
     const settle = (apply: () => void) => {
       if (lock.current !== mine) return;
@@ -111,22 +121,24 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
       if (lock.current === null) patch({ discard: { kind: 'create' } });
       return;
     }
+    // 동의한 시점의 수정 내용. 쓰기를 기다리는 동안에는 새 수정창을 열 수 없어, 글이 같으면 그때의 수정 그대로다
+    const agreedText = discardAgreed ? edit?.text : undefined;
     run(
       { kind: 'create', id: null },
       () => createComment(client, broadcastId, content),
       () => {
         setState((current) => ({
           ...current,
-          draft: { text: '', error: '' },
-          // 동의 없이 새로 고친 내용은 버리지 않는다(등록을 기다리는 동안 고치기 시작한 경우)
-          edit: leavesPage && (discardAgreed || !isDirty(current.edit)) ? null : current.edit,
+          draft: freshInput(''),
+          // 등록을 기다리는 동안 새로 고친 내용은 동의받지 않았으므로 버리지 않는다
+          edit: leavesPage && (!isDirty(current.edit) || current.edit?.text === agreedText) ? null : current.edit,
           notice: COMMENT_TEXT.created,
         }));
         list.goTo(1);
       },
       (failure) => {
         const refused = REFUSED_TEXT[failure];
-        setState((current) => ({ ...current, draft: { ...current.draft, error: refused ?? COMMENT_TEXT.createUnknown } }));
+        setState((current) => ({ ...current, draft: { ...current.draft, ...refusedWith(failure, refused ?? COMMENT_TEXT.createUnknown) } }));
         if (refused === undefined) list.goTo(1);
       },
     );
@@ -135,7 +147,8 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
   const save = (content: string) => {
     if (edit === null) return;
     const { id } = edit.comment;
-    const fail = (error: string) => setState((current) => ({ ...current, edit: current.edit && { ...current.edit, error } }));
+    const fail = (failure: WriteFailure, error: string) =>
+      setState((current) => ({ ...current, edit: current.edit && { ...current.edit, ...refusedWith(failure, error) } }));
     run(
       { kind: 'edit', id },
       () => updateComment(client, broadcastId, id, content),
@@ -145,9 +158,9 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
       },
       (failure) => {
         const refused = REFUSED_TEXT[failure];
-        if (refused !== undefined) return fail(refused);
+        if (refused !== undefined) return fail(failure, refused);
         if (failure === 'commentGone') patch({ edit: null, error: COMMENT_TEXT.commentGone });
-        else fail(failure === 'conflict' ? COMMENT_TEXT.editConflict : COMMENT_TEXT.editUnknown);
+        else fail(failure, failure === 'conflict' ? COMMENT_TEXT.editConflict : COMMENT_TEXT.editUnknown);
         list.reloadAfterWrite();
       },
     );
@@ -176,7 +189,7 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
     const comment = action.kind === 'edit' ? list.shown?.items.find(({ id }) => id === action.id) : undefined;
     patch({
       // 확인받는 사이 목록에서 사라졌으면 열 댓글이 없다. 쓰던 수정창은 이미 버리기로 했으므로 닫는다
-      edit: comment === undefined ? null : { comment, text: comment.content, error: '' },
+      edit: comment === undefined ? null : { comment, ...freshInput(comment.content) },
       discard: null,
       confirming: null,
       notice: '',
@@ -191,11 +204,11 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
   return {
     ...state,
     pageLocked,
-    setDraft: (text: string) => patch({ draft: { ...draft, text } }),
+    setDraft: (text: string) => patch({ draft: withText(draft, text) }),
     create: (content: string) => create(content, false),
     /** 다른 쓰기를 기다리는 동안에는 새 수정창을 열지 않는다. */
     startEdit: (comment: Comment) => pending === null && guarded({ kind: 'edit', id: comment.id }),
-    setEditText: (text: string) => edit !== null && patch({ edit: { ...edit, text } }),
+    setEditText: (text: string) => edit !== null && patch({ edit: { ...edit, ...withText(edit, text) } }),
     save,
     cancelEdit: () => pending?.kind !== 'edit' && guarded({ kind: 'close' }),
     askDelete: (id: number) => pending === null && patch({ confirming: id }),

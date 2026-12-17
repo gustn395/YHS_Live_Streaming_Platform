@@ -23,7 +23,7 @@ describe('classifyWriteFailure (FE-D184 (2))', () => {
 
   it.each<[ApiFailure, string]>([
     [http(400, 'COMMON_INVALID_INPUT'), 'invalid'],
-    [http(400, 'COMMON_BAD_REQUEST'), 'invalid'],
+    [http(400, 'COMMON_BAD_REQUEST'), 'notSaved'],
     [http(401, 'AUTH_UNAUTHENTICATED'), 'notSaved'],
     [http(403, 'AUTH_CSRF_INVALID'), 'notSaved'],
     [http(403, 'AUTH_ACCESS_DENIED'), 'forbidden'],

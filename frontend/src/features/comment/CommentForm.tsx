@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { checkCommentContent, COMMENT_CONTENT_MAX } from './commentContent';
 import { commentKeyboard, isSubmitKey } from './commentKeyboard';
 import styles from './CommentSection.module.css';
@@ -14,6 +14,8 @@ interface CommentFormProps {
   action: string;
   text: string;
   error: string;
+  /** error가 서버의 본문 거부다. 입력창의 오류로 표시하고 포커스를 옮긴다(FE-D028). */
+  contentRefused: boolean;
   /** 이 입력의 요청을 기다리는 중. */
   sending: boolean;
   sendingLabel: string;
@@ -27,12 +29,23 @@ interface CommentFormProps {
 }
 
 /** 댓글 작성과 수정이 같이 쓰는 입력창(FE-D182). 버튼과 키보드는 같은 submit을 거친다. */
-export function CommentForm({ label, focusKey, submitLabel, action, text, error, sending, sendingLabel, blocked, onChange, onSubmit, children }: CommentFormProps) {
+export function CommentForm({ label, focusKey, submitLabel, action, text, error, contentRefused, sending, sendingLabel, blocked, onChange, onSubmit, children }: CommentFormProps) {
   const hintId = useId();
+  const errorId = useId();
+  const formRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const wasRefused = useRef(contentRefused);
   const keyboard = commentKeyboard(navigator);
   const { content, length, problem } = checkCommentContent(text);
-  const invalid = problem === 'tooLong' || problem === 'invalidCharacter';
+  const unsendable = problem === 'tooLong' || problem === 'invalidCharacter';
   const canSubmit = problem === null && !blocked;
+
+  // 새로 거부됐을 때만 옮긴다. 기다리는 동안 다른 곳으로 옮긴 포커스는 빼앗지 않는다
+  useEffect(() => {
+    const active = document.activeElement;
+    if (contentRefused && !wasRefused.current && (active === document.body || formRef.current?.contains(active))) inputRef.current?.focus();
+    wasRefused.current = contentRefused;
+  }, [contentRefused]);
 
   const submit = () => {
     if (canSubmit) onSubmit(content);
@@ -45,16 +58,17 @@ export function CommentForm({ label, focusKey, submitLabel, action, text, error,
   };
 
   return (
-    <div className={styles.form}>
+    <div ref={formRef} className={styles.form}>
       {/* 결과를 기다리는 동안은 고치지 못하게 하되 포커스는 지킨다(disabled 대신 readOnly) */}
       <textarea
+        ref={inputRef}
         className={styles.input}
         rows={3}
         dir="auto"
         data-focus={focusKey}
         aria-label={label}
-        aria-describedby={hintId}
-        aria-invalid={invalid}
+        aria-describedby={contentRefused ? `${hintId} ${errorId}` : hintId}
+        aria-invalid={unsendable || contentRefused}
         value={text}
         readOnly={sending}
         onChange={(event) => onChange(event.target.value)}
@@ -62,11 +76,11 @@ export function CommentForm({ label, focusKey, submitLabel, action, text, error,
       />
       <p id={hintId} className={styles.hint}>
         <span>{`${length}/${COMMENT_CONTENT_MAX}`}</span>
-        {invalid && <span className={styles.problem}>{COMMENT_TEXT[problem]}</span>}
+        {unsendable && <span className={styles.problem}>{COMMENT_TEXT[problem]}</span>}
         {keyboard !== 'button' && <span>{COMMENT_TEXT.shortcut[keyboard](action)}</span>}
       </p>
       {error !== '' && (
-        <p role="alert" className={styles.error}>
+        <p id={errorId} role="alert" className={styles.error}>
           {error}
         </p>
       )}
