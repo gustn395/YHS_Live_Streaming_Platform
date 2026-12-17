@@ -42,7 +42,7 @@
 | 필요 | 담당 | 시점 | 상태 |
 | --- | --- | --- | --- |
 | 방송 삭제 이벤트 소비 | — | — | 필요 없음([CM-D006](decisions.md#1-확정-결정)). [BC-U06](../broadcast/decisions.md#2-미결)의 Comment 몫은 "소비 불필요"이고 broadcast 문서는 바꾸지 않는다 |
-| 방송 상세 화면의 댓글 영역 연결 | Comment(CM-FE-01), 화면 파일은 frontend | CM-FE-01 | 대기([BC-D013](../broadcast/decisions.md#1-확정-결정), [CM-U13](decisions.md#2-미결)) |
+| 방송 상세 화면의 댓글 영역 연결 | Comment(CM-FE-01), 화면 파일은 frontend | CM-FE-01 | 구현(Issue #191, [FE comment module](../frontend/comment/module.md) 2장, [BC-D013](../broadcast/decisions.md#1-확정-결정), [FE-D176](../frontend/comment/decisions.md#1-확정-결정)) |
 
 ### 1.4 REST API
 

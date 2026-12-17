@@ -1,0 +1,94 @@
+.section {
+  margin: var(--space-6) 0 0;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.title {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.count {
+  color: var(--color-text-muted);
+}
+
+.notice {
+  margin: var(--space-2) 0;
+  color: var(--color-text-muted);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 공백 없는 긴 본문·닉네임도 가로로 넘치지 않게 한다(FE-D179 (4), FE-D028) */
+.item {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}
+
+.nickname {
+  margin-right: var(--space-1);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+/* 줄바꿈과 공백을 쓴 그대로 보인다. 글 방향 문자의 영향은 본문 안에 가둔다(FE-D179 (1)·(3)) */
+.content {
+  margin: var(--space-1) 0 0;
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: var(--space-4) 0 0;
+}
+
+.button {
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-brand);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* aria-disabled 버튼은 포커스를 유지하되 비활성으로 보이게 한다(FE-D098 (1)) */
+.button[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
