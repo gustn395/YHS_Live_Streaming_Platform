@@ -991,3 +991,24 @@ BC-BE-05 PR CodeRabbit 지적(이 문서 BC-BE-05 절의 "E2E 실행하지 않�
 | 전체 Vitest | 미실행 | 범위 밖(④: src/app 범위) |
 | E2E | 실행하지 않음 | 관리 화면 브라우저 흐름은 BC-FE-03(BC-T035) |
 | main 병합 뒤 (2026-12-05 02:06~02:07) | origin/main 11c5fe9(#76, BC-FE-01) 일반 merge 후 `npx vitest run src/app src/features/broadcast` / lint / typecheck / `npm run build` | 17파일 214건 통과(AppLayout 9건, "방송 보기"·"방송 관리" 링크 공존) / 0 / 0 / 성공·가안 표지 없음. 전체 Vitest·E2E 미실행 |
+
+### 2026-12-17 CM-FE-04(Issue #193) AuthProvider 재시도 테스트 간헐 실패 수정 — 브랜치 `feature/193-frontend-auth-retry-test`, 기준 커밋 8ddfec3 + 작업 트리(커밋 전), 제품 코드 무변경
+
+대상은 `AuthProvider.test.tsx`의 "오류 상태에서 retry를 연달아 두 번 불러도…"다. 범위와 기록 위치는 [CM-D022](../comment/decisions.md#1-확정-결정)다.
+
+| 단계 | 명령·대상 | 결과 |
+| --- | --- | --- |
+| 원인(기존 기록) | [CM-FE-01 기록](comment/regression-log.md#1-실행-기록) "간헐 실패 원인 분석" 행 | 수정 전 12000회 중 115회 실패. 분석 기준 5bf2ee6과 8ddfec3에서 테스트·`AuthProvider.tsx`의 내용이 같고 의존성·테스트 설정도 바뀌지 않아, 사용자 결정으로 수정 전 반복은 다시 실행하지 않음 |
+| 수정 | `Capture`의 `retry` 저장을 `useEffect`에서 `useLayoutEffect`로 변경 | 단언·대기 시간·`retry` 2회 호출은 그대로 |
+| 수정 후 반복 | 수정한 테스트의 본문을 그대로 3000개로 펼친 임시 파일을 `npx vitest run`으로 4회 | 3000건 통과 ×4, 12000회 중 실패 0. 임시 파일은 삭제 |
+| 단독 | `npx vitest run src/features/auth/AuthProvider.test.tsx` | 31건 통과 |
+| 전체 | `npx vitest run` | 107파일 2214건 통과(1회 실행) |
+| 정적 검사 | `npx eslint .`, `npx tsc -b --noEmit` | 0 / 0 |
+| 자체 리뷰 반영 뒤(문서만 바뀜) | `npx vitest run`, `npx eslint .`, `npx tsc -b --noEmit` | 107파일 2214건 통과 / 0 / 0 |
+| 빌드(Commit 직전) | `npm run build` | 성공(종료 코드 0), `check-dist: 가안 표지 없음`. 500kB 초과 청크 경고는 기존과 같음 |
+| 미실행 | — | 로컬 E2E·Backend 빌드(테스트 파일만 바꿈), GitHub CI(PR 이후) |
+
+같은 방식(`useEffect`에서 Context 값 저장)을 쓰는 테스트는 아래 4개다. **확인 후보로만 남기고** 고치지 않았다. 이 방식 때문에 실패한 기록은 없다.
+
+- `features/auth/AuthProvider.lifecycle.test.tsx`, `features/auth/AuthProvider.reportSessionEnd.test.tsx`, `features/auth/AuthProvider.authCookieLock.test.tsx`: 코드로 보면 저장한 함수가 최신 값을 ref·세대 관리에서 읽어 위험이 낮다. `lifecycle`의 한 테스트는 저장한 값(`latest.state.epoch`)도 읽지만, 미인증 상태라 값과 관계없이 결과가 같다(모두 실행으로 확인하지 않음).
+- `features/profile/MemberProfileProvider.test.tsx`: 확인하지 않음.
