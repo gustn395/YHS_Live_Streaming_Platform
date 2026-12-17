@@ -38,6 +38,7 @@ class OverloadJudgeTest {
     private long mismatches;
     private long warmupProblems;
     private boolean withinSendLimit = true;
+    private long notStarted;
     private Recovery recovery = new Recovery(0, 0, 0, 0);
 
     private void deliverAllExcept(int connection, int... messages) {
@@ -61,7 +62,8 @@ class OverloadJudgeTest {
     private Verdict judge() {
         return OverloadJudge.judge(new Messages(senders, sent, rejected, rows, recovered), ledger,
                 new Server(limitClosed, overloadRejections, lockTimeouts, queueMax, 100, drained, outOfMemory),
-                new Client(disconnected, busy, otherErrors, unidentified, mismatches, warmupProblems, withinSendLimit),
+                new Client(disconnected, busy, otherErrors, unidentified, mismatches, warmupProblems, withinSendLimit,
+                        notStarted),
                 recovery);
     }
 
@@ -149,6 +151,19 @@ class OverloadJudgeTest {
 
         assertThat(judge().result()).isEqualTo(Result.PASS);
         assertThat(judge().newSends()).isEqualTo(3);
+    }
+
+    @Test
+    void rowOfASendStartedAfterTheEvidenceWasFixedIsNotCounted() {
+        sent[3] = false;
+        recovered[3] = false;
+        ledger.received(0, 3); // 일부 연결만 받았다
+        rows[3] = 0;
+        deliverAllExcept(-1);
+        rows[3] = 1;
+
+        assertThat(judge().result()).isEqualTo(Result.PASS);
+        assertThat(judge().newStored()).isEqualTo(3);
     }
 
     // ---- 실패 ----
@@ -279,14 +294,38 @@ class OverloadJudgeTest {
     }
 
     @Test
-    void serverRejectionWithoutNoticeFailsUnlessASenderWasClosed() {
+    void serverRejectionWithoutNoticeIsInvalidWhenASenderWasClosed() {
         deliverAllExcept(-1);
         overloadRejections = 1; // 재전송을 거부했는데 개인 오류가 오지 않았다
         assertFailed();
 
         disconnected[0] = true; // 끊긴 발신자는 거부 통지를 받을 수 없다
         limitClosed.add(0);
+        assertInvalid(); // 빠진 통지가 끊긴 발신자의 것인지 유지된 발신자의 것인지 알 수 없다
+
+        otherErrors = 1;
+        assertThat(judge().result()).isEqualTo(Result.FAILED);
+    }
+
+    @Test
+    void closedSenderAloneDoesNotMakeTheRunInvalid() {
+        deliverAllExcept(-1);
+        overloadRejections = 1;
+        busy = 1;
+        disconnected[0] = true;
+        limitClosed.add(0);
+
         assertThat(judge().result()).isEqualTo(Result.PASS);
+    }
+
+    @Test
+    void sendsThatDidNotStartOnAKeptConnectionMakeTheRunInvalid() { // 정한 부하를 주지 못했다
+        deliverAllExcept(-1);
+        notStarted = 1;
+        assertInvalid();
+
+        overloadRejections = 1; // 근거를 읽는 사이에 시작한 SEND가 거부됐을 수 있다
+        assertThat(judge().result()).isEqualTo(Result.INVALID);
     }
 
     @Test

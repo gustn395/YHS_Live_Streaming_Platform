@@ -85,7 +85,8 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     /**
      * 핸드셰이크에서 확보한 연결 자리를 연결이 끝날 때 반환하고(CH-D055), 받는 속도가 느린 연결은 쌓인 전송 내용이나 보내는 시간이 한도를 넘으면
-     * 끊는다(CH-D062). 전송 시간 한도는 Spring 기본값과 같다.
+     * 끊는다(CH-D064). 전송 시간 한도는 Spring 기본값과 같다. Spring은 앞 전송이 끝나지 않은 연결에 다음 프레임을 보내려 할 때만 한도를
+     * 검사하므로, 보낼 것이 없으면 시간이 지나도 끊지 않는다.
      */
     @Override
     public void configureWebSocketTransport(WebSocketTransportRegistration registration) {

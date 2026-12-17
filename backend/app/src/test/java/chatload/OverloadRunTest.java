@@ -64,6 +64,70 @@ class OverloadRunTest {
         assertThat(run.errorCounts()).containsExactly(0, 0, 1, 2, 0, 0);
     }
 
+    /** 자리 0~97은 시작했다. 98은 새 메시지, 99는 0번의 재전송이고 둘 다 보내기를 기다린다. */
+    private void leaveNewSend98AndRetry99Waiting() {
+        run.enterOverload();
+        for (int slot = 0; slot < 99; slot++) {
+            run.claimNew(slot);
+        }
+        deliver(0);
+        assertThat(run.claimRetry(99)).isZero();
+        for (int slot = 0; slot < 98; slot++) {
+            run.started(slot, 1 + slot);
+        }
+    }
+
+    @Test
+    void onlyStartedNewSendsAndRetriesAreCounted() {
+        leaveNewSend98AndRetry99Waiting();
+
+        OverloadRun.Starts kept = run.fixStarts(new boolean[] {false});
+
+        assertThat(kept.newSends()[97]).isTrue();
+        assertThat(kept.newSends()[98]).isFalse();
+        assertThat(kept.retries()).isZero();
+        assertThat(kept.notStarted()).isEqualTo(2);
+        assertThat(kept.notStartedOnKept()).isEqualTo(2);
+        assertThat(run.fixStarts(new boolean[] {true}).notStartedOnKept()).isZero();
+
+        run.started(99, 1_000);
+        assertThat(run.fixStarts(new boolean[] {false}).retries()).isEqualTo(1);
+    }
+
+    @Test
+    void noticesOfSendsStartedAfterTheEvidenceWasFixedAreNotCounted() {
+        leaveNewSend98AndRetry99Waiting();
+        OverloadRun.Starts fixed = run.fixStarts(new boolean[] {false});
+
+        run.started(98, 1_000);
+        run.started(99, 1_001);
+        error("CHAT_SEND_BUSY", run.idOf(98));
+        error("CHAT_SEND_BUSY", run.idOf(0)); // 0번의 재전송에 대한 거부
+        error("COMMON_TOO_MANY_REQUESTS", run.idOf(98));
+        error("CHAT_SEND_BUSY", run.idOf(1)); // 확정 전에 시작한 SEND의 늦은 통지는 센다
+
+        assertThat(fixed.newSends()[98]).isFalse();
+        assertThat(run.rejectedNew(98)).isFalse();
+        assertThat(run.rejectedNew(1)).isTrue();
+        assertThat(run.errorCounts()).containsExactly(1, 0, 0, 0, 0, 0);
+    }
+
+    @Test
+    void deliveriesOfSendsStartedAfterTheEvidenceWasFixedAreNotCounted() {
+        leaveNewSend98AndRetry99Waiting();
+        run.fixStarts(new boolean[] {false});
+        long received = run.receivedCount();
+
+        run.started(98, 1_000);
+        deliver(98);
+        assertThat(run.receivedCount()).isEqualTo(received);
+
+        run.started(99, 1_001); // 늦은 재전송이 있어도 원래 메시지의 전달은 센다
+        deliver(1);
+        deliver(0);
+        assertThat(run.receivedCount()).isEqualTo(received + 2);
+    }
+
     @Test
     void connectionLostDuringWarmupIsNotTreatedAsKept() { // 유지된 연결의 누락으로 세면 판정 불가가 실패로 바뀐다
         run.failure(sender, true, "close 4500");

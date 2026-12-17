@@ -39,12 +39,12 @@ final class OverloadRun implements StompConnection.Listener {
 
     static final String SUMMARY_HEADER = "order,run,connections,rate,result,reasons,totalSends,newSends,retrySends,"
             + "newStored,newRejected,newUnknownWithSender,retryRejected,retryNotRejected,notSentSenderClosed,"
-            + "expectedDeliveries,received,missingOnKept,missingOnClosed,duplicates,limitDisconnects,bufferCloses,"
+            + "notStarted,expectedDeliveries,received,missingOnKept,missingOnClosed,duplicates,limitDisconnects,bufferCloses,"
             + "timeCloses,otherDisconnects,otherErrors,p50Ms,p95Ms,p99Ms,maxMs,latencyOverflow,"
             + "triggeredRejection,triggeredDirectDelivery,triggeredLimitClose,serverOverloadRejections,lockTimeouts,"
             + "directDeliveries,serverInboundQueueMax,serverOutboundQueueMax,serverInboundActiveMax,"
             + "serverOutboundActiveMax,serverCpuCores,serverHeapMaxMb,serverGcMs,toolCpuCores,toolGcMs,pcCpuMaxPercent,"
-            + "sendLateMaxMs,drainSeconds,threadDumps,threadDumpMs,reconnected,recoveryMissing,"
+            + "sendLateMaxMs,drainSeconds,threadDumps,threadDumpAttempts,threadDumpMs,reconnected,recoveryMissing,"
             + "storedNotInAfterQuery";
 
     /** 워밍업은 보호 장치가 발동하지 않는 부하로 한다. 워밍업에서 연결이 끊기면 본 측정 조건이 깨진다. */
@@ -79,6 +79,7 @@ final class OverloadRun implements StompConnection.Listener {
     /** 그 자리가 새 메시지를 보냈다(1). 재전송 자리와 건너뛴 자리는 0이다. */
     private final AtomicIntegerArray fresh;
     private final AtomicIntegerArray rejected;
+    /** 새 메시지마다 그것을 다시 보낸 자리에 1을 더한 값. 다시 보내지 않았으면 0이다. */
     private final AtomicIntegerArray retried;
     private final AtomicLongArray deliveredId;
     private final DeliveryLedger ledger;
@@ -95,7 +96,8 @@ final class OverloadRun implements StompConnection.Listener {
     private final LongAdder identityMismatches = new LongAdder();
     private final LongAdder recoveryErrors = new LongAdder();
     private final Map<String, Integer> failures = new ConcurrentHashMap<>();
-    private int retrySends;
+    /** 근거를 확정한 때의 {@link #startedAt}. 확정하기 전에는 null이다. */
+    private volatile long[] fixedStarts;
     private int skipped;
     private long warmupUndelivered;
     private volatile Phase phase = Phase.WARMUP;
@@ -156,10 +158,11 @@ final class OverloadRun implements StompConnection.Listener {
         long drainSeconds = (System.nanoTime() - windowEnd) / SECOND;
         awaitQuiet();
         session.connections.forEach(StompConnection::finishReceiving);
-        // 복구 확인의 부하가 섞이지 않게 과부하 구간의 근거를 여기서 고정한다
+        // 복구 확인의 부하와 뒤늦게 시작한 SEND가 섞이지 않게 과부하 구간의 근거를 여기서 고정한다
+        boolean[] lost = lostConnections();
+        Starts starts = fixStarts(lost);
         Map<String, Long> after = counters(session);
         Map<Integer, String> limitCloses = limitCloses(session);
-        boolean[] lost = lostConnections();
         String serverSamples = session.server.command("samples");
         String toolSamples = tool.csv();
 
@@ -174,24 +177,22 @@ final class OverloadRun implements StompConnection.Listener {
         Usage server = Usage.of(serverSamples, wallStart, spec.measure() + (int) drainSeconds + 1);
         Usage toolUsage = Usage.of(toolSamples, wallStart, spec.measure() + (int) drainSeconds + 1);
         int[] senderOf = new int[slots];
-        boolean[] sentNew = new boolean[slots];
         boolean[] rejectedNew = new boolean[slots];
-        long[] started = new long[slots];
         for (int slot = 0; slot < slots; slot++) {
             senderOf[slot] = slot % senders;
-            sentNew[slot] = fresh.get(slot) != 0;
             rejectedNew[slot] = rejected.get(slot) != 0;
-            started[slot] = startedAt.get(slot);
         }
-        Verdict verdict = OverloadJudge.judge(new Messages(senderOf, sentNew, rejectedNew, rows, recovered), ledger,
+        Verdict verdict = OverloadJudge.judge(new Messages(senderOf, starts.newSends(), rejectedNew, rows, recovered),
+                ledger,
                 new Server(limitCloses.keySet(), difference(before, after, "overloadRejections"),
                         difference(before, after, "lockTimeouts"), server.outboundMax(),
                         Long.parseLong(session.server.command("queue-capacity")), drained, outOfMemory(serverLog)),
                 new Client(lost, busyNew.sum() + busyRetry.sum(), otherErrors.sum(), unidentifiedErrors.sum(),
                         identityMismatches.sum(), warmupFailures.sum() + warmupUndelivered,
-                        RetryPlan.withinSendLimit(started, senders)), recovery);
+                        RetryPlan.withinSendLimit(starts.at(), senders), starts.notStartedOnKept()), recovery);
         writeDetails(directory, serverSamples, toolSamples, wallStart, before, after, limitCloses, verdict);
-        return summary(verdict, server, toolUsage, before, after, limitCloses, drainSeconds, reconnects, recovery);
+        return summary(verdict, starts, server, toolUsage, before, after, limitCloses, drainSeconds, reconnects,
+                recovery);
     }
 
     // ---- 전송 ----
@@ -230,11 +231,60 @@ final class OverloadRun implements StompConnection.Listener {
             int original = RetryPlan.isRetrySlot(slot, senders) ? claimRetry(slot) : -1;
             int message = original < 0 ? claimNew(slot) : original;
             connection.chat(broadcast, LoadRun.body(ids[message], "[m-" + message + "]"), nanos -> {
-                startedAt.set(slot, nanos);
-                lateness.record(nanos - due);
+                started(slot, nanos);
+                if (fixedStarts == null) {
+                    lateness.record(nanos - due);
+                }
             });
         }
         return start + spec.measure() * SECOND;
+    }
+
+    void started(int slot, long nanos) {
+        startedAt.set(slot, nanos);
+    }
+
+    /**
+     * 근거를 확정할 때까지 실제로 시작한 SEND. 앞 전송이 끝나지 않은 연결에서는 맡은 SEND가 시작되지 못한다.
+     *
+     * @param at 자리마다 시작한 시각(0은 시작하지 않음)
+     * @param newSends 새 메시지를 시작한 자리
+     * @param retries 시작한 재전송 수
+     * @param notStarted 맡았지만 시작하지 못한 SEND 수(재전송 포함)
+     * @param notStartedOnKept 그 가운데 유지된 연결의 것
+     */
+    record Starts(long[] at, boolean[] newSends, long retries, long notStarted, long notStartedOnKept) {
+    }
+
+    /** 시작한 SEND를 확정한다. 이 뒤에 시작한 SEND의 저장·전달·통지·지연은 집계에 넣지 않는다. */
+    Starts fixStarts(boolean[] lost) {
+        long[] at = new long[slots];
+        boolean[] newSends = new boolean[slots];
+        long retries = 0;
+        long waiting = 0;
+        long waitingOnKept = 0;
+        for (int slot = 0; slot < slots; slot++) {
+            at[slot] = startedAt.get(slot);
+            boolean started = at[slot] != 0;
+            newSends[slot] = started && fresh.get(slot) != 0;
+            retries += started && fresh.get(slot) == 0 ? 1 : 0;
+            waiting += started ? 0 : 1;
+            waitingOnKept += started || lost[slot % senders] ? 0 : 1; // 유지된 연결의 자리는 건너뛴 적이 없다
+        }
+        fixedStarts = at;
+        return new Starts(at, newSends, retries, waiting - skipped, waitingOnKept);
+    }
+
+    /** 근거를 확정한 뒤에 시작한 SEND의 자리인지. */
+    private boolean startedLate(int slot) {
+        long[] fixed = fixedStarts;
+        return fixed != null && fixed[slot] == 0;
+    }
+
+    /** 통지가 가리키는 자리. 재전송한 메시지의 통지는 재전송한 자리의 것이다. */
+    private int noticeSlot(int message) {
+        int retrySlot = retried.get(message) - 1;
+        return retrySlot < 0 ? message : retrySlot;
     }
 
     int claimNew(int slot) {
@@ -249,8 +299,7 @@ final class OverloadRun implements StompConnection.Listener {
         int original = RetryPlan.original(slot, senders, message -> fresh.get(message) != 0
                 && deliveredId.get(message) != 0 && retried.get(message) == 0);
         if (original >= 0) {
-            retried.set(original, 1);
-            retrySends++;
+            retried.set(original, slot + 1);
         }
         return original;
     }
@@ -273,6 +322,9 @@ final class OverloadRun implements StompConnection.Listener {
         int message = (int) LoadRun.number(frame, marker + "[m-".length());
         if (kind == 'r') {
             recoveryLedger.received(connection.index, message);
+            return;
+        }
+        if (startedLate(message)) {
             return;
         }
         long messageId = LoadRun.number(frame, LoadRun.indexOf(frame, MESSAGE_ID, 0) + MESSAGE_ID.length());
@@ -298,6 +350,8 @@ final class OverloadRun implements StompConnection.Listener {
             warmupFailures.increment();
         } else if (message == RECOVERY_MESSAGE) {
             recoveryErrors.increment();
+        } else if (startedLate(noticeSlot(message))) {
+            code += " (근거 확정 뒤에 시작한 SEND)"; // 시작하지 못한 SEND가 있던 것이므로 이 실행은 PASS가 아니다
         } else if (!code.equals(BUSY)) {
             otherErrors.increment();
         } else if (retried.get(message) != 0) {
@@ -345,6 +399,10 @@ final class OverloadRun implements StompConnection.Listener {
     long[] errorCounts() {
         return new long[] {busyNew.sum(), busyRetry.sum(), otherErrors.sum(), unidentifiedErrors.sum(),
                 warmupFailures.sum(), recoveryErrors.sum()};
+    }
+
+    long receivedCount() {
+        return ledger.receivedCount();
     }
 
     void enterOverload() {
@@ -526,17 +584,18 @@ final class OverloadRun implements StompConnection.Listener {
 
     // ---- 기록 ----
 
-    private String summary(Verdict v, Usage server, Usage tool, Map<String, Long> before, Map<String, Long> after,
-                           Map<Integer, String> limitCloses, long drainSeconds, Reconnects reconnects,
-                           Recovery recovery) {
+    private String summary(Verdict v, Starts starts, Usage server, Usage tool, Map<String, Long> before,
+                           Map<String, Long> after, Map<Integer, String> limitCloses, long drainSeconds,
+                           Reconnects reconnects, Recovery recovery) {
         long rejections = difference(before, after, "overloadRejections");
         long direct = difference(before, after, "directDeliveries");
         long buffer = limitCloses.values().stream().filter("buffer"::equals).count();
+        long retrySends = starts.retries();
         Object[] values = {"overload-" + spec.name(), spec.connections(), spec.rate(), v.result(),
                 String.join("; ", v.reasons()), v.newSends() + retrySends, v.newSends(), retrySends, v.newStored(),
                 v.newRejected(), v.unknownWithSender(), busyRetry.sum(), retrySends - busyRetry.sum(), skipped,
-                v.expectedDeliveries(), ledger.receivedCount(), v.missingOnKept(), v.missingOnClosed(), v.duplicates(),
-                v.limitDisconnects(), buffer, limitCloses.size() - buffer, v.otherDisconnects(), otherErrors.sum(),
+                starts.notStarted(), v.expectedDeliveries(), ledger.receivedCount(), v.missingOnKept(),
+                v.missingOnClosed(), v.duplicates(), v.limitDisconnects(), buffer, limitCloses.size() - buffer, v.otherDisconnects(), otherErrors.sum(),
                 LoadRun.millis(latency.percentileNanos(50)), LoadRun.millis(latency.percentileNanos(95)),
                 LoadRun.millis(latency.percentileNanos(99)), LoadRun.millis(latency.maxNanos()),
                 latency.overflowCount(), rejections > 0, direct > 0, !limitCloses.isEmpty(), rejections,
@@ -544,8 +603,8 @@ final class OverloadRun implements StompConnection.Listener {
                 server.inboundActiveMax(), server.outboundActiveMax(), server.cores(), server.heapMaxMb(),
                 server.gcMillis(), tool.cores(), tool.gcMillis(), Math.max(server.pcCpuMax(), tool.pcCpuMax()),
                 LoadRun.millis(lateness.maxNanos()), drainSeconds, difference(before, after, "threadDumps"),
-                difference(before, after, "threadDumpMs"), reconnects.succeeded(),
-                recovery.missing(), v.notInAfterQuery()};
+                difference(before, after, "threadDumpAttempts"), difference(before, after, "threadDumpMs"),
+                reconnects.succeeded(), recovery.missing(), v.notInAfterQuery()};
         StringBuilder line = new StringBuilder();
         for (Object value : values) {
             line.append(line.isEmpty() ? "" : ",")
@@ -564,7 +623,7 @@ final class OverloadRun implements StompConnection.Listener {
         StringBuilder notes = new StringBuilder(spec + "\n" + verdict + "\noverload epochMs " + wallStart + "~"
                 + (wallStart + spec.measure() * 1_000L) + "\ncounters before " + before + "\ncounters after " + after
                 + "\nlimit closes by connection " + limitCloses + "\n");
-        if (after.get("threadDumps") > 0) {
+        if (after.get("threadDumpAttempts") > 0) {
             notes.append("스레드 덤프가 서버를 잠깐 멈춰 이 실행의 지연과 대기열에 영향을 줬을 수 있다(threads-*.txt의 시각과 걸린 시간 참고)\n");
         }
         failures.forEach((detail, count) -> notes.append(count).append(" x ").append(detail).append('\n'));

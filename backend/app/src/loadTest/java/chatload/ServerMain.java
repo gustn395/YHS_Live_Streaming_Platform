@@ -113,8 +113,9 @@ public final class ServerMain {
                 case "counters" -> reply("overloadRejections=" + OVERLOAD_REJECTIONS.sum() + " lockTimeouts="
                         + LOCK_TIMEOUTS.sum() + " directDeliveries=" + DIRECT_DELIVERIES.sum() + " limitCloses="
                         + context.getBean(WebSocketMessageBrokerStats.class).getWebSocketSessionStats()
-                                .getLimitExceededSessions() + " threadDumps=" + dumps.count() + " threadDumpMs="
-                        + dumps.totalMillis() + " inboundQueue=" + inbound.getQueueSize() + " outboundQueue="
+                                .getLimitExceededSessions() + " threadDumps=" + dumps.count() + " threadDumpAttempts="
+                        + dumps.attempts() + " threadDumpMs=" + dumps.totalMillis()
+                        + " inboundQueue=" + inbound.getQueueSize() + " outboundQueue="
                         + outbound.getQueueSize() + " inboundActive=" + inbound.getActiveCount() + " outboundActive="
                         + outbound.getActiveCount());
                 case "queue-capacity" -> reply(String.valueOf(

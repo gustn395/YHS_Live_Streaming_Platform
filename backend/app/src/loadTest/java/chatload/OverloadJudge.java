@@ -28,9 +28,12 @@ final class OverloadJudge {
                   long queueCapacity, boolean drained, boolean outOfMemory) {
     }
 
-    /** @param busy 새 전송과 재전송이 받은 {@code CHAT_SEND_BUSY} 수 */
+    /**
+     * @param busy 새 전송과 재전송이 받은 {@code CHAT_SEND_BUSY} 수
+     * @param notStarted 유지된 연결이 근거를 확정할 때까지 보내기 시작하지 못한 SEND 수(재전송 포함)
+     */
     record Client(boolean[] disconnected, long busy, long otherErrors, long unidentifiedErrors, long identityMismatches,
-                  long warmupProblems, boolean withinSendLimit) {
+                  long warmupProblems, boolean withinSendLimit, long notStarted) {
     }
 
     /** 부하가 끝난 뒤 다시 연결하고 정상 전송을 확인한 결과. */
@@ -113,8 +116,11 @@ final class OverloadJudge {
         add(failures, "저장됐지만 after 조회에 없는 메시지", notInAfterQuery);
         add(failures, "서버의 한도 초과 근거가 없는 끊김", otherDisconnects);
         add(failures, "서버의 과부하 판정 근거가 없는 BUSY", Math.max(0, client.busy() - server.overloadRejections()));
-        if (!senderClosed) { // 끊긴 발신자는 거부 통지를 받을 수 없다
-            add(failures, "통지가 오지 않은 과부하 거부", Math.max(0, server.overloadRejections() - client.busy()));
+        long withoutNotice = Math.max(0, server.overloadRejections() - client.busy());
+        // 끊긴 발신자는 통지를 받을 수 없고, 늦게 시작한 SEND의 거부는 통지에서 뺐다. 서버는 거부를 발신자별로 세지 않아 누구의 것인지 알 수 없다
+        boolean noticeUnknowable = senderClosed || client.notStarted() > 0;
+        if (!noticeUnknowable) {
+            add(failures, "통지가 오지 않은 과부하 거부", withoutNotice);
         }
         add(failures, "저장 잠금 대기 초과", server.lockTimeouts());
         add(failures, "그 밖의 오류", client.otherErrors());
@@ -129,6 +135,10 @@ final class OverloadJudge {
         List<String> reasons = new ArrayList<>(failures);
         add(reasons, "워밍업의 끊김·오류·미전달", client.warmupProblems());
         add(reasons, "도구가 전송 제한을 넘겨 보냄", client.withinSendLimit() ? 0 : 1);
+        add(reasons, "유지된 연결이 시작하지 못한 SEND", client.notStarted());
+        if (noticeUnknowable) {
+            add(reasons, "통지를 받지 못한 까닭을 알 수 없는 과부하 거부", withoutNotice);
+        }
         add(reasons, "어느 SEND인지 알 수 없는 오류", client.unidentifiedErrors());
         add(reasons, "서버 자원 표본 없음(상한 확인 불가)", server.outboundQueueMax() < 0 ? 1 : 0);
         Result result = !failures.isEmpty() ? Result.FAILED : reasons.isEmpty() ? Result.PASS : Result.INVALID;
