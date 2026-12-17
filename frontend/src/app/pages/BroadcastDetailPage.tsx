@@ -46,6 +46,7 @@ function RequestButton({ busy, onClick, children }: { busy: boolean; onClick: ()
 
 function DetailSection({ id }: { id: number }) {
   const { pathname, search, hash } = useLocation();
+  const loginHref = loginPath(pathname + search + hash);
   const { view, busy, changedStatus, refresh, checking, checkStatus, confirmDeleted } = useBroadcastDetail(apiClient, id);
   const statusText =
     view.kind === 'loading'
@@ -93,14 +94,14 @@ function DetailSection({ id }: { id: number }) {
               broadcastId={id}
               ownerId={view.broadcast.ownerId}
               status={view.broadcast.status}
-              loginHref={loginPath(pathname + search + hash)}
+              loginHref={loginHref}
               onStatusSignal={() => checkStatus({ keepOnFailure: true })}
               onBroadcastDeleted={confirmDeleted}
             />
           </MemberProfileProvider>
           <BroadcastDetailBody broadcast={view.broadcast} autoRefresh={!view.stale} />
           {/* 댓글은 방송 없음을 알리기만 한다. 방송 삭제로 확정해 화면 전체를 끝내는 것은 이 화면이다(FE-D178) */}
-          <CommentSection client={apiClient} broadcastId={id} onBroadcastNotFound={confirmDeleted} />
+          <CommentSection client={apiClient} broadcastId={id} loginHref={loginHref} onBroadcastNotFound={confirmDeleted} />
         </article>
       )}
     </>

@@ -1,8 +1,10 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { ApiError } from '../../shared/api/apiError';
+import { AuthContext, type AuthContextValue } from '../auth/authContext';
 import type { Comment, CommentPage } from './commentApi';
 import { CommentSection } from './CommentSection';
 import { COMMENT_TEXT as T } from './commentText';
@@ -46,8 +48,17 @@ const pageOf = (page: number, items: Comment[], totalElements = 45): CommentPage
 const problem = (status: number, code: string | null) => new ApiError({ kind: 'http', status, problem: code === null ? null : { code, fieldErrors: [] } });
 const notFound = () => problem(404, 'BROADCAST_NOT_FOUND');
 
+// 조회는 로그인과 관계없다. 비로그인으로 띄운다(쓰기는 CommentSection.write.test.tsx)
+const guest = { state: { status: 'unauthenticated', epoch: 0, reason: 'initial' } } as unknown as AuthContextValue;
+const ui = (notify: () => void = onBroadcastNotFound) => (
+  <MemoryRouter>
+    <AuthContext value={guest}>
+      <CommentSection client={client} broadcastId={5} loginHref="/login" onBroadcastNotFound={notify} />
+    </AuthContext>
+  </MemoryRouter>
+);
 const open = () => {
-  const view = render(<CommentSection client={client} broadcastId={5} onBroadcastNotFound={onBroadcastNotFound} />);
+  const view = render(ui());
   return { ...view, user: userEvent.setup() };
 };
 const section = () => screen.getByRole('region', { name: T.title });
@@ -168,7 +179,7 @@ describe('페이지 이동·갱신 (FE-D177, FE-D178)', () => {
   it('상위 화면이 다시 그려져 알림 함수가 바뀌어도 다시 조회하지 않는다', async () => {
     const { rerender } = open();
     await calls[0]!.resolve(pageOf(1, [comment(9)]));
-    rerender(<CommentSection client={client} broadcastId={5} onBroadcastNotFound={() => undefined} />);
+    rerender(ui(() => undefined));
     expect(calls).toHaveLength(1);
   });
 });

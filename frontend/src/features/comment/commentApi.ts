@@ -77,3 +77,32 @@ export function fetchComments(client: ApiClient, broadcastId: number, page: numb
     (data, status) => parseCommentPage(data, status, broadcastId, apiPage),
   );
 }
+
+/** 저장된 댓글 한 건의 응답 검사. 상태와 대상이 계약과 다르면 던져서 invalid-response(결과 불명)가 된다. */
+function parseSaved(data: unknown, status: number, expected: { status: number; broadcastId: number; id?: number }): Comment {
+  if (status !== expected.status) throw new Error('댓글 저장 응답 상태 오류');
+  const comment = parseComment(data, expected.broadcastId);
+  if (expected.id !== undefined && comment.id !== expected.id) throw new Error('다른 댓글의 응답');
+  return comment;
+}
+
+/** 댓글 작성(CM-D012). 성공은 201이다. */
+export function createComment(client: ApiClient, broadcastId: number, content: string): Promise<Comment> {
+  return client.request({ method: 'post', path: `/v1/broadcasts/${broadcastId}/comments`, authScope: 'session', data: { content } }, (data, status) =>
+    parseSaved(data, status, { status: 201, broadcastId }),
+  );
+}
+
+/** 댓글 수정(CM-D017). 본문이 같아도 200이다. */
+export function updateComment(client: ApiClient, broadcastId: number, id: number, content: string): Promise<Comment> {
+  return client.request({ method: 'patch', path: `/v1/broadcasts/${broadcastId}/comments/${id}`, authScope: 'session', data: { content } }, (data, status) =>
+    parseSaved(data, status, { status: 200, broadcastId, id }),
+  );
+}
+
+/** 댓글 삭제(CM-D018). 이미 지운 댓글도 204다. */
+export function deleteComment(client: ApiClient, broadcastId: number, id: number): Promise<void> {
+  return client.request({ method: 'delete', path: `/v1/broadcasts/${broadcastId}/comments/${id}`, authScope: 'session' }, (_data, status) => {
+    if (status !== 204) throw new Error('댓글 삭제 응답 상태 오류');
+  });
+}

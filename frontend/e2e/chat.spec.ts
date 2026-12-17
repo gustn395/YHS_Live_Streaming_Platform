@@ -259,21 +259,15 @@ async function sendChat(page: Page, broadcastId: number, content: string): Promi
   expect(received, 'SEND가 거부되지 않음').toEqual(['CONNECTED', 'RECEIPT']);
 }
 
-/** 로그인한 페이지에서 댓글 한 건을 쓴다. 작성 화면은 CM-FE-02이므로 실제 쿠키·CSRF를 거친 API로 준비한다. */
-async function writeComment(page: Page, broadcastId: number, content: string): Promise<void> {
-  const status = await page.evaluate(
-    async ({ id, text }) => {
-      const csrf = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie)?.[1] ?? '';
-      const response = await fetch(`/api/v1/broadcasts/${id}/comments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(csrf) },
-        body: JSON.stringify({ content: text }),
-      });
-      return response.status;
-    },
-    { id: broadcastId, text: content },
-  );
-  expect(status, '댓글 작성').toBe(201);
+/** 로그인한 페이지의 방송 상세에서 댓글 한 건을 쓴다(FE-T112). */
+async function writeComment(page: Page, content: string): Promise<void> {
+  const comments = page.getByRole('region', { name: '댓글', exact: true });
+  const input = comments.getByRole('textbox', { name: '댓글 입력' });
+  await input.fill(content);
+  await comments.getByRole('button', { name: '댓글 등록' }).click();
+  await expect(comments.getByText('댓글을 등록했습니다.')).toBeVisible();
+  await expect(input).toHaveValue('');
+  await expect(comments.getByRole('listitem'), '등록하면 목록을 다시 조회한다').toHaveCount(1);
 }
 
 test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 채팅을 안전하게 본다', async ({ page, browser }) => {
@@ -354,7 +348,7 @@ test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 �
       const comments = guest.getByRole('region', { name: '댓글', exact: true });
       const empty = comments.getByText('아직 댓글이 없습니다.');
       await expect(empty).toBeVisible(); // 첫 조회가 끝난 뒤에 쓴다. 늦은 첫 조회가 새 댓글을 읽지 않게 한다
-      await writeComment(page, broadcastId, content);
+      await writeComment(page, content);
       await expect(empty).toBeVisible(); // 새로고침해야 보인다(FE-D178)
       await comments.getByRole('button', { name: '댓글 새로고침' }).click();
       const body = comments.getByRole('listitem').locator('[data-part="content"]');

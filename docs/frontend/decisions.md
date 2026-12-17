@@ -67,6 +67,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | FE-D139 | Comment 화면 문서 위치([FE-D090](#1-확정-결정) 적용): (1) Comment Backend 계약(댓글 작성·목록·수정·삭제 REST)을 쓰는 화면(방송 상세 댓글 영역, 작성·수정·삭제, 독립 E2E)의 문서는 `docs/frontend/comment/`에 모듈 문서 7종으로 둔다. (2) ID는 FE 전체 단일 일련번호를 이어서 쓴다([FE-D091](#1-확정-결정) (1)). CM-W00에서는 원문 요구 추적에 필요한 FE-T만 먼저 받고(FE-T111~), FE-D·FE-U는 각 CM-FE 작업에서, FE-W는 착수 순서대로 받는다([PROGRESS.md](PROGRESS.md) 1장). 확정되지 않은 화면 구현 세부를 미리 적지 않는다([CM-D001](../comment/decisions.md#1-확정-결정)). (3) Comment 작업 계획(선행·완료 기준)은 [comment PROGRESS](../comment/PROGRESS.md)에 두고 상태 원본은 FE comment PROGRESS다([FE-D091](#1-확정-결정) (2)). | 댓글 화면도 한 Backend 모듈(comment) 계약을 쓰는 화면이므로 FE-D090 (2) 분류 기준에 따라 모듈 폴더에 둔다([FE-D109](#1-확정-결정)·[FE-D137](#1-확정-결정)과 같은 방식). | CM-W00 1라운드 Q1=a, Issue #150, 2026-12-14 |
 | FE-D140 | 연결용 CSRF 토큰 획득([FE-D020](#1-확정-결정) 보완): (1) 공통 API Client(`shared/api`)는 기존 CSRF 토큰 소스(쿠키를 다시 읽고, 없으면 `GET /api/v1/auth/csrf`를 single-flight로 호출)를 쓰는 토큰 획득 함수를 공개한다. `/csrf` 호출과 `XSRF-TOKEN` 쿠키 읽기는 계속 공통 Client 안에만 둔다. (2) 공통 Client 밖의 사용처(채팅 STOMP 연결의 CONNECT `X-XSRF-TOKEN`, [CH-D015](../chat/decisions.md#1-확정-결정) (4))는 새 연결마다 이 함수로 토큰을 얻고 자체적으로 캐싱하지 않는다. (3) 토큰 획득에 실패하면 그 연결(WebSocket)을 시작하지 않는다. | STOMP CONNECT는 핸드셰이크 때 서버가 읽은 `XSRF-TOKEN` 쿠키 원값을 실어야 하므로 핸드셰이크 전에 쿠키가 있어야 한다. 기존 single-flight를 재사용하면 `/csrf` 중복 호출로 쿠키를 서로 덮어쓰는 경합이 없고, 화면 코드가 쿠키를 직접 읽지 않는 규칙이 유지된다. 따로 캐싱하면 로그인·로그아웃으로 바뀐 토큰을 놓친다. | CH-FE-01 1라운드 Q2=a와 사용자 조건, Issue #154, 2026-12-14 |
 | FE-D181 | TanStack Query 도입 계속 보류([FE-U06](#2-미결)): CM-FE-01(공개 댓글 목록)은 공통 API Client와 지역 상태로 구현하고, CM-FE-02(댓글 작성·수정·삭제)에서 다시 검토한다. | 조회 화면 하나에는 충분하고 방송 목록과 방식이 같다([FE-D092](#1-확정-결정)·[FE-D100](#1-확정-결정)). 쓰기 뒤 목록 갱신은 CM-FE-02에서 생긴다. | CM-FE-01 1라운드 Q7=a, Issue #191, 2026-12-17 |
+| FE-D188 | TanStack Query 도입 계속 보류([FE-U06](#2-미결)): CM-FE-02(댓글 작성·수정·삭제)도 공통 API Client와 지역 상태로 구현한다. 같은 서버 데이터를 여러 화면이 함께 쓰게 되면 다시 검토한다. | 댓글 목록을 쓰는 화면이 하나라 기존 재조회로 충분하다([FE-D181](#1-확정-결정)). | CM-FE-02 1라운드 Q1=a, Issue #195, 2026-12-17 |
 
 ## 2. 미결
 
@@ -77,7 +78,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | FE-U03 | 로그인 성공 뒤 이동 처리와 Open Redirect 방어 후속 | 확정 ([FE-D036](#1-확정-결정)) | FE 4차 보완. 결정 시점: 로그인 화면 FE 작업 |
 | FE-U04 | XSRF 자동 처리 활성화 방식 | 확정 ([FE-D020](#1-확정-결정): 자동 처리는 끈 채 공통 Client가 직접 부착) | FE 3차 Q1. 결정 시점: [G-U02](../policy.md#4-공통-미결) 확정 뒤 |
 | FE-U05 | React Router v8 이전 | 미결 | FE 4차 Q4. 결정 시점: 별도 작업 |
-| FE-U06 | TanStack Query 도입 | 미결 (보류. FE-07은 도입하지 않고 공통 Client와 레이아웃 범위 Context로 구현, [FE-D056](member/decisions.md#1-확정-결정). BC-FE-01도 도입 보류, [FE-D092](#1-확정-결정). BC-FE-02도 보류, [FE-D100](#1-확정-결정). CM-FE-01도 보류, [FE-D181](#1-확정-결정). 재검토: CM-FE-02) | FE 2차 Q5, FE-07 1라운드 Q4. 결정 시점: 목록·페이지 조회 화면(예: 방송 목록) FE 작업 |
+| FE-U06 | TanStack Query 도입 | 미결 (보류. FE-07은 도입하지 않고 공통 Client와 레이아웃 범위 Context로 구현, [FE-D056](member/decisions.md#1-확정-결정). BC-FE-01도 도입 보류, [FE-D092](#1-확정-결정). BC-FE-02도 보류, [FE-D100](#1-확정-결정). CM-FE-01도 보류, [FE-D181](#1-확정-결정). CM-FE-02도 보류, [FE-D188](#1-확정-결정). 재검토: 같은 서버 데이터를 여러 화면이 함께 쓸 때) | FE 2차 Q5, FE-07 1라운드 Q4. 결정 시점: 목록·페이지 조회 화면(예: 방송 목록) FE 작업 |
 | FE-U07 | E2E 테스트 도구와 Frontend CI | 확정 (Frontend CI: [fe02-ci-split.md](../testing/fe02-ci-split.md#1-결정-사항) Q4, FE-D017·FE-D018). E2E는 [FE-U09](#2-미결)로 분리 | FE 1차 Q3, FE 2차 Q2. 분리: FE-02 1차 Q6, 2026-11-26 |
 | FE-U09 | E2E 테스트 도구 | 확정 ([FE-D039](#1-확정-결정): Playwright 로컬 전용) | FE-U07에서 분리(FE-02 1차 Q6). 결정 시점: 로그인·OTP 화면 FE 작업(FE-03에서 이월) |
 | FE-U11 | E2E([FE-D039](#1-확정-결정))의 GitHub Actions CI 연동 | 확정 ([FE-D044](#1-확정-결정). 구현 PR #34 Squash Merge, main push FULL E2E CI(L4) 정상 동작을 사용자가 직접 확인(2026-11-29). 실행 기록은 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 6장) | Issue #26. 결정 시점: FE-06(Issue #32) |
@@ -140,6 +141,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | 2026-12-15 | FE-D107 실행 건수 부분 변경에 [FE-D161](chat/decisions.md#1-확정-결정) 추가(PR 12건·FULL 22건, Issue #168, CH-FE-03 1라운드 Q8) |
 | 2026-12-16 | FE-D107 실행 건수 부분 변경에 [FE-D169](chat/decisions.md#1-확정-결정) 추가(PR 13건·FULL 23건, Issue #172, CH-FE-04 1라운드 Q8) |
 | 2026-12-17 | FE-D181 기록, FE-U06 재검토 시점 갱신(Issue #191, CM-FE-01 1라운드 Q7). 댓글 화면 결정 FE-D176~FE-D180은 [comment/decisions.md](comment/decisions.md#1-확정-결정) |
+| 2026-12-17 | FE-D188 기록, FE-U06 재검토 조건 갱신(Issue #195, CM-FE-02 1라운드 Q1). 댓글 화면 결정 FE-D182~FE-D187은 [comment/decisions.md](comment/decisions.md#1-확정-결정) |
 
 ## 4. 이동 표
 

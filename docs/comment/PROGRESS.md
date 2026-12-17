@@ -35,9 +35,9 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
 | CM-FE-01 | CM-FE-01 | 댓글 API 연동·공개 목록 UI | CM-W04 | 원안 기준. 방송 상세 댓글 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정), CM-W01 대체 몫), 댓글 표시 영역 격리([CM-D008](decisions.md#1-확정-결정) (7)). 댓글·채팅 공존 확인(한 화면에서 서로의 동작을 방해하지 않는지, Chat 통합 E2E인 CH-FE-05와 다르다). 결정: [FE-D176](../frontend/comment/decisions.md#1-확정-결정)~[FE-D180](../frontend/comment/decisions.md#1-확정-결정), [FE-D181](../frontend/decisions.md#1-확정-결정) | #191 | 완료(PR #192, [FE-W29](../frontend/comment/PROGRESS.md#1-작업-상태)) |
-| CM-FE-02 | CM-FE-02 | 작성·수정·삭제 UI·권한 처리 | CM-FE-01, CM-W03, CM-W05 | 원안 기준 + 서버와 같은 본문 정규화·길이 계산([CM-D008](decisions.md#1-확정-결정) (6)), 댓글 표시 영역 격리([CM-D008](decisions.md#1-확정-결정) (7)) | — | 대기 |
+| CM-FE-02 | CM-FE-02 | 작성·수정·삭제 UI·권한 처리 | CM-FE-01, CM-W03, CM-W05 | 원안 기준 + 서버와 같은 본문 정규화·길이 계산([CM-D008](decisions.md#1-확정-결정) (6)), 댓글 표시 영역 격리([CM-D008](decisions.md#1-확정-결정) (7)). 결정: [FE-D182](../frontend/comment/decisions.md#1-확정-결정)~[FE-D187](../frontend/comment/decisions.md#1-확정-결정), [FE-D188](../frontend/decisions.md#1-확정-결정) | #195 | 진행 중([FE-W31](../frontend/comment/PROGRESS.md#1-작업-상태)) |
 | CM-FE-03 | CM-FE-03 | Comment 독립 E2E·방송 상세 통합 검증 | CM-FE-01, CM-FE-02 | 원안 기준. 단 원안의 Chat UI 통합 검증 중 댓글·채팅 공존 확인은 두 화면이 모두 있는 첫 작업인 CM-FE-01이 맡는다([FE-D180](../frontend/comment/decisions.md#1-확정-결정)). 선행에서 BE 통합 검증(CM-W06)을 뺀다([CM-D005](decisions.md#1-확정-결정) (2)). 끝나고 CM-W06도 끝나면 Comment 독립 완료 | — | 대기 |
-| CM-FE-04 | — | AuthProvider 재시도 테스트 간헐 실패 수정([CM-D022](decisions.md#1-확정-결정)) | 없음 | 수정 후 해당 테스트 3,000회씩 4회 반복에서 실패 0건, 중복 재시도 방지 검증 유지, 전체 Vitest·ESLint·타입 검사 통과, 제품 코드(`AuthProvider.tsx`) 변경 없음, 결과를 [FE 공통 regression-log](../frontend/regression-log.md)에 기록. Comment 독립 완료 조건이 아니다 | #193 | 진행 중([FE-W30](../frontend/PROGRESS.md#1-작업-상태)) |
+| CM-FE-04 | — | AuthProvider 재시도 테스트 간헐 실패 수정([CM-D022](decisions.md#1-확정-결정)) | 없음 | 수정 후 해당 테스트 3,000회씩 4회 반복에서 실패 0건, 중복 재시도 방지 검증 유지, 전체 Vitest·ESLint·타입 검사 통과, 제품 코드(`AuthProvider.tsx`) 변경 없음, 결과를 [FE 공통 regression-log](../frontend/regression-log.md)에 기록. Comment 독립 완료 조건이 아니다 | #193 | 완료(PR #194, [FE-W30](../frontend/PROGRESS.md#1-작업-상태)) |
 
 ## 2. 차단 요소
 
