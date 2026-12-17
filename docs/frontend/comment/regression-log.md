@@ -41,3 +41,11 @@ FE comment 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | RED·GREEN CodeRabbit 리뷰 반영(aff5c8e 이후 작업 트리) | `npx vitest run src/features/comment` | 지적 3건을 테스트로 재현(6건 실패) → 고친 뒤 181건 통과: 서버의 본문 거부가 입력창과 연결되지 않음(`COMMON_BAD_REQUEST`는 본문 오류에서 제외), 폐기에 동의한 뒤 더 고친 내용이 사라짐, 저장 직후 화면이 다시 그려지기 전에 온 이전 조회가 저장한 본문을 덮음. 등록을 기다리는 동안 새 수정창이 열리지 않는 것은 기존 동작이며 테스트로 고정했다 |
 | CodeRabbit 리뷰 반영 뒤 전체 검증 | `npx vitest run` 2회, `npx eslint .`, `npx tsc -b --noEmit`, `npm run build`, 로컬 E2E-21·22 | 111파일 2365건 2회 모두 통과 / 0 / 0 / 0 / 2건 통과(12.0s, 7.8s). 그 뒤 함수 이름 두 개를 바꾸고 E2E를 뺀 검사를 한 번 더 실행해 같은 결과를 확인했다 |
 | 미실행 | — | 로컬 Full E2E, Backend 빌드(Backend 무변경), GitHub CI(PR 이후) |
+
+### 2026-12-17 main CI 확인(CM-FE-02 이월) — main 959f2c5(PR #196)
+
+| Workflow | Run | 결과 |
+| --- | --- | --- |
+| Frontend CI | 50063505548 | 성공 |
+| Backend CI | 50063505363 | 성공 |
+| E2E CI | 50063505399 | 성공 |
