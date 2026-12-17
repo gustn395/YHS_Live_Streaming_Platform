@@ -93,6 +93,8 @@ class LoadEnvironmentTest {
     @Test
     void redisIsReachableOnlyFromThisMachine() throws Exception {
         int port = Integer.parseInt(environment.serverVariables().get("SPRING_DATA_REDIS_PORT"));
+        // 자동 배정 포트는 다른 컨테이너가 모든 주소로 쓰는 포트와 겹쳐 기동에 실패할 수 있다
+        assertThat(port).isEqualTo(26_379);
         try (Socket local = new Socket()) {
             local.connect(new InetSocketAddress("127.0.0.1", port), 2_000);
         }

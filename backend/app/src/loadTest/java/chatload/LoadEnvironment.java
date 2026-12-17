@@ -34,8 +34,9 @@ public final class LoadEnvironment implements AutoCloseable {
             .withDatabaseName("chatload").withUsername("chatload").withPassword(hex());
     private final GenericContainer<?> redis = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379)
             // 비밀번호가 없으므로 이 PC에서만 연결할 수 있게 한다
+            // 포트를 자동 배정에 맡기면 다른 컨테이너가 모든 주소로 쓰는 포트와 겹칠 수 있어 하나로 고정한다(동시에 두 환경을 띄울 수 없다)
             .withCreateContainerCmdModifier(command -> command.getHostConfig().withPortBindings(
-                    new PortBinding(Ports.Binding.bindIp("127.0.0.1"), ExposedPort.tcp(6379))));
+                    new PortBinding(Ports.Binding.bindIpAndPort("127.0.0.1", 26_379), ExposedPort.tcp(6379))));
     /** 이 환경을 만들 때 DB(별도 스키마)와 Redis에 남기는 표지. 초기화 전에 둘 다 확인한다. */
     private final String marker = hex();
     /** 이 환경에 마지막으로 연결한 서버 프로세스. */
