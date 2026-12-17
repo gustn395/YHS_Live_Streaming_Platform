@@ -45,6 +45,21 @@ class LoadEnvironmentTest {
         assertDataKept();
     }
 
+    @Test
+    void failedResetKeepsTheSchemaAndAFailedRedisCommandIsNotIgnored() throws Exception {
+        seed();
+        execute("CREATE FUNCTION chatload_marker.refuse() RETURNS event_trigger LANGUAGE plpgsql AS "
+                + "$$ BEGIN RAISE EXCEPTION 'refused'; END $$");
+        execute("CREATE EVENT TRIGGER refuse ON ddl_command_start WHEN TAG IN ('CREATE SCHEMA') "
+                + "EXECUTE FUNCTION chatload_marker.refuse()");
+
+        assertThatThrownBy(environment::reset).isInstanceOf(IllegalStateException.class);
+        assertDataKept();
+
+        assertThatThrownBy(() -> environment.redis("INCR", LoadEnvironment.REDIS_MARKER))
+                .isInstanceOf(IllegalStateException.class); // 서버가 오류로 답한 명령
+    }
+
     private void seed() throws Exception {
         execute("CREATE TABLE public.user_data (id int)");
         environment.redis("SET", "user:data", "1");

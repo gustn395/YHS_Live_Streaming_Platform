@@ -128,6 +128,7 @@ public final class ServerMain {
             return Proxy.newProxyInstance(bean.getClass().getClassLoader(), new Class<?>[] {ChatMessageRepository.class},
                     (proxy, method, arguments) -> {
                         boolean lock = method.getName().equals("lockBroadcast");
+                        LatencyHistogram histogram = lockCalls; // 호출 중에 lock-reset이 와도 시작한 쪽에 적는다
                         long start = System.nanoTime();
                         try {
                             return method.invoke(bean, arguments);
@@ -135,7 +136,7 @@ public final class ServerMain {
                             throw failure.getCause();
                         } finally {
                             if (lock) {
-                                lockCalls.record(System.nanoTime() - start);
+                                histogram.record(System.nanoTime() - start);
                             }
                         }
                     });

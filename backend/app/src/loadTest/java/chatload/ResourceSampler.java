@@ -10,7 +10,7 @@ import java.util.function.IntSupplier;
  * 이 프로세스의 CPU·힙·GC와 대기열 길이, PC 전체 CPU 사용률을 1초마다 배열에 적는다. 파일에는 측정이 끝난 뒤 {@link #csv()}로 한 번에 쓴다. 시각은 벽시계(ms)라 서버와
  * 도구의 기록을 맞춰 볼 수 있다.
  */
-final class ResourceSampler {
+final class ResourceSampler implements AutoCloseable {
 
     static final String HEADER = "epochMs,cpuMs,heapMb,gcCount,gcMs,inboundQueue,outboundQueue,pcCpuPercent";
     private static final int CAPACITY = 3_600;
@@ -21,6 +21,7 @@ final class ResourceSampler {
     private final IntSupplier inboundQueue;
     private final IntSupplier outboundQueue;
     private volatile int count;
+    private Thread thread;
 
     ResourceSampler(IntSupplier inboundQueue, IntSupplier outboundQueue) {
         this.inboundQueue = inboundQueue;
@@ -28,7 +29,7 @@ final class ResourceSampler {
     }
 
     ResourceSampler start() {
-        Thread thread = new Thread(() -> {
+        thread = new Thread(() -> {
             try {
                 while (count < CAPACITY) {
                     samples[count] = sample();
@@ -42,6 +43,12 @@ final class ResourceSampler {
         thread.setDaemon(true);
         thread.start();
         return this;
+    }
+
+    /** 표본 수집을 멈춘다. */
+    @Override
+    public void close() {
+        thread.interrupt();
     }
 
     private long[] sample() {

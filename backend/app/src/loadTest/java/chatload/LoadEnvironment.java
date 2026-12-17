@@ -35,16 +35,18 @@ public final class LoadEnvironment implements AutoCloseable {
     private final Map<String, String> secrets = new LinkedHashMap<>();
 
     public LoadEnvironment() {
-        postgres.start();
-        redis.start();
-        try (Connection db = connect(); Statement sql = db.createStatement()) {
-            sql.execute("CREATE SCHEMA chatload_marker");
-            sql.execute("CREATE TABLE chatload_marker.environment (token text NOT NULL)");
-            sql.execute("INSERT INTO chatload_marker.environment VALUES ('" + marker + "')");
-        } catch (SQLException ex) {
-            throw new IllegalStateException(ex);
+        try {
+            postgres.start();
+            redis.start();
+            mark();
+        } catch (RuntimeException failed) { // 호출자는 이 객체를 받지 못하므로 시작한 컨테이너를 여기서 멈춘다
+            try {
+                close();
+            } catch (RuntimeException alsoFailed) {
+                failed.addSuppressed(alsoFailed);
+            }
+            throw failed;
         }
-        redis("SET", REDIS_MARKER, marker);
         for (String key : new String[] {"MEMBER_PASSWORD_PEPPER_KEY", "AUTH_JWT_KEY", "MEMBER_OTP_HMAC_KEY"}) {
             byte[] value = new byte[32];
             RANDOM.nextBytes(value);
@@ -54,6 +56,17 @@ public final class LoadEnvironment implements AutoCloseable {
                 "STREAMING_MEDIAMTX_API_SECRET"}) {
             secrets.put(key, hex());
         }
+    }
+
+    private void mark() {
+        try (Connection db = connect(); Statement sql = db.createStatement()) {
+            sql.execute("CREATE SCHEMA chatload_marker");
+            sql.execute("CREATE TABLE chatload_marker.environment (token text NOT NULL)");
+            sql.execute("INSERT INTO chatload_marker.environment VALUES ('" + marker + "')");
+        } catch (SQLException ex) {
+            throw new IllegalStateException(ex);
+        }
+        redis("SET", REDIS_MARKER, marker);
     }
 
     public Connection connect() throws SQLException {
@@ -90,8 +103,10 @@ public final class LoadEnvironment implements AutoCloseable {
     public void reset() {
         requireOwnEnvironment();
         try (Connection db = connect(); Statement sql = db.createStatement()) {
+            db.setAutoCommit(false); // 다시 만들지 못하면 삭제도 되돌린다
             sql.execute("DROP SCHEMA public CASCADE");
             sql.execute("CREATE SCHEMA public");
+            db.commit();
         } catch (SQLException ex) {
             throw new IllegalStateException(ex);
         }
@@ -112,11 +127,12 @@ public final class LoadEnvironment implements AutoCloseable {
         }
     }
 
-    /** 컨테이너 안에서 redis-cli 명령 하나를 실행하고 출력을 돌려준다. */
+    /** 컨테이너 안에서 redis-cli 명령 하나를 실행하고 출력을 돌려준다. 서버가 오류로 답하면 예외다({@code -e}). */
     public String redis(String... command) {
-        String[] full = new String[command.length + 1];
+        String[] full = new String[command.length + 2];
         full[0] = "redis-cli";
-        System.arraycopy(command, 0, full, 1, command.length);
+        full[1] = "-e";
+        System.arraycopy(command, 0, full, 2, command.length);
         return exec(redis, full);
     }
 
@@ -158,7 +174,16 @@ public final class LoadEnvironment implements AutoCloseable {
 
     @Override
     public void close() {
-        redis.stop();
+        try {
+            redis.stop();
+        } catch (RuntimeException failed) {
+            try {
+                postgres.stop();
+            } catch (RuntimeException alsoFailed) {
+                failed.addSuppressed(alsoFailed);
+            }
+            throw failed;
+        }
         postgres.stop();
     }
 

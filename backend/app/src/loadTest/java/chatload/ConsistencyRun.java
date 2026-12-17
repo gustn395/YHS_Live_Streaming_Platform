@@ -3,12 +3,13 @@ package chatload;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -23,13 +24,15 @@ import java.util.regex.Pattern;
  *   <li>{@code race-register-release}: 새 ID의 등록과 해제를 기다리지 않고 이어 보낸다. 처리 순서가 바뀌어 등록이 남는 것 자체는 오류가 아니다</li>
  * </ul>
  * 경쟁이 끝난 직후({@code settled}), 접속 기록의 전체 갱신(20초)이 지난 뒤({@code later}), 그 연결들이 끝난 뒤({@code closed}) 세 번 대조한다.
- * 집계 오류는 API 값과 등록된 연결 수의 차이다. 전달 오류는 구독(세션·구독 ID)마다 확인용 메시지를 정확히 받았는지로 세며, 누락과 초과를 나눈다.
+ * 집계 오류는 API 값과 등록된 연결 수의 차이다. 전달 오류는 확인용 메시지와 구독(세션·구독 ID)의 조합마다 정확히
+ * 한 번 받았는지로 센다(CH-D058 (5)). 수집이 끝난 뒤 온 확인용 메시지는 그 확인에도 다음 확인에도 넣지 않고 따로 센다({@code lateProbes}, 누적).
+ * {@code failures}(누적)에는 개인 오류 큐로 온 오류도 들어간다.
  */
 final class ConsistencyRun implements StompConnection.Listener {
 
     static final String HEADER = "cacheLimit,round,case,checkedAt,registeredConnections,registeredSubscriptions,"
             + "connectionCountApi,countError,probeMessages,deliveriesToRegistered,missingDeliveries,"
-            + "duplicateDeliveries,unregisteredSubscriptionsReached,deliveriesToUnregistered,failures";
+            + "duplicateDeliveries,unregisteredSubscriptionsReached,deliveriesToUnregistered,failures,lateProbes";
 
     private static final int SENDERS = 50;
     private static final int CONNECTIONS = 300;
@@ -47,7 +50,13 @@ final class ConsistencyRun implements StompConnection.Listener {
     private static final Pattern SUBSCRIPTION = Pattern.compile("\nsubscription:(.+)\n");
 
     private final int cacheLimit;
-    private final Map<String, LongAdder> probes = new ConcurrentHashMap<>();
+    private static final Pattern PROBE = Pattern.compile("\"content\":\"\\[probe-(\\d+)]");
+
+    /** 지금 확인하는 묶음에서 "세션 ID/구독 ID"가 확인용 메시지마다 받은 수. 이 객체를 잠그고 읽고 쓴다. */
+    private final Map<String, int[]> probes = new HashMap<>();
+    private int firstProbe;
+    private boolean collecting;
+    private long lateProbes;
     private final LongAdder failures = new LongAdder();
 
     ConsistencyRun(int cacheLimit) {
@@ -78,10 +87,28 @@ final class ConsistencyRun implements StompConnection.Listener {
         cases.put("race-reused-id", reused);
         cases.put("race-register-release", raced);
 
-        session.open(SENDERS, this, connection -> { });
+        session.open(SENDERS, this, connection -> connection.subscribe("e", "/user/queue/errors"));
         Thread traffic = new Thread(() -> traffic(session, List.copyOf(cases.values())), "chatload-traffic");
         traffic.setDaemon(true);
         traffic.start();
+        try {
+            race(session, ordered, first, reused, raced);
+            Thread.sleep(2_000);
+        } finally { // 연결 준비가 실패해도 다음 측정과 겹치지 않게 멈춘다
+            traffic.interrupt();
+            traffic.join();
+        }
+
+        Thread.sleep(SETTLE_MILLIS);
+        check(session, round, "settled", cases, result);
+        Thread.sleep(LATER_MILLIS);
+        check(session, round, "later", cases, result);
+        session.connections.subList(SENDERS, session.connections.size()).forEach(StompConnection::close);
+        Thread.sleep(SETTLE_MILLIS);
+        check(session, round, "closed", cases, result);
+    }
+
+    private void race(LoadSession session, long ordered, long first, long reused, long raced) throws Exception {
         session.open(CONNECTIONS, this, connection -> {
             String topic = "/topic/chat/" + ordered;
             for (int cycle = 0; cycle < ORDERED_CYCLES; cycle++) {
@@ -103,24 +130,14 @@ final class ConsistencyRun implements StompConnection.Listener {
                 connection.unsubscribe("c" + cycle);
             }
         });
-        Thread.sleep(2_000);
-        traffic.interrupt();
-        traffic.join();
-
-        Thread.sleep(SETTLE_MILLIS);
-        check(session, round, "settled", cases, result);
-        Thread.sleep(LATER_MILLIS);
-        check(session, round, "later", cases, result);
-        session.connections.subList(SENDERS, session.connections.size()).forEach(StompConnection::close);
-        Thread.sleep(SETTLE_MILLIS);
-        check(session, round, "closed", cases, result);
     }
 
     /** 회원마다 2초에 한 번씩 방송들에 번갈아 보낸다(초당 25건, 전송 제한 안). */
     private void traffic(LoadSession session, List<Long> broadcasts) {
         try {
             for (int i = 0; ; i++) {
-                session.connections.get(i % SENDERS).chat(broadcasts.get(i % broadcasts.size()), body("[traffic]"));
+                session.connections.get(i % SENDERS).chat(broadcasts.get(i % broadcasts.size()), body("[traffic]"),
+                        nanos -> { });
                 Thread.sleep(40);
             }
         } catch (InterruptedException finished) {
@@ -139,45 +156,79 @@ final class ConsistencyRun implements StompConnection.Listener {
                 throw new IllegalStateException("접속자 수 응답의 형식이 다르다");
             }
             long connections = registered.stream().map(key -> key.substring(0, key.indexOf('/'))).distinct().count();
-            probes.clear();
+            int first = expectProbes();
             for (int i = 0; i < PROBES; i++) {
-                session.connections.get(sender++).chat(broadcast, body("[probe]"));
+                session.connections.get(sender++).chat(broadcast, body("[probe-" + (first + i) + "]"), nanos -> { });
             }
             Thread.sleep(SETTLE_MILLIS);
+            Tally tally = tally(registered);
             if (!registered.equals(registered(session, broadcast))) {
                 throw new IllegalStateException("확인하는 동안 등록이 바뀌었다: " + entry.getKey());
             }
             result.append(String.join(",", values(round, entry.getKey(), checkedAt, connections, registered,
-                    Long.parseLong(count.group(1))))).append('\n');
+                    Long.parseLong(count.group(1)), tally))).append('\n');
         }
     }
 
     private List<String> values(int round, String name, String checkedAt, long connections, Set<String> registered,
-                                long countApi) {
-        long toRegistered = 0;
-        long missing = 0;
-        long duplicates = 0;
-        for (String subscription : registered) {
-            LongAdder received = probes.get(subscription);
-            long times = received == null ? 0 : received.sum();
-            toRegistered += times;
-            missing += Math.max(0, PROBES - times);
-            duplicates += Math.max(0, times - PROBES);
-        }
-        long unregistered = 0;
-        long toUnregistered = 0;
-        for (Map.Entry<String, LongAdder> received : probes.entrySet()) {
-            if (!registered.contains(received.getKey())) {
-                unregistered++;
-                toUnregistered += received.getValue().sum();
-            }
-        }
+                                long countApi, Tally tally) {
         List<String> values = new ArrayList<>(List.of(String.valueOf(cacheLimit), String.valueOf(round), name, checkedAt));
         for (long value : new long[] {connections, registered.size(), countApi, countApi - connections, PROBES,
-                toRegistered, missing, duplicates, unregistered, toUnregistered, failures.sum()}) {
+                tally.toRegistered, tally.missing, tally.duplicates, tally.unregistered, tally.toUnregistered,
+                failures.sum(), lateProbes()}) {
             values.add(String.valueOf(value));
         }
         return values;
+    }
+
+    /** 확인용 메시지 한 묶음의 수신 대조. */
+    record Tally(long toRegistered, long missing, long duplicates, long unregistered, long toUnregistered) {
+    }
+
+    /** 새 묶음의 수집을 시작하고 첫 확인용 메시지의 번호를 돌려준다. */
+    int expectProbes() {
+        synchronized (probes) {
+            probes.clear();
+            firstProbe += PROBES;
+            collecting = true;
+            return firstProbe;
+        }
+    }
+
+    long lateProbes() {
+        synchronized (probes) {
+            return lateProbes;
+        }
+    }
+
+    long failures() {
+        return failures.sum();
+    }
+
+    /** 묶음의 수집을 끝내고 대조한다. 이 뒤에 온 수신은 결과를 바꾸지 않는다. */
+    Tally tally(Set<String> registered) {
+        synchronized (probes) {
+            collecting = false;
+            long toRegistered = 0;
+            long missing = 0;
+            long duplicates = 0;
+            for (String subscription : registered) {
+                for (int times : probes.getOrDefault(subscription, new int[PROBES])) {
+                    toRegistered += times;
+                    missing += times == 0 ? 1 : 0;
+                    duplicates += Math.max(0, times - 1);
+                }
+            }
+            long unregistered = 0;
+            long toUnregistered = 0;
+            for (Map.Entry<String, int[]> received : probes.entrySet()) {
+                if (!registered.contains(received.getKey())) {
+                    unregistered++;
+                    toUnregistered += Arrays.stream(received.getValue()).sum();
+                }
+            }
+            return new Tally(toRegistered, missing, duplicates, unregistered, toUnregistered);
+        }
     }
 
     /** 브로커에 실제로 등록된 "세션 ID/구독 ID". */
@@ -192,15 +243,27 @@ final class ConsistencyRun implements StompConnection.Listener {
 
     @Override
     public void message(StompConnection connection, CharSequence frame, long nanos) {
-        if (LoadRun.indexOf(frame, "[probe]", 0) < 0) {
+        if (LoadRun.indexOf(frame, LoadRun.CONTENT, 0) < 0) { // 개인 오류 큐
+            failures.increment();
+            return;
+        }
+        Matcher probe = PROBE.matcher(frame);
+        if (!probe.find()) {
             return;
         }
         Matcher session = MESSAGE_ID.matcher(frame);
         Matcher subscription = SUBSCRIPTION.matcher(frame);
-        if (session.find() && subscription.find()) {
-            probes.computeIfAbsent(session.group(1) + "/" + subscription.group(1), key -> new LongAdder()).increment();
-        } else {
+        if (!session.find() || !subscription.find()) {
             failures.increment();
+            return;
+        }
+        synchronized (probes) {
+            int index = Integer.parseInt(probe.group(1)) - firstProbe;
+            if (!collecting || index < 0) {
+                lateProbes++;
+            } else {
+                probes.computeIfAbsent(session.group(1) + "/" + subscription.group(1), key -> new int[PROBES])[index]++;
+            }
         }
     }
 

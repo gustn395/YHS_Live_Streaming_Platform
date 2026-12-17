@@ -15,7 +15,7 @@ class RunJudgeTest {
 
     private final int[] stored = new int[MESSAGES];
     private final DeliveryLedger ledger = new DeliveryLedger(CONNECTIONS, MESSAGES);
-    private long sends = 100;
+    private final boolean[] targets = new boolean[MESSAGES];
     private long deliveries = 200;
     private int connectedAtStart = CONNECTIONS;
     private int warmupDisconnects;
@@ -24,6 +24,17 @@ class RunJudgeTest {
     private long mismatches;
     private long p95 = 500_000_000;
     private long p99 = 1_000_000_000;
+
+    RunJudgeTest() {
+        sends(MESSAGES);
+    }
+
+    /** 앞에서부터 이만큼만 본 측정 구간 안에 시작했다. */
+    private void sends(int started) {
+        for (int m = 0; m < MESSAGES; m++) {
+            targets[m] = m < started;
+        }
+    }
 
     private void everythingArrivesExcept(int skippedConnection, int skippedMessage) {
         java.util.Arrays.fill(stored, 1);
@@ -41,7 +52,7 @@ class RunJudgeTest {
     }
 
     private Verdict judge() {
-        return RunJudge.judge(new Facts(CONNECTIONS, 10, 10, stored, ledger, sends, deliveries, connectedAtStart,
+        return RunJudge.judge(new Facts(CONNECTIONS, 10, 10, targets, stored, ledger, deliveries, connectedAtStart,
                 warmupDisconnects, disconnects, errors, mismatches, p95, p99));
     }
 
@@ -49,7 +60,7 @@ class RunJudgeTest {
     void completeRunAtTheLatencyLimitsPasses() {
         everythingArrives();
 
-        assertThat(judge()).isEqualTo(new Verdict(Result.PASS, true, true, 200, 200, 200, 0, 0, 0, 0, 0));
+        assertThat(judge()).isEqualTo(new Verdict(Result.PASS, true, true, 100, 0, 200, 200, 200, 0, 0, 0, 0, 0));
     }
 
     @Test
@@ -107,6 +118,17 @@ class RunJudgeTest {
     }
 
     @Test
+    void sendThatDidNotStartInTheWindowIsNeitherLostNorExpected() { // 저장·수신 여부와 관계없이 대상이 아니다
+        everythingArrives();
+        sends(99);
+        stored[99] = 0;
+
+        Verdict verdict = judge();
+
+        assertThat(verdict).isEqualTo(new Verdict(Result.PASS, true, true, 99, 1, 198, 198, 200, 0, 0, 0, 0, 0));
+    }
+
+    @Test
     void deliveryOfAMessageWithoutARowFails() {
         everythingArrives();
         stored[7] = 0;
@@ -117,12 +139,12 @@ class RunJudgeTest {
     @Test
     void ninetyNinePercentToleranceAppliesToThroughputOnly() {
         everythingArrives();
-        sends = 99;
+        sends(99);
         deliveries = 198;
         assertThat(judge().result()).isEqualTo(Result.PASS);
 
         DeliveryLedger empty = new DeliveryLedger(CONNECTIONS, MESSAGES);
-        Verdict lost = RunJudge.judge(new Facts(CONNECTIONS, 10, 10, stored, oneMissing(empty), sends, deliveries,
+        Verdict lost = RunJudge.judge(new Facts(CONNECTIONS, 10, 10, targets, stored, oneMissing(empty), deliveries,
                 connectedAtStart, 0, 0, 0, 0, p95, p99)); // 전달 0.5%만 빠져도 실패다
         assertThat(lost.targetReached()).isTrue();
         assertThat(lost.result()).isEqualTo(Result.CONSISTENCY_FAILED);
@@ -142,9 +164,9 @@ class RunJudgeTest {
     @Test
     void belowNinetyNinePercentOfEitherRateIsNotAPass() {
         everythingArrives();
-        sends = 98;
+        sends(98);
         assertThat(judge().result()).isEqualTo(Result.TARGET_NOT_REACHED);
-        sends = 100;
+        sends(100);
         deliveries = 197;
         assertThat(judge().result()).isEqualTo(Result.TARGET_NOT_REACHED);
     }

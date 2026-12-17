@@ -39,6 +39,7 @@ public final class ServerProcess implements AutoCloseable {
         Files.createDirectories(log.toAbsolutePath().getParent());
         // 클래스패스가 Windows 명령줄 길이 제한을 넘을 수 있어 인자 파일로 준다
         Path arguments = Files.createTempFile("chatload", ".args");
+        Process started = null;
         try {
             String classpath = System.getProperty(CLASSPATH_PROPERTY);
             if (classpath == null) {
@@ -50,7 +51,8 @@ public final class ServerProcess implements AutoCloseable {
                     "@" + arguments, ServerMain.class.getName(), String.valueOf(cacheLimit)).redirectErrorStream(true);
             builder.environment().keySet().removeIf(key -> NOT_INHERITED.stream().anyMatch(key.toUpperCase()::startsWith));
             builder.environment().putAll(variables);
-            process = builder.start();
+            started = builder.start();
+            process = started;
             commands = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
             Thread reader = new Thread(this::readOutput, "chatload-server-output");
             reader.setDaemon(true);
@@ -58,8 +60,17 @@ public final class ServerProcess implements AutoCloseable {
             String[] ready = reply(120).split(" ");
             port = Integer.parseInt(ready[1]);
             this.cacheLimit = Integer.parseInt(ready[2]);
+        } catch (IOException | RuntimeException failed) { // 호출자는 이 객체를 받지 못하므로 띄운 프로세스를 여기서 끝낸다
+            if (started != null) {
+                try {
+                    terminate(started);
+                } catch (RuntimeException alsoFailed) {
+                    failed.addSuppressed(alsoFailed);
+                }
+            }
+            throw failed;
         } finally {
-            Files.deleteIfExists(arguments);
+            arguments.toFile().delete(); // 지우지 못해도 시작 결과나 최초 예외를 바꾸지 않는다
         }
     }
 
@@ -98,8 +109,7 @@ public final class ServerProcess implements AutoCloseable {
 
     /** 종료 처리 없이 프로세스를 강제로 끝낸다. */
     public void kill() {
-        process.destroyForcibly();
-        awaitExit();
+        terminate(process);
     }
 
     /** 정상 종료를 요청하고, 끝나지 않으면 강제로 끝낸다. */
@@ -118,14 +128,20 @@ public final class ServerProcess implements AutoCloseable {
         kill();
     }
 
-    private void awaitExit() {
+    /** 강제로 끝내고 종료를 확인한다. 이미 인터럽트된 스레드에서도 기다리고, 인터럽트 상태는 되돌려 놓는다. */
+    private static void terminate(Process process) {
+        boolean interrupted = Thread.interrupted();
         try {
-            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            if (!process.destroyForcibly().waitFor(30, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("서버 프로세스가 끝나지 않는다: pid=" + process.pid());
             }
         } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
+            interrupted = true;
             throw new IllegalStateException(ex);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

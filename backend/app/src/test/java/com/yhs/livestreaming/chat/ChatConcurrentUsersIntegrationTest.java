@@ -55,6 +55,8 @@ class ChatConcurrentUsersIntegrationTest {
     private static final int MESSAGES_PER_SENDER = 20;
     private static final int MESSAGES_PER_BROADCAST = SENDERS_PER_BROADCAST * MESSAGES_PER_SENDER;
     private static final int LATE_VIEWERS_PER_BROADCAST = 5;
+    /** 발신자마다 중간 입장이 모두 끝난 뒤에 보내는 수. 절반은 지울 메시지다. */
+    private static final int SENT_AFTER_LATE_JOIN = 4;
     private static final String DELETE_MARK = "지울 메시지";
     private static final Duration WAIT = Duration.ofSeconds(20);
 
@@ -111,6 +113,8 @@ class ChatConcurrentUsersIntegrationTest {
         private final Map<Long, RawStompClient> senders = new HashMap<>();
         private final RawStompClient moderator; // 방송자. 받은 메시지 중 일부를 작성자와 동시에 지운다
         private final Map<UUID, Sent> sent = new ConcurrentHashMap<>();
+        private final Set<UUID> sentAfterLateJoin = ConcurrentHashMap.newKeySet();
+        private final CountDownLatch lateJoined = new CountDownLatch(LATE_VIEWERS_PER_BROADCAST);
 
         private Room(String name) throws Exception {
             for (int i = 0; i < SENDERS_PER_BROADCAST; i++) {
@@ -126,20 +130,24 @@ class ChatConcurrentUsersIntegrationTest {
     private record Received(List<Long> messages, List<Long> deletions) {
     }
 
+    /** 중간에 들어온 화면에 마지막으로 보이는 메시지와 실시간으로 받은 것. */
+    private record Late(Set<Long> visible, Received live) {
+    }
+
     @Test
     void concurrentSendDeleteAndSubscribeLeaveStorageLiveDeliveryAndHistoryConsistent() throws Exception {
         List<Room> rooms = List.of(new Room("concurA"), new Room("concurB"));
         CountDownLatch start = new CountDownLatch(1);
         List<Future<?>> sending = new ArrayList<>();
         Map<Room, Future<Received>> moderating = new HashMap<>();
-        Map<Room, List<Future<Set<Long>>>> late = new HashMap<>();
+        Map<Room, List<Future<Late>>> late = new HashMap<>();
         for (Room room : rooms) {
             room.senders.forEach((member, client) -> sending.add(users.submit(() -> sendAll(room, member, client, start))));
             moderating.put(room, users.submit(() -> moderate(room)));
             for (int i = 0; i < LATE_VIEWERS_PER_BROADCAST; i++) {
                 int joinAfter = (i + 1) * MESSAGES_PER_BROADCAST / (LATE_VIEWERS_PER_BROADCAST + 2);
                 late.computeIfAbsent(room, key -> new ArrayList<>())
-                        .add(users.submit((Callable<Set<Long>>) () -> joinLate(room, joinAfter)));
+                        .add(users.submit((Callable<Late>) () -> joinLate(room, joinAfter)));
             }
         }
 
@@ -164,9 +172,17 @@ class ChatConcurrentUsersIntegrationTest {
             Set<Long> visible = new HashSet<>(stored.keySet());
             visible.removeAll(deleted);
             assertThat(allHistory(room.id)).containsExactlyElementsOf(visible.stream().sorted().toList());
-            for (Future<Set<Long>> viewer : late.get(room)) { // 중간에 들어온 화면도 같은 목록이 된다
-                assertThat(viewer.get(2 * WAIT.toSeconds(), TimeUnit.SECONDS))
-                        .containsExactlyInAnyOrderElementsOf(visible);
+            Set<Long> afterJoin = new HashSet<>(stored.keySet());
+            afterJoin.removeIf(id -> !room.sentAfterLateJoin.contains(stored.get(id)));
+            Set<Long> deletedAfterJoin = new HashSet<>(afterJoin);
+            deletedAfterJoin.retainAll(deleted);
+            assertThat(deletedAfterJoin).hasSize(SENDERS_PER_BROADCAST * SENT_AFTER_LATE_JOIN / 2);
+            for (Future<Late> viewer : late.get(room)) { // 중간에 들어온 화면도 같은 목록이 된다
+                Late joined = viewer.get(2 * WAIT.toSeconds(), TimeUnit.SECONDS);
+                assertThat(joined.visible).containsExactlyInAnyOrderElementsOf(visible);
+                // 입장한 뒤의 전송과 삭제는 모두 실시간으로 받았다(기록 조회만으로 맞은 것이 아니다)
+                assertThat(joined.live.messages).containsAll(afterJoin);
+                assertThat(joined.live.deletions).containsAll(deletedAfterJoin);
             }
         }
     }
@@ -176,9 +192,15 @@ class ChatConcurrentUsersIntegrationTest {
     private void sendAll(Room room, long member, RawStompClient client, CountDownLatch start) {
         await(start);
         for (int i = 0; i < MESSAGES_PER_SENDER; i++) {
+            if (i == MESSAGES_PER_SENDER - SENT_AFTER_LATE_JOIN) {
+                await(room.lateJoined); // 남은 전송과 그 삭제는 중간 입장과 반드시 겹친다
+            }
             UUID id = UUID.randomUUID();
             String content = (i % 2 == 0 ? DELETE_MARK : "남길 메시지") + " " + member + "-" + i;
             room.sent.put(id, new Sent(member, content));
+            if (i >= MESSAGES_PER_SENDER - SENT_AFTER_LATE_JOIN) {
+                room.sentAfterLateJoin.add(id);
+            }
             send(client, room.id, body(id, content));
         }
     }
@@ -205,8 +227,8 @@ class ChatConcurrentUsersIntegrationTest {
         return received;
     }
 
-    /** 전송이 이어지는 중에 들어와 RECEIPT → 기록 조회 → 실시간 수신을 합친다(화면과 같은 순서). 마지막에 보이는 메시지 ID를 돌려준다. */
-    private Set<Long> joinLate(Room room, int joinAfter) throws Exception {
+    /** 전송이 이어지는 중에 들어와 RECEIPT → 기록 조회 → 실시간 수신을 합친다(화면과 같은 순서). 마지막에 보이는 메시지 ID와 실시간으로 받은 것을 돌려준다. */
+    private Late joinLate(Room room, int joinAfter) throws Exception {
         for (long limit = System.nanoTime() + WAIT.toNanos(); f.messageCount(room.id) < joinAfter; Thread.sleep(5)) {
             assertThat(System.nanoTime()).isLessThan(limit);
         }
@@ -224,6 +246,7 @@ class ChatConcurrentUsersIntegrationTest {
             record(next, room.id, live);
         }
         assertThat(next.header("receipt-id")).isEqualTo("late");
+        room.lateJoined.countDown();
         Set<Long> visible = new HashSet<>(allHistory(room.id));
 
         for (Frame frame = client.poll(Duration.ofSeconds(5)); frame != null; frame = client.poll(Duration.ofSeconds(5))) {
@@ -233,7 +256,7 @@ class ChatConcurrentUsersIntegrationTest {
         assertThat(live.deletions).doesNotHaveDuplicates();
         visible.addAll(live.messages);
         live.deletions.forEach(visible::remove);
-        return visible;
+        return new Late(visible, live);
     }
 
     // ---- 수신·대조 ----

@@ -8,10 +8,11 @@ import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
- * 채팅 부하 측정의 시작점. 적은 순서대로 실행하고 결과를 {@code build/chatload/<시각>}에 쓴다.
+ * 채팅 부하 측정의 시작점. 적은 순서대로 실행하고 결과를 {@code build/chatload/<시각>-<임의 값>}에 쓴다.
  * <ul>
  *   <li>{@code --runs=1000x20@0,1000x20@1024}: 연결 수 x 초당 메시지 @ 조회 캐시 한도</li>
  *   <li>{@code --consistency=0,1024}: 집계·전달 정합성을 볼 조회 캐시 한도</li>
@@ -26,34 +27,29 @@ public final class ChatLoadMain {
     public static void main(String[] args) throws Exception {
         List<String> runs = new ArrayList<>();
         List<String> consistency = new ArrayList<>();
-        String[] seconds = {"60", "180", "10"};
+        int[] seconds = {60, 180, 10};
         for (String arg : args) {
             String value = arg.substring(arg.indexOf('=') + 1);
             switch (arg.substring(0, Math.max(0, arg.indexOf('=')))) {
                 case "--runs" -> runs.addAll(List.of(value.split(",")));
                 case "--consistency" -> consistency.addAll(List.of(value.split(",")));
-                case "--seconds" -> seconds = value.split("/");
+                case "--seconds" -> seconds = seconds(value);
                 default -> throw new IllegalArgumentException("알 수 없는 인자: " + arg);
             }
         }
-        Path output = Path.of("build", "chatload",
-                LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
-        Files.createDirectories(output);
+        Path output = outputDirectory(Path.of("build", "chatload"));
         try (LoadEnvironment environment = new LoadEnvironment()) {
             int order = 0;
             for (String run : runs) {
-                String[] parts = run.split("[x@]");
-                LoadRun.Spec spec = new LoadRun.Spec(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
-                        Integer.parseInt(parts[2]), Integer.parseInt(seconds[0]), Integer.parseInt(seconds[1]),
-                        Integer.parseInt(seconds[2]));
+                order++;
                 String line;
                 try {
-                    line = new LoadRun(spec).execute(environment, output.resolve("%02d-%s".formatted(++order,
+                    LoadRun.Spec spec = LoadRun.Spec.parse(run, seconds[0], seconds[1], seconds[2]);
+                    line = new LoadRun(spec).execute(environment, output.resolve("%02d-%s".formatted(order,
                             spec.name())));
                 } catch (Exception failed) { // 끝내지 못한 실행도 빼지 않고 남기고 다음 실행을 잇는다
                     failed.printStackTrace();
-                    line = spec.name() + "," + spec.connections() + "," + spec.rate() + "," + spec.cacheLimit()
-                            + ",ABORTED";
+                    line = run + ",,,,ABORTED";
                 }
                 append(output.resolve("summary.csv"), LoadRun.SUMMARY_HEADER, line + "\n");
             }
@@ -69,6 +65,21 @@ public final class ChatLoadMain {
                 }
             }
         }
+    }
+
+    /** 실행마다 새로 만든다. 같은 초에 시작한 다른 실행과도 겹치지 않는다. */
+    static Path outputDirectory(Path parent) throws IOException {
+        Files.createDirectories(parent);
+        return Files.createTempDirectory(parent,
+                LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-")));
+    }
+
+    private static int[] seconds(String value) {
+        int[] seconds = Arrays.stream(value.split("/")).mapToInt(Integer::parseInt).toArray();
+        if (seconds.length != 3 || Arrays.stream(seconds).anyMatch(each -> each <= 0)) {
+            throw new IllegalArgumentException("--seconds는 워밍업/본 측정/수집이고 모두 1 이상이다: " + value);
+        }
+        return seconds;
     }
 
     private static void append(Path file, String header, String lines) {
