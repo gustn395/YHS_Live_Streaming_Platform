@@ -201,6 +201,12 @@ CH-W02(CH-BE-01)부터 기능 테스트를 실행한다. 실행하지 않은 CH-
 | 2026-12-18 18:10~18:21 사이(분 미기록) | (#205 CH-W16, 통합 red, 표시 인터셉터 등록만 임시로 뺀 코드) `:app:test --tests "*ChatSessionEndSubscriptionIntegrationTest"` | 기대한 실패(exit 1). 6건 중 5건 실패(정상 DISCONNECT·비정상 종료 4건, heartbeat 끊김의 두 정리 뒤 1건) | heartbeat 끊김의 두 정리 사이 경우는 표시가 아니라 Spring의 두 번째 정리가 지우는 경로라 통과(예상대로). 설정은 백업과 바이트 단위로 같게 복원 |
 | 2026-12-18 18:21:19~18:30:33 | (#205 CH-W16, S6 반영 뒤 S5) `:modules:chat:test :app:compileLoadTestJava :app:test --tests`(`chat.*`·`architecture.*`·`chatload.*`) `--continue` | 성공(exit 0). chat 544건, app 324건, 실패·건너뜀 0. 부하 도구 컴파일 성공 | S6 반영은 테스트 추가와 주석·문서 수정이며 운영 동작 변경 없음. 실부하는 다시 재지 않았다 |
 | 2026-12-18 18:41:42~18:56:55 | (#205 CH-W16, Commit 직전) `./gradlew :app:build` | 성공(exit 0). app 1,098건, 실패·건너뜀 0 | WAR 2개에 `chatload` 없음. 기준은 이 브랜치 작업 트리(merge-base d241374). main의 6e0ea7e(#203)·9bbac45(#204)는 반영하지 않은 상태다. clean·전체 build, E2E는 미실행 |
+| 2026-12-18 19:35 | (#205 CH-W16, CodeRabbit 대응: 종료 신호 선기록·브로커 스레드 실패 전달) `:app:test --tests "*ChatSessionEndProbesTest" --tests "*ChatSessionEndSubscriptionIntegrationTest"` | 실패(exit 1). 관찰 장치 검증 5건 중 1건: 시간 초과 경우에서 테스트 쪽 반환 대기(200ms)가 등록 쪽 해제 대기(200ms)보다 먼저 끝나 원인이 붙지 않음. 통합 6건 통과 | 테스트 도우미의 대기 시간 설계 문제. 반환 대기를 늘려 다시 실행 |
+| 2026-12-18 19:35:57 | (#205 CH-W16, 같은 대응, 반환 대기 수정 뒤) 같은 명령 | 성공(exit 0). 관찰 장치 검증 5건, 통합 6건 | 시간 초과·작업 스레드 예외를 일부러 일으켜 테스트 스레드에서 실패하는 것을 확인. 지연 콜백은 "초기화 뒤 다른 세션 ID의 신호가 섞이지 않음"까지만 확인했고 실제 도착 시점은 재현하지 않았다 |
+| 2026-12-18 19:36~19:37 사이(분 미기록) | (#205 CH-W16, 통합 red, 표시 인터셉터 등록만 임시로 뺀 코드) `:app:test --tests "*ChatSessionEndSubscriptionIntegrationTest"` | 기대한 실패(exit 1). 6건 중 5건 실패(18:10~18:21 행과 같음) | 관찰 장치를 바꾼 뒤에도 결함을 잡는지 확인. 설정은 백업과 바이트 단위로 같게 복원 |
+| 2026-12-18 19:38:20~19:46:22 | (#205 CH-W16, CodeRabbit 대응 뒤 S5) `:modules:chat:test :app:compileLoadTestJava :app:test --tests`(`chat.*`·`architecture.*`·`chatload.*`) `--continue` | 성공(exit 0). chat 544건, app 329건, 실패·건너뜀 0. 부하 도구 컴파일 성공 | 운영 코드 변경 없음. 실부하 재측정·E2E는 사용자 결정으로 생략 |
+| 2026-12-18 19:46~19:48 사이(분 미기록) | (#205 CH-W16, S6 반영: 본문 실패 시 브로커 쪽 실패 덧붙임·정리 훅 예외 기록·반환 대기 여유 5초·이름) 19:35와 같은 명령 | 성공(exit 0). 관찰 장치 검증 6건, 통합 6건 | |
+| 2026-12-18 19:48:02~20:06:48 | (#205 CH-W16, CodeRabbit 대응 Commit 직전) `./gradlew :app:build` | 성공(exit 0). app 1,104건, 실패·건너뜀 0 | WAR 2개에 `chatload` 없음. main 미병합(merge-base d241374). clean·전체 build, E2E는 미실행 |
 
 ## 2. 부하 측정 결과 (CH-T034, Issue #186)
 
