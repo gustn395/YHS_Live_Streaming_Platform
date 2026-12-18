@@ -11,6 +11,7 @@ import com.yhs.livestreaming.comment.in.dto.CommentResponse;
 import com.yhs.livestreaming.comment.in.dto.CommentUpdateRequest;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.CurrentMember;
+import jakarta.validation.Valid;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -48,8 +49,9 @@ public class ApiV1CommentController implements ApiV1CommentSpec {
     @Override
     @PostMapping
     public ResponseEntity<CommentResponse> create(@PathVariable long broadcastId, @CurrentMember AuthenticatedMember me,
-                                                  @RequestBody CommentCreateRequest request) {
-        CommentResponse body = CommentResponse.from(creation.create(broadcastId, me.memberId(), request.content()));
+                                                  @Valid @RequestBody CommentCreateRequest request) {
+        CommentResponse body = CommentResponse.from(
+                creation.create(broadcastId, me.memberId(), request.expectedMemberId(), request.content()));
         return ResponseEntity.status(HttpStatus.CREATED).body(body);
     }
 

@@ -95,7 +95,7 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
    메일 `127.0.0.1:11025`(`MEMBER_SMTP_AUTH=false`, `MEMBER_SMTP_STARTTLS=false`), OTP 메일 보내는 주소 `MEMBER_OTP_MAIL_FROM=no-reply@e2e.test`(기본값 없는 필수 값, 없으면 Backend 기동 실패, MB-D016), `BACKEND_PORT=18080`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`은 더미 값(Secret도 위 방식의 난수),
    `MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`, `MEMBER_PASSWORD_RESET_LINK_BASE_URL=http://localhost:5173`(비밀번호 재설정 링크 출처, 기본값 없는 필수 값, MB-D034),
    `CHAT_WEBSOCKET_ALLOWED_ORIGINS=http://localhost:5173`(채팅 WebSocket 허용 출처, 기본값 없는 필수 값, CH-D015),
-   `MEMBER_LIMITS_SIGNUP_MAX=100`(E2E 전용. Full의 가입 23회가 운영 기본값(수치 원본 [MB-D027](../member/decisions.md#1-확정-결정))을 넘어 429가 되는 것을 막는다. 운영 기본값과 그 검증은 바꾸지 않는다).
+   `MEMBER_LIMITS_SIGNUP_MAX=100`(E2E 전용. Full의 가입 24회가 운영 기본값(수치 원본 [MB-D027](../member/decisions.md#1-확정-결정))을 넘어 429가 되는 것을 막는다. 운영 기본값과 그 검증은 바꾸지 않는다).
    가짜 OIDC 공급자 값(기대값 원본 [FE-T072](#1-요구사항과-합격-기준) (1)): `OIDC_STUB_PORT=18098`, `OIDC_STUB_REDIRECT_URI=http://localhost:5173/api/v1/auth/oauth2/code/google`,
    `MEMBER_OAUTH_GOOGLE_AUTHORIZATIONURI=http://127.0.0.1:18098/authorize`, `MEMBER_OAUTH_GOOGLE_TOKENURI=http://127.0.0.1:18098/token`,
    `MEMBER_OAUTH_GOOGLE_JWKSETURI=http://127.0.0.1:18098/jwks`, `MEMBER_OAUTH_GOOGLE_ISSUERURI=http://127.0.0.1:18098`, `E2E_OIDC_STUB_URL=http://127.0.0.1:18098`.
@@ -113,8 +113,8 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
    - 기본: `npm --prefix frontend run e2e -- --grep "E2E-0[12]"`(E2E-01·02. 빠른 확인용이며 CI의 PR 범위와 다르다. CI PR 범위 13건은 `npm --prefix frontend run e2e -- --grep-invert @slow`)
    - Full: `npm --prefix frontend run e2e`(E2E-01~23. 재발송·OTP 발급 간격 대기로 약 6분, 2026-12-06 로컬 5.3~5.9분). **Commit 전 필수 범위는 Full 1회**다.
    globalSetup은 가짜 OIDC 공급자와, Backend가 Google 로그인을 그 공급자로 시작하는지 확인하고 아니면 테스트를 시작하지 않는다.
-   workers 1·재시도 없음이고, 테스트마다 새 계정·새 Google 테스트 사용자를 만들어 회원별 OTP 제한과 Mailpit 수신함이 섞이지 않는다. 한 실행에서 쓰는 요청은 가입 23·로그인 29(Google 콜백 3, E2E-15의 탈퇴 뒤 로그인 실패 1 포함)·
-   Google 시작 4(globalSetup 1 포함)·OTP 확인·재발송 28회·재설정 요청·확정 각 1회 안팎이다. 가입은 2번의 E2E 전용 설정으로, 나머지는 기본값으로 IP 제한(수치 원본: member [MB-D018](../member/decisions.md#1-확정-결정)·[MB-D027](../member/decisions.md#1-확정-결정)) 안이다. 같은 환경에서 다시 돌릴 때는 3번부터 한다. 제한은 IP당 고정 창(수치 원본: 로그인 1차 인증 [MB-D018](../member/decisions.md#1-확정-결정), Google 시작
+   workers 1·재시도 없음이고, 테스트마다 새 계정·새 Google 테스트 사용자를 만들어 회원별 OTP 제한과 Mailpit 수신함이 섞이지 않는다. 한 실행에서 쓰는 요청은 가입 24·로그인 30(Google 콜백 3, E2E-15의 탈퇴 뒤 로그인 실패 1 포함)·
+   Google 시작 4(globalSetup 1 포함)·OTP 확인·재발송 29회·재설정 요청·확정 각 1회 안팎이다. 가입은 2번의 E2E 전용 설정으로, 나머지는 기본값으로 IP 제한(수치 원본: member [MB-D018](../member/decisions.md#1-확정-결정)·[MB-D027](../member/decisions.md#1-확정-결정)) 안이다. 같은 환경에서 다시 돌릴 때는 3번부터 한다. 제한은 IP당 고정 창(수치 원본: 로그인 1차 인증 [MB-D018](../member/decisions.md#1-확정-결정), Google 시작
    [MB-D024](../member/decisions.md#1-확정-결정))이라 초기화 없이 반복하면 걸린다: 위 사용 횟수(Google 콜백은 로그인 1차 인증에 포함, Google 시작은 globalSetup 확인 포함
    실행당 4회) 기준으로 같은 창 안에서 Full은 로그인 1차 인증 때문에 약 1회, Google 시작만 보면 7회까지 들어간다. 3번의 `down -v`가 Redis 제한을
    비우므로 반복 실행은 3번부터 하거나 10분 창이 지난 뒤에 한다. globalSetup의 Google 시작 확인과 가입을 뺀 Backend 제한 설정은 그대로 둔다. CI는 실행마다 새 환경이다.

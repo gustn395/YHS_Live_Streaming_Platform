@@ -50,26 +50,30 @@
 
 | Method | 경로 | 권한 | 결정 |
 | --- | --- | --- | --- |
-| POST | `/api/v1/broadcasts/{id}/comments` | 로그인, Access 쿠키 + CSRF | 확정: [CM-D010](decisions.md#1-확정-결정)~[CM-D013](decisions.md#1-확정-결정)(아래) |
+| POST | `/api/v1/broadcasts/{id}/comments` | 로그인, Access 쿠키 + CSRF | 확정: [CM-D010](decisions.md#1-확정-결정)~[CM-D013](decisions.md#1-확정-결정), [CM-D024](decisions.md#1-확정-결정)(아래) |
 | GET | `/api/v1/broadcasts/{id}/comments` | 공개 | 확정: [CM-D014](decisions.md#1-확정-결정)~[CM-D016](decisions.md#1-확정-결정)(아래) |
 | PATCH | `/api/v1/broadcasts/{id}/comments/{commentId}` | 작성자, Access 쿠키 + CSRF | 확정: [CM-D017](decisions.md#1-확정-결정)~[CM-D020](decisions.md#1-확정-결정)(아래) |
 | DELETE | `/api/v1/broadcasts/{id}/comments/{commentId}` | 작성자, Access 쿠키 + CSRF | 확정: [CM-D018](decisions.md#1-확정-결정)~[CM-D020](decisions.md#1-확정-결정)(아래) |
 
 삭제된 방송에서는 네 API를 모두 막는다([CM-D006](decisions.md#1-확정-결정), [CM-D019](decisions.md#1-확정-결정)).
 
+작성(POST) 요청은 `content`와 `expectedMemberId`(화면이 보여 준 회원 ID, 필수)를 받는다. 판정 순서의 원본은 [CM-D024](decisions.md#1-확정-결정) (4)다.
+
 작성(POST) 응답. 판정 기준과 이유의 원본은 표의 결정이다.
 
 | 상태 | 코드 | 경우 | 결정 |
 | --- | --- | --- | --- |
 | 201 | — | 저장 커밋 뒤. 저장된 댓글과 작성자 닉네임, `Location` 없음 | [CM-D012](decisions.md#1-확정-결정) |
+| 400 | `COMMON_INVALID_INPUT` + `errors[]`(field=expectedMemberId) | `expectedMemberId` 없음·null·0·음수 | [CM-D024](decisions.md#1-확정-결정) |
 | 400 | `COMMON_INVALID_INPUT` + `errors[]`(field=content) | 본문 규칙(1.5) 위반 | [CM-D013](decisions.md#1-확정-결정) |
 | 401 | `AUTH_UNAUTHENTICATED` | 인증 없음·로그인 세션 없음, 회원 조회 결과 없음 | [CM-D011](decisions.md#1-확정-결정) |
 | 403 | `AUTH_ACCESS_DENIED` | ACTIVE가 아닌 회원 | [CM-D011](decisions.md#1-확정-결정) |
 | 403 | `AUTH_CSRF_INVALID` | CSRF 토큰 없음·불일치 | [G-D014](../policy.md#3-공통-결정-이력) |
 | 404 | `BROADCAST_NOT_FOUND` | 없는 방송·삭제된 방송 | [CM-D013](decisions.md#1-확정-결정) |
 | 500 | `COMMON_INTERNAL_ERROR` | 회원 조회 장애 등 처리하지 않은 오류 | [CM-D011](decisions.md#1-확정-결정) |
+| 409 | `MEMBER_EXPECTED_MEMBER_MISMATCH` | `expectedMemberId`가 인증된 회원과 다름. 저장하지 않고 쿠키를 바꾸지 않는다 | [CM-D024](decisions.md#1-확정-결정) |
 | 503 | `AUTH_SESSION_STORE_UNAVAILABLE` | 로그인 세션 저장소 장애(공통 보안 체인) | [G-D007](../policy.md#3-공통-결정-이력) |
-| 400 | `COMMON_BAD_REQUEST` | 요청 본문 없음·JSON 오류, 숫자 범위를 넘는 방송 ID | 공통 처리([G-D003](../policy.md#3-공통-결정-이력)) |
+| 400 | `COMMON_BAD_REQUEST` | 요청 본문 없음·JSON 문법·타입 오류(정수가 아닌 `expectedMemberId` 포함), 숫자 범위를 넘는 방송 ID | 공통 처리([G-D003](../policy.md#3-공통-결정-이력)), [CM-D024](decisions.md#1-확정-결정) |
 
 목록(GET) 응답. 요청은 선택 파라미터 `page`·`size`다. 항목은 작성 응답과 같은 7개 필드이고 최신순(작성 시각 내림차순, 같으면 ID 내림차순)이다.
 
@@ -81,7 +85,7 @@
 | 404 | `BROADCAST_NOT_FOUND` | 없는 방송·삭제된 방송 | [CM-D016](decisions.md#1-확정-결정) |
 | 500 | `COMMON_INTERNAL_ERROR` | 작성자 누락, 회원 조회 장애 등 처리하지 않은 오류 | [CM-D015](decisions.md#1-확정-결정) |
 
-수정(PATCH)·삭제(DELETE) 응답. 수정 요청은 작성과 같은 `content`만 받는다. 판정 순서의 원본은 [CM-D018](decisions.md#1-확정-결정) (1)이다.
+수정(PATCH)·삭제(DELETE) 응답. 수정 요청은 `content`만 받는다. 판정 순서의 원본은 [CM-D018](decisions.md#1-확정-결정) (1)이다.
 
 | 상태 | 코드 | 경우 | 결정 |
 | --- | --- | --- | --- |
@@ -110,25 +114,25 @@
 
 ## 2. As-Is
 
-2026-12-17 코드 기준(CM-W05, Issue #188). 저장 기반과 작성·공개 목록·수정·삭제 API가 있다.
+2026-12-18 코드 기준(CM-W07, Issue #200). 저장 기반과 작성·공개 목록·수정·삭제 API가 있다.
 
 - 빌드: [modules/comment/build.gradle.kts](../../backend/modules/comment/build.gradle.kts) — global·broadcast·member 의존, Swagger 어노테이션(springdoc), 영속성 테스트 의존.
 - `domain`: `CommentContent`(본문 규칙, 1.5), `InvalidCommentContentException`(거부 사유), `Comment`(Entity).
   - `edit`: 본문을 바꾸고 실제로 달라졌는지 돌려준다. 삭제된 댓글이면 `IllegalStateException`이다.
   - `softDelete`: 삭제 시각을 마이크로초로 기록하고 본문은 남긴다. 이미 삭제됐으면 최초 시각을 유지한다.
 - `app`:
-  - `CommentCreateService`: 쓰기 트랜잭션 하나에서 본문 → 회원 → 방송 → 저장 순서로 처리하고 앞에서 거부되면 뒤를 조회하지 않는다. 결과는 `CommentDetail`(댓글과 닉네임)이다.
+  - `CommentCreateService`: 쓰기 트랜잭션 하나에서 예상 회원 일치 → 본문 → 회원 → 방송 → 저장 순서로 처리하고 앞에서 거부되면 뒤를 조회하지 않는다. 결과는 `CommentDetail`(댓글과 닉네임)이다.
   - `CommentListService`: 읽기 전용 트랜잭션 하나에서 페이지 인자 → 방송 → 댓글 → 작성자 닉네임 순서로 처리하고 앞에서 거부되면 뒤를 조회하지 않는다.
     page×size는 long으로 계산한다. 작성자를 찾지 못하면 `IllegalStateException`(broadcastId·authorId·commentId)을 던지고 ERROR 로그와 500은 global 예외 처리가 맡는다.
   - `CommentChangeService`: 수정·삭제를 각각 쓰기 트랜잭션 하나에서 처리한다. 본문(수정만) → 회원 → 방송 → 댓글 존재·방송 일치 → 작성자 → 삭제 여부 순서이고 앞에서 거부되면 뒤를 조회하지 않는다.
     수정은 본문이 달라졌을 때만 `update`를 부르고 회원 확인 때 얻은 닉네임을 응답에 쓴다. 삭제는 변경 감지로 커밋 때 UPDATE한다. 회원·방송 확인 코드는 작성·목록 서비스와 공유하지 않는다.
-  - `CommentErrorCode`: `BROADCAST_NOT_FOUND`, `COMMENT_NOT_FOUND`, `COMMENT_CHANGE_CONFLICT`. 400·401·403은 global `CommonErrorCode`를 쓴다.
+  - `CommentErrorCode`: `BROADCAST_NOT_FOUND`, `COMMENT_NOT_FOUND`, `COMMENT_CHANGE_CONFLICT`, `EXPECTED_MEMBER_MISMATCH`(코드 문자열은 `MEMBER_EXPECTED_MEMBER_MISMATCH`). 400·401·403은 global `CommonErrorCode`를 쓴다.
   - `CommentRepository` 포트(`save`, `append`, `update`, `findById`, `findVisibleByBroadcast`). `append`는 새 댓글을 저장하고 실제 저장된 값을 돌려주며 호출자 트랜잭션이 필요하다. `update`는 그 트랜잭션에서 읽어 바꾼 댓글만 받아 flush한 뒤 저장된 값을 돌려준다. `findById`는 논리 삭제된 댓글도 돌려준다.
     `findVisibleByBroadcast`는 논리 삭제되지 않은 댓글 한 페이지와 전체 수를 돌려준다.
 - `out`: `CommentJpaRepository`, `CommentRepositoryAdapter`. 버전 충돌은 `ObjectOptimisticLockingFailureException`으로 올라간다.
   `append`와 `update`는 flush 뒤 그 댓글만 refresh한다. 감사 시각이 메모리에서는 마이크로초보다 세밀할 수 있지만 TIMESTAMPTZ는 마이크로초까지 저장하기 때문이다. `update`는 save·merge를 부르지 않고 관리 상태가 아닌 댓글을 거부한다.
   목록은 JPA 파생 쿼리이고 정렬은 어댑터에 고정돼 있다. 전체 수를 목록 결과로 알 수 있으면 Spring Data가 COUNT를 실행하지 않는다.
-- `in`: `ApiV1CommentController`(작성·목록·수정·삭제)·`ApiV1CommentSpec`, `CommentPublicEndpoints`(목록 GET만 공개, 방송 ID가 숫자일 때), `CommentOpenApiConfig`(보안 요구사항을 "쿠키 그리고 CSRF"로 합침), `in/dto`의 요청·응답.
+- `in`: `ApiV1CommentController`(작성·목록·수정·삭제)·`ApiV1CommentSpec`, `CommentPublicEndpoints`(목록 GET만 공개, 방송 ID가 숫자일 때), `CommentOpenApiConfig`(보안 요구사항을 "쿠키 그리고 CSRF"로 합침), `in/dto`의 요청·응답. `CommentCreateRequest`는 `expectedMemberId`를 Long 범위의 JSON 정수로만 받고, `content`는 Bean Validation으로 검증하지 않는다([CM-D024](decisions.md#1-확정-결정)).
   낙관적 잠금 실패(수정은 flush, 삭제는 커밋)는 이 컨트롤러의 `@ExceptionHandler`가 409로 바꾸고 다른 저장 장애는 공통 처리(500)에 맡긴다.
   본문 예외는 이 컨트롤러의 `@ExceptionHandler`가 `CommentContentProblems`로 바꾼다. 호출 코드의 오류(`NOT_NORMALIZED`)는 500이다.
 - 테스트: 모듈의 `CommentContentTest`, `CommentTest`, `CommentCreateServiceTest`, `CommentListServiceTest`, `CommentChangeServiceTest`, `CommentContentProblemsTest`, `CommentRepositoryAdapterTest`, `CommentListPlanTest`, `CommentSchemaTest`(뒤 셋은

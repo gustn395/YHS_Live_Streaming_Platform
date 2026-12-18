@@ -23,7 +23,7 @@ export type WriteFailure =
   | 'memberMismatch'
   | 'canceled';
 
-/** Backend 계약(comment module 1.4, 작성의 회원 불일치는 CM-D024. Issue #200 병합 전)이 상태를 바꾸지 않았음을 보장하는 응답 전부다. 503은 컨트롤러 전의 보안 필터가 끝낸다(G-D007). */
+/** Backend 계약(comment module 1.4, 작성의 회원 불일치는 CM-D024)이 상태를 바꾸지 않았음을 보장하는 응답 전부다. 503은 컨트롤러 전의 보안 필터가 끝낸다(G-D007). */
 const REFUSALS: Readonly<Record<string, WriteFailure>> = {
   '400 COMMON_INVALID_INPUT': 'invalid',
   '400 COMMON_BAD_REQUEST': 'notSaved',
