@@ -32,9 +32,20 @@ FE comment 모듈(comment Backend 계약을 쓰는 화면)의 설계·현재 상
 | 수정 상태 | 목록 항목과 분리, 대상이 페이지에 없으면 목록 위에 표시 | [FE-D186](decisions.md#1-확정-결정) |
 | 검증 | Vitest + E2E-21의 댓글 준비를 작성 화면으로 교체 | [FE-D187](decisions.md#1-확정-결정) |
 
+### 1.3 댓글 작성의 회원 일치 (CM-FE-06)
+
+1.2의 작성 요청에 더한다. 계약은 comment 결정 CM-D024가 원본이다(Issue #200, 병합 전).
+
+| 구성 | 설계 | 근거 |
+| --- | --- | --- |
+| 전송 | 작성 본문에만 `expectedMemberId`. 작성창의 인증 세대와 묶인 회원 ID를 쓰고 따로 비교하지 않음 | [FE-D189](decisions.md#1-확정-결정) |
+| 불일치 | 명시적 거부로 분류하고 공통 인증의 재인증 필요 전환에 알리기만 함 | [FE-D190](decisions.md#1-확정-결정) |
+| 안내 | 로그인 안내 자리의 전용 안내. 상태는 Comment 안에서 관리 | [FE-D190](decisions.md#1-확정-결정) |
+| 검증 | Vitest + E2E-21의 작성 요청 본문 확인 | [FE-D191](decisions.md#1-확정-결정) |
+
 ## 2. As-Is
 
-공개 댓글 목록(FE-W29, Issue #191)과 댓글 작성·수정·삭제(FE-W31, Issue #195)가 있다. 코드는 `src/features/comment`에 있다.
+공개 댓글 목록(FE-W29, Issue #191), 댓글 작성·수정·삭제(FE-W31, Issue #195), 작성의 회원 일치 처리(FE-W33, Issue #201)가 있다. 코드는 `src/features/comment`에 있다.
 
 - 조회(`commentApi.ts`): `fetchComments(client, broadcastId, page, signal?)`가 `GET /api/v1/broadcasts/{id}/comments`를 `none` 범위로 부른다. 화면 페이지는 1부터, 요청 `page`는 0부터이고 `size`는 보내지 않는다.
   `parseCommentPage`가 응답을 검사하고 어긋나면 `invalid-response`다(다른 방송의 댓글 포함). 항목 수와 전체 수의 일시적 불일치([CM-D014](../../comment/decisions.md#1-확정-결정) (4))는 오류로 보지 않는다.
@@ -49,6 +60,11 @@ FE comment 모듈(comment Backend 계약을 쓰는 화면)의 설계·현재 상
   - 닉네임은 `<bdi>`, 본문은 `dir="auto"`와 `unicode-bidi: isolate`로 격리하고, `white-space: pre-wrap`과 `overflow-wrap: anywhere`로 줄바꿈을 살리고 넘침을 막는다([FE-D179](decisions.md#1-확정-결정)).
 - 쓰기 요청(`commentApi.ts`): `createComment`(201)·`updateComment`(200)·`deleteComment`(204)를 `session` 범위로 부른다. 상태 코드, 방송, 수정 대상 ID가 계약과 다르면 `invalid-response`다.
   `commentWriteOutcome.ts`의 `classifyWriteFailure`가 [FE-D184](decisions.md#1-확정-결정) (2)대로 실패를 나눈다. 저장되지 않았음이 계약으로 보장된 상태·오류 코드의 조합만 적어 두고, 나머지 응답은 모두 결과 불명이다.
+- 작성의 회원 일치([FE-D189](decisions.md#1-확정-결정), [FE-D190](decisions.md#1-확정-결정)): `useCommentWrites`가 인증 세대와 회원 ID를 `CommentAuthor` 한 묶음으로 받고, 작성 요청은 그 묶음의 회원 ID를 `expectedMemberId`로 보낸다. 요청 준비 중 세대가 바뀌면 공통 API Client가 보내지 않고 취소한다.
+  - 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`는 `memberMismatch`다. 작성이면 `CommentSection`이 공통 인증의 `reportSessionEnd(세대, 'reauthRequired')`를 부르고, 전환이 일어났을 때만 안내를 켠다. 알림은 화면 수명과 따로 둔다: 응답 전에 화면을 떠나 결과 처리가 생략돼도 작성 주체(세대·회원)가 그대로면 알리고, 주체가 바뀌었으면 알리지 않는다. 수정·삭제는 결과 불명으로 안내한다.
+  - 안내 표시 여부는 쓰기 상태와 따로 갖는다. 쓰던 내용은 인증이 끝나면 버려지지만 안내는 남고, 다시 로그인하거나 방송이 바뀌어 새로 마운트되면 사라진다.
+  - 400 `COMMON_INVALID_INPUT`의 오류 필드가 `expectedMemberId`뿐이면 본문 거부가 아니라 저장되지 않은 실패로 안내한다.
+  - 현재 Backend는 이 필드를 쓰지 않고 무시한다. 서버 검증은 Issue #200이 더한다.
 - 본문 규칙(`commentContent.ts`)과 등록 키(`commentKeyboard.ts`)는 작성·수정이 같이 쓰는 입력창(`CommentForm.tsx`)만 쓴다. 채팅과 공유하지 않는다([FE-D182](decisions.md#1-확정-결정)).
 - 쓰기 상태(`useCommentWrites.ts`): 작성 입력, 수정 중인 댓글, 확인, 진행, 안내를 인증 세대·회원과 묶어 갖는다. 세대나 회원이 바뀌면 모두 버린다.
   쓰기마다 잠금 객체를 만들고, 응답은 자기 잠금이 남아 있을 때만 반영한다. 세대·회원이 바뀌거나 화면을 떠나면 잠금을 비우므로, 늦은 응답은 입력·목록·안내·잠금·진행 표시를 바꾸지 않는다.
@@ -58,7 +74,7 @@ FE comment 모듈(comment Backend 계약을 쓰는 화면)의 설계·현재 상
 - 서버가 본문을 거부하면(`invalid`) 입력창에 `aria-invalid`와 오류 설명을 연결한다. 포커스는 그 입력 폼 안에 있거나 없을 때만 입력창으로 옮기고, 글을 고치면 안내를 지운다.
 - 폐기에 동의하고 등록을 기다리는 동안 더 고쳤으면 등록에 성공해도 수정창을 닫지 않는다. 그동안 새 수정창을 열 수 없으므로 동의한 때의 글과 비교해 판단한다.
 - 폐기 확인은 할 일만 기억하고, 등록할 본문과 새로 열 댓글은 확인한 시점의 입력과 목록에서 읽는다.
-- 없는 것: 자동 갱신, 화면을 떠날 때의 입력 보존과 경고([FE-D186](decisions.md#1-확정-결정) (1)), 화면이 보여 준 회원과 서버가 인증한 회원의 일치 확인([CM-U15](../../comment/decisions.md#2-미결)).
+- 없는 것: 자동 갱신, 화면을 떠날 때의 입력 보존과 경고([FE-D186](decisions.md#1-확정-결정) (1)), 화면이 보여 준 회원과 서버가 인증한 회원의 일치를 판정하는 서버 검증(Issue #200, 병합 전. 화면 처리는 위에 있다).
 
 ## 3. 공개 API
 
@@ -69,7 +85,7 @@ FE comment 모듈(comment Backend 계약을 쓰는 화면)의 설계·현재 상
 ## 4. 다른 모듈 의존
 
 - Backend: comment 공개 목록·작성·수정·삭제 API([comment module](../../comment/module.md) 1.4·1.5)
-- `features/auth`의 `useAuth`·`principalMemberId`(내 댓글 판정, 인증 세대)
+- `features/auth`의 `useAuth`·`principalMemberId`(내 댓글 판정, 인증 세대, 회원 불일치의 `reportSessionEnd`)
 - `features/broadcast`의 `isBroadcastNotFound`·`BROADCAST_TIME_FORMAT`, 공통 API Client(`shared/api`)와 시각 검사(`shared/time`)
 
 ## 5. 데이터 모델

@@ -49,3 +49,19 @@ FE comment 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | Frontend CI | 50063505548 | 성공 |
 | Backend CI | 50063505363 | 성공 |
 | E2E CI | 50063505399 | 성공 |
+
+### 2026-12-18 CM-FE-06(Issue #201) 댓글 작성의 예상 회원 전송과 불일치 처리 — 브랜치 `feature/201-frontend-comment-expected-member`, 기준 커밋 959f2c5 + 작업 트리(커밋 전)
+
+| 단계 | 명령·대상 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run src/features/comment src/app/pages/BroadcastDetailPage.memberMismatch.test.tsx` | 194건 중 7건 실패, 모두 기능 없음 때문: `expectedMemberId` 미전송, 409가 결과 불명으로 분류, 재인증 보고 없음, 전용 안내 없음 |
+| GREEN | 같은 명령에 `src/features/auth`·`src/features/withdrawal`과 로그아웃·탈퇴 화면 테스트 추가 | 32파일 628건 통과, `npx tsc -b --noEmit`·`npx eslint` 0 |
+| 변이 확인(Vitest) | 방어 코드 6개를 하나씩 바꾸고 실행 뒤 되돌림 | 6개 모두 실패로 드러남: 인증 전환 여부를 보지 않고 안내, 다시 로그인해도 안내 유지, 이전 요청 무시 제거, 이전 포커스 위치를 보지 않고 로그인 링크로 이동, 본문 오류가 섞여도 회원 ID 오류로 분류, 방송 상세의 방송별 `key` 제거 |
+| 변이 확인(전송 차단) | 자체 리뷰 지적 확인. `csrfToken.ts`의 signal 취소, `apiClient.ts`의 세대 확인, 전송에 걸린 세대 signal을 차례로 끄고 CSRF 준비 중 세대 변경 테스트 실행 뒤 되돌림 | 앞의 둘만 끄면 셋째가 막아 POST가 나가지 않음(통과). 셋 모두 끄면 POST가 나가 테스트 실패. 대기를 늘리지 않은 원래 테스트로 회귀를 잡는다 |
+| 하위 호환(현재 Backend) | CM-FE-02와 같은 실행 조건(`vite preview` 4173, HIBP·OIDC 스텁), 이 브랜치의 Backend(959f2c5, main 3ce05f1과 Backend 같음), `npx playwright test --grep "E2E-21"` | 1건 통과(15.3s). `expectedMemberId`가 실린 작성 요청을 Backend가 201로 저장하고 작성자가 로그인 회원이다. 이전 `yhs-e2e` 컨테이너의 Volume을 유지해 이전 테스트 데이터가 남은 상태였다. 끝난 뒤 컨테이너는 중지 |
+| 전체 Vitest(자체 리뷰 전) | `npx vitest run --maxWorkers=4` | 첫 실행에서 `BroadcastDetailPage.test.tsx` 2건 실패: 작성 본문 기대값이 `{ content }`뿐이었다. 기대값에 `expectedMemberId`를 더한 뒤 112파일 2378건 통과 |
+| 자체 리뷰 반영 뒤 최종 코드 | `npx tsc -b --noEmit`, `npx eslint .`, `npx vitest run --maxWorkers=4`, `npm run build` | 0 / 0 / 112파일 2378건 통과 / 0(500kB 초과 청크 경고, `check-dist: 가안 표지 없음`). 반영은 주석·테스트 제목·문서뿐이다 |
+| RED·GREEN CodeRabbit 1차 반영(f04edc7 이후 작업 트리) | `npx vitest run src/features/comment/CommentSection.write.test.tsx -t "화면을 떠나도"` → `npx vitest run src/features/comment src/app/pages/BroadcastDetailPage.memberMismatch.test.tsx` | 등록을 기다리는 동안 화면을 떠나면 불일치 409의 재인증 알림이 생략되는 결함을 1건 실패로 재현(`expected [] to deeply equal [ [ 1, 'reauthRequired' ] ]`) → 알림을 화면 수명과 분리해 7파일 195건 통과. 작성 주체 확인 조건을 빼는 변이는 "인증 세대가 바뀐 뒤 도착한 불일치" 테스트가 실패로 잡음 |
+| CodeRabbit 1차 반영 뒤 전체 검증 | `npx tsc -b --noEmit`, `npx eslint .`, `npx vitest run --maxWorkers=4`, `npm run build` | 0 / 0 / 112파일 2379건 통과 / 0(`check-dist: 가안 표지 없음`). E2E는 다시 실행하지 않음(작성 성공 경로 무변경) |
+| CodeRabbit 1차 반영의 자체 리뷰 반영(주석·테스트 제목만) | `npx tsc -b --noEmit`, `npx eslint src/features/comment`, `npx vitest run src/features/comment src/app/pages/BroadcastDetailPage.memberMismatch.test.tsx` | 0 / 0 / 7파일 195건 통과. 전체 Vitest·빌드는 동작 변경이 없어 다시 실행하지 않음(사용자 지시) |
+| 미실행 | — | 실제 Backend의 409·저장 차단·재인증 전환 통합 검증(Issue #200), 로컬 Full E2E(④ 승인 범위는 E2E-21), GitHub CI(PR 이후) |

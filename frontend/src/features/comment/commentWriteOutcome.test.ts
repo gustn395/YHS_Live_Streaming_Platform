@@ -30,6 +30,7 @@ describe('classifyWriteFailure (FE-D184 (2))', () => {
     [http(404, 'BROADCAST_NOT_FOUND'), 'broadcastGone'],
     [http(404, 'COMMENT_NOT_FOUND'), 'commentGone'],
     [http(409, 'COMMENT_CHANGE_CONFLICT'), 'conflict'],
+    [http(409, 'MEMBER_EXPECTED_MEMBER_MISMATCH'), 'memberMismatch'],
     [http(503, 'AUTH_SESSION_STORE_UNAVAILABLE'), 'notSaved'],
     [{ kind: 'session-renewed' }, 'renewed'],
     [{ kind: 'canceled' }, 'canceled'],
@@ -41,6 +42,15 @@ describe('classifyWriteFailure (FE-D184 (2))', () => {
     expect(classifyWriteFailure(new ApiError({ kind: 'timeout' }, { beforeSend: true }))).toBe('notSaved');
     expect(classifyWriteFailure(new ApiError({ kind: 'http', status: 500, problem: null }, { beforeSend: true }))).toBe('notSaved');
     expect(classifyWriteFailure(new ApiError({ kind: 'csrf-unavailable' }, { beforeSend: true }))).toBe('cookieBlocked');
+  });
+
+  it.each([
+    [['expectedMemberId'], 'notSaved'],
+    [['content'], 'invalid'],
+    [['expectedMemberId', 'content'], 'invalid'],
+  ])('COMMON_INVALID_INPUT의 오류 필드가 %j면 %s다(FE-D189 (4))', (fields, expected) => {
+    const problem = { code: 'COMMON_INVALID_INPUT', fieldErrors: fields.map((field) => ({ field, message: '오류' })) };
+    expect(classifyWriteFailure(new ApiError({ kind: 'http', status: 400, problem }))).toBe(expected);
   });
 
   it('알 수 없는 오류도 결과 불명이다', () => {

@@ -1793,7 +1793,7 @@ describe('댓글 영역 (FE-T111)', () => {
     const view = renderApp('/broadcasts/5', { initialize: async () => ({ authenticated: true, principal: { memberId: 7, role: 'USER' } }) });
     await view.user.type(await screen.findByRole('textbox', { name: C.createInput }), '새 댓글');
     await view.user.click(screen.getByRole('button', { name: C.create }));
-    await waitFor(() => expect(posts).toEqual([{ content: '새 댓글' }]));
+    await waitFor(() => expect(posts).toEqual([{ content: '새 댓글', expectedMemberId: 7 }]));
     return view;
   }
 

@@ -259,12 +259,17 @@ async function sendChat(page: Page, broadcastId: number, content: string): Promi
   expect(received, 'SEND가 거부되지 않음').toEqual(['CONNECTED', 'RECEIPT']);
 }
 
-/** 로그인한 페이지의 방송 상세에서 댓글 한 건을 쓴다(FE-T112). */
-async function writeComment(page: Page, content: string): Promise<void> {
+/** 로그인한 페이지의 방송 상세에서 댓글 한 건을 쓴다(FE-T112). 요청에 로그인 회원의 ID가 실리고 Backend가 저장하는지도 본다(FE-T114). */
+async function writeComment(page: Page, memberId: number, content: string): Promise<void> {
   const comments = page.getByRole('region', { name: '댓글', exact: true });
   const input = comments.getByRole('textbox', { name: '댓글 입력' });
   await input.fill(content);
+  const response = page.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/v1\/broadcasts\/\d+\/comments$/.test(r.url()));
   await comments.getByRole('button', { name: '댓글 등록' }).click();
+  const saved = await response;
+  expect(saved.request().postDataJSON()).toEqual({ content, expectedMemberId: memberId });
+  expect(saved.status()).toBe(201);
+  expect(await saved.json()).toMatchObject({ authorId: memberId, content });
   await expect(comments.getByText('댓글을 등록했습니다.')).toBeVisible();
   await expect(input).toHaveValue('');
   await expect(comments.getByRole('listitem'), '등록하면 목록을 다시 조회한다').toHaveCount(1);
@@ -348,7 +353,7 @@ test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 �
       const comments = guest.getByRole('region', { name: '댓글', exact: true });
       const empty = comments.getByText('아직 댓글이 없습니다.');
       await expect(empty).toBeVisible(); // 첫 조회가 끝난 뒤에 쓴다. 늦은 첫 조회가 새 댓글을 읽지 않게 한다
-      await writeComment(page, content);
+      await writeComment(page, ownerId, content);
       await expect(empty).toBeVisible(); // 새로고침해야 보인다(FE-D178)
       await comments.getByRole('button', { name: '댓글 새로고침' }).click();
       const body = comments.getByRole('listitem').locator('[data-part="content"]');
