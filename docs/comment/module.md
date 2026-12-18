@@ -114,7 +114,7 @@
 
 ## 2. As-Is
 
-2026-12-18 코드 기준(CM-W07, Issue #200). 저장 기반과 작성·공개 목록·수정·삭제 API가 있다.
+2026-12-18 코드 기준(CM-W07 Issue #200, 테스트는 CM-W06 Issue #206). 저장 기반과 작성·공개 목록·수정·삭제 API가 있다.
 
 - 빌드: [modules/comment/build.gradle.kts](../../backend/modules/comment/build.gradle.kts) — global·broadcast·member 의존, Swagger 어노테이션(springdoc), 영속성 테스트 의존.
 - `domain`: `CommentContent`(본문 규칙, 1.5), `InvalidCommentContentException`(거부 사유), `Comment`(Entity).
@@ -137,6 +137,8 @@
   본문 예외는 이 컨트롤러의 `@ExceptionHandler`가 `CommentContentProblems`로 바꾼다. 호출 코드의 오류(`NOT_NORMALIZED`)는 500이다.
 - 테스트: 모듈의 `CommentContentTest`, `CommentTest`, `CommentCreateServiceTest`, `CommentListServiceTest`, `CommentChangeServiceTest`, `CommentContentProblemsTest`, `CommentRepositoryAdapterTest`, `CommentListPlanTest`, `CommentSchemaTest`(뒤 셋은
   Testcontainers PostgreSQL)와 app의 `CommentCreateApiIntegrationTest`, `CommentListApiIntegrationTest`, `CommentChangeApiIntegrationTest`, `CommentOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
+  - 통합·동시성 검증(CM-W06, [CM-D026](decisions.md#1-확정-결정)): app의 `CommentBroadcastDeleteRaceIntegrationTest`, `CommentMemberStatusRaceIntegrationTest`, `CommentConcurrentChangeIntegrationTest`,
+    `CommentRealCookieApiIntegrationTest`, `CommentRetentionIntegrationTest`. 실제 포트·실제 Access 쿠키·CSRF로 요청하고(`CommentHttpFixtures`), 경쟁 순서는 공개 계약·저장소 포트 대역의 멈춤 지점(`RaceGates`, 요청 헤더로 고른다)으로 정한다. 운영 코드는 바꾸지 않았다.
 
 ## 3. 공개 API
 
