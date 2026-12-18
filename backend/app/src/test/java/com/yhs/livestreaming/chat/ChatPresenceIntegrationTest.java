@@ -160,11 +160,51 @@ class ChatPresenceIntegrationTest {
 
     // ---- 조회 캐시를 쓰지 않는 브로커 (CH-D049) ----
 
+    /** 실제 브로커가 등록 기록 registry(CH-D066)를 쓰고, 브로커 설정(조회 캐시 한도 0, selector 없음)이 그 registry에 적용돼 있다. */
     @Test
-    void runningBrokerUsesTheDefaultRegistryWithoutLookupCache() {
+    void runningBrokerUsesTheRecordedRegistryWithoutLookupCache() {
+        Object recorded = context.getBean("chatSubscriptionRegistry");
         assertThat(context.getBean(SimpleBrokerMessageHandler.class).getSubscriptionRegistry())
-                .isInstanceOfSatisfying(DefaultSubscriptionRegistry.class,
-                        registry -> assertThat(registry.getCacheLimit()).isZero());
+                .isSameAs(recorded)
+                .isInstanceOfSatisfying(DefaultSubscriptionRegistry.class, registry -> {
+                    assertThat(registry.getCacheLimit()).isZero();
+                    assertThat(registry.getSelectorHeaderName()).isNull();
+                });
+    }
+
+    /**
+     * CH-T053 (1)(2): 쓰고 있는 구독 ID를 다른 방송에 다시 쓰면 브로커는 두 번째 구독을 등록하지 않는다. 먼저 등록된 방송의 집계와 전달은
+     * 그대로이고, 거부된 방송에는 세지도 보내지도 않는다. 그 ID를 해제하면 먼저 등록된 방송에서도 빠진다.
+     */
+    @Test
+    void reusedIdKeepsTheFirstBroadcastCountedAndDeliveredOnlyThere() throws Exception {
+        long first = f.liveBroadcast();
+        long second = f.liveBroadcast();
+        long marker = f.liveBroadcast();
+        RawStompClient viewer = f.anonymousReady(first); // "t"
+        RawStompClient sender = f.memberReady(f.accessToken(f.member("sender01")), second);
+        awaitConnections(first, 1);
+
+        awaitHandled(SimpMessageType.SUBSCRIBE, "t", () -> viewer.subscribe("t", "/topic/chat/" + second));
+        viewer.subscribe("m", "/topic/chat/" + marker); // 앞 신호까지 처리됐음을 아는 표지
+        awaitConnections(marker, 1);
+        refreshAndAwaitCompletion(marker);
+        assertThat(connections(first)).isEqualTo(1);
+        assertThat(connections(second)).as("거부된 구독은 세지 않는다").isEqualTo(1); // 보낸 사람만
+
+        ChatSendFixtures.send(sender, second, ChatSendFixtures.body(UUID.randomUUID(), "두 번째 방송"));
+        ChatSendFixtures.assertChatMessage(sender, second, "두 번째 방송");
+        ChatSendFixtures.assertNothing(viewer);
+        sender.subscribe("f", "/topic/chat/" + first);
+        f.awaitExtraTopicSubscription(first);
+        ChatSendFixtures.send(sender, first, ChatSendFixtures.body(UUID.randomUUID(), "첫 방송"));
+        ChatSendFixtures.assertChatMessage(viewer, first, "첫 방송");
+        ChatSendFixtures.assertChatMessage(sender, first, "첫 방송");
+        ChatSendFixtures.assertNothing(viewer); // 한 번만 받는다
+
+        viewer.send("UNSUBSCRIBE", Map.of("id", "t"), null);
+        awaitConnections(first, 1); // 보낸 사람의 "f"만 남는다
+        assertThat(connections(second)).isEqualTo(1);
     }
 
     @Test

@@ -7,12 +7,15 @@ import com.yhs.livestreaming.global.auth.LoginSessionVerifier;
 import com.yhs.livestreaming.member.app.api.ClientIpApi;
 import java.time.Clock;
 import java.time.Duration;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.messaging.Message;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.simp.config.SimpleBrokerRegistration;
@@ -57,17 +60,19 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final ClientIpApi clientIp;
     private final ChatLimitWarnings warnings;
     private final ChatConnectionLimiter connections;
+    private final RecordedSubscriptionRegistry subscriptions;
 
     /** {@code messageBrokerTaskScheduler}는 이 설정을 모아 만드는 프레임워크 구성이 등록하므로 순환을 피하려고 늦게 찾는다. */
     ChatWebSocketConfig(ChatWebSocketProperties properties, ChatOutboundProperties outbound,
                         ChatPresenceService presence,
                         @Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler brokerScheduler,
-                        ClientIpApi clientIp, Clock clock) {
+                        ClientIpApi clientIp, Clock clock, RecordedSubscriptionRegistry subscriptions) {
         this.properties = properties;
         this.outbound = outbound;
         this.presence = presence;
         this.brokerScheduler = brokerScheduler;
         this.clientIp = clientIp;
+        this.subscriptions = subscriptions;
         this.warnings = new ChatLimitWarnings(clock);
         this.connections = new ChatConnectionLimiter(properties.maxConnectionsPerIp(), brokerScheduler,
                 ESTABLISH_TIMEOUT, warnings);
@@ -102,19 +107,23 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
         // DISCONNECT 없이 사라진 연결을 알아내려고 heartbeat를 협상한다(CH-D046 (3)). 0,0으로 연결한 클라이언트에는 적용되지 않는다
         long heartbeat = properties.heartbeatInterval().toMillis();
         simpleBroker.setHeartbeatValue(new long[] {heartbeat, heartbeat}).setTaskScheduler(brokerScheduler);
-        // 조회 캐시는 브로커가 거부한 구독도 담고 해제 뒤에도 남겨, 거부된 구독에 메시지가 가고 접속자 수가 틀린다. 대신 메시지마다 전체 구독을
-        // 조회한다. 조회하는 동안에는 항목이 잠깐 생기므로 오류를 모두 막지는 않는다(CH-D049)
+        // 조회 캐시는 브로커가 거부한 구독도 담고 해제 뒤에도 남겨, 거부된 구독에 메시지가 간다. 대신 메시지마다 전체 구독을 조회한다. 조회하는
+        // 동안에는 항목이 잠깐 생기므로 전달 오류를 모두 막지는 않는다(CH-D049). 등록 판정은 캐시가 아닌 기록으로 한다(CH-D066)
         registry.setCacheLimit(0);
         registry.setApplicationDestinationPrefixes("/app");
         registry.setUserDestinationPrefix("/user");
         // 개인 오류 큐의 SUBSCRIBE는 이 채널로 브로커에 간다. 같은 구독 ID를 Topic에 다시 쓴 연결을 잘못 세지 않으려고 알린다(CH-D044)
-        registry.configureBrokerChannel().interceptors(new ChatPresenceInterceptor(presence));
+        registry.configureBrokerChannel().interceptors(new ChatPresenceInterceptor(presence, subscriptions));
     }
 
-    /** 구독 등록 확인(CH-D041)과 접속 집계(CH-D044). 보안 인터셉터와의 순서에 기대지 않는다. 인가에서 거부된 SUBSCRIBE도 ID 이력에 적힐 수 있지만 그 연결은 끊긴다. */
+    /**
+     * 연결 종료 표시(CH-D067), 구독 등록 확인(CH-D041)과 접속 집계(CH-D044). 보안 인터셉터와의 순서에 기대지 않는다. 인가에서 거부된
+     * SUBSCRIBE도 ID 이력에 적힐 수 있지만 그 연결은 끊긴다.
+     */
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
-        registration.interceptors(new ChatSubscriptionReceiptInterceptor(), new ChatPresenceInterceptor(presence));
+        registration.interceptors(new SessionEndMarker(), new ChatSubscriptionReceiptInterceptor(subscriptions),
+                new ChatPresenceInterceptor(presence, subscriptions));
     }
 
     /**
@@ -135,6 +144,29 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
         executor.setAllowCoreThreadTimeOut(true);
         executor.setQueueCapacity(outbound.queueCapacity());
         registration.executor(executor);
+    }
+
+    /** 조회 캐시와 독립된 구독 등록 기록(CH-D066). 집계·구독 등록 확인 인터셉터와 브로커가 같은 인스턴스를 쓴다. */
+    @Bean
+    static RecordedSubscriptionRegistry chatSubscriptionRegistry() {
+        return new RecordedSubscriptionRegistry();
+    }
+
+    /**
+     * Simple Broker의 구독 registry를 {@link #chatSubscriptionRegistry()}로 바꾼다. 브로커 구성에는 registry를 넣는 설정이 없다. 바꿀 때
+     * 브로커가 캐시 한도·selector 헤더 설정을 새 registry에 다시 적용한다. 브로커가 시작하기 전(초기화 직후)에 바꾼다.
+     */
+    @Bean
+    static BeanPostProcessor chatSubscriptionRegistryInstaller(ObjectProvider<RecordedSubscriptionRegistry> registry) {
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                if (bean instanceof SimpleBrokerMessageHandler broker) {
+                    broker.setSubscriptionRegistry(registry.getObject());
+                }
+                return bean;
+            }
+        };
     }
 
     /** Spring Security 메시징이 이 이름의 빈으로 기본 XOR CSRF 인터셉터를 바꾼다(CH-BE-03 ④ 설계 세부 Q2=a). */
