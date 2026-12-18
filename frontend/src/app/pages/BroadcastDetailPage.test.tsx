@@ -1649,8 +1649,10 @@ describe('채팅 패널 (FE-T105, FE-T107)', () => {
 
     it('확인 중에 방송을 바꾸면 이전 확인 응답으로 연결하지 않는다', async () => {
       const slow = deferred();
-      const { router } = await openLoggedIn((n) => (n === 1 ? slow.promise : profile()));
+      const { router, counts } = await openLoggedIn((n) => (n === 1 ? slow.promise : profile()));
       await screen.findByRole('textbox', { name: C.input });
+      // 방송 5의 확인 요청이 도착한 뒤에 옮긴다. 먼저 옮기면 방송 6의 요청이 첫 번째가 되어 끝나지 않는 응답을 받는다
+      await waitFor(() => expect(counts.me).toBe(1));
       await act(() => router.navigate('/broadcasts/6'));
       await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
       await connect(FakeWebSocket.instances[0]!);
@@ -1843,7 +1845,8 @@ describe('댓글 영역 (FE-T111)', () => {
     expect(await screen.findByText(T.notFound)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '방송 5' })).toBeNull();
     expect(section()).toBeNull();
-    expect(socket.commands()).toContain('UNSUBSCRIBE');
+    // 화면이 바뀐 뒤에 effect 정리가 실행될 수 있어 연결 정리를 기다린다
+    await waitFor(() => expect(socket.commands()).toContain('UNSUBSCRIBE'));
     expect(closes[0]).toHaveBeenCalled();
     const detailCalls = calls.length;
     await advance(20_000);

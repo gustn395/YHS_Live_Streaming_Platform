@@ -42,6 +42,14 @@ FE comment 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | CodeRabbit 리뷰 반영 뒤 전체 검증 | `npx vitest run` 2회, `npx eslint .`, `npx tsc -b --noEmit`, `npm run build`, 로컬 E2E-21·22 | 111파일 2365건 2회 모두 통과 / 0 / 0 / 0 / 2건 통과(12.0s, 7.8s). 그 뒤 함수 이름 두 개를 바꾸고 E2E를 뺀 검사를 한 번 더 실행해 같은 결과를 확인했다 |
 | 미실행 | — | 로컬 Full E2E, Backend 빌드(Backend 무변경), GitHub CI(PR 이후) |
 
+### 2026-12-17 main CI 확인(CM-FE-02 이월) — main 959f2c5(PR #196)
+
+| Workflow | Run | 결과 |
+| --- | --- | --- |
+| Frontend CI | 50063505548 | 성공 |
+| Backend CI | 50063505363 | 성공 |
+| E2E CI | 50063505399 | 성공 |
+
 ### 2026-12-18 CM-FE-06(Issue #201) 댓글 작성의 예상 회원 전송과 불일치 처리 — 브랜치 `feature/201-frontend-comment-expected-member`, 기준 커밋 959f2c5 + 작업 트리(커밋 전)
 
 | 단계 | 명령·대상 | 결과 |
