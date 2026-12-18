@@ -919,6 +919,14 @@ describe('작성의 회원 불일치 (FE-D189, FE-D190)', () => {
     expect(alerts()).toBe('');
   });
 
+  it('등록을 기다리는 동안 화면을 떠나도 같은 세대의 불일치는 공통 인증에 알린다', async () => {
+    const { user, unmount } = await open();
+    await submit(user, '새 댓글');
+    unmount();
+    await lastWrite().reject(mismatch());
+    expect(reportSessionEnd.mock.calls).toEqual([[1, 'reauthRequired']]);
+  });
+
   it('기다리는 동안 다른 곳으로 옮긴 포커스는 로그인 링크로 빼앗지 않는다', async () => {
     const { user, as } = await open();
     await submit(user, '새 댓글');

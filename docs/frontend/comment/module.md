@@ -61,7 +61,7 @@ FE comment 모듈(comment Backend 계약을 쓰는 화면)의 설계·현재 상
 - 쓰기 요청(`commentApi.ts`): `createComment`(201)·`updateComment`(200)·`deleteComment`(204)를 `session` 범위로 부른다. 상태 코드, 방송, 수정 대상 ID가 계약과 다르면 `invalid-response`다.
   `commentWriteOutcome.ts`의 `classifyWriteFailure`가 [FE-D184](decisions.md#1-확정-결정) (2)대로 실패를 나눈다. 저장되지 않았음이 계약으로 보장된 상태·오류 코드의 조합만 적어 두고, 나머지 응답은 모두 결과 불명이다.
 - 작성의 회원 일치([FE-D189](decisions.md#1-확정-결정), [FE-D190](decisions.md#1-확정-결정)): `useCommentWrites`가 인증 세대와 회원 ID를 `CommentAuthor` 한 묶음으로 받고, 작성 요청은 그 묶음의 회원 ID를 `expectedMemberId`로 보낸다. 요청 준비 중 세대가 바뀌면 공통 API Client가 보내지 않고 취소한다.
-  - 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`는 `memberMismatch`다. 작성이면 `CommentSection`이 공통 인증의 `reportSessionEnd(세대, 'reauthRequired')`를 부르고, 전환이 일어났을 때만 안내를 켠다. 수정·삭제는 결과 불명으로 안내한다.
+  - 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`는 `memberMismatch`다. 작성이면 `CommentSection`이 공통 인증의 `reportSessionEnd(세대, 'reauthRequired')`를 부르고, 전환이 일어났을 때만 안내를 켠다. 알림은 화면 수명과 따로 둔다: 응답 전에 화면을 떠나 결과 처리가 생략돼도 작성 주체(세대·회원)가 그대로면 알리고, 주체가 바뀌었으면 알리지 않는다. 수정·삭제는 결과 불명으로 안내한다.
   - 안내 표시 여부는 쓰기 상태와 따로 갖는다. 쓰던 내용은 인증이 끝나면 버려지지만 안내는 남고, 다시 로그인하거나 방송이 바뀌어 새로 마운트되면 사라진다.
   - 400 `COMMON_INVALID_INPUT`의 오류 필드가 `expectedMemberId`뿐이면 본문 거부가 아니라 저장되지 않은 실패로 안내한다.
   - 현재 Backend는 이 필드를 쓰지 않고 무시한다. 서버 검증은 Issue #200이 더한다.

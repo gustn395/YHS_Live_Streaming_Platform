@@ -65,7 +65,10 @@ export interface CommentAuthor {
 
 interface CommentWriteEvents {
   onBroadcastNotFound: () => void;
-  /** 작성이 회원 불일치로 거부됐다. 그 세대의 인증을 끝냈으면 true를 돌려준다(FE-D190 (2)). */
+  /**
+   * 작성이 회원 불일치로 거부됐다. 그 세대의 인증을 끝냈으면 true를 돌려준다(FE-D190 (2)).
+   * 작성 주체가 그대로면 화면을 떠난 뒤에도 불린다.
+   */
   onMemberMismatch: (epoch: number) => boolean;
 }
 
@@ -77,6 +80,7 @@ const isDirty = (edit: WriteState['edit']) => edit !== null && edit.text !== edi
  * - 쓰기는 댓글 영역에서 한 번에 한 건이다. 화면이 다시 그려지기 전의 두 번째 실행도 lock이 막는다.
  * - 인증 세대·회원이 바뀌거나 화면을 떠나면 lock을 비운다. 그 뒤에 끝난 이전 요청은 자기 lock이 아니므로
  *   입력·목록·안내뿐 아니라 잠금 해제와 진행 표시도 건드리지 않는다. 서버의 저장이 취소됐다고 보지도 않는다.
+ *   예외는 작성의 회원 불일치 알림이다. 작성 주체가 그대로면 화면을 떠난 뒤에도 공통 인증에 알린다(FE-D190 (2)).
  * - 어떤 실패도 자동으로 다시 보내지 않는다.
  *
  * author가 null이면 쓸 수 없는 상태(비로그인·확인 중)다.
@@ -97,6 +101,11 @@ export function useCommentWrites(
     if (subject !== null) setMismatched(false);
   }
   const lock = useRef<object | null>(null);
+  /** 지금 화면의 작성 주체. 화면이 정리돼도 마지막 값이 남는다. */
+  const currentSubject = useRef(subject);
+  useLayoutEffect(() => {
+    currentSubject.current = subject;
+  });
   useLayoutEffect(
     () => () => {
       lock.current = null;
@@ -148,9 +157,16 @@ export function useCommentWrites(
     }
     // 동의한 시점의 수정 내용. 쓰기를 기다리는 동안에는 새 수정창을 열 수 없어, 글이 같으면 그때의 수정 그대로다
     const agreedText = discardAgreed ? edit?.text : undefined;
+    const mySubject = subject;
+    let reported = false;
     run(
       { kind: 'create', id: null },
-      () => createComment(client, broadcastId, author.memberId, content),
+      () =>
+        createComment(client, broadcastId, author.memberId, content).catch((error: unknown) => {
+          // 인증 전환 알림은 화면 수명과 따로 둔다. 화면을 떠나 아래 결과 처리가 생략돼도, 작성 주체가 그대로면 알린다(FE-D190 (2))
+          if (classifyWriteFailure(error) === 'memberMismatch' && currentSubject.current === mySubject) reported = onMemberMismatch(author.epoch);
+          throw error;
+        }),
       () => {
         setState((current) => ({
           ...current,
@@ -163,7 +179,7 @@ export function useCommentWrites(
       },
       (failure) => {
         if (failure === 'memberMismatch') {
-          if (onMemberMismatch(author.epoch)) setMismatched(true);
+          if (reported) setMismatched(true);
           return;
         }
         const refused = REFUSED_TEXT[failure];
