@@ -51,15 +51,17 @@ CM-T031(CM-FE-01)·CM-T032(CM-FE-02)(결과는 [FE comment regression-log](../fr
 | CM-T034 | 작성 회원의 상태 확인 | ACTIVE가 아닌 회원의 작성은 403 `AUTH_ACCESS_DENIED`, 회원 조회 결과가 없으면 401 `AUTH_UNAUTHENTICATED`, 회원 조회 장애는 401이 아니라 500 `COMMON_INTERNAL_ERROR`다. 세 경우 모두 저장되지 않는다. 테스트: `CommentCreateServiceTest`, `CommentCreateApiIntegrationTest` | 원문에 없음(CM-BE-02 사용자 조건) | CM-D011 | CM-W03 |
 | CM-T035 | 회원 상태 변경과 작성의 경쟁 | 회원 상태 확인 전에 탈퇴·정지가 커밋됐으면 거부하고, 확인 뒤에 커밋됐으면 저장·201이다. CM-W03은 서비스 수준에서, CM-W06은 실제 트랜잭션 경쟁(실제 PostgreSQL)으로 확인한다. 테스트: `CommentCreateServiceTest`(CM-W03) | 원문에 없음(CM-BE-02 사용자 조건) | CM-D011 | CM-W03, CM-W06 |
 | CM-T036 | 수정·삭제 회원의 상태 확인과 경쟁 | ACTIVE가 아닌 회원의 수정·삭제는 403 `AUTH_ACCESS_DENIED`, 회원 조회 결과가 없으면 401 `AUTH_UNAUTHENTICATED`, 회원 조회 장애는 500 `COMMON_INTERNAL_ERROR`이고 모두 변경되지 않는다. 확인 전에 탈퇴·정지가 커밋됐으면 거부하고, 확인 뒤에 커밋됐으면 그 요청은 성공한다. CM-W05는 서비스 수준에서, CM-W06은 실제 트랜잭션 경쟁(실제 PostgreSQL)으로 확인한다. 테스트: `CommentChangeServiceTest`, `CommentChangeApiIntegrationTest` | 원문에 없음(CM-BE-04 사용자 조건) | CM-D020 | CM-W05, CM-W06 |
+| CM-T037 | 예상 회원 일치와 판정 순서 | `expectedMemberId`가 인증된 회원과 같으면 기존과 같은 201이고 작성자는 인증된 회원이다. 다르면 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`이고 저장되지 않으며 응답이 쿠키를 바꾸지 않는다. 불일치하면 회원 상태 조회·방송 조회·저장이 호출되지 않는다. 불일치와 본문 규칙 위반이 겹치면 409, `expectedMemberId` 형식 오류와 본문 규칙 위반이 겹치면 `expectedMemberId` 오류만 돌려준다. 미인증 401과 CSRF 403이 요청 본문의 오류·불일치보다 먼저다. 수정·삭제 계약은 바뀌지 않는다. 테스트: `CommentCreateServiceTest`(조회·저장 미호출, 순서), `CommentCreateApiIntegrationTest`, `CommentOpenApiIntegrationTest`(명세) | 원문에 없음(CM-U15) | CM-D024 | CM-W07 |
+| CM-T038 | 예상 memberId 형식 | 실제 애플리케이션의 Jackson 설정에서 확인한다. 없음·null·0·음수는 400 `COMMON_INVALID_INPUT`(field=expectedMemberId), 요청 본문 없음·JSON 문법 오류·숫자 문자열·소수(`n.0` 포함)·지수·boolean·배열·객체·Long 범위 초과는 400 `COMMON_BAD_REQUEST`이고 모두 저장되지 않는다. 전역 역직렬화 설정은 바꾸지 않는다. 테스트: `CommentCreateApiIntegrationTest` | 원문에 없음(CM-BE-06 사용자 조건) | CM-D024 | CM-W07 |
 
 ## 2. 집계
 
-2026-12-17 CM-W05(Issue #188)와 CM-FE-01(Issue #191)·CM-FE-02(Issue #195) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)와 FE comment 기록에 둔다.
+2026-12-18 CM-W05(Issue #188)와 CM-FE-01(Issue #191)·CM-FE-02(Issue #195)·CM-W07(Issue #200) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)와 FE comment 기록에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| CM-T 전체 | 36 (BE 합격 기준 33, FE 추적 3) |
-| 실행 | 전부 22(CM-T001·T003~T010·T012~T016·T018~T020·T022·T027·T031·T032·T034), 일부 10(CM-T002·T011·T017·T021·T024·T026·T029·T030·T035·T036, 남은 몫은 뒤 담당 작업) |
+| CM-T 전체 | 38 (BE 합격 기준 35, FE 추적 3) |
+| 실행 | 전부 24(CM-T001·T003~T010·T012~T016·T018~T020·T022·T027·T031·T032·T034·T037·T038), 일부 10(CM-T002·T011·T017·T021·T024·T026·T029·T030·T035·T036, 남은 몫은 뒤 담당 작업) |
 | 원문 기능 요구사항 CM-01~CM-07 | 7/7 추적 |
 | 원문 테스트 명세 CMT-01~CMT-17 | 17/17 추적 |
 | 원문 10장 완료 기준 4문장 | 4/4 추적 |

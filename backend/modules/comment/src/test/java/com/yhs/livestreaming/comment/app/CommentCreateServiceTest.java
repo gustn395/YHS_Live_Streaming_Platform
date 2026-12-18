@@ -7,6 +7,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
@@ -27,11 +28,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 /**
- * 댓글 작성 유스케이스(CM-D010·CM-D011, CM-T008·T024·T034·T035의 서비스 수준). 다른 모듈 계약과 저장소는 대역이고, 호출 순서를 목록에
+ * 댓글 작성 유스케이스(CM-D010·CM-D011·CM-D024, CM-T008·T024·T034·T035·T037의 서비스 수준). 다른 모듈 계약과 저장소는 대역이고, 호출 순서를 목록에
  * 남긴다. 확인 뒤의 방송 삭제·탈퇴·정지는 조회 대역이 값을 돌려준 직후 현재 상태를 바꿔 순서를 고정한다. 실제 트랜잭션 경쟁은 CM-BE-05다.
  */
 class CommentCreateServiceTest {
@@ -80,14 +82,14 @@ class CommentCreateServiceTest {
     }
 
     private void assertRejected(ErrorCode expected) {
-        assertThatThrownBy(() -> service.create(BROADCAST, AUTHOR, "본문"))
+        assertThatThrownBy(() -> service.create(BROADCAST, AUTHOR, AUTHOR, "본문"))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.errorCode()).isEqualTo(expected));
         verify(comments, never()).append(any());
     }
 
     @Test
     void checksMemberThenBroadcastThenSavesAndReturnsTheStoredComment() {
-        CommentDetail created = service.create(BROADCAST, AUTHOR, "  본문\r\n ");
+        CommentDetail created = service.create(BROADCAST, AUTHOR, AUTHOR, "  본문\r\n ");
 
         assertThat(calls).containsExactly("member", "broadcast", "append");
         assertThat(created.comment()).isSameAs(stored);
@@ -99,9 +101,19 @@ class CommentCreateServiceTest {
         assertThat(passed.getValue().getContent()).isEqualTo("본문"); // CM-D008 정규화
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"본문", "   "})
+    void mismatchedExpectedMemberIsRejectedBeforeContentAndAnyLookup(String content) { // CM-T037, CM-D024 (4)
+        assertThatThrownBy(() -> service.create(BROADCAST, AUTHOR, AUTHOR + 1, content))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(CommentErrorCode.EXPECTED_MEMBER_MISMATCH));
+
+        verifyNoInteractions(members, broadcasts, comments);
+    }
+
     @Test
     void invalidContentIsRejectedBeforeAnyLookup() {
-        assertThatThrownBy(() -> service.create(BROADCAST, AUTHOR, "   "))
+        assertThatThrownBy(() -> service.create(BROADCAST, AUTHOR, AUTHOR, "   "))
                 .isInstanceOf(InvalidCommentContentException.class);
 
         assertThat(calls).isEmpty();
@@ -128,7 +140,7 @@ class CommentCreateServiceTest {
         DataAccessResourceFailureException failure = new DataAccessResourceFailureException("db down");
         given(members.findById(AUTHOR)).willThrow(failure);
 
-        assertThatThrownBy(() -> service.create(BROADCAST, AUTHOR, "본문")).isSameAs(failure);
+        assertThatThrownBy(() -> service.create(BROADCAST, AUTHOR, AUTHOR, "본문")).isSameAs(failure);
         verify(comments, never()).append(any());
     }
 
@@ -143,7 +155,7 @@ class CommentCreateServiceTest {
     void broadcastDeletedAfterTheCheckStillAllowsTheComment() { // CM-T024, CM-D010 (2)
         deleteBroadcastAfterCheck = true;
 
-        assertThat(service.create(BROADCAST, AUTHOR, "본문").comment()).isSameAs(stored);
+        assertThat(service.create(BROADCAST, AUTHOR, AUTHOR, "본문").comment()).isSameAs(stored);
 
         assertThat(broadcastExists).isFalse();
         assertThat(calls).containsExactly("member", "broadcast", "append"); // 저장 직전에 다시 조회하지 않는다
@@ -154,7 +166,7 @@ class CommentCreateServiceTest {
     void memberChangedAfterTheCheckStillAllowsTheComment(MemberAccountStatus changed) { // CM-T035, CM-D011 (3)
         memberStatusAfterCheck = changed;
 
-        assertThat(service.create(BROADCAST, AUTHOR, "본문").comment()).isSameAs(stored);
+        assertThat(service.create(BROADCAST, AUTHOR, AUTHOR, "본문").comment()).isSameAs(stored);
 
         assertThat(currentMemberStatus).isEqualTo(changed);
         assertThat(calls).containsExactly("member", "broadcast", "append");
