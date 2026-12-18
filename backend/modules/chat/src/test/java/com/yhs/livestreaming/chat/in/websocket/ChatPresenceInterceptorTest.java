@@ -36,13 +36,15 @@ class ChatPresenceInterceptorTest {
     private final SimpleBrokerMessageHandler broker = new SimpleBrokerMessageHandler(inbound,
             new ExecutorSubscribableChannel(), new ExecutorSubscribableChannel(), List.of("/topic", "/queue"));
     private final ChatPresenceService presence = mock(ChatPresenceService.class);
+    private final RecordedSubscriptionRegistry subscriptions = new RecordedSubscriptionRegistry();
     private final Map<String, Map<String, Object>> attributes = new HashMap<>();
     private final List<String> calls = new ArrayList<>();
     private final Set<Connection> connections = new HashSet<>();
 
     @BeforeEach
     void setUp() {
-        inbound.addInterceptor(new ChatPresenceInterceptor(presence));
+        broker.setSubscriptionRegistry(subscriptions);
+        inbound.addInterceptor(new ChatPresenceInterceptor(presence, subscriptions));
         doAnswer(call -> {
             connections.add(call.getArgument(0));
             Registrations registrations = call.getArgument(3);

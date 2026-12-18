@@ -52,8 +52,8 @@ public class ChatPresenceTracker {
             }
             Long current = connection.broadcastBySubscription.get(subscriptionId);
             if (current != null && registrations.contains(current, subscriptionId)) {
-                // 브로커 registry는 이미 쓰는 ID(다른 방송이나 개인 오류 큐)의 새 구독을 등록하지 않는다. 조회하는 동안 잠깐 생기는 캐시에는
-                // 들어가 등록된 것처럼 보일 수 있으므로(CH-D049 (3)), 먼저 등록된 구독이 남아 있으면 새 구독은 세지 않는다
+                // 브로커 registry는 이미 쓰는 ID(다른 방송이나 개인 오류 큐)의 새 구독을 등록하지 않는다. 먼저 등록된 구독이 남아 있으면 새
+                // 구독은 세지 않고, 먼저 등록된 구독도 지우지 않는다
                 return Set.of();
             }
             Set<Long> changed = new HashSet<>();
@@ -80,8 +80,8 @@ public class ChatPresenceTracker {
      * 개인 오류 큐가 지금 쓰는 ID를 기억한다. 이미 해제된 ID의 늦은 알림은 버린다. 지울 해제 알림이 이미 지나가서, 그 ID를 다시 쓰지 않으면
      * 연결이 끝날 때까지 남기 때문이다. 확인한 뒤에 해제되면 해제 알림이 이 잠금을 기다렸다가 지운다.
      *
-     * <p>같은 ID의 Topic 구독을 이미 셌으면 되돌린다. 조회하는 동안 생기는 캐시 때문에 둘 다 등록된 것으로 보이면 어느 쪽이 실제 등록인지 가릴 수
-     * 없으므로 세지 않는다. 남는 한계는 CH-D049 (3)에 있다.
+     * <p>같은 ID의 Topic 구독을 셌던 기록이 남아 있으면 지운다. 등록 여부는 조회 캐시가 아닌 등록 기록(CH-D066)으로 판정하고, 한 ID가 두
+     * Destination에 함께 등록되지 않으므로, 오류 큐가 등록돼 있다면 그 Topic 구독은 이미 해제된 것이다.
      */
     Set<Long> subscribedElsewhere(Connection connection, String subscriptionId, Registrations registrations) {
         synchronized (connection) {

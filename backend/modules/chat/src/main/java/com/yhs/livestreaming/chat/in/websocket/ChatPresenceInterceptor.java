@@ -17,7 +17,8 @@ import org.springframework.messaging.support.ExecutorChannelInterceptor;
 
 /**
  * Simple Broker가 구독·해제·종료 프레임을 처리한 뒤 접속 상태에 알린다(CH-D044). {@code receipt} 헤더와 관계없다. 인가에서 거부된 프레임은
- * 브로커까지 오지 않는다. 처리 순서가 바뀌거나 브로커가 프레임을 무시할 수 있어 registry의 등록 여부로 판단한다. 남는 오류는 CH-D049 (3)에 있다.
+ * 브로커까지 오지 않는다. 처리 순서가 바뀌거나 브로커가 프레임을 무시할 수 있어 등록 여부로 판단하고, 그 판단은 조회 캐시가 아니라
+ * {@link RecordedSubscriptionRegistry}의 기록으로 한다(CH-D066).
  *
  * <p>개인 오류 큐({@code /user/queue/errors}) 구독은 Spring이 세션별 이름으로 바꿔 {@code brokerChannel}로 보낸다. 그 구독이 쓰는 ID를 Topic에
  * 다시 쓴 경우를 가려내려고 그 채널에도 건다(해제·종료는 인바운드 채널로만 온다).
@@ -32,15 +33,17 @@ class ChatPresenceInterceptor implements ExecutorChannelInterceptor {
             ChatMessageAuthorizationManager.PERSONAL_ERRORS.substring("/user".length()) + "-user";
 
     private final ChatPresenceService presence;
+    private final RecordedSubscriptionRegistry subscriptions;
 
-    ChatPresenceInterceptor(ChatPresenceService presence) {
+    ChatPresenceInterceptor(ChatPresenceService presence, RecordedSubscriptionRegistry subscriptions) {
         this.presence = presence;
+        this.subscriptions = subscriptions;
     }
 
     @Override
     public void afterMessageHandled(Message<?> message, MessageChannel channel, MessageHandler handler,
                                     Exception failure) {
-        if (!(handler instanceof SimpleBrokerMessageHandler broker)) {
+        if (!(handler instanceof SimpleBrokerMessageHandler)) {
             return;
         }
         MessageHeaders headers = message.getHeaders();
@@ -55,9 +58,9 @@ class ChatPresenceInterceptor implements ExecutorChannelInterceptor {
         }
         String sessionId = SimpMessageHeaderAccessor.getSessionId(headers);
         String sessionErrors = SESSION_ERRORS_PREFIX + sessionId;
-        Registrations registrations = (broadcastId, id) -> BrokerSubscriptions.registered(broker,
+        Registrations registrations = (broadcastId, id) -> subscriptions.registered(sessionId, id,
                 broadcastId == ChatPresenceTracker.OTHER_DESTINATION ? sessionErrors
-                        : ChatMessageAuthorizationManager.TOPIC_PREFIX + broadcastId, sessionId, id);
+                        : ChatMessageAuthorizationManager.TOPIC_PREFIX + broadcastId);
         if (type == SimpMessageType.UNSUBSCRIBE) {
             presence.unsubscribed(connection(headers), subscriptionId, registrations);
             return;

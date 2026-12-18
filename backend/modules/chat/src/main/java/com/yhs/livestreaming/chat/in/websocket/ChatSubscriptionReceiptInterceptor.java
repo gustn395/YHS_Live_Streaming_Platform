@@ -18,11 +18,12 @@ import org.springframework.messaging.support.MessageBuilder;
  *
  * <p>인바운드 채널은 처리기마다 다른 스레드에서 돌 수 있어, 프레임을 받았다는 사실이나 {@code SessionSubscribeEvent}로는 등록을 알 수
  * 없다. 브로커는 멈춰 있거나 구독 ID가 이미 쓰이고 있으면 예외 없이 프레임을 무시하므로 처리 완료만으로도 부족하다. 그래서 브로커 처리
- * 뒤에 구독 registry를 확인한다. 확인하지 못하면 아무것도 보내지 않는다. 인가에서 거부된 프레임은 브로커까지 오지 않는다.
+ * 뒤에 등록 여부를 확인한다. 확인은 조회 캐시가 아니라 {@link RecordedSubscriptionRegistry}의 기록으로 한다(CH-D066). 확인하지 못하면
+ * 아무것도 보내지 않는다. 인가에서 거부된 프레임은 브로커까지 오지 않는다. 확인과 RECEIPT 발행 사이에는 잠그지 않으므로, 확인한 뒤에 처리된
+ * 해제·연결 종료는 이미 정한 RECEIPT를 막지 못한다.
  *
- * <p><b>구독 ID는 연결마다 처음 쓴 한 번만 확인한다.</b> 두 가지 때문에 registry 조회만으로는 다시 쓴 ID를 가려내지 못한다. (1) registry는
- * 이미 쓰는 ID의 새 구독을 등록하지 않지만 그 Destination의 조회 캐시가 있으면 캐시에는 넣는다(spring-messaging 7.0.11에서 확인).
- * (2) 프레임 처리 순서가 보장되지 않아, 먼저 보낸 UNSUBSCRIBE가 늦게 처리되면 확인한 구독을 지운다. 그래서 {@code receipt} 유무와
+ * <p><b>구독 ID는 연결마다 처음 쓴 한 번만 확인한다</b>(CH-D041 (5), CH-D066 (4)에서 유지). 등록 기록은 다시 쓴 ID의 새 구독을 등록으로
+ * 보지 않지만, 프레임 처리 순서가 보장되지 않아 먼저 보낸 UNSUBSCRIBE가 늦게 처리되면 확인한 구독을 지운다. 그래서 {@code receipt} 유무와
  * Destination에 관계없이 ID 사용을, 프레임을 처리기들에 넘기기 <b>전에</b> 세션 속성의 {@link SubscriptionIdHistory}에 적고, 두 번 이상
  * 쓰인 ID는 연결이 끝날 때까지 확인하지 않는다. 브로커 작업 직전에 적으면 늦다. 개인 오류 큐는 다른 처리기가 등록하기 때문이다. 같은 ID의
  * 두 구독이 엇갈려 처리되면 둘 다 확인받지 못할 수 있다. 이력은 세션 속성에만 있어 연결이 어떻게 끝나든 세션과 함께 사라진다.
@@ -31,6 +32,12 @@ class ChatSubscriptionReceiptInterceptor implements ExecutorChannelInterceptor {
 
     /** 세션 속성 이름. 값은 {@link SubscriptionIdHistory}. */
     private static final String ID_HISTORY = ChatSubscriptionReceiptInterceptor.class.getName() + ".ID_HISTORY";
+
+    private final RecordedSubscriptionRegistry subscriptions;
+
+    ChatSubscriptionReceiptInterceptor(RecordedSubscriptionRegistry subscriptions) {
+        this.subscriptions = subscriptions;
+    }
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
@@ -57,7 +64,7 @@ class ChatSubscriptionReceiptInterceptor implements ExecutorChannelInterceptor {
                 || !ChatMessageAuthorizationManager.TOPIC.matcher(destination).matches()) {
             return;
         }
-        if (BrokerSubscriptions.registered(broker, destination, subscribe.getSessionId(), subscriptionId)) {
+        if (subscriptions.registered(subscribe.getSessionId(), subscriptionId, destination)) {
             idHistory(message).confirmIfUsedOnce(subscriptionId, () -> sendReceipt(
                     broker.getClientOutboundChannel(), subscribe.getSessionId(), subscribe.getReceipt()));
         }

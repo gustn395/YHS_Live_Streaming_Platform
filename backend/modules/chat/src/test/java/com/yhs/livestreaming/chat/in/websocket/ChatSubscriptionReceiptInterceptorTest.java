@@ -21,13 +21,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessagingException;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
-import org.springframework.messaging.simp.broker.DefaultSubscriptionRegistry;
 import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ExecutorSubscribableChannel;
 import org.springframework.messaging.support.MessageBuilder;
-import org.springframework.util.MultiValueMap;
 
 /**
  * 구독 등록 확인(CH-D041, CH-T036). 실제 Simple Broker와 구독 registry를 인바운드 채널에 붙이고, 채널이 처리 뒤 부르는 콜백으로
@@ -41,7 +39,7 @@ class ChatSubscriptionReceiptInterceptorTest {
     private final ExecutorSubscribableChannel outbound = new ExecutorSubscribableChannel();
     private final List<StompHeaderAccessor> receipts = new CopyOnWriteArrayList<>();
     private final TestRegistry registry = new TestRegistry();
-    private final ChatSubscriptionReceiptInterceptor interceptor = new ChatSubscriptionReceiptInterceptor();
+    private final ChatSubscriptionReceiptInterceptor interceptor = new ChatSubscriptionReceiptInterceptor(registry);
     /** WebSocket 세션마다 하나인 세션 속성(실제 인바운드 메시지에 늘 실려 온다). */
     private final Map<String, Map<String, Object>> attributes = new HashMap<>();
     private final SimpleBrokerMessageHandler broker = new SimpleBrokerMessageHandler(inbound, outbound,
@@ -59,15 +57,15 @@ class ChatSubscriptionReceiptInterceptorTest {
         broker.setSubscriptionRegistry(registry);
     }
 
-    /** 조회 횟수를 세고, 등록을 실패시키거나 조용히 무시할 수 있는 실제 registry. */
-    private static final class TestRegistry extends DefaultSubscriptionRegistry {
+    /** 등록 판정 횟수를 세고, 등록을 실패시키거나 조용히 무시할 수 있는 실제 registry(CH-D066 등록 기록 포함). */
+    private static final class TestRegistry extends RecordedSubscriptionRegistry {
         int lookups;
         boolean failRegistration;
         boolean failAfterRegistration;
         /** 세션마다 실제로 등록된(가장 먼저 등록한) Destination. */
         final Map<String, String> registeredDestination = new ConcurrentHashMap<>();
         String ignoredSession;
-        /** 조회 결과를 만든 뒤, 돌려주기 직전에 한 번 실행한다. */
+        /** 등록 판정 결과를 만든 뒤, 돌려주기 직전에 한 번 실행한다. */
         Runnable afterLookup = () -> { };
 
         @Override
@@ -86,9 +84,9 @@ class ChatSubscriptionReceiptInterceptorTest {
         }
 
         @Override
-        protected MultiValueMap<String, String> findSubscriptionsInternal(String destination, Message<?> message) {
+        boolean registered(String sessionId, String subscriptionId, String destination) {
             lookups++;
-            MultiValueMap<String, String> found = super.findSubscriptionsInternal(destination, message);
+            boolean found = super.registered(sessionId, subscriptionId, destination);
             Runnable hook = afterLookup;
             afterLookup = () -> { };
             hook.run();
@@ -298,6 +296,63 @@ class ChatSubscriptionReceiptInterceptorTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    // ---- 해제·연결 종료와 RECEIPT 판정의 경쟁 (CH-D066 (4), CH-T053 (4))
+
+    /** 등록 확인 전에 처리된 해제: 판정 시점에 등록돼 있지 않으므로 보내지 않는다. */
+    @Test
+    void unsubscribeProcessedBeforeTheCheckGetsNoReceipt() {
+        broker.start();
+        Message<byte[]> subscribe = frame(StompCommand.SUBSCRIBE, "A", "s-1", TOPIC, "r-1");
+        interceptor.preSend(subscribe, inbound);
+        broker.handleMessage(subscribe);
+
+        inbound.send(frame(StompCommand.UNSUBSCRIBE, "A", "s-1", null, null));
+        interceptor.afterMessageHandled(subscribe, inbound, broker, null);
+
+        assertThat(receipts).isEmpty();
+    }
+
+    /** 등록 확인 전에 처리된 연결 종료도 같다. */
+    @Test
+    void sessionEndProcessedBeforeTheCheckGetsNoReceipt() {
+        broker.start();
+        Message<byte[]> subscribe = frame(StompCommand.SUBSCRIBE, "A", "s-1", TOPIC, "r-1");
+        interceptor.preSend(subscribe, inbound);
+        broker.handleMessage(subscribe);
+
+        broker.handleMessage(frame(StompCommand.DISCONNECT, "A", null, null, null));
+        interceptor.afterMessageHandled(subscribe, inbound, broker, null);
+
+        assertThat(receipts).isEmpty();
+    }
+
+    /**
+     * 등록 확인 뒤, RECEIPT 발행 전에 처리된 해제: 판정 시점에는 등록돼 있었으므로 RECEIPT가 나간다. 확인과 발행 사이를 잠그지 않아서 남는
+     * 경쟁이고, 보장 범위는 "판정 시점에 등록돼 있던 구독에만 보낸다"까지다(stomp-protocol RECEIPT 절).
+     */
+    @Test
+    void unsubscribeAfterTheCheckDoesNotStopTheReceipt() {
+        broker.start();
+        registry.afterLookup = () -> inbound.send(frame(StompCommand.UNSUBSCRIBE, "A", "s-1", null, null));
+
+        subscribe("A", "s-1", TOPIC, "r-1");
+
+        assertThat(receiptIds()).containsExactly("r-1");
+        assertThat(registry.registered("A", "s-1", TOPIC)).isFalse();
+    }
+
+    /** 등록 확인 뒤, 발행 전에 처리된 연결 종료도 같다. 끝난 세션으로 가는 RECEIPT는 전송 단계에서 버려진다. */
+    @Test
+    void sessionEndAfterTheCheckDoesNotStopTheReceipt() {
+        broker.start();
+        registry.afterLookup = () -> broker.handleMessage(frame(StompCommand.DISCONNECT, "A", null, null, null));
+
+        subscribe("A", "s-1", TOPIC, "r-1");
+
+        assertThat(receiptIds()).containsExactly("r-1");
+        assertThat(registry.snapshot()).doesNotContainKey("A");
     }
 
     @Test
