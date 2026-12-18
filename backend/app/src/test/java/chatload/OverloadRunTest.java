@@ -3,6 +3,7 @@ package chatload;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import chatload.LoadRun.Spec;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -126,6 +127,53 @@ class OverloadRunTest {
         deliver(1);
         deliver(0);
         assertThat(run.receivedCount()).isEqualTo(received + 2);
+    }
+
+    @Test
+    void recoverySendsStayWithinTheMemberLimitAndKeepTenPerSecondWithEnoughSenders() { // CH-D025: 1초 2건·10초 10건
+        for (int senders : new int[] {1, 2, 5, 9, 12, 20, 100}) {
+            long interval = OverloadRun.recoveryIntervalNanos(senders);
+            long[] times = new long[20];
+            for (int i = 0; i < times.length; i++) {
+                times[i] = 1 + i * interval;
+            }
+            assertThat(RetryPlan.withinSendLimit(times, senders)).as("회원 %d명", senders).isTrue();
+        }
+        assertThat(OverloadRun.recoveryIntervalNanos(12)).isEqualTo(100_000_000L);
+        assertThat(OverloadRun.recoveryIntervalNanos(100)).isEqualTo(100_000_000L);
+    }
+
+    @Test
+    void connectionsClosedAfterTheEvidenceWasFixedAreStillReconnected() {
+        OverloadRun three = new OverloadRun(new Spec(3, 10, 0, 1, 10, 2));
+        List<StompConnection> connections = List.of(new StompConnection(0, three), new StompConnection(1, three),
+                new StompConnection(2, three));
+        three.enterOverload();
+        three.failure(connections.get(0), true, "close 4500");
+        boolean[] lost = three.lostConnections();
+        three.fixStarts(lost);
+        three.failure(connections.get(2), true, "close 4500"); // 확정 뒤, 복구 전에 끊겼다
+
+        assertThat(three.enterRecovery(connections)).containsExactly(true, false, true);
+    }
+
+    @Test
+    void closesDuringRecoveryAreFailuresAndAreNotReconnected() {
+        OverloadRun three = new OverloadRun(new Spec(3, 10, 0, 1, 10, 2));
+        List<StompConnection> connections = List.of(new StompConnection(0, three), new StompConnection(1, three),
+                new StompConnection(2, three));
+        three.enterOverload();
+        three.failure(connections.get(0), true, "close 4500");
+        three.enterRecovery(connections);
+
+        three.failure(connections.get(0), true, "close 4500"); // 명단에 넣은 연결의 늦은 알림은 다시 세지 않는다
+        assertThat(three.recoveryProblems()).isZero();
+        three.failure(connections.get(1), true, "close 1006"); // 명단을 만든 뒤 끊겼다
+        three.failure(new StompConnection(0, three), true, "close 1006"); // 다시 연 연결이 끊겼다
+        three.failure(connections.get(2), false, "ERROR");
+
+        assertThat(three.recoveryProblems()).isEqualTo(3);
+        assertThat(three.enterRecovery(connections)).containsExactly(true, false, false);
     }
 
     @Test

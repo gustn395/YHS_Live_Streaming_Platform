@@ -278,8 +278,14 @@ class ChatOutboundOverloadIntegrationTest {
         }
     }
 
+    /**
+     * 빈 작업으로 대기열을 채운다. 작업은 막히지 않고, 가득 찬 실행기는 거부 예외를 던진다. 멈추지 않은 전송 스레드가 계속 꺼내 가도
+     * 끝나도록 제한 시간을 둔다.
+     */
     private void fillQueueTo(int size) {
+        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
         while (backlog.pendingDeliveries() < size) {
+            assertThat(System.nanoTime()).as("대기열 %d건 채우기", size).isLessThan(limit);
             outboundExecutor.execute(() -> { });
         }
     }

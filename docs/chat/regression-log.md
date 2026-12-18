@@ -186,6 +186,8 @@ CH-W02(CH-BE-01)부터 기능 테스트를 실행한다. 실행하지 않은 CH-
 | 2026-12-18 00:15~00:36 | (#197 CH-W15, 리뷰 반영 뒤 최종) `./gradlew :modules:chat:test --rerun :app:build` | 성공(exit 0). chat 524건, app 1,080건, 실패·건너뜀 0 | WAR에 부하 도구(`chatload`)가 들어가지 않음을 확인. 다른 모듈의 테스트, clean·전체 build는 실행하지 않았다. 이 뒤에는 문서만 바꿨다 |
 | 2026-12-18 01:27~01:30 | (#197 CH-W15, CodeRabbit 대응, S6 반영 뒤) `:app:test --rerun --tests`(`chatload.*`·`*ChatOutboundOverloadIntegrationTest`) | 성공(exit 0). 122건, 실패·건너뜀 0 | 판정 도구 결함 세 가지와 리뷰에서 찾은 늦은 전달 집계를 테스트로 먼저 재현(8건 실패)한 뒤 고쳤다. 기존 측정에 미치는 영향은 3.5절 |
 | 2026-12-18 01:30~01:47 | (#197 CH-W15, CodeRabbit 대응, Commit 직전) `./gradlew :app:build` | 성공(exit 0, BUILD SUCCESSFUL in 17m 29s). app 1,088건, 실패·건너뜀 0 | WAR 2개에 `chatload` 없음. 운영 코드는 주석만 바뀌어 `:modules:chat:test`는 다시 실행하지 않았다. 고친 도구로 부하를 준 실행, 대규모 재측정, CodeRabbit CLI, E2E, clean·전체 build는 미실행. 이 뒤에는 문서만 바꿨다 |
+| 2026-12-18 14:11~14:13 | (#197 CH-W15, CodeRabbit 2차 대응, S6 반영 뒤) `:app:test --rerun --tests`(`chatload.*`·`*ChatOutboundOverloadIntegrationTest`) | 성공(exit 0). 125건, 실패·건너뜀 0 | 복구 전송 간격과 복구 단계의 끊김 처리를 새 테스트로 먼저 재현(2건 실패)한 뒤 고쳤다. 근거 확정 뒤 끊긴 연결을 다시 찾는 테스트는 처음부터 통과했다(끊김 기록이 남는 경로). 연결 종료와 단계 전환이 겹치는 경쟁은 자동 테스트가 없다 |
+| 2026-12-18 14:13~14:30 | (#197 CH-W15, CodeRabbit 2차 대응, Commit 직전) `./gradlew :app:build` | 성공(exit 0, BUILD SUCCESSFUL in 16m 38s). app 1,091건, 실패·건너뜀 0 | WAR 2개에 `chatload` 없음. 운영 코드 변경 없음. 기존 측정은 회원 100명·끊김 0·방송 대사 꺼짐이라 영향이 없어 재측정하지 않았다. 고친 도구로 부하를 준 실행, CodeRabbit CLI, E2E, clean·전체 build는 미실행. 이 뒤에는 문서만 바꿨다 |
 
 ## 2. 부하 측정 결과 (CH-T034, Issue #186)
 

@@ -52,8 +52,10 @@ final class OverloadRun implements StompConnection.Listener {
     private static final int RECOVERY_MESSAGES = 20;
     private static final int DRAIN_LIMIT_SECONDS = 60;
     private static final int RECOVERY_WAIT_SECONDS = 15;
-    /** 토큰이 남아 있어야 하는 회복 시간의 여유: 수신 안정 30초, 재연결 60초, 전송 제한 대기 11초, 정상 전송 2초와 수신 대기. */
-    private static final int RECOVERY_SECONDS = 30 + 60 + 11 + 2 + RECOVERY_WAIT_SECONDS;
+    /** 토큰이 남아 있어야 하는 회복 시간의 여유(정상 전송 시간 제외): 수신 안정 30초, 재연결 60초, 전송 제한 대기 11초, 수신 대기. */
+    private static final int RECOVERY_SECONDS = 30 + 60 + 11 + RECOVERY_WAIT_SECONDS;
+    /** 정상 전송에서 한 회원이 다음 메시지를 보내기까지의 최소 간격. 전송 제한(CH-D025, 1초 2건·10초 10건)보다 여유를 둔다. */
+    private static final long MEMBER_GAP_NANOS = 1_200_000_000L;
     /** 재연결이 이만큼 실패하면 서버가 회복하지 못한 것으로 보고 더 시도하지 않는다. */
     private static final int RECONNECT_FAILURE_LIMIT = 5;
     private static final long WARMUP_SEED = 1;
@@ -96,6 +98,10 @@ final class OverloadRun implements StompConnection.Listener {
     private final LongAdder identityMismatches = new LongAdder();
     private final LongAdder recoveryErrors = new LongAdder();
     private final Map<String, Integer> failures = new ConcurrentHashMap<>();
+    /** 복구 단계에서 끊긴 연결. 재연결 명단에 넣은 연결은 빼고 복구 실패로 센다. */
+    private final Set<StompConnection> recoveryCloses = ConcurrentHashMap.newKeySet();
+    /** 재연결 명단을 만들 때 닫혀 있던 연결. 이 연결들의 늦은 종료 알림은 다시 세지 않는다. */
+    private final Set<StompConnection> handedOver = ConcurrentHashMap.newKeySet();
     /** 근거를 확정한 때의 {@link #startedAt}. 확정하기 전에는 null이다. */
     private volatile long[] fixedStarts;
     private int skipped;
@@ -126,7 +132,8 @@ final class OverloadRun implements StompConnection.Listener {
             long broadcast = session.broadcast();
             session.open(spec.connections(), this, connection -> subscribe(connection, broadcast));
             LoadSession.requireTokens(session.tokensExpireAt(), java.time.Instant.now(),
-                    spec.secondsWithTokens() + DRAIN_LIMIT_SECONDS + RECOVERY_SECONDS);
+                    spec.secondsWithTokens() + DRAIN_LIMIT_SECONDS + RECOVERY_SECONDS
+                            + RECOVERY_MESSAGES * recoveryIntervalNanos(senders) / SECOND + 1);
             warmUp(session, broadcast);
             Map<String, Long> before = counters(session);
             long wallStart = System.currentTimeMillis();
@@ -162,14 +169,14 @@ final class OverloadRun implements StompConnection.Listener {
         boolean[] lost = lostConnections();
         Starts starts = fixStarts(lost);
         Map<String, Long> after = counters(session);
-        Map<Integer, String> limitCloses = limitCloses(session);
         String serverSamples = session.server.command("samples");
         String toolSamples = tool.csv();
 
         long[] rowIds = new long[slots];
         int[] rows = storedRows(environment, broadcast, rowIds);
-        phase = Phase.RECOVERY;
-        Reconnects reconnects = reconnect(lost,
+        boolean[] closed = enterRecovery(session.connections); // 확정 뒤 복구 전에 끊긴 연결도 넣는다
+        Map<Integer, String> limitCloses = limitCloses(session); // 그 종료의 서버 근거까지 읽는다
+        Reconnects reconnects = reconnect(closed,
                 index -> session.reopen(index, this, connection -> subscribe(connection, broadcast)));
         boolean[] recovered = recoveredByAfterQuery(session, broadcast, rowIds);
         Recovery recovery = confirmNormalSending(session, broadcast, reconnects.failed());
@@ -187,7 +194,7 @@ final class OverloadRun implements StompConnection.Listener {
                 new Server(limitCloses.keySet(), difference(before, after, "overloadRejections"),
                         difference(before, after, "lockTimeouts"), server.outboundMax(),
                         Long.parseLong(session.server.command("queue-capacity")), drained, outOfMemory(serverLog)),
-                new Client(lost, busyNew.sum() + busyRetry.sum(), otherErrors.sum(), unidentifiedErrors.sum(),
+                new Client(closed, busyNew.sum() + busyRetry.sum(), otherErrors.sum(), unidentifiedErrors.sum(),
                         identityMismatches.sum(), warmupFailures.sum() + warmupUndelivered,
                         RetryPlan.withinSendLimit(starts.at(), senders), starts.notStartedOnKept()), recovery);
         writeDetails(directory, serverSamples, toolSamples, wallStart, before, after, limitCloses, verdict);
@@ -373,7 +380,13 @@ final class OverloadRun implements StompConnection.Listener {
         }
         switch (phase) {
             case WARMUP -> warmupFailures.increment();
-            case RECOVERY -> recoveryErrors.increment();
+            case RECOVERY -> {
+                if (!lostConnection) {
+                    recoveryErrors.increment();
+                } else if (!handedOver.contains(connection)) { // 다시 연결하지 않고 복구 실패로 센다(재연결은 한 번뿐이다)
+                    recoveryCloses.add(connection);
+                }
+            }
             case OVERLOAD -> {
                 if (!lostConnection) { // 끊김은 서버 근거와 맞춰 판정한다
                     otherErrors.increment();
@@ -403,6 +416,33 @@ final class OverloadRun implements StompConnection.Listener {
 
     long receivedCount() {
         return ledger.receivedCount();
+    }
+
+    /** 정상 전송의 간격. 초당 10건이 기본이고, 회원이 적어 한 회원이 전송 제한에 걸릴 수 있으면 늘린다. */
+    static long recoveryIntervalNanos(int senders) {
+        return Math.max(SECOND / 10, MEMBER_GAP_NANOS / senders);
+    }
+
+    /**
+     * 복구 단계로 바꾸고 재연결할 연결을 정한다. 그때까지 끊긴 기록이 있거나 이미 닫힌 연결이다. 단계를 먼저 바꾸므로 이 뒤의 종료는
+     * {@link #recoveryProblems()}에 들어가 빠지지 않는다.
+     */
+    boolean[] enterRecovery(List<StompConnection> connections) {
+        phase = Phase.RECOVERY;
+        boolean[] closed = new boolean[spec.connections()];
+        for (int i = 0; i < closed.length; i++) {
+            closed[i] = disconnected.get(i) != 0 || !connections.get(i).isOpen();
+            if (closed[i]) {
+                handedOver.add(connections.get(i));
+            }
+        }
+        return closed;
+    }
+
+    /** 복구 중 오류와, 재연결 명단을 만든 뒤 끊긴 연결 수. */
+    long recoveryProblems() {
+        long closes = recoveryCloses.stream().filter(closed -> !handedOver.contains(closed)).count(); // 명단에 넣기 전에 온 알림은 뺀다
+        return recoveryErrors.sum() + closes;
     }
 
     void enterOverload() {
@@ -493,7 +533,7 @@ final class OverloadRun implements StompConnection.Listener {
         return recovered;
     }
 
-    /** 초당 10건으로 새 메시지를 보내 모든 연결(다시 연결한 것 포함)이 한 번씩 받는지 본다. */
+    /** 초당 10건(회원이 적으면 더 느리게)으로 새 메시지를 보내 모든 연결(다시 연결한 것 포함)이 한 번씩 받는지 본다. */
     private Recovery confirmNormalSending(LoadSession session, long broadcast, long reconnectFailures)
             throws InterruptedException {
         long lastSend = 0;
@@ -502,8 +542,9 @@ final class OverloadRun implements StompConnection.Listener {
         }
         LoadRun.waitUntil(lastSend + 11 * SECOND); // 과부하 구간의 전송이 10초 제한에 걸리지 않게
         long start = System.nanoTime();
+        long interval = recoveryIntervalNanos(senders);
         for (int i = 0; i < RECOVERY_MESSAGES; i++) {
-            LoadRun.waitUntil(start + i * SECOND / 10);
+            LoadRun.waitUntil(start + i * interval);
             UUID id = UUID.randomUUID();
             sent.put(id, RECOVERY_MESSAGE);
             session.connections.get(i % senders).chat(broadcast, LoadRun.body(id, "[r-" + i + "]"), nanos -> { });
@@ -523,7 +564,7 @@ final class OverloadRun implements StompConnection.Listener {
                 duplicates += state > 1 ? 1 : 0;
             }
         }
-        return new Recovery(reconnectFailures, missing, duplicates, recoveryErrors.sum());
+        return new Recovery(reconnectFailures, missing, duplicates, recoveryProblems());
     }
 
     // ---- 서버 근거 ----
