@@ -84,11 +84,11 @@ describe('작성·수정·삭제 (FE-T112, CM-D012·CM-D017·CM-D018)', () => {
     return isApiError(error) ? error.failure.kind : error;
   };
 
-  it('작성은 session 범위로 본문만 보내고 201의 저장된 댓글을 돌려준다', async () => {
+  it('작성은 session 범위로 본문과 화면이 보여 준 회원 ID를 보내고 201의 저장된 댓글을 돌려준다(FE-D189)', async () => {
     const { client, request, seen } = recorded('post', '*/api/v1/broadcasts/5/comments', () => HttpResponse.json(item(), { status: 201 }));
-    await expect(createComment(client, 5, '방송 잘 봤습니다!')).resolves.toEqual(item());
+    await expect(createComment(client, 5, 7, '방송 잘 봤습니다!')).resolves.toEqual(item());
     expect(request.mock.calls[0]![0].authScope).toBe('session');
-    expect(seen).toEqual([{ body: JSON.stringify({ content: '방송 잘 봤습니다!' }) }]);
+    expect(seen).toEqual([{ body: JSON.stringify({ content: '방송 잘 봤습니다!', expectedMemberId: 7 }) }]);
   });
 
   it('수정은 200의 저장된 댓글을 돌려준다', async () => {
@@ -108,7 +108,7 @@ describe('작성·수정·삭제 (FE-T112, CM-D012·CM-D017·CM-D018)', () => {
 
   it('상태나 대상이 계약과 다른 성공 응답은 invalid-response다', async () => {
     const created = recorded('post', '*/api/v1/broadcasts/5/comments', () => HttpResponse.json(item()));
-    expect(await kind(createComment(created.client, 5, '글'))).toBe('invalid-response');
+    expect(await kind(createComment(created.client, 5, 7, '글'))).toBe('invalid-response');
     const updated = recorded('patch', '*/api/v1/broadcasts/5/comments/100', () => HttpResponse.json(item({ id: 101 })));
     expect(await kind(updateComment(updated.client, 5, 100, '글'))).toBe('invalid-response');
   });

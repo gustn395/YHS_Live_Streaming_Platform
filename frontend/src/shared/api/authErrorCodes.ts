@@ -1,10 +1,12 @@
 import type { ApiFailure } from './apiError';
 
-/** Backend 인증 오류 코드(docs/global/module.md 2장, G-D003·G-D007). Backend에 없는 코드는 만들지 않는다. */
+/** Backend 인증 오류 코드(docs/global/module.md 2장, G-D003·G-D007)와 인증 회원 확인 코드. Backend에 없는 코드는 만들지 않는다. */
 export const AUTH_UNAUTHENTICATED = 'AUTH_UNAUTHENTICATED';
 export const AUTH_SESSION_STORE_UNAVAILABLE = 'AUTH_SESSION_STORE_UNAVAILABLE';
 /** CSRF 토큰 누락·불일치(G-D014). 권한 문제가 아니다(FE-D021). */
 export const AUTH_CSRF_INVALID = 'AUTH_CSRF_INVALID';
+/** 화면이 보여 준 회원과 요청을 인증한 회원이 다르다(member MB-D048. 댓글 작성은 comment CM-D024, Issue #200 병합 전). 서버는 아무것도 바꾸지 않았다. */
+export const MEMBER_EXPECTED_MEMBER_MISMATCH = 'MEMBER_EXPECTED_MEMBER_MISMATCH';
 
 /** 403 AUTH_CSRF_INVALID인지. */
 export function isCsrfInvalid(failure: ApiFailure): boolean {

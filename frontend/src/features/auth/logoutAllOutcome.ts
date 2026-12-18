@@ -1,5 +1,5 @@
 import { isApiError } from '../../shared/api/apiError';
-import { isSessionStoreUnavailable } from '../../shared/api/authErrorCodes';
+import { isSessionStoreUnavailable, MEMBER_EXPECTED_MEMBER_MISMATCH } from '../../shared/api/authErrorCodes';
 import { classifyFormFailure } from '../../shared/api/formFailure';
 import { ApiRequestError } from '../../shared/api/requestOptions';
 
@@ -14,9 +14,6 @@ import { ApiRequestError } from '../../shared/api/requestOptions';
  *   서버는 아무것도 바꾸지 않았고, 화면은 재인증 필요로 전환한다(FE-D080 (2), member MB-D048).
  */
 export type LogoutAllOutcome = 'retry' | 'unknown' | 'silent' | 'mismatch';
-
-/** 예상 memberId 불일치 오류 코드(member MB-D048, BE-14 #61). 회원 탈퇴 분류도 쓴다(FE-D082). */
-export const MEMBER_EXPECTED_MEMBER_MISMATCH = 'MEMBER_EXPECTED_MEMBER_MISMATCH';
 
 export function classifyLogoutAllFailure(error: unknown): LogoutAllOutcome {
   // 요청을 만들기 전에 잡힌 호출 오류는 보내지 않은 것이다.

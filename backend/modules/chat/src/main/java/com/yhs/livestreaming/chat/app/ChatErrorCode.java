@@ -13,7 +13,7 @@ public enum ChatErrorCode implements ErrorCode {
     BROADCAST_NOT_LIVE(HttpStatus.CONFLICT, "CHAT_BROADCAST_NOT_LIVE", "방송 중일 때만 채팅을 보낼 수 있습니다."),
     /** 같은 clientMessageId에 다른 방송·본문(CH-D007·CH-D022 (3)). STOMP 개인 오류로만 쓴다. */
     MESSAGE_ID_CONFLICT(HttpStatus.CONFLICT, "CHAT_MESSAGE_ID_CONFLICT", "이미 다른 내용으로 보낸 메시지 ID입니다."),
-    /** 저장 잠금 대기 한도 초과, 다시 보내도 된다(CH-D021). STOMP 개인 오류로만 쓴다. */
+    /** 저장 잠금 대기 한도 초과(CH-D021) 또는 서버 과부하(CH-D063), 다시 보내도 된다. STOMP 개인 오류로만 쓴다. */
     SEND_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "CHAT_SEND_BUSY", "잠시 뒤 다시 보내 주세요.");
 
     private final HttpStatus status;

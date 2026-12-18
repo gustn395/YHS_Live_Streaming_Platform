@@ -98,6 +98,9 @@ chat:
   # member.client-ip.trusted-proxies가 비어 있으면 모든 사용자가 한 IP로 묶인다(MB-U12).
   # 30일 지난 메시지의 만료 삭제(CH-D050~CH-D052, 매일 04:00 Asia/Seoul)도 코드 기본값(ChatRetentionCleanupProperties)을 쓴다. 바꿀 때는
   # chat.retention.cleanup.enabled·cron·batch-size·retry-interval·max-retries를 쓴다(재시작 반영).
+  # 구독자 전송이 밀릴 때의 보호(CH-D062~CH-D064)도 코드 기본값(ChatOutboundProperties)을 쓴다. 바꿀 때는 chat.outbound.send-reject-threshold
+  # (SEND 거부 기준, 기본 50000)·queue-capacity(전송 대기열 최종 상한, 기본 100000)·session-buffer-size(느린 연결의 버퍼 한도, 기본 128KB,
+  # 1KB = 1024byte)를 쓴다(재시작 반영). 거부 기준은 최종 상한보다 작아야 한다.
 
 server:
   port: ${BACKEND_PORT:8080}

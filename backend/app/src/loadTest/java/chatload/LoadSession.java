@@ -43,10 +43,11 @@ final class LoadSession implements AutoCloseable {
     private final List<HttpClient> clients = new ArrayList<>();
     private final String csrf;
 
-    LoadSession(LoadEnvironment environment, int cacheLimit, int members, Path serverLog) throws Exception {
+    LoadSession(LoadEnvironment environment, int cacheLimit, int members, Path serverLog, String... serverOptions)
+            throws Exception {
         this.environment = environment;
         environment.reset();
-        server = ServerProcess.start(environment, cacheLimit, "1g", serverLog);
+        server = ServerProcess.start(environment, cacheLimit, "1g", serverLog, serverOptions);
         try {
             if (server.cacheLimit() != cacheLimit) {
                 throw new IllegalStateException("조회 캐시 한도가 적용되지 않았다: " + server.cacheLimit());
@@ -134,6 +135,11 @@ final class LoadSession implements AutoCloseable {
                 opened.forEach(connection -> connection.thenAccept(StompConnection::close));
             }
         }
+    }
+
+    /** 끊긴 연결을 같은 번호로 다시 연다. */
+    void reopen(int index, StompConnection.Listener listener, Step afterConnect) throws Exception {
+        connections.set(index, openOne(index, listener, afterConnect));
     }
 
     private StompConnection openOne(int index, StompConnection.Listener listener, Step afterConnect) throws Exception {

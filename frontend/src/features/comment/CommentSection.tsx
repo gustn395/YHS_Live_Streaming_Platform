@@ -167,12 +167,28 @@ export interface CommentSectionProps {
  * 표시는 화면에 보이는 응답 기준, 이동은 요청한 페이지 기준이라 응답 전 연속 이동도 이어진다. 조회는 로그인과 관계없이 한다.
  */
 export function CommentSection({ client, broadcastId, loginHref, onBroadcastNotFound }: CommentSectionProps) {
-  const { state: auth } = useAuth();
+  const { state: auth, reportSessionEnd } = useAuth();
   const memberId = auth.status === 'authenticated' ? principalMemberId(auth.principal) : null;
   const list = useCommentList(client, broadcastId, onBroadcastNotFound);
   const { targetPage, loading, failed, shown } = list;
-  const writes = useCommentWrites(client, broadcastId, memberId === null ? null : `${auth.epoch}:${memberId}`, list, onBroadcastNotFound);
-  const { edit, discard, confirming, pending, pageLocked } = writes;
+  const sectionRef = useRef<HTMLElement>(null);
+  const loginRef = useRef<HTMLAnchorElement>(null);
+  /** 회원 불일치로 작성창이 사라지기 직전에 포커스가 댓글 영역에 있었는지. */
+  const focusWasInside = useRef(false);
+  const writes = useCommentWrites(client, broadcastId, memberId === null ? null : { epoch: auth.epoch, memberId }, list, {
+    onBroadcastNotFound,
+    // 인증 상태는 공통 인증이 바꾼다. 여기서는 알리기만 하고 로그아웃·확인·재요청을 하지 않는다(FE-D190 (2))
+    onMemberMismatch: (epoch) => {
+      focusWasInside.current = sectionRef.current?.contains(document.activeElement) ?? false;
+      return reportSessionEnd(epoch, 'reauthRequired');
+    },
+  });
+  const { edit, discard, confirming, pending, pageLocked, memberMismatch } = writes;
+
+  // 포커스를 가진 작성창이 사라졌으면 다음에 할 일인 로그인 링크로 옮긴다(FE-D190 (6))
+  useLayoutEffect(() => {
+    if (memberMismatch && focusWasInside.current && document.activeElement === document.body) loginRef.current?.focus();
+  }, [memberMismatch]);
 
   const resultsRef = useRef<HTMLDivElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
@@ -216,7 +232,7 @@ export function CommentSection({ client, broadcastId, loginHref, onBroadcastNotF
   const atLast = (shown !== null && targetPage >= shown.totalPages) || pageLocked;
   const editInList = shown !== null && shown.items.some(({ id }) => id === editId);
   return (
-    <section className={styles.section} aria-label={COMMENT_TEXT.title}>
+    <section ref={sectionRef} className={styles.section} aria-label={COMMENT_TEXT.title}>
       <div className={styles.header}>
         <h2 className={styles.title}>
           {COMMENT_TEXT.title} {shown !== null && <span className={styles.count}>{shown.totalElements}</span>}
@@ -227,7 +243,16 @@ export function CommentSection({ client, broadcastId, loginHref, onBroadcastNotF
       </div>
       {auth.status === 'unauthenticated' && (
         <p className={styles.notice}>
-          <span>{COMMENT_TEXT.loginRequired}</span> <Link to={loginHref}>{COMMENT_TEXT.login}</Link>
+          {memberMismatch ? (
+            <span role="alert" className={styles.error}>
+              {COMMENT_TEXT.memberMismatch}
+            </span>
+          ) : (
+            <span>{COMMENT_TEXT.loginRequired}</span>
+          )}{' '}
+          <Link ref={loginRef} to={loginHref}>
+            {COMMENT_TEXT.login}
+          </Link>
         </p>
       )}
       {auth.status !== 'unauthenticated' && memberId === null && (

@@ -25,6 +25,8 @@ final class StompConnection implements WebSocket.Listener {
         void failure(StompConnection connection, boolean disconnected, String detail);
     }
 
+    /** 서버가 끊은 연결을 도구의 연결과 맞춰 보려고 싣는 연결 번호. */
+    static final String INDEX_HEADER = "X-Load-Connection";
     private static final Duration WAIT = Duration.ofSeconds(15);
 
     final int index;
@@ -55,6 +57,7 @@ final class StompConnection implements WebSocket.Listener {
                 .header("Origin", LoadEnvironment.ORIGIN)
                 .header("Cookie", "XSRF-TOKEN=" + csrf + (accessCookie == null ? "" : "; " + accessCookie))
                 .header("X-Forwarded-For", clientIp)
+                .header(INDEX_HEADER, String.valueOf(index))
                 .buildAsync(URI.create("ws://127.0.0.1:" + port + "/ws/chat"), connection);
         try {
             connection.socket = handshake.get(WAIT.toSeconds(), TimeUnit.SECONDS);

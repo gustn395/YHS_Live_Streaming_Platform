@@ -4,7 +4,7 @@
 
 ## 1. 작업 상태
 
-작업 ID 구성은 [CM-D004](decisions.md#1-확정-결정), Issue 구성은 [CM-D005](decisions.md#1-확정-결정)·[CM-D022](decisions.md#1-확정-결정)·[CM-D025](decisions.md#1-확정-결정)(CM-D023(Issue #198) 포함 문서 1·BE 6·FE 6, 합계 13개, 아래 기존 작업 CM-W01 제외)다.
+작업 ID 구성은 [CM-D004](decisions.md#1-확정-결정), Issue 구성은 [CM-D005](decisions.md#1-확정-결정)·[CM-D022](decisions.md#1-확정-결정)·[CM-D023](decisions.md#1-확정-결정)·[CM-D025](decisions.md#1-확정-결정)(문서 1·BE 6·FE 6, 합계 13개, 아래 기존 작업 CM-W01 제외)다.
 "선행"은 그 Issue를 Merge하기 전에 main에 있어야 하는 작업이다. "원안"은 [source-plan.md](source-plan.md) 12장 표의 별칭이고, 완료 기준의 "원안 기준"은
 그 표의 같은 별칭 행 완료 기준이다(둘을 합친 작업은 두 행 모두). 합격 기준은 [test-spec.md](test-spec.md)의 CM-T(FE 화면은
 [FE comment test-spec](../frontend/comment/test-spec.md)의 FE-T)이고, 각 작업의 미결은 [decisions.md](decisions.md) 2장의 결정 시점을 따른다. Comment 독립
@@ -31,15 +31,16 @@
 ### Frontend (React)
 
 React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W##`을 받는다([FE-D091](../frontend/decisions.md#1-확정-결정) (2)). 상태 원본은
-[FE comment PROGRESS](../frontend/comment/PROGRESS.md)이고(CM-FE-04만 [FE 공통 PROGRESS](../frontend/PROGRESS.md#1-작업-상태), [CM-D022](decisions.md#1-확정-결정)), 이 표는 계획(선행·완료 기준)과 FE-W 링크만 둔다. FE 문서 위치는 [FE-D139](../frontend/decisions.md#1-확정-결정).
+[FE comment PROGRESS](../frontend/comment/PROGRESS.md)이고(CM-FE-04는 [FE 공통 PROGRESS](../frontend/PROGRESS.md#1-작업-상태)([CM-D022](decisions.md#1-확정-결정)), CM-FE-05는 [FE chat PROGRESS](../frontend/chat/PROGRESS.md#1-작업-상태)([CM-D023](decisions.md#1-확정-결정))), 이 표는 계획(선행·완료 기준)과 FE-W 링크만 둔다. FE 문서 위치는 [FE-D139](../frontend/decisions.md#1-확정-결정).
 
 | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
 | CM-FE-01 | CM-FE-01 | 댓글 API 연동·공개 목록 UI | CM-W04 | 원안 기준. 방송 상세 댓글 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정), CM-W01 대체 몫), 댓글 표시 영역 격리([CM-D008](decisions.md#1-확정-결정) (7)). 댓글·채팅 공존 확인(한 화면에서 서로의 동작을 방해하지 않는지, Chat 통합 E2E인 CH-FE-05와 다르다). 결정: [FE-D176](../frontend/comment/decisions.md#1-확정-결정)~[FE-D180](../frontend/comment/decisions.md#1-확정-결정), [FE-D181](../frontend/decisions.md#1-확정-결정) | #191 | 완료(PR #192, [FE-W29](../frontend/comment/PROGRESS.md#1-작업-상태)) |
-| CM-FE-02 | CM-FE-02 | 작성·수정·삭제 UI·권한 처리 | CM-FE-01, CM-W03, CM-W05 | 원안 기준 + 서버와 같은 본문 정규화·길이 계산([CM-D008](decisions.md#1-확정-결정) (6)), 댓글 표시 영역 격리([CM-D008](decisions.md#1-확정-결정) (7)). 결정: [FE-D182](../frontend/comment/decisions.md#1-확정-결정)~[FE-D187](../frontend/comment/decisions.md#1-확정-결정), [FE-D188](../frontend/decisions.md#1-확정-결정) | #195 | 진행 중([FE-W31](../frontend/comment/PROGRESS.md#1-작업-상태)) |
+| CM-FE-02 | CM-FE-02 | 작성·수정·삭제 UI·권한 처리 | CM-FE-01, CM-W03, CM-W05 | 원안 기준 + 서버와 같은 본문 정규화·길이 계산([CM-D008](decisions.md#1-확정-결정) (6)), 댓글 표시 영역 격리([CM-D008](decisions.md#1-확정-결정) (7)). 결정: [FE-D182](../frontend/comment/decisions.md#1-확정-결정)~[FE-D187](../frontend/comment/decisions.md#1-확정-결정), [FE-D188](../frontend/decisions.md#1-확정-결정) | #195 | 완료(PR #196, [FE-W31](../frontend/comment/PROGRESS.md#1-작업-상태)) |
 | CM-FE-03 | CM-FE-03 | Comment 독립 E2E·방송 상세 통합 검증 | CM-FE-01, CM-FE-02 | 원안 기준. 단 원안의 Chat UI 통합 검증 중 댓글·채팅 공존 확인은 두 화면이 모두 있는 첫 작업인 CM-FE-01이 맡는다([FE-D180](../frontend/comment/decisions.md#1-확정-결정)). 선행에서 BE 통합 검증(CM-W06)을 뺀다([CM-D005](decisions.md#1-확정-결정) (2)). 독립 완료 조건의 하나다([CM-D025](decisions.md#1-확정-결정) (2)) | — | 대기 |
 | CM-FE-04 | — | AuthProvider 재시도 테스트 간헐 실패 수정([CM-D022](decisions.md#1-확정-결정)) | 없음 | 수정 후 해당 테스트 3,000회씩 4회 반복에서 실패 0건, 중복 재시도 방지 검증 유지, 전체 Vitest·ESLint·타입 검사 통과, 제품 코드(`AuthProvider.tsx`) 변경 없음, 결과를 [FE 공통 regression-log](../frontend/regression-log.md)에 기록. Comment 독립 완료 조건이 아니다 | #193 | 완료(PR #194, [FE-W30](../frontend/PROGRESS.md#1-작업-상태)) |
-| CM-FE-06 | — | 댓글 작성의 예상 회원 전송과 불일치 처리 | CM-FE-02 | 계약은 CM-W07의 기록([CM-D024](decisions.md#1-확정-결정))을 따르고 CM-W07의 구현·병합은 기다리지 않음. 작성 요청에만 `expectedMemberId` 전송, 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`를 결과 불명·`COMMENT_CHANGE_CONFLICT`와 구분, 자동 재요청 없음. 병합 전에 기존 Backend가 이 필드를 무시하고 정상 저장하는지 실제 Backend로 검증([CM-D025](decisions.md#1-확정-결정) (4)). 409 뒤의 화면 처리는 이 Issue에서 정함 | — | 대기 |
+| CM-FE-05 | — | 방송 상세 채팅 테스트 간헐 실패 수정([CM-D023](decisions.md#1-확정-결정)) | 없음 | 수정한 테스트 두 건을 각각 1,000회 반복해 실패 0건, 기존 검증(이전 방송의 늦은 확인 응답으로 연결하지 않음, 방송 없음이면 채팅·시청 연결과 조회를 끝냄) 유지, 전체 Vitest·ESLint·타입 검사 통과, 제품 코드 변경 없음, 결과를 [FE chat regression-log](../frontend/chat/regression-log.md)에 기록. Comment 독립 완료 조건이 아니다 | #198 | 진행 중([FE-W32](../frontend/chat/PROGRESS.md#1-작업-상태)) |
+| CM-FE-06 | — | 댓글 작성의 예상 회원 전송과 불일치 처리 | CM-FE-02 | 계약은 CM-W07의 기록([CM-D024](decisions.md#1-확정-결정))을 따르고 CM-W07의 구현·병합은 기다리지 않음. 작성 요청에만 `expectedMemberId` 전송, 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`를 결과 불명·`COMMENT_CHANGE_CONFLICT`와 구분, 자동 재요청 없음. 병합 전에 기존 Backend가 이 필드를 무시하고 정상 저장하는지 실제 Backend로 검증([CM-D025](decisions.md#1-확정-결정) (4)). 409 뒤의 화면 처리는 이 Issue에서 정함 | #201 | 완료(PR #204, [FE-W33](../frontend/comment/PROGRESS.md#1-작업-상태)) |
 
 ## 2. 차단 요소
 

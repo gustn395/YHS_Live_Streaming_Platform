@@ -22,10 +22,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 일반 메시지 전송(CH-D020~CH-D027, stomp-protocol 3.2절). 순서: 본문 정규화·검증 → 회원 단위 전송 제한 → 저장 트랜잭션(방송 잠금 →
- * 멱등 조회 → 방송 존재·LIVE 판정 → 저장) → 커밋 뒤 닉네임 조회·전파.
+ * 일반 메시지 전송(CH-D020~CH-D027, stomp-protocol 3.2절). 순서: 본문 정규화·검증 → 서버 과부하 판정 → 회원 단위 전송 제한 → 저장
+ * 트랜잭션(방송 잠금 → 멱등 조회 → 방송 존재·LIVE 판정 → 저장) → 커밋 뒤 닉네임 조회·전파.
  *
  * <ul>
+ *   <li>서버 과부하면 {@code CHAT_SEND_BUSY}로 거부하고 전송 횟수를 세지 않는다. 멱등 조회보다 먼저라 이미 저장된 메시지의 재전송도 거부된다. 이
+ *       코드는 이번 시도의 거부일 뿐 그 메시지가 저장되지 않았다는 뜻이 아니다(CH-D063).</li>
  *   <li>전송 제한은 트랜잭션·저장 잠금 밖에서 한 번 부른다. 본문 규칙 위반은 세지 않고, 통과한 뒤의 실패(재전송·상태 거부·충돌·잠금 초과·
  *       롤백)에도 되돌리지 않는다(CH-D026). 조용한 성공은 제한을 통과한 뒤에만 적용된다.</li>
  *   <li>한도 초과는 {@code COMMON_TOO_MANY_REQUESTS}, 판정 불가는 {@code COMMON_RATE_LIMIT_UNAVAILABLE}이다. 판정 불가는 다시 부르지 않고
@@ -48,17 +50,19 @@ public class ChatSendService {
     private final MemberQueryApi members;
     private final ChatMessagePublisher publisher;
     private final ChatSendRateLimiter rateLimiter;
+    private final ChatSendOverloadPolicy overload;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
     public ChatSendService(ChatMessageRepository messages, BroadcastQueryApi broadcasts, MemberQueryApi members,
                            ChatMessagePublisher publisher, ChatSendRateLimiter rateLimiter,
-                           PlatformTransactionManager transactions, Clock clock) {
+                           ChatSendOverloadPolicy overload, PlatformTransactionManager transactions, Clock clock) {
         this.messages = messages;
         this.broadcasts = broadcasts;
         this.members = members;
         this.publisher = publisher;
         this.rateLimiter = rateLimiter;
+        this.overload = overload;
         this.transaction = new TransactionTemplate(transactions);
         this.clock = clock;
     }
@@ -67,7 +71,7 @@ public class ChatSendService {
      * 메시지를 저장하고 커밋 뒤 방송 Topic에 전파한다.
      *
      * @return 새로 저장했으면 {@link ChatSendResult#SENT}, 같은 메시지의 재전송이면 {@link ChatSendResult#DUPLICATE}
-     * @throws ChatSendRejectedException 본문 규칙 위반, 전송 제한 초과·판정 불가, 없거나 삭제된 방송, LIVE가 아닌 방송, 멱등 키 충돌,
+     * @throws ChatSendRejectedException 본문 규칙 위반, 서버 과부하, 전송 제한 초과·판정 불가, 없거나 삭제된 방송, LIVE가 아닌 방송, 멱등 키 충돌,
      *                                   잠금 대기 한도 초과
      * @throws IllegalTransactionStateException 이미 트랜잭션 안에서 불렀을 때
      */
@@ -77,6 +81,9 @@ public class ChatSendService {
             throw new IllegalTransactionStateException("ChatSendService.send는 트랜잭션 밖에서 불러야 한다");
         }
         MessageContent content = normalize(command.content());
+        if (!overload.allows()) {
+            throw new ChatSendRejectedException(ChatErrorCode.SEND_BUSY);
+        }
         acquireSendQuota(command);
         Optional<ChatMessage> saved;
         try {
