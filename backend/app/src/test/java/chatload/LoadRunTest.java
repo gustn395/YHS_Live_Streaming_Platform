@@ -237,15 +237,17 @@ class LoadRunTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "1000,5,1,1,1,0,0,1", "1000,5,1,1,1,0,0,1 1000,9,1,1,1,0,0,1", "9999999,5,1,1,1,0,0,1"})
+    @ValueSource(strings = {"", "1000,5,1,1,1,0,0,1,0,0", "1000,5,1,1,1,0,0,1,0,0 1000,9,1,1,1,0,0,1,0,0",
+            "9999999,5,1,1,1,0,0,1,0,0"})
     void tooFewResourceSamplesOnlyMakeTheResourceValuesUnavailable(String samples) {
         assertThat(Usage.of(samples, 1_000, 10)).isEqualTo(Usage.UNAVAILABLE);
     }
 
     @Test
     void resourceUsageIsTheDifferenceOverTheWindow() {
-        assertThat(Usage.of("1000,500,10,0,5,1,2,30 3000,2500,20,0,9,3,1,40 99999,9,9,9,9,9,9,9", 1_000, 10))
-                .isEqualTo(new Usage(1.0, 20, 4, 3, 2, 40));
+        assertThat(Usage.of("1000,500,10,0,5,1,2,30,7,24 3000,2500,20,0,9,3,1,40,8,6 99999,9,9,9,9,9,9,9,99,99",
+                1_000, 10))
+                .isEqualTo(new Usage(1.0, 20, 4, 3, 2, 40, 8, 24));
     }
 
     @Test

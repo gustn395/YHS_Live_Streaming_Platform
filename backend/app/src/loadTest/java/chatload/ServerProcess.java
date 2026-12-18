@@ -10,6 +10,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -35,7 +36,8 @@ public final class ServerProcess implements AutoCloseable {
     private final int port;
     private final int cacheLimit;
 
-    private ServerProcess(LoadEnvironment environment, int cacheLimit, String heap, Path log) throws IOException {
+    private ServerProcess(LoadEnvironment environment, int cacheLimit, String heap, Path log,
+                          List<String> options) throws IOException {
         this.log = log;
         Files.createDirectories(log.toAbsolutePath().getParent());
         // 클래스패스가 Windows 명령줄 길이 제한을 넘을 수 있어 인자 파일로 준다
@@ -47,9 +49,13 @@ public final class ServerProcess implements AutoCloseable {
                 throw new IllegalStateException(CLASSPATH_PROPERTY + "가 없다. Gradle 태스크로 실행한다");
             }
             Files.writeString(arguments, "-cp \"" + classpath.replace("\\", "/") + "\"");
-            ProcessBuilder builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            List<String> command = new ArrayList<>(List.of(
+                    Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                     "-Xms" + heap, "-Xmx" + heap, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
-                    "@" + arguments, ServerMain.class.getName(), String.valueOf(cacheLimit)).redirectErrorStream(true);
+                    "@" + arguments, ServerMain.class.getName(), String.valueOf(cacheLimit),
+                    log.toAbsolutePath().getParent().toString()));
+            command.addAll(options);
+            ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
             builder.environment().keySet().removeIf(key -> NOT_INHERITED.stream().anyMatch(key.toUpperCase()::startsWith));
             builder.environment().putAll(environment.serverVariables());
             started = builder.start();
@@ -76,10 +82,11 @@ public final class ServerProcess implements AutoCloseable {
         }
     }
 
-    /** 서버를 띄우고 요청을 받을 수 있을 때까지 기다린다. */
-    public static ServerProcess start(LoadEnvironment environment, int cacheLimit, String heap, Path log) {
+    /** 서버를 띄우고 요청을 받을 수 있을 때까지 기다린다. {@code options}는 {@code --이름=값} 형식의 서버 설정이다. */
+    public static ServerProcess start(LoadEnvironment environment, int cacheLimit, String heap, Path log,
+                                      String... options) {
         try {
-            return new ServerProcess(environment, cacheLimit, heap, log);
+            return new ServerProcess(environment, cacheLimit, heap, log, List.of(options));
         } catch (IOException ex) {
             throw new UncheckedIOException(ex);
         }
@@ -87,6 +94,10 @@ public final class ServerProcess implements AutoCloseable {
 
     public int port() {
         return port;
+    }
+
+    boolean isAlive() {
+        return process.isAlive();
     }
 
     /** 브로커에서 읽은 실제 조회 캐시 한도. */

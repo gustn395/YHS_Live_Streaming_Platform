@@ -117,9 +117,9 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 
 - 모르는 필드는 무시한다. JSON 파싱 실패, clientMessageId 누락·UUID 아님, content 누락은 개인 오류 `COMMON_INVALID_INPUT`이고 연결은 유지된다.
 - 작성자는 핸드셰이크에서 서버가 인증한 회원이다. 본문·헤더의 발신자 값은 쓰지 않는다([CH-D016](decisions.md#1-확정-결정) (1)).
-- 처리 순서: SEND 재검증([CH-D016](decisions.md#1-확정-결정)) → 요청 형식·본문 규칙([CH-D006](decisions.md#1-확정-결정), 멱등 비교에 정규화한 본문을 쓴다) → 회원 단위 전송 제한([CH-D025](decisions.md#1-확정-결정)·[CH-D026](decisions.md#1-확정-결정), 저장 트랜잭션·저장 잠금 밖) → 저장 트랜잭션에서 방송별 저장 잠금(대기 한도 [CH-D021](decisions.md#1-확정-결정)) → 멱등 조회([CH-D007](decisions.md#1-확정-결정)) → 방송 존재·LIVE 판정([CH-D020](decisions.md#1-확정-결정), 판정 시점에 커밋된 상태 기준) → 저장 → 커밋 뒤 `CHAT_MESSAGE` 전파.
-- 전송 제한: 요청 형식 오류·본문 규칙 위반은 세지 않고, 제한을 통과한 요청은 이후 결과(조용한 성공·상태 거부·멱등 충돌·잠금 초과·롤백)와 무관하게 한 건으로 세며 되돌리지 않는다. 초과·확인 불가는 4장 개인 오류다([CH-D026](decisions.md#1-확정-결정)·[CH-D027](decisions.md#1-확정-결정)).
-- 같은 회원·같은 clientMessageId·같은 방송·같은 본문의 재전송은 전송 제한을 통과한 뒤 저장·재전파·오류 없이 끝난다(조용한 성공, 제한을 넘으면 제한 초과 오류). 방송 상태가 바뀐 뒤나 원본이 논리 삭제된 뒤에도 같고, 삭제된 본문은 다시 내보내지 않는다([CH-D023](decisions.md#1-확정-결정) (2)·(3)).
+- 처리 순서: SEND 재검증([CH-D016](decisions.md#1-확정-결정)) → 요청 형식·본문 규칙([CH-D006](decisions.md#1-확정-결정), 멱등 비교에 정규화한 본문을 쓴다) → 서버 과부하 판정([CH-D062](decisions.md#1-확정-결정)·[CH-D063](decisions.md#1-확정-결정)) → 회원 단위 전송 제한([CH-D025](decisions.md#1-확정-결정)·[CH-D026](decisions.md#1-확정-결정), 저장 트랜잭션·저장 잠금 밖) → 저장 트랜잭션에서 방송별 저장 잠금(대기 한도 [CH-D021](decisions.md#1-확정-결정)) → 멱등 조회([CH-D007](decisions.md#1-확정-결정)) → 방송 존재·LIVE 판정([CH-D020](decisions.md#1-확정-결정), 판정 시점에 커밋된 상태 기준) → 저장 → 커밋 뒤 `CHAT_MESSAGE` 전파.
+- 전송 제한: 요청 형식 오류·본문 규칙 위반·서버 과부하 거부는 세지 않고, 제한을 통과한 요청은 이후 결과(조용한 성공·상태 거부·멱등 충돌·잠금 초과·롤백)와 무관하게 한 건으로 세며 되돌리지 않는다. 초과·확인 불가는 4장 개인 오류다([CH-D026](decisions.md#1-확정-결정)·[CH-D027](decisions.md#1-확정-결정)).
+- 같은 회원·같은 clientMessageId·같은 방송·같은 본문의 재전송은 전송 제한을 통과한 뒤 저장·재전파·오류 없이 끝난다(조용한 성공, 제한을 넘으면 제한 초과 오류). 방송 상태가 바뀐 뒤나 원본이 논리 삭제된 뒤에도 같고, 삭제된 본문은 다시 내보내지 않는다([CH-D023](decisions.md#1-확정-결정) (2)·(3)). 서버가 과부하면 멱등 조회 전에 `CHAT_SEND_BUSY`로 거부될 수 있다([CH-D063](decisions.md#1-확정-결정)).
 - 저장 성공을 보낸 사람에게 따로 알리지 않는다. 보낸 사람도 구독 중이면 Topic의 `CHAT_MESSAGE`로 받는다. 커밋 뒤 전파가 실패하면 저장 실패로 알리지 않고, 클라이언트는 기록 조회로 복구한다([CH-D024](decisions.md#1-확정-결정)).
 
 ### 3.3 재연결과 누락 복구
@@ -139,7 +139,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 | 핸드셰이크 거부(Origin) | HTTP 403 | 성립 안 함 | — |
 | 핸드셰이크 거부(IP별 연결 상한) | HTTP 429 | 성립 안 함 | 브라우저 스크립트는 상태 코드를 알 수 없어 일반 연결 실패로 본다([CH-D055](decisions.md#1-확정-결정)) |
 | 인증·인가 실패와 예상하지 못한 처리 오류 | STOMP ERROR 프레임 | 서버가 끊는다 | `message` 헤더에 아래 code만 담고 본문은 비운다. 예외 메시지·Stack Trace·인증 정보 등 내부 데이터·구현 정보는 담지 않는다([CH-D016](decisions.md#1-확정-결정) (3)) |
-| 업무 오류(입력·방송 상태·멱등 충돌·잠금 대기 초과·전송 제한) | 개인 오류 Destination `/user/queue/errors`, 보낸 연결 하나에만 | 유지 | 아래 개인 오류 형식([CH-D022](decisions.md#1-확정-결정)) |
+| 업무 오류(입력·방송 상태·멱등 충돌·잠금 대기 초과·서버 과부하·전송 제한) | 개인 오류 Destination `/user/queue/errors`, 보낸 연결 하나에만 | 유지 | 아래 개인 오류 형식([CH-D022](decisions.md#1-확정-결정)) |
 
 ERROR 프레임 code(global 오류 코드와 같은 의미로 재사용, [G-D003](../policy.md#3-공통-결정-이력)):
 
@@ -164,7 +164,7 @@ ERROR 프레임 code(global 오류 코드와 같은 의미로 재사용, [G-D003
 | `BROADCAST_NOT_FOUND` | 없는 방송·삭제된 방송(구분하지 않음) |
 | `CHAT_BROADCAST_NOT_LIVE` | READY·INTERRUPTED·ENDED 방송 |
 | `CHAT_MESSAGE_ID_CONFLICT` | 같은 clientMessageId에 다른 방송·본문, 다른 방송 동시 전송의 멱등 키 제약 위반 |
-| `CHAT_SEND_BUSY` | 저장 잠금 대기 한도 초과(롤백 뒤, 다시 보내도 됨) |
+| `CHAT_SEND_BUSY` | 저장 잠금 대기 한도 초과(롤백 뒤) 또는 서버 과부하([CH-D062](decisions.md#1-확정-결정)). 이번 SEND 시도의 거부이며 그 clientMessageId가 전에 저장됐는지는 알려 주지 않는다. 같은 clientMessageId로 다시 보내도 된다([CH-D063](decisions.md#1-확정-결정) (3)) |
 | `COMMON_TOO_MANY_REQUESTS` | 회원 단위 전송 제한 초과([CH-D027](decisions.md#1-확정-결정) (1), 재시도 시각 없음) |
 | `COMMON_RATE_LIMIT_UNAVAILABLE` | SEND 재검증을 통과한 뒤 전송 제한을 확인할 수 없음(fail-closed, [CH-D027](decisions.md#1-확정-결정) (2)·(4)). 재검증의 세션 저장소 실패는 ERROR 프레임 `AUTH_SESSION_STORE_UNAVAILABLE` |
 

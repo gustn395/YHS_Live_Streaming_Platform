@@ -15,11 +15,15 @@ import java.util.List;
  * 채팅 부하 측정의 시작점. 적은 순서대로 실행하고 결과를 {@code build/chatload/<시각>-<임의 값>}에 쓴다.
  * <ul>
  *   <li>{@code --runs=1000x20@0,1000x20@1024}: 연결 수 x 초당 메시지 @ 조회 캐시 한도</li>
+ *   <li>{@code --runs=overload:2000x50@0}: 과부하 측정(CH-D065). 기준 부하와 섞어 적을 수 있고 적은 순서대로 실행한다</li>
+ *   <li>{@code --outbound=50000/100000/128KB}: 과부하 측정 서버의 거부 기준/최종 상한/연결별 버퍼. 생략하면 운영 기본값이다</li>
  *   <li>{@code --consistency=0,1024}: 집계·전달 정합성을 볼 조회 캐시 한도</li>
  *   <li>{@code --seconds=60/180/10}: 워밍업/본 측정/수집(기본값)</li>
  * </ul>
  */
 public final class ChatLoadMain {
+
+    private static final String OVERLOAD = "overload:";
 
     private ChatLoadMain() {
     }
@@ -28,11 +32,13 @@ public final class ChatLoadMain {
         List<String> runs = new ArrayList<>();
         List<String> consistency = new ArrayList<>();
         int[] seconds = {60, 180, 10};
+        String[] outbound = {};
         for (String arg : args) {
             String value = arg.substring(arg.indexOf('=') + 1);
             switch (arg.substring(0, Math.max(0, arg.indexOf('=')))) {
                 case "--runs" -> runs.addAll(items(value));
                 case "--consistency" -> consistency.addAll(items(value));
+                case "--outbound" -> outbound = outboundOptions(value);
                 case "--seconds" -> seconds = seconds(value);
                 default -> throw new IllegalArgumentException("알 수 없는 인자: " + arg);
             }
@@ -42,6 +48,10 @@ public final class ChatLoadMain {
             int order = 0;
             for (String run : runs) {
                 order++;
+                if (run.startsWith(OVERLOAD)) {
+                    overload(environment, output, order, run, seconds, outbound);
+                    continue;
+                }
                 String line;
                 try {
                     LoadRun.Spec spec = LoadRun.Spec.parse(run, seconds[0], seconds[1], seconds[2]);
@@ -68,6 +78,31 @@ public final class ChatLoadMain {
                 }
             }
         }
+    }
+
+    private static void overload(LoadEnvironment environment, Path output, int order, String run, int[] seconds,
+                                 String[] outbound) {
+        String line;
+        try {
+            LoadRun.Spec spec = LoadRun.Spec.parse(run.substring(OVERLOAD.length()), seconds[0], seconds[1],
+                    seconds[2]);
+            line = new OverloadRun(spec).execute(environment,
+                    output.resolve("%02d-overload-%s".formatted(order, spec.name())), outbound);
+        } catch (Exception failed) {
+            failed.printStackTrace();
+            line = run + ",,,ABORTED";
+        }
+        append(output.resolve("overload-summary.csv"), OverloadRun.SUMMARY_HEADER, order + "," + line + "\n");
+    }
+
+    /** "거부 기준/최종 상한/연결별 버퍼"를 서버 설정으로 바꾼다. */
+    static String[] outboundOptions(String value) {
+        String[] parts = value.split("/");
+        if (parts.length != 3) {
+            throw new IllegalArgumentException("--outbound는 거부 기준/최종 상한/연결별 버퍼다: " + value);
+        }
+        return new String[] {"--chat.outbound.send-reject-threshold=" + parts[0],
+                "--chat.outbound.queue-capacity=" + parts[1], "--chat.outbound.session-buffer-size=" + parts[2]};
     }
 
     /** 실행마다 새로 만든다. 같은 초에 시작한 다른 실행과도 겹치지 않는다. */
