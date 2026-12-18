@@ -41,3 +41,16 @@ FE comment 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | RED·GREEN CodeRabbit 리뷰 반영(aff5c8e 이후 작업 트리) | `npx vitest run src/features/comment` | 지적 3건을 테스트로 재현(6건 실패) → 고친 뒤 181건 통과: 서버의 본문 거부가 입력창과 연결되지 않음(`COMMON_BAD_REQUEST`는 본문 오류에서 제외), 폐기에 동의한 뒤 더 고친 내용이 사라짐, 저장 직후 화면이 다시 그려지기 전에 온 이전 조회가 저장한 본문을 덮음. 등록을 기다리는 동안 새 수정창이 열리지 않는 것은 기존 동작이며 테스트로 고정했다 |
 | CodeRabbit 리뷰 반영 뒤 전체 검증 | `npx vitest run` 2회, `npx eslint .`, `npx tsc -b --noEmit`, `npm run build`, 로컬 E2E-21·22 | 111파일 2365건 2회 모두 통과 / 0 / 0 / 0 / 2건 통과(12.0s, 7.8s). 그 뒤 함수 이름 두 개를 바꾸고 E2E를 뺀 검사를 한 번 더 실행해 같은 결과를 확인했다 |
 | 미실행 | — | 로컬 Full E2E, Backend 빌드(Backend 무변경), GitHub CI(PR 이후) |
+
+### 2026-12-18 CM-FE-06(Issue #201) 댓글 작성의 예상 회원 전송과 불일치 처리 — 브랜치 `feature/201-frontend-comment-expected-member`, 기준 커밋 959f2c5 + 작업 트리(커밋 전)
+
+| 단계 | 명령·대상 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run src/features/comment src/app/pages/BroadcastDetailPage.memberMismatch.test.tsx` | 194건 중 7건 실패, 모두 기능 없음 때문: `expectedMemberId` 미전송, 409가 결과 불명으로 분류, 재인증 보고 없음, 전용 안내 없음 |
+| GREEN | 같은 명령에 `src/features/auth`·`src/features/withdrawal`과 로그아웃·탈퇴 화면 테스트 추가 | 32파일 628건 통과, `npx tsc -b --noEmit`·`npx eslint` 0 |
+| 변이 확인(Vitest) | 방어 코드 6개를 하나씩 바꾸고 실행 뒤 되돌림 | 6개 모두 실패로 드러남: 인증 전환 여부를 보지 않고 안내, 다시 로그인해도 안내 유지, 이전 요청 무시 제거, 이전 포커스 위치를 보지 않고 로그인 링크로 이동, 본문 오류가 섞여도 회원 ID 오류로 분류, 방송 상세의 방송별 `key` 제거 |
+| 변이 확인(전송 차단) | 자체 리뷰 지적 확인. `csrfToken.ts`의 signal 취소, `apiClient.ts`의 세대 확인, 전송에 걸린 세대 signal을 차례로 끄고 CSRF 준비 중 세대 변경 테스트 실행 뒤 되돌림 | 앞의 둘만 끄면 셋째가 막아 POST가 나가지 않음(통과). 셋 모두 끄면 POST가 나가 테스트 실패. 대기를 늘리지 않은 원래 테스트로 회귀를 잡는다 |
+| 하위 호환(현재 Backend) | CM-FE-02와 같은 실행 조건(`vite preview` 4173, HIBP·OIDC 스텁), 이 브랜치의 Backend(959f2c5, main 3ce05f1과 Backend 같음), `npx playwright test --grep "E2E-21"` | 1건 통과(15.3s). `expectedMemberId`가 실린 작성 요청을 Backend가 201로 저장하고 작성자가 로그인 회원이다. 이전 `yhs-e2e` 컨테이너의 Volume을 유지해 이전 테스트 데이터가 남은 상태였다. 끝난 뒤 컨테이너는 중지 |
+| 전체 Vitest(자체 리뷰 전) | `npx vitest run --maxWorkers=4` | 첫 실행에서 `BroadcastDetailPage.test.tsx` 2건 실패: 작성 본문 기대값이 `{ content }`뿐이었다. 기대값에 `expectedMemberId`를 더한 뒤 112파일 2378건 통과 |
+| 자체 리뷰 반영 뒤 최종 코드 | `npx tsc -b --noEmit`, `npx eslint .`, `npx vitest run --maxWorkers=4`, `npm run build` | 0 / 0 / 112파일 2378건 통과 / 0(500kB 초과 청크 경고, `check-dist: 가안 표지 없음`). 반영은 주석·테스트 제목·문서뿐이다 |
+| 미실행 | — | 실제 Backend의 409·저장 차단·재인증 전환 통합 검증(Issue #200), 로컬 Full E2E(④ 승인 범위는 E2E-21), GitHub CI(PR 이후) |

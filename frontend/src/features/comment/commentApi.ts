@@ -86,10 +86,14 @@ function parseSaved(data: unknown, status: number, expected: { status: number; b
   return comment;
 }
 
-/** 댓글 작성(CM-D012). 성공은 201이다. */
-export function createComment(client: ApiClient, broadcastId: number, content: string): Promise<Comment> {
-  return client.request({ method: 'post', path: `/v1/broadcasts/${broadcastId}/comments`, authScope: 'session', data: { content } }, (data, status) =>
-    parseSaved(data, status, { status: 201, broadcastId }),
+/**
+ * 댓글 작성(CM-D012). 성공은 201이다. expectedMemberId는 작성창을 보여 준 회원의 ID이며, 서버가 인증한 회원과 같은지
+ * 비교하는 데만 쓴다. 작성자를 정하지 않는다(CM-D024는 Issue #200 병합 전, FE-D189).
+ */
+export function createComment(client: ApiClient, broadcastId: number, expectedMemberId: number, content: string): Promise<Comment> {
+  return client.request(
+    { method: 'post', path: `/v1/broadcasts/${broadcastId}/comments`, authScope: 'session', data: { content, expectedMemberId } },
+    (data, status) => parseSaved(data, status, { status: 201, broadcastId }),
   );
 }
 

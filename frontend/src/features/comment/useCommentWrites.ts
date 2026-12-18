@@ -57,6 +57,18 @@ const REFUSED_TEXT: Partial<Record<WriteFailure, string>> = {
   forbidden: COMMENT_TEXT.forbidden,
 };
 
+/** 작성창을 보여 준 인증 세대와 그 세대의 회원. 둘을 묶어 다뤄 다른 세대의 회원 ID가 섞이지 않게 한다(FE-D189 (2)). */
+export interface CommentAuthor {
+  epoch: number;
+  memberId: number;
+}
+
+interface CommentWriteEvents {
+  onBroadcastNotFound: () => void;
+  /** 작성이 회원 불일치로 거부됐다. 그 세대의 인증을 끝냈으면 true를 돌려준다(FE-D190 (2)). */
+  onMemberMismatch: (epoch: number) => boolean;
+}
+
 const isDirty = (edit: WriteState['edit']) => edit !== null && edit.text !== edit.comment.content;
 
 /**
@@ -67,11 +79,23 @@ const isDirty = (edit: WriteState['edit']) => edit !== null && edit.text !== edi
  *   입력·목록·안내뿐 아니라 잠금 해제와 진행 표시도 건드리지 않는다. 서버의 저장이 취소됐다고 보지도 않는다.
  * - 어떤 실패도 자동으로 다시 보내지 않는다.
  *
- * subject가 null이면 쓸 수 없는 상태(비로그인·확인 중)다.
+ * author가 null이면 쓸 수 없는 상태(비로그인·확인 중)다.
  */
-export function useCommentWrites(client: ApiClient, broadcastId: number, subject: string | null, list: CommentListView, onBroadcastNotFound: () => void) {
+export function useCommentWrites(
+  client: ApiClient,
+  broadcastId: number,
+  author: CommentAuthor | null,
+  list: CommentListView,
+  { onBroadcastNotFound, onMemberMismatch }: CommentWriteEvents,
+) {
+  const subject = author === null ? null : `${author.epoch}:${author.memberId}`;
   const [state, setState] = useState(() => initial(subject));
-  if (state.subject !== subject) setState(initial(subject));
+  /** 회원 불일치로 인증을 끝냈다. 인증이 끝난 뒤에 보일 안내라 subject와 함께 버리지 않고 다시 로그인하면 지운다(FE-D190 (4)). */
+  const [mismatched, setMismatched] = useState(false);
+  if (state.subject !== subject) {
+    setState(initial(subject));
+    if (subject !== null) setMismatched(false);
+  }
   const lock = useRef<object | null>(null);
   useLayoutEffect(
     () => () => {
@@ -116,6 +140,7 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
   }
 
   const create = (content: string, discardAgreed: boolean) => {
+    if (author === null) return;
     const leavesPage = list.targetPage > 1;
     if (leavesPage && isDirty(edit) && !discardAgreed) {
       if (lock.current === null) patch({ discard: { kind: 'create' } });
@@ -125,7 +150,7 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
     const agreedText = discardAgreed ? edit?.text : undefined;
     run(
       { kind: 'create', id: null },
-      () => createComment(client, broadcastId, content),
+      () => createComment(client, broadcastId, author.memberId, content),
       () => {
         setState((current) => ({
           ...current,
@@ -137,6 +162,10 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
         list.goTo(1);
       },
       (failure) => {
+        if (failure === 'memberMismatch') {
+          if (onMemberMismatch(author.epoch)) setMismatched(true);
+          return;
+        }
         const refused = REFUSED_TEXT[failure];
         setState((current) => ({ ...current, draft: { ...current.draft, ...refusedWith(failure, refused ?? COMMENT_TEXT.createUnknown) } }));
         if (refused === undefined) list.goTo(1);
@@ -203,6 +232,8 @@ export function useCommentWrites(client: ApiClient, broadcastId: number, subject
   const pageLocked = pending !== null && edit !== null;
   return {
     ...state,
+    /** 회원 불일치로 등록하지 못하고 로그아웃 상태가 됐다. */
+    memberMismatch: subject === null && mismatched,
     pageLocked,
     setDraft: (text: string) => patch({ draft: withText(draft, text) }),
     create: (content: string) => create(content, false),

@@ -18,6 +18,7 @@ interface Call {
   path: string;
   page?: number;
   content?: string;
+  expectedMemberId?: number;
   signal?: AbortSignal;
   resolve: (value?: unknown) => Promise<void>;
   reject: (error: Error) => Promise<void>;
@@ -30,7 +31,7 @@ const client = {
         method,
         path,
         ...(params === undefined ? {} : { page: params.page as number }),
-        ...(data === undefined ? {} : { content: (data as { content: string }).content }),
+        ...(data === undefined ? {} : (data as { content: string; expectedMemberId?: number })),
         ...(signal === undefined ? {} : { signal }),
         resolve: (value) => act(async () => resolve(value)),
         reject: (error) => act(async () => reject(error)),
@@ -42,6 +43,8 @@ const writes = () => calls.filter((c) => c.method !== 'get');
 const lastList = () => lists().at(-1)!;
 const lastWrite = () => writes().at(-1)!;
 const onBroadcastNotFound = vi.fn();
+/** 공통 인증의 종료 보고. 이 파일에서는 보고만 확인하고, 실제 전환은 BroadcastDetailPage.memberMismatch.test.tsx가 본다. */
+const reportSessionEnd = vi.fn<AuthContextValue['reportSessionEnd']>();
 
 const ME = 3;
 const comment = (id: number, over: Partial<Comment> = {}): Comment => ({
@@ -65,8 +68,10 @@ const fail = (failure: ApiFailure) => new ApiError(failure);
 const http = (status: number, code?: string) => fail({ kind: 'http', status, problem: code === undefined ? null : { code, fieldErrors: [] } });
 const timeout = () => fail({ kind: 'timeout' });
 
-const auth = (state: unknown) => ({ state }) as AuthContextValue;
+const auth = (state: unknown) => ({ state, reportSessionEnd }) as unknown as AuthContextValue;
 const member = (memberId = ME, epoch = 1) => auth({ status: 'authenticated', epoch, principal: { memberId, role: 'USER' } });
+/** 409 불일치로 바뀐 상태(member()의 다음 세대). */
+const reauth = auth({ status: 'unauthenticated', epoch: 2, reason: 'reauthRequired' });
 const guest = auth({ status: 'unauthenticated', epoch: 2, reason: 'initial' });
 const ui = (value: AuthContextValue) => (
   <MemoryRouter>
@@ -126,6 +131,7 @@ async function confirmDelete(user: User) {
 beforeEach(() => {
   calls = [];
   onBroadcastNotFound.mockReset();
+  reportSessionEnd.mockReset().mockReturnValue(true);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -844,6 +850,98 @@ describe('인증 세대·화면 이탈 (FE-D184 (5), FE-D186 (1))', () => {
     fireEvent.click(button(T.create));
     await lastWrite().resolve(comment(10));
     await waitFor(() => expect(draft()).toHaveValue(''));
+  });
+});
+
+describe('작성의 회원 불일치 (FE-D189, FE-D190)', () => {
+  const mismatch = () => http(409, 'MEMBER_EXPECTED_MEMBER_MISMATCH');
+
+  it('작성창을 보여 준 회원의 ID를 보내고, 회원이 바뀌면 새 회원의 글에만 새 ID를 쓴다', async () => {
+    const { user, as } = await open();
+    await submit(user, '이전 회원의 글');
+    as(member(4, 2));
+    await submit(user, '새 회원의 글');
+    expect(writes().map(({ content, expectedMemberId }) => [content, expectedMemberId])).toEqual([
+      ['이전 회원의 글', ME],
+      ['새 회원의 글', 4],
+    ]);
+  });
+
+  it('요청을 시작한 세대로 재인증 필요를 한 번 알리고, 등록되지 않았다는 안내와 로그인 링크를 보이며 쓰던 내용을 버린다', async () => {
+    const { user, as } = await open();
+    await startEdit(user, '내 수정');
+    await submit(user, '새 댓글');
+    await lastWrite().reject(mismatch());
+    expect(reportSessionEnd.mock.calls).toEqual([[1, 'reauthRequired']]);
+    as(reauth);
+    expect(alerts()).toBe(T.memberMismatch);
+    expect(screen.queryByText(T.loginRequired)).toBeNull();
+    expect(screen.getByRole('link', { name: T.login })).toHaveFocus();
+    expect(maybeEdit()).toBeNull();
+    expect(screen.queryByDisplayValue('새 댓글')).toBeNull();
+    // 결과 불명이 아니므로 다시 조회하지도, 다시 보내지도 않는다
+    expect(lists()).toHaveLength(1);
+    expect(writes()).toHaveLength(1);
+  });
+
+  it('안내는 목록을 다시 조회해도 남고, 다시 로그인하면 사라져 이후의 로그아웃에도 나오지 않는다', async () => {
+    const { user, as } = await open();
+    await submit(user, '새 댓글');
+    await lastWrite().reject(mismatch());
+    as(reauth);
+    await user.click(button(T.refresh));
+    await lastList().resolve(pageOf(1, [comment(9)]));
+    expect(alerts()).toBe(T.memberMismatch);
+    as(member(4, 3));
+    expect(alerts()).toBe('');
+    expect(draft()).toHaveValue('');
+    as(auth({ status: 'unauthenticated', epoch: 4, reason: 'signedOut' }));
+    expect(alerts()).toBe('');
+    expect(screen.getByText(T.loginRequired)).toBeInTheDocument();
+  });
+
+  it('인증 전환이 일어나지 않았으면(이전 세대의 응답) 안내하지 않는다', async () => {
+    reportSessionEnd.mockReturnValue(false);
+    const { user, as } = await open();
+    await submit(user, '새 댓글');
+    await lastWrite().reject(mismatch());
+    as(guest);
+    expect(alerts()).toBe('');
+    expect(screen.getByText(T.loginRequired)).toBeInTheDocument();
+  });
+
+  it('인증 세대가 바뀐 뒤 도착한 불일치는 알리지도 안내하지도 않는다', async () => {
+    const { user, as } = await open();
+    await submit(user, '이전 회원의 글');
+    as(guest);
+    await lastWrite().reject(mismatch());
+    expect(reportSessionEnd).not.toHaveBeenCalled();
+    expect(alerts()).toBe('');
+  });
+
+  it('기다리는 동안 다른 곳으로 옮긴 포커스는 로그인 링크로 빼앗지 않는다', async () => {
+    const { user, as } = await open();
+    await submit(user, '새 댓글');
+    act(() => (document.activeElement as HTMLElement).blur());
+    await lastWrite().reject(mismatch());
+    as(reauth);
+    expect(document.body).toHaveFocus();
+  });
+
+  it('계약에 없는 수정·삭제의 불일치는 결과 불명으로 두고 인증을 끝내지 않는다', async () => {
+    const { user } = await open();
+    await startEdit(user, '내 수정');
+    await user.click(button(T.save));
+    expect(lastWrite().expectedMemberId).toBeUndefined();
+    await lastWrite().reject(mismatch());
+    expect(alerts()).toBe(T.editUnknown);
+    await user.click(button(T.cancelEdit));
+    await user.click(button(T.discardYes));
+    await lastList().resolve(pageOf(1, [comment(9)]));
+    await confirmDelete(user);
+    await lastWrite().reject(mismatch());
+    expect(alerts()).toBe(T.deleteUnknown);
+    expect(reportSessionEnd).not.toHaveBeenCalled();
   });
 });
 
