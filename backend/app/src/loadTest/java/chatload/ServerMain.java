@@ -183,7 +183,10 @@ public final class ServerMain {
     /** 그 Destination에 실제로 등록된 "세션 ID/구독 ID"(공백 구분). 조회 캐시를 거치지 않고 등록 원본을 읽는다. */
     private static String registered(DefaultSubscriptionRegistry registry, String destination) throws Exception {
         StringBuilder found = new StringBuilder();
-        Map<?, ?> sessions = (Map<?, ?>) read(read(registry, "sessionRegistry"), "sessions");
+        // 운영 registry는 DefaultSubscriptionRegistry를 상속하므로(CH-D066) 필드는 상위 클래스에서 찾는다
+        Field sessionRegistry = DefaultSubscriptionRegistry.class.getDeclaredField("sessionRegistry");
+        sessionRegistry.setAccessible(true);
+        Map<?, ?> sessions = (Map<?, ?>) read(sessionRegistry.get(registry), "sessions");
         for (Map.Entry<?, ?> session : sessions.entrySet()) {
             Map<?, ?> subscriptions = (Map<?, ?>) read(session.getValue(), "subscriptionMap");
             for (Map.Entry<?, ?> subscription : subscriptions.entrySet()) {
