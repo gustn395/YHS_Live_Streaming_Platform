@@ -65,3 +65,21 @@ FE comment 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | CodeRabbit 1차 반영 뒤 전체 검증 | `npx tsc -b --noEmit`, `npx eslint .`, `npx vitest run --maxWorkers=4`, `npm run build` | 0 / 0 / 112파일 2379건 통과 / 0(`check-dist: 가안 표지 없음`). E2E는 다시 실행하지 않음(작성 성공 경로 무변경) |
 | CodeRabbit 1차 반영의 자체 리뷰 반영(주석·테스트 제목만) | `npx tsc -b --noEmit`, `npx eslint src/features/comment`, `npx vitest run src/features/comment src/app/pages/BroadcastDetailPage.memberMismatch.test.tsx` | 0 / 0 / 7파일 195건 통과. 전체 Vitest·빌드는 동작 변경이 없어 다시 실행하지 않음(사용자 지시) |
 | 미실행 | — | 실제 Backend의 409·저장 차단·재인증 전환 통합 검증(Issue #200), 로컬 Full E2E(④ 승인 범위는 E2E-21), GitHub CI(PR 이후) |
+
+### 2026-12-18 CM-BE-06(Issue #200) E2E-21 회원 불일치 단계 추가 — 브랜치 `feature/200-comment-expected-member`, 기준 커밋 d46bc6f(main 9bbac45 병합) + 작업 트리(커밋 전)
+
+[FE-D191](decisions.md#1-확정-결정) (2)의 실제 Backend 통합 검증이다. 다른 회원이 로그인한 context의 인증 쿠키를 소유자 페이지에 넣어 불일치를 만들고, 탭 사이 동기화 코드와 Backend 응답은 바꾸지 않았다.
+
+| 단계 | 명령·대상 | 결과 |
+| --- | --- | --- |
+| 정적 검사 | `npx tsc -b --noEmit`, `npx eslint e2e/chat.spec.ts`와 주석을 고친 3개 파일 | 0 / 0 |
+| 실행 산출물 | Backend는 16:29 `:modules:comment:test :app:build` 실행의 `:app:bootWar`가 만든 war(그 실행은 chat 부하 테스트의 Redis 포트 충돌로 실패, [comment regression-log](../../comment/regression-log.md)). 16:46 재실행(성공)에서 `:app:bootWar`가 UP-TO-DATE였고 그 뒤 `backend` 소스 변경이 없음을 확인. Frontend는 `dist`가 없어 `npm ci` 뒤 `npm run build`(0, `check-dist: 가안 표지 없음`) | 현재 구현과 같은 산출물 |
+| 실행 조건 | CI와 같은 값(`vite preview` 4173, HIBP·OIDC 스텁, `java -jar` war)과 이 PC의 메일 호스트 이름 설정. 이전 작업이 남긴 `yhs-e2e` 컨테이너를 다시 시작해 썼고(DB 비밀번호만 이번 값으로 바꿈) 끝난 뒤 중지 | `oidc-env-check: passed=True`, HIBP 스텁 `ok=6 unexpected=0` |
+| 정상 Backend | `npx playwright test --grep "E2E-21"` | 1건 통과(23.9s). 자체 리뷰에서 비로그인 화면의 미저장 확인이 응답을 기다리지 않아 실패할 수 없음을 찾아, 실제 목록 응답으로 판정하게 고친 뒤 아래에서 다시 실행 |
+| 민감도 확인 | `CommentCreateService`의 일치 검사를 끈 war를 따로 만들어(소스는 바로 되돌리고 해시로 확인) Backend를 바꿔 띄움. 18080 포트의 프로세스가 그 war인지, war 안 클래스에 불일치 오류 참조가 없는지 확인한 뒤 같은 명령 | 의도한 실패: `Expected: 409, Received: 201`(불일치 단계) |
+| 복구 뒤 정상 Backend | 원래 war로 다시 띄우고 18080 포트의 프로세스를 확인한 뒤 같은 명령 | 1건 통과(17.9s) |
+| 자체 리뷰 반영 뒤 정상 Backend | 미저장 판정을 비로그인 화면의 목록 응답(`totalElements` 1, 거부된 본문 없음)으로 바꾸고 단언 메시지를 나눈 뒤, 같은 실행 조건에서 18080 포트의 프로세스가 원래 war인지 확인하고 같은 명령 | 1건 통과(14.8s), HIBP 스텁 `ok=2 unexpected=0`. 끝난 뒤 프로세스·컨테이너 중지 |
+| 미실행 | — | GitHub CI(PR), 로컬 Full E2E(승인 범위는 E2E-21. [test-spec](../test-spec.md) 3장 5번 "Commit 전 Full 1회"와 다르다), Vitest(운영 코드는 주석만 바뀜) |
+
+로그인이 1회 늘어 E2E-21이 7.5~15s에서 18~24s가 됐다(테스트 제한 30s). Full 한 실행의 로그인 1차 인증은 30회로 IP 제한(10분 30회, 수치 원본 MB-D018)에 닿는다([test-spec](../test-spec.md) 3장 5번 갱신).
+한계: 쿠키는 인증 쿠키 2개만 바꾸고 CSRF 쿠키는 소유자 것을 쓴다. 실제 다른 탭의 로그인은 CSRF 쿠키도 바꿀 수 있다. 실행 환경은 [test-spec](../test-spec.md) 3장 3·7번의 `down -v` 대신 기존 컨테이너를 다시 시작하고 중지했다.

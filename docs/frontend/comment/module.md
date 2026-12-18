@@ -34,14 +34,14 @@ FE comment 모듈(comment Backend 계약을 쓰는 화면)의 설계·현재 상
 
 ### 1.3 댓글 작성의 회원 일치 (CM-FE-06)
 
-1.2의 작성 요청에 더한다. 계약은 comment 결정 CM-D024가 원본이다(Issue #200, 병합 전).
+1.2의 작성 요청에 더한다. 계약은 comment 결정 [CM-D024](../../comment/decisions.md#1-확정-결정)가 원본이다.
 
 | 구성 | 설계 | 근거 |
 | --- | --- | --- |
 | 전송 | 작성 본문에만 `expectedMemberId`. 작성창의 인증 세대와 묶인 회원 ID를 쓰고 따로 비교하지 않음 | [FE-D189](decisions.md#1-확정-결정) |
 | 불일치 | 명시적 거부로 분류하고 공통 인증의 재인증 필요 전환에 알리기만 함 | [FE-D190](decisions.md#1-확정-결정) |
 | 안내 | 로그인 안내 자리의 전용 안내. 상태는 Comment 안에서 관리 | [FE-D190](decisions.md#1-확정-결정) |
-| 검증 | Vitest + E2E-21의 작성 요청 본문 확인 | [FE-D191](decisions.md#1-확정-결정) |
+| 검증 | Vitest + E2E-21의 작성 요청 본문 확인과 실제 Backend의 불일치 거부(409·미저장·재인증 필요 전환·다시 보내지 않음) 확인 | [FE-D191](decisions.md#1-확정-결정) |
 
 ## 2. As-Is
 
@@ -64,7 +64,7 @@ FE comment 모듈(comment Backend 계약을 쓰는 화면)의 설계·현재 상
   - 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`는 `memberMismatch`다. 작성이면 `CommentSection`이 공통 인증의 `reportSessionEnd(세대, 'reauthRequired')`를 부르고, 전환이 일어났을 때만 안내를 켠다. 알림은 화면 수명과 따로 둔다: 응답 전에 화면을 떠나 결과 처리가 생략돼도 작성 주체(세대·회원)가 그대로면 알리고, 주체가 바뀌었으면 알리지 않는다. 수정·삭제는 결과 불명으로 안내한다.
   - 안내 표시 여부는 쓰기 상태와 따로 갖는다. 쓰던 내용은 인증이 끝나면 버려지지만 안내는 남고, 다시 로그인하거나 방송이 바뀌어 새로 마운트되면 사라진다.
   - 400 `COMMON_INVALID_INPUT`의 오류 필드가 `expectedMemberId`뿐이면 본문 거부가 아니라 저장되지 않은 실패로 안내한다.
-  - 현재 Backend는 이 필드를 쓰지 않고 무시한다. 서버 검증은 Issue #200이 더한다.
+  - Backend는 컨트롤러가 이 값을 작성 서비스에 넘기고, 서비스가 인증한 회원과 다르면 저장하기 전에 409로 거부한다([CM-D024](../../comment/decisions.md#1-확정-결정)). 형식이 틀리면 400이다.
 - 본문 규칙(`commentContent.ts`)과 등록 키(`commentKeyboard.ts`)는 작성·수정이 같이 쓰는 입력창(`CommentForm.tsx`)만 쓴다. 채팅과 공유하지 않는다([FE-D182](decisions.md#1-확정-결정)).
 - 쓰기 상태(`useCommentWrites.ts`): 작성 입력, 수정 중인 댓글, 확인, 진행, 안내를 인증 세대·회원과 묶어 갖는다. 세대나 회원이 바뀌면 모두 버린다.
   쓰기마다 잠금 객체를 만들고, 응답은 자기 잠금이 남아 있을 때만 반영한다. 세대·회원이 바뀌거나 화면을 떠나면 잠금을 비우므로, 늦은 응답은 입력·목록·안내·잠금·진행 표시를 바꾸지 않는다.

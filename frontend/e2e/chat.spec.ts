@@ -5,7 +5,7 @@ import { createReadyBroadcast } from './support/broadcasts';
 import { applyBroadcastState, insertChatHistory } from './support/dbFixture';
 import { buildChatClientBundle, type ChatClientBundle } from './support/chatClientBundle';
 import { readE2eEnv } from './support/env';
-import { ACCESS_COOKIE, logInToApp } from './support/session';
+import { ACCESS_COOKIE, REFRESH_COOKIE, logInToApp } from './support/session';
 
 /**
  * E2E-20 채팅 연결 기반(FE-T104, FE-D146). 연결·구독·정리 프레임을 직접 다루려고 앱 화면 대신 채팅 클라이언트를 테스트 번들로 주입해 실제 브라우저 →
@@ -259,12 +259,15 @@ async function sendChat(page: Page, broadcastId: number, content: string): Promi
   expect(received, 'SEND가 거부되지 않음').toEqual(['CONNECTED', 'RECEIPT']);
 }
 
+/** 댓글 작성 요청(`POST /api/v1/broadcasts/{id}/comments`). */
+const COMMENT_POST_PATH = /\/api\/v1\/broadcasts\/\d+\/comments$/;
+
 /** 로그인한 페이지의 방송 상세에서 댓글 한 건을 쓴다(FE-T112). 요청에 로그인 회원의 ID가 실리고 Backend가 저장하는지도 본다(FE-T114). */
 async function writeComment(page: Page, memberId: number, content: string): Promise<void> {
   const comments = page.getByRole('region', { name: '댓글', exact: true });
   const input = comments.getByRole('textbox', { name: '댓글 입력' });
   await input.fill(content);
-  const response = page.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/v1\/broadcasts\/\d+\/comments$/.test(r.url()));
+  const response = page.waitForResponse((r) => r.request().method() === 'POST' && COMMENT_POST_PATH.test(r.url()));
   await comments.getByRole('button', { name: '댓글 등록' }).click();
   const saved = await response;
   expect(saved.request().postDataJSON()).toEqual({ content, expectedMemberId: memberId });
@@ -370,6 +373,56 @@ test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 �
       expect(await body.evaluate(overflow), '본문 가로 넘침').toBeLessThanOrEqual(0);
       expect(await guest.locator('html').evaluate(overflow), '화면 가로 넘침').toBeLessThanOrEqual(0);
       await expect(log).toBeVisible();
+    });
+
+    // 작성의 회원 불일치(FE-T114, FE-D190, comment CM-D024). 다른 탭의 로그인으로 공용 인증 쿠키만 바뀌고 이 탭은 아직 모르는 상태를
+    // 실제 쿠키로 만든다. 탭 사이 동기화 코드는 쓰지 않고, Backend 응답도 바꾸지 않는다
+    await test.step('다른 회원으로 쿠키가 바뀐 뒤 쓴 댓글은 409로 거부되고 저장되지 않으며, 화면은 재인증 필요로 바뀌고 다시 보내지 않는다', async () => {
+      const other = await browser.newContext();
+      try {
+        await logInToApp(await other.newPage());
+        const authCookies = (await other.cookies()).filter((c) => c.name === ACCESS_COOKIE || c.name === REFRESH_COOKIE);
+        expect(authCookies.map((c) => c.name).sort(), '다른 회원의 인증 쿠키').toEqual([ACCESS_COOKIE, REFRESH_COOKIE].sort());
+        await page.context().addCookies(authCookies);
+      } finally {
+        await other.close();
+      }
+
+      const comments = page.getByRole('region', { name: '댓글', exact: true });
+      const posts: string[] = [];
+      const isCommentPost = (method: string, url: string) => method === 'POST' && COMMENT_POST_PATH.test(url);
+      page.on('request', (r) => {
+        if (isCommentPost(r.method(), r.url())) posts.push(r.url());
+      });
+      const rejectedContent = '회원이 바뀐 뒤 쓴 댓글';
+      await comments.getByRole('textbox', { name: '댓글 입력' }).fill(rejectedContent);
+      const response = page.waitForResponse((r) => isCommentPost(r.request().method(), r.url()));
+      await comments.getByRole('button', { name: '댓글 등록' }).click();
+      const rejected = await response;
+      expect(rejected.request().postDataJSON(), '화면이 보여 준 회원의 ID를 보냄').toEqual({ content: rejectedContent, expectedMemberId: ownerId });
+      expect(rejected.status()).toBe(409);
+      expect(await rejected.json()).toMatchObject({ code: 'MEMBER_EXPECTED_MEMBER_MISMATCH' });
+
+      await expect(comments.getByRole('alert')).toHaveText('로그인한 회원이 바뀌어 댓글을 등록하지 않았습니다. 다시 로그인해 주세요.');
+      await expect(comments.getByRole('link', { name: '로그인하고 댓글 쓰기' }), '재인증 필요로 바뀜').toBeVisible();
+      await expect(comments.getByRole('textbox', { name: '댓글 입력' }), '작성창을 닫음').toHaveCount(0);
+
+      // 다시 보내기가 있었다면 409 처리 뒤 바로 나간다. 그 뒤에 시작한 목록 조회의 응답까지 받은 다음 센다(고정 대기 없음)
+      const listed = page.waitForResponse((r) => r.request().method() === 'GET' && /\/api\/v1\/broadcasts\/\d+\/comments(\?|$)/.test(r.url()));
+      await comments.getByRole('button', { name: '댓글 새로고침' }).click();
+      expect((await listed).status()).toBe(200);
+      await expect(comments.getByRole('alert'), '같은 방송의 목록을 다시 읽어도 안내 유지').toBeVisible();
+      expect(posts, '목록을 다시 읽을 때까지 다시 보내지 않음').toHaveLength(1);
+
+      const guestComments = guest.getByRole('region', { name: '댓글', exact: true });
+      // 화면은 새로고침 전에도 1건이라, 판정은 거부 뒤에 시작한 목록 조회의 실제 응답으로 한다
+      const guestListed = guest.waitForResponse((r) => r.request().method() === 'GET' && /\/api\/v1\/broadcasts\/\d+\/comments(\?|$)/.test(r.url()));
+      await guestComments.getByRole('button', { name: '댓글 새로고침' }).click();
+      const stored = (await (await guestListed).json()) as { items: { content: string }[]; totalElements: number };
+      expect(stored.totalElements, '거부된 댓글은 저장되지 않음').toBe(1);
+      expect(stored.items.map((c) => c.content)).not.toContain(rejectedContent);
+      await expect(guestComments.getByText(rejectedContent)).toHaveCount(0);
+      expect(posts, '비로그인 화면의 조회가 끝날 때까지 다시 보내지 않음').toHaveLength(1);
     });
     expect(dialogs, '본문의 스크립트가 실행되지 않음').toEqual([]);
   } finally {
