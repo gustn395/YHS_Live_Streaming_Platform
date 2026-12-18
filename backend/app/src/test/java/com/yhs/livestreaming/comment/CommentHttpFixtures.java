@@ -24,7 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.junit.jupiter.api.Assertions;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import testsupport.RealCsrf;
@@ -39,6 +39,8 @@ final class CommentHttpFixtures {
     static final String GATE_HEADER = "X-Test-Gate";
     /** 요청·대기·스레드 종료의 상한(CM-D026 (2)). */
     static final Duration WAIT = Duration.ofSeconds(10);
+    /** {@link #commitWithin}이 제한 시간을 넘긴 뒤 상대 쪽 스레드의 실제 종료를 기다리는 추가 시간. */
+    static final Duration TERMINATION_GRACE = Duration.ofSeconds(3);
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -250,11 +252,57 @@ final class CommentHttpFixtures {
     }
 
     /**
-     * 요청이 멈춘 동안 테스트 스레드에서 상대 쪽 변경을 커밋한다. 상대 쪽이 DB 잠금 등으로 멈춰도 {@link #WAIT} 안에 끝나지 않으면 실패한다
-     * (CM-D026 (2)). 별도 스레드에서 실행하므로 테스트 스레드의 트랜잭션에 묶이지 않는다.
+     * 요청이 멈춘 동안 상대 쪽 변경을 별도 스레드에서 커밋한다. 별도 스레드라 테스트 스레드의 트랜잭션에 묶이지 않는다.
+     * {@link #WAIT} 안에 끝나지 않으면 실패한다(CM-D026 (2)). 실패하기 전에 {@code onTimeout}으로 아직 멈춰 있는 요청이 있으면 먼저 푼다.
+     * 그 요청이 쥔 자원을 기다리던 커밋이 끝날 기회를 주기 위해서다. 서버 쪽 게이트는 먼저 대기를 시작하므로 자기 제한 시간으로 이미
+     * 끝났을 수 있고, 그때 이 해제는 효과가 없다. 그다음 interrupt하고 {@link #TERMINATION_GRACE} 동안 스레드가 실제로 끝났는지
+     * ({@link Thread#isAlive()}) 확인해 실패 메시지에 적는다. 취소 요청은 종료로 보지 않는다. 추가 대기 중 작업이 예외로 끝났으면 그 예외를
+     * suppressed로 붙인다.
      */
-    static void commitWithin(Runnable change) {
-        Assertions.assertTimeoutPreemptively(WAIT, change::run, "상대 쪽 커밋 대기 초과");
+    static void commitWithin(Runnable change, Runnable onTimeout) {
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                change.run();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        }, "comment-race-commit");
+        worker.setDaemon(true); // 끝내 멈춘 경우에도 테스트 JVM 종료를 막지 않는다
+        worker.start();
+        try {
+            worker.join(WAIT.toMillis());
+            if (worker.isAlive()) {
+                try {
+                    onTimeout.run();
+                } finally {
+                    worker.interrupt();
+                    worker.join(TERMINATION_GRACE.toMillis());
+                }
+                AssertionError timeout = new AssertionError("상대 쪽 커밋 대기 초과(" + WAIT.toSeconds() + "초). "
+                        + (worker.isAlive()
+                                ? "상대 쪽 작업 종료 미확인(추가 " + TERMINATION_GRACE.toSeconds() + "초 대기 뒤에도 실행 중)"
+                                : "상대 쪽 작업은 추가 대기 안에 끝났다"));
+                if (failure.get() != null) {
+                    timeout.addSuppressed(failure.get()); // 추가 대기 중 작업이 예외로 끝났으면 그 원인을 남긴다
+                }
+                throw timeout;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            worker.interrupt();
+            throw new AssertionError("상대 쪽 커밋을 기다리다 중단됐다", e);
+        }
+        Throwable thrown = failure.get();
+        if (thrown instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        if (thrown instanceof Error error) {
+            throw error;
+        }
+        if (thrown != null) {
+            throw new IllegalStateException(thrown);
+        }
     }
 
     private URI uri(String path) {

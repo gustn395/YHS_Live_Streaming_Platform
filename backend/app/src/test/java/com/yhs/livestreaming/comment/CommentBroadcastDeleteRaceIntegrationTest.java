@@ -111,7 +111,8 @@ class CommentBroadcastDeleteRaceIntegrationTest {
         CompletableFuture<Response> pending = f.sendAsync(request(operation, REQUEST));
         gates.awaitArrived(REQUEST);
 
-        CommentHttpFixtures.commitWithin(() -> broadcastService.delete(broadcast, owner)); // 자기 트랜잭션으로 커밋한다
+        // 자기 트랜잭션으로 커밋한다. 제한 시간을 넘기면 멈춘 요청부터 풀어 그 요청이 쥔 자원을 놓게 한다
+        CommentHttpFixtures.commitWithin(() -> broadcastService.delete(broadcast, owner), gates::releaseAll);
         assertThat(f.broadcastDeleted(broadcast)).isTrue();
         assertThat(pending).isNotDone();
 

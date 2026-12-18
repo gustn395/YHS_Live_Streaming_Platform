@@ -132,7 +132,7 @@ class CommentMemberStatusRaceIntegrationTest {
         CompletableFuture<Response> pending = f.sendAsync(request(operation, REQUEST));
         gates.awaitArrived(REQUEST); // 인증을 통과해 서비스의 회원 확인 지점에 와 있다
 
-        CommentHttpFixtures.commitWithin(() -> commit(change));
+        CommentHttpFixtures.commitWithin(() -> commit(change), gates::releaseAll); // 초과 때 멈춘 요청부터 푼다
         assertThat(pending).isNotDone();
 
         gates.release(REQUEST);
