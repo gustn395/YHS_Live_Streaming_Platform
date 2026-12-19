@@ -73,6 +73,7 @@
 - [streaming](streaming/test-spec.md#2-집계) 요구사항 11건(FE-T093~FE-T103)은 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #97, [FE-D109](decisions.md#1-확정-결정)). 이 중 FE-T099(#112)와 FE-T093~FE-T095(#115)를 구현했다.
 - [chat](chat/test-spec.md#2-집계) 요구사항 7건(FE-T104~FE-T110)도 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #136, [FE-D137](decisions.md#1-확정-결정)). 이 중 FE-T104를 CH-FE-01(#154)에서 구현했고, 그 E2E-20은 위 E2E 수에 넣었다. FE-T105는 CH-FE-02(#158)에서 구현했고 E2E-21도 위 E2E 수에 넣었다.
 - [comment](comment/test-spec.md#2-집계) 요구사항 4건(FE-T111~FE-T114)도 위 92건에 넣지 않았다. FE-T111~FE-T113은 원문 추적용으로 먼저 만든 행이고(Issue #150, [FE-D139](decisions.md#1-확정-결정)), FE-T114는 CM-FE-06(#201)에서 더했다. 이 중 FE-T111을 CM-FE-01(#191)에서, FE-T112를 CM-FE-02(#195)에서, FE-T114를 CM-FE-06(#201)에서 구현했다(E2E-21에 단계를 더하거나 바꿨고 E2E 수는 그대로다).
+- [donation](donation/test-spec.md#2-집계) 요구사항 4건(FE-T115~FE-T118)도 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #213, [FE-D197](decisions.md#1-확정-결정)).
   #115 작업 트리의 Vitest 전체는 87파일 1541건이고, 이번 추가는 91건이다(2026-12-11).
 
 ## 3. E2E 실행 절차 (FE-D039, FE-D040)

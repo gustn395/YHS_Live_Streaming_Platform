@@ -4,12 +4,44 @@
 
 ## 1. 작업 상태
 
-broadcast 계획에서 넘어온 작업이다([broadcast PROGRESS](../broadcast/PROGRESS.md)). Issue 단위는 이 모듈 계획 때 정한다.
+Issue 구성은 [DN-D001](decisions.md#1-확정-결정)(문서 1·BE 8·FE 4, 합계 13개, 아래 기존 작업 DN-W01 제외)다. "선행"은 그 Issue를 Merge하기 전에
+main에 있어야 하는 작업이다. 구현 Issue(DN-W02~DN-W09, DN-FE-01~04)는 모두 Refactoring RF-09 뒤에 시작한다(2장). 합격 기준은
+[test-spec.md](test-spec.md)의 DN-T(FE 화면은 [FE donation test-spec](../frontend/donation/test-spec.md)의 FE-T)이고, 각 작업의 미결은
+[decisions.md](decisions.md) 2장의 결정 시점을 따른다. "원안"은 [source-plan.md](source-plan.md) 원문 1의 11장 표 순서 번호다(참고용, 확정 구성이 우선).
+
+### Backend·문서
+
+| ID | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| DN-W00 | DN-DOC-01 | — | 초기 기획·결정 문서화 | CM-FE-03 병합 | 원문 보관·정정표·대조표, DN-D001~D016·DN-U01~U09·[G-D024](../policy.md#3-공통-결정-이력), DON-01~20·D-01~D-12·10장 완료 기준 DN-T·FE-T 추적, 13개 계획, FE 최소 문서([FE-D197](../frontend/decisions.md#1-확정-결정)), 정합성 검증. 코드·빌드 변경 없음 | #213 | 진행 중 |
+| DN-W02 | DN-BE-01 | D-01 | Toss 클라이언트: 승인·조회, 고정 Idempotency-Key, 타임아웃, 결과 분류(성공·명확한 실패·불확실) | DN-W00, RF-09 | 대역으로 분류 테스트 통과, 실제 테스트 키 실측 기록([DN-D002](decisions.md#1-확정-결정), [DN-D016](decisions.md#1-확정-결정)). 결정: DN-U01 | — | 대기 |
+| DN-W03 | DN-BE-02 | D-02, D-04 | 주문 스키마·생성·조회·결제 포기(CANCELED), 자격·금액 검증 | DN-W00, RF-09 | 생성·거부 규칙과 상태 전이 테스트, API 계약 일치([DN-D003](decisions.md#1-확정-결정)~[DN-D005](decisions.md#1-확정-결정)). 결정: DN-U02 | — | 대기 |
+| DN-W04 | DN-BE-03 | D-03, D-06, D-07, D-10 | donations·Outbox 스키마, 승인(선점 → Toss → 확정), 공통 후원 확정 로직, 이벤트 페이로드 계약 | DN-W02, DN-W03 | 동시·중복 승인이 1건만 확정, 확정과 Outbox가 원자적, 금액 변조 거부([DN-D006](decisions.md#1-확정-결정), [DN-D013](decisions.md#1-확정-결정) (3)). 결정: DN-U03 | — | 대기 |
+| DN-W05 | DN-BE-04 | D-08 | 대사 스케줄러: 만료, 고착 → UNKNOWN, 조회로 확정(공통 확정 로직 재사용), 전액 취소 → REFUNDED, 부분 취소 정책 확정 | DN-W04 | 승인 후 DB 실패·타임아웃·재시작에서 중복 확정 없이 복구, 부분 취소 오판정 없음([DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정)). 결정: DN-U04·DN-U05 | — | 대기 |
+| DN-W06 | DN-BE-05 | D-10, D-11 | 소비 포트(`donation.app.api`), Outbox 전달기(백오프·24시간 기한·SENT·FAILED), 모듈 경계 검사 규칙 | DN-W04 | SENT 정의·재전달 멱등·기한·영구 거부 검증([DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정)). 병합하면 chat CH-W13(CH-BE-12) 차단 해제. 결정: DN-U06 | — | 대기 |
+| DN-W07 | DN-BE-06 | D-09 | 방송별 후원 목록·합계 공개 API | DN-W04 | 원본 거래와 일치, REFUNDED·삭제 방송 제외, 계약 일치([DN-D015](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정)). 결정: DN-U07 | — | 대기 |
+| DN-W08 | DN-BE-07 | — | Webhook: 전용 보안 체인, 재조회 트리거로 대사 로직 재사용 | DN-W05 | 위조·중복 Webhook이 PG 조회 결과대로만 반영, 다른 경로의 보안 영향 없음([DN-D009](decisions.md#1-확정-결정)). 결정: DN-U08 | — | 대기 |
+| DN-W09 | DN-BE-08 | D-12 | BE 통합 검증: 승인·대사·Webhook 경합, 재시작 복구, 보안, Swagger 일치 | DN-W05~DN-W08 | 교차 시나리오 통과, regression-log 기록 | — | 대기 |
+
+기존 작업(broadcast 계획에서 넘어온 행, [broadcast PROGRESS](../broadcast/PROGRESS.md)):
 
 | ID | 작업 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- |
-| DN-W01 | 방송 연계: 중단 중 신규 후원 주문 차단, 방송 상세의 후원 영역 | 신규 주문 생성 때 broadcast 공개 상태 조회로 판정하고 이벤트 지연·유실과 관계없는 경쟁 정책을 둠([BC-D015](../broadcast/decisions.md#1-확정-결정)), 방송 삭제와 관계없이 후원 거래 데이터 보존([broadcast 원문](../broadcast/source-plan.md) B-05), 상세 후원 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정)) | — | 대기 |
+| DN-W01 | 방송 연계: 중단 중 신규 후원 주문 차단, 방송 상세의 후원 영역 | 신규 주문 생성 때 broadcast 공개 상태 조회로 판정하고 이벤트 지연·유실과 관계없는 경쟁 정책을 둠([BC-D015](../broadcast/decisions.md#1-확정-결정)), 방송 삭제와 관계없이 후원 거래 데이터 보존([broadcast 원문](../broadcast/source-plan.md) B-05), 상세 후원 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정)) | — | 대체(→DN-W03·DN-W07·DN-FE-03, [DN-D004](decisions.md#1-확정-결정)·[DN-D007](decisions.md#1-확정-결정)) |
+
+### Frontend (React)
+
+React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W##`을 받는다([FE-D091](../frontend/decisions.md#1-확정-결정) (2)). 상태 원본은
+[FE donation PROGRESS](../frontend/donation/PROGRESS.md)이고, 이 표는 계획(선행·완료 기준)과 FE-W 링크만 둔다. FE 문서 위치는 [FE-D197](../frontend/decisions.md#1-확정-결정).
+
+| 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
+| --- | --- | --- | --- | --- | --- | --- |
+| DN-FE-01 | D-05 | 후원 폼·주문 생성, 결제위젯 V2 결제 요청, 실패 시 결제 포기 보고 | DN-W03, RF-09 | 위젯 대역으로 주문 → 결제 요청 → 실패 보고 흐름 테스트 통과. 결정: DN-U09 | — | 대기 |
+| DN-FE-02 | — | 승인 결과 화면: 승인 호출, 완료·처리 중·실패 표시, 재진입 안전 | DN-W04, DN-FE-01 | 중복 진입에도 결과가 일관되고, 처리 중 → 최종 상태 전환 확인. 결정: DN-U09 | — | 대기 |
+| DN-FE-03 | D-09 | 방송 상세 후원 내역·합계 표시, 승인 뒤 갱신 | DN-W07, DN-FE-02 | 목록·합계·빈 상태·삭제 방송 처리 테스트 통과. 방송 상세 후원 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정), DN-W01 대체 몫). 결정: DN-U09 | — | 대기 |
+| DN-FE-04 | D-12 | 통합 E2E(위젯 대역): 주문 → 승인 → 내역·합계 → 채팅 후원 메시지, 실제 Toss·실기기 수동 회귀 | DN-W09, DN-FE-01~03, CH-W13(CH-BE-12), CH-FE-06 | E2E 통과, 수동 회귀 기록([DN-D016](decisions.md#1-확정-결정)), Donation 완료 판정 | — | 대기 |
 
 ## 2. 차단 요소
 
-- 미정 (결정 전)
+- 구현 Issue는 Refactoring RF-01~RF-09가 끝난 뒤 시작한다([DN-D001](decisions.md#1-확정-결정) (4)). RF 계획은 Issue 생성 전이라 저장소 문서에 없다.
+- Chat 쪽 선행: DN-W06(DN-BE-05) → chat CH-W13(CH-BE-12) → CH-FE-06 → DN-FE-04. Chat 구현은 Chat Issue가 맡는다([chat PROGRESS](../chat/PROGRESS.md) 2장).

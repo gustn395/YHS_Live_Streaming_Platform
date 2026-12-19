@@ -4,8 +4,64 @@
 
 ## 1. 요구사항과 합격 기준
 
-- 미정 (결정 전)
+"원문" 열은 [source-plan.md](source-plan.md) 원문 1의 기능 요구사항(D-xx)·8장 테스트 명세(DON-xx)·절 번호와 10장 완료 기준(10장-n은 n번째 문장)이다.
+"담당"은 구현·검증 책임 작업([PROGRESS.md](PROGRESS.md))이고 둘 이상이면 마지막이 최종 검증 책임이다. 합격 기준은 요구 수준으로 적고, 미결
+([decisions.md](decisions.md) 2장)에 달린 값(상태 코드·오류 코드·만료 시간·페이지 형식 등)은 결정한 Issue가 이 표에 더한다. FE 화면 합격 기준의 원본은
+[FE donation test-spec](../frontend/donation/test-spec.md)의 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)).
+외부 결제는 CI에서 대역만 쓰고 실제 Toss는 로컬 수동 회귀다([DN-D016](decisions.md#1-확정-결정)). 테스트 클래스 이름은 구현할 때 더한다.
+
+이 표는 추적이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적으며, 2026-12-19 기준 모든 행은 구현 전이라 **미실행**이다.
+
+| ID | 요구사항 | 합격 기준 | 원문 | 근거 | 담당 |
+| --- | --- | --- | --- | --- | --- |
+| DN-T001 | 후원 주문 생성 | 로그인 ACTIVE 회원이 LIVE 방송에 유효한 금액으로 주문하면 PENDING 주문이 저장되고, 수신자는 방송 소유자, `orderId`는 서버가 만든 UUID다 | D-01, DON-01 | [DN-D003](decisions.md#1-확정-결정), [DN-D004](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T002 | 비로그인 주문 거부 | 인증 없는 주문 생성은 401이고 주문이 생기지 않는다 | DON-02 | [G-D004](../policy.md#3-공통-결정-이력) | DN-W03 |
+| DN-T003 | LIVE가 아닌 방송 주문 거부 | READY·INTERRUPTED·ENDED·없거나 삭제된 방송에는 주문이 생기지 않는다. 판정은 생성 때 broadcast 공개 상태 조회다 | D-09, DON-03, DON-04 | [BC-D015](../broadcast/decisions.md#1-확정-결정), [DN-D004](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T004 | 금액·메시지·자격 검증 | 1,000원 미만·1,000,000원 초과·정수가 아닌 금액, 300자 초과 메시지, 본인 방송, 후원자 또는 수신자가 ACTIVE가 아닌 주문은 거부된다 | D-01, D-05 | [DN-D004](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T005 | 수신자 변조 방지 | 요청에 수신자 값을 넣어도 무시되고, 승인 때도 주문의 수신자가 유지된다 | D-05, DON-08 | [DN-D004](decisions.md#1-확정-결정) | DN-W03, DN-W04 |
+| DN-T006 | 주문 상태 조회 | 주문 소유자만 조회하고 다른 회원은 거부된다 | 4.1 | [DN-D005](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T007 | 결제 포기 보고 | PENDING 주문만 CANCELED가 되고, 다른 상태의 주문은 바뀌지 않는다 | 3.4, D-12 | [DN-D005](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T008 | 정상 승인 | Toss 승인 성공이면 주문 COMPLETED, 후원 1건, Outbox 1건이 한 트랜잭션으로 저장된다 | D-03, 3.3, DON-05 | [DN-D006](decisions.md#1-확정-결정) | DN-W04 |
+| DN-T009 | 금액 변조 거부 | 요청 금액이 주문 금액과 다르면 Toss를 호출하지 않고 거부한다. 승인 응답의 금액·orderId가 주문과 다르면 확정하지 않는다 | D-04, DON-06 | [DN-D006](decisions.md#1-확정-결정) | DN-W04 |
+| DN-T010 | 주문 변조 거부 | 다른 회원의 주문, 없는 주문, 종결 상태 주문의 승인 요청은 Toss를 호출하지 않고 거부된다 | DON-07 | [DN-D006](decisions.md#1-확정-결정) | DN-W04 |
+| DN-T011 | 중복 승인 멱등 | 같은 주문을 여러 번 승인 요청해도 후원은 1건만 확정되고 이미 확정된 주문은 기존 결과를 돌려준다 | D-06, DON-09 | [DN-D006](decisions.md#1-확정-결정) | DN-W04, DN-W09 |
+| DN-T012 | 동시 승인 | 같은 주문의 동시 승인 요청 중 선점한 하나만 Toss를 호출하고 후원은 1건만 확정된다 | D-06, DON-10 | [DN-D006](decisions.md#1-확정-결정) | DN-W04, DN-W09 |
+| DN-T013 | Toss 명확한 실패 | 명확한 실패 응답이면 주문은 FAILED이고 후원·Outbox는 저장되지 않는다 | DON-11 | [DN-D006](decisions.md#1-확정-결정) | DN-W04 |
+| DN-T014 | Toss 응답 불확실 | 타임아웃·5xx·연결 오류면 주문은 UNKNOWN이고 임의로 완료·실패를 정하지 않으며, 대사가 PG 조회로 확정한다 | D-11, DON-12 | [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정) | DN-W02, DN-W04, DN-W05 |
+| DN-T015 | 승인 뒤 DB 확정 실패 복구 | 승인 성공 뒤 확정 트랜잭션이 실패하면 주문은 APPROVING으로 남고, 대사가 같은 확정 로직으로 복구하며 중복 확정이 없다 | D-11, 5.4, DON-13 | [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정) | DN-W05, DN-W09 |
+| DN-T016 | 서버 재시작 복구 | 재시작 뒤 DB 상태만으로 미완료 주문(APPROVING·UNKNOWN)과 전달 대기 Outbox를 이어서 처리한다 | D-11, DON-19 | [DN-D008](decisions.md#1-확정-결정), [DN-D014](decisions.md#1-확정-결정) | DN-W05, DN-W06, DN-W09 |
+| DN-T017 | PENDING 만료 | 만료 시간이 지난 PENDING은 EXPIRED가 되고 Toss 승인을 호출하지 않는다 | 3.4 | [DN-D005](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T018 | 외부 전액 취소 | 완료된 결제가 Toss에서 전액 취소된 것을 감지하면 REFUNDED가 되고, 후원 행은 남으며 공개 내역·합계에서 빠진다 | D-08, D-12, 5.5, DON-18 | [DN-D010](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T019 | 외부 부분 취소 | 부분 취소된 거래를 정상 완료나 전액 환불로 판정하지 않는다. 처리 기준은 DN-U05 결정 때 더한다 | D-12 | [DN-D010](decisions.md#1-확정-결정), [DN-U05](decisions.md#2-미결) | DN-W05 |
+| DN-T020 | Toss 클라이언트 | 승인·조회를 서버 금액과 고정 Idempotency-Key로 호출하고 결과를 성공·명확한 실패·불확실로 분류한다. 시크릿 키는 환경변수로만 받고 로그·응답에 남지 않는다 | 1장, 5.1 | [DN-D002](decisions.md#1-확정-결정) | DN-W02 |
+| DN-T021 | 실제 Toss 테스트 결제 | 실제 테스트 키로 승인·조회와 결제위젯 결제를 로컬 수동 회귀로 실행해 기록한다(CI 아님) | 10장-1 | [DN-D016](decisions.md#1-확정-결정) | DN-W02, DN-FE-04 |
+| DN-T022 | 후원 목록 | 방송별 COMPLETED 후원만 페이지로 보이고 후원자 닉네임은 조회 시점의 값이다 | D-07, DON-14 | [DN-D015](decisions.md#1-확정-결정) | DN-W07 |
+| DN-T023 | 후원 합계 | COMPLETED 후원만 정수로 합산한 금액·건수이고 원본 거래와 일치한다(REFUNDED 제외) | D-08, DON-15, 10장-4 | [DN-D015](decisions.md#1-확정-결정) | DN-W07 |
+| DN-T024 | 삭제된 방송 | 삭제된 방송의 공개 내역·합계는 노출하지 않고 거래 데이터는 남는다 | B-05(broadcast) | [DN-D007](decisions.md#1-확정-결정) | DN-W07 |
+| DN-T025 | Outbox 전달 | 소비자 저장(생성됨·이미 있음) 확인 뒤 SENT로 표시하고, 예외면 PENDING을 유지해 재시도한다. 재전달해도 알림은 1건이다 | D-10, 7장, DON-16 | [DN-D011](decisions.md#1-확정-결정), [DN-D012](decisions.md#1-확정-결정) | DN-W06 |
+| DN-T026 | 재시도 기한·종결 | 기한은 Outbox 최초 생성 시각 기준 24시간이고 전달 직전·재시작 뒤에도 같다. 기한 초과·영구 거부는 FAILED와 사유로 끝나고 WARN 로그가 남는다 | 5.4 | [DN-D014](decisions.md#1-확정-결정) | DN-W06 |
+| DN-T027 | Chat 중복 이벤트 | 같은 후원 이벤트가 여러 번 전달돼도 채팅 후원 메시지는 1건이다(Chat 쪽 멱등은 CH-BE-12) | D-10, DON-17 | [DN-D012](decisions.md#1-확정-결정), [CH-U14](../chat/decisions.md#2-미결) | DN-W06 |
+| DN-T028 | 알림 실패 격리 | 전달 실패·FAILED가 주문·후원 상태를 바꾸지 않는다 | D-10 | [DN-D011](decisions.md#1-확정-결정) | DN-W06 |
+| DN-T029 | 모듈 경계 | Donation은 Chat을 참조하지 않고, 다른 모듈은 `donation.app.api`만 참조한다(모듈 경계 검사) | 6장 | [DN-D013](decisions.md#1-확정-결정), [G-D015](../policy.md#3-공통-결정-이력) | DN-W06 |
+| DN-T030 | Webhook 처리 | Webhook 입력값을 그대로 반영하지 않고 PG 조회 결과로만 상태를 바꾼다. 위조·중복·순서 역전 수신에도 결과가 같다 | 4.6, D-06, D-11 | [DN-D009](decisions.md#1-확정-결정) | DN-W08 |
+| DN-T031 | Webhook 보안 범위 | Donation 전용 보안 체인은 Webhook 경로 POST에만 적용되고 다른 경로의 인증·CSRF 규칙은 바뀌지 않는다 | 4.6 | [DN-D009](decisions.md#1-확정-결정) | DN-W08, DN-W09 |
+| DN-T032 | Swagger 계약 | 문서화된 결제 REST API가 실제 요청·응답·오류와 일치하고, Webhook은 공개 문서에 없다 | 4.6, DON-20, 10장-5 | [DN-D001](decisions.md#1-확정-결정) | DN-W03, DN-W04, DN-W07, DN-W09 |
+| DN-T033 | 승인·대사·Webhook 경합 | 같은 주문에 승인·대사·Webhook이 겹쳐도 후원은 1건만 확정된다 | 10장-2, 10장-3 | [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정) | DN-W09 |
+| DN-T034 | 민감정보·보존 | 카드번호 등 민감 결제정보를 저장하지 않고 거래 행을 물리 삭제하지 않는다 | 5.5 | [DN-D003](decisions.md#1-확정-결정) | DN-W03, DN-W04, DN-W09 |
+| DN-T035 | 후원 폼·결제위젯 화면 | [FE-T115](../frontend/donation/test-spec.md#1-요구사항과-합격-기준) | D-02 | [DN-D002](decisions.md#1-확정-결정) | DN-FE-01 |
+| DN-T036 | 승인 결과 화면 | [FE-T116](../frontend/donation/test-spec.md#1-요구사항과-합격-기준) | D-03 | [DN-D006](decisions.md#1-확정-결정) | DN-FE-02 |
+| DN-T037 | 후원 내역·합계 화면 | [FE-T117](../frontend/donation/test-spec.md#1-요구사항과-합격-기준) | D-07, D-08 | [DN-D015](decisions.md#1-확정-결정) | DN-FE-03 |
+| DN-T038 | 통합 E2E | [FE-T118](../frontend/donation/test-spec.md#1-요구사항과-합격-기준) | 10장-1~10장-4 | [DN-D016](decisions.md#1-확정-결정) | DN-FE-04 |
 
 ## 2. 집계
 
-- 해당 없음 (구현 전)
+2026-12-19 DN-W00(Issue #213) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+
+| 구분 | 수 |
+| --- | --- |
+| DN-T 전체 | 38 (BE 합격 기준 34, FE 추적 4) |
+| 실행 | 0 (모두 미실행, 구현 전) |
+| 원문 기능 요구사항 D-01~D-12 | 12/12 추적 |
+| 원문 테스트 명세 DON-01~DON-20 | 20/20 추적 |
+| 원문 10장 완료 기준 5문장 | 5/5 추적 |
+| 연결한 FE-T | 4 (FE-T115~FE-T118) |
