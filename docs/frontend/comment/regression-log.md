@@ -101,6 +101,9 @@ FE comment 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | 문서 검사 | 개인 하네스 `docs_lint.py`를 기준 커밋 2637a7b와 작업 트리에 각각 실행해 오류 목록 비교(도구 수정 없음) | 284 → 287. 늘어난 3건은 `docs/comment/PROGRESS.md` CM-FE-03 행의 FE-D195·FE-D196·FE-W35 "알 수 없는 접두어"로, 같은 행 형식의 CM-FE-01·02 행을 포함해 기준에 이미 224건 있는 유형이다(사용자 판정: 기존 형식 유지). 그 밖의 새 오류 0 |
 | main 병합 뒤(7bfd84d, origin/main 3388b4e #209) | 충돌은 `dbFixture.test.ts` import 한 줄(양쪽 함수 모두 가져오도록 해결). `dbFixture` 단위, typecheck·lint, 전체 Vitest, `npm run build` | 40건 통과, 오류 0 / 0, 112파일 2396건 통과, 성공 |
 | main 병합 뒤 로컬 E2E | 같은 조건·명령(Backend 변경 없어 같은 war) | **4건 통과(41.6s)**: E2E-17 11.9s, E2E-18 7.8s, E2E-19 10.5s, E2E-21 9.2s. HIBP 스텁 `ok=6 unexpected=0` |
+| Bot 리뷰 반영(CodeRabbit, 042236f 뒤) | E2E-17이 댓글 목록만 보고 채팅 보류를 켜 채팅 연결이 늦으면 CONNECTED까지 붙잡혀 구독·삭제 알림이 없다는 지적. 대상 방송 토픽 SUBSCRIBE의 `receipt`와 같은 `receipt-id`의 RECEIPT를 본 뒤(제한 10s) 보류를 켜도록 고침 | typecheck·`eslint e2e/broadcast.spec.ts` 오류 0 / 0 |
+| 지연 조건 전후 | 검증용 임시 변경으로 서버 CONNECTED를 3초 늦춰 `--grep "E2E-17"`(같은 실행 조건, 끝난 뒤 최종본 복원·파일 일치 확인) | 수정 전: **실패**(`보관한 채팅 삭제 알림` Expected > 0, Received 0, 10s 초과). 수정 후: **통과(9.3s)** |
+| 반영 뒤 로컬 E2E | 최종본 `--grep "E2E-17"` | **통과(5.3s)**. HIBP 스텁 `ok=3 unexpected=0`. E2E-18·19·21, 전체 Vitest, `npm run build`는 바뀌지 않은 코드라 다시 돌리지 않음(사용자 지시) |
 | 미실행 | — | 로컬 Full E2E, 병합 전 그 브랜치의 수동 실행(`workflow_dispatch`) FULL([FE-D195](decisions.md#1-확정-결정) (5)), GitHub CI |
 
 로그인 수는 늘지 않았다(E2E-17·18 각 1, E2E-19 2, 새 E2E 없음). 실행 환경은 [test-spec](../test-spec.md) 3장이다.

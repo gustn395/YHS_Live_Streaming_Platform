@@ -285,18 +285,39 @@ test('E2E-17 JSP 등록·수정·삭제가 React 상세에 반영되고 중복 �
   const broadcastPath = `/api/v1/broadcasts/${id}`;
   const isHeld = (url: URL) =>
     (url.pathname === broadcastPath || url.pathname.startsWith(`${broadcastPath}/`)) && !url.pathname.startsWith(commentsPath(id));
-  const chat: { holding: boolean; queued: Array<{ link: WebSocketRoute; frame: string | Buffer }> } = { holding: false, queued: [] };
+  // 보류는 대상 방송 토픽 구독이 확정된(RECEIPT) 뒤에 켠다. 그 전에 켜면 CONNECTED까지 붙잡혀 구독이 없고 삭제 알림도 오지 않는다
+  const chat: {
+    holding: boolean;
+    queued: Array<{ link: WebSocketRoute; frame: string | Buffer }>;
+    subscribeReceipt?: string;
+    receipts: string[];
+  } = { holding: false, queued: [], receipts: [] };
+  const stompCommand = (frame: string) => frame.split('\n')[0] ?? '';
+  const stompHeader = (frame: string, name: string) =>
+    frame.split('\n\n')[0]!.split('\n').find((line) => line.startsWith(`${name}:`))?.slice(name.length + 1);
   await viewer.routeWebSocket(
     (url) => url.pathname === '/ws/chat',
     (link) => {
       const server = link.connectToServer();
-      link.onMessage((frame) => server.send(frame));
+      link.onMessage((frame) => {
+        const text = String(frame);
+        if (stompCommand(text) === 'SUBSCRIBE' && stompHeader(text, 'destination') === `/topic/chat/${id}`) {
+          chat.subscribeReceipt = stompHeader(text, 'receipt');
+        }
+        server.send(frame);
+      });
       server.onMessage((frame) => {
-        if (chat.holding) chat.queued.push({ link, frame });
-        else link.send(frame);
+        if (chat.holding) {
+          chat.queued.push({ link, frame });
+          return;
+        }
+        const text = String(frame);
+        if (stompCommand(text) === 'RECEIPT') chat.receipts.push(stompHeader(text, 'receipt-id') ?? '');
+        link.send(frame);
       });
     },
   );
+  const topicSubscribed = () => chat.subscribeReceipt !== undefined && chat.receipts.includes(chat.subscribeReceipt);
   const deletedNotices = () => chat.queued.filter(({ frame }) => String(frame).includes('BROADCAST_DELETED')).length;
   try {
     await viewer.goto(`/broadcasts/${id}`);
@@ -305,6 +326,7 @@ test('E2E-17 JSP 등록·수정·삭제가 React 상세에 반영되고 중복 �
       if (route.request().method() === 'GET') await held;
       await route.continue().catch(() => undefined);
     });
+    await expect.poll(topicSubscribed, { message: '대상 방송 토픽 구독 RECEIPT', timeout: 10_000 }).toBe(true);
     chat.holding = true;
     const blocked = `${token} 삭제 뒤 쓴 댓글`;
     await commentRegion(viewer).getByRole('textbox', { name: '댓글 입력' }).fill(blocked);
