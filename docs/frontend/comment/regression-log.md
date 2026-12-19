@@ -99,6 +99,8 @@ FE comment 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | 자체 리뷰 반영 뒤 | 두 번째 페이지가 채팅 `BROADCAST_DELETED` 알림(FE-D163 (3))으로 먼저 화면을 끝낼 수 있어 그 알림도 POST 판정 뒤까지 보관하도록 E2E-17을 고침, 댓글 수 0건 단위 테스트 추가 | `dbFixture.test.ts` 31건 통과, typecheck·lint 오류 0, 전체 Vitest 112파일 2387건 통과, `npm run build` 성공 |
 | 로컬 E2E 재실행 | 같은 조건·명령 | **4건 통과(39.0s)**: E2E-17 9.7s, E2E-18 7.3s, E2E-19 9.6s, E2E-21 10.0s. 클릭 전에 삭제 알림이 실제로 와서 보관됐다(`보관한 채팅 삭제 알림` 단언 통과). HIBP 스텁 `ok=6 unexpected=0` |
 | 문서 검사 | 개인 하네스 `docs_lint.py`를 기준 커밋 2637a7b와 작업 트리에 각각 실행해 오류 목록 비교(도구 수정 없음) | 284 → 287. 늘어난 3건은 `docs/comment/PROGRESS.md` CM-FE-03 행의 FE-D195·FE-D196·FE-W35 "알 수 없는 접두어"로, 같은 행 형식의 CM-FE-01·02 행을 포함해 기준에 이미 224건 있는 유형이다(사용자 판정: 기존 형식 유지). 그 밖의 새 오류 0 |
+| main 병합 뒤(7bfd84d, origin/main 3388b4e #209) | 충돌은 `dbFixture.test.ts` import 한 줄(양쪽 함수 모두 가져오도록 해결). `dbFixture` 단위, typecheck·lint, 전체 Vitest, `npm run build` | 40건 통과, 오류 0 / 0, 112파일 2396건 통과, 성공 |
+| main 병합 뒤 로컬 E2E | 같은 조건·명령(Backend 변경 없어 같은 war) | **4건 통과(41.6s)**: E2E-17 11.9s, E2E-18 7.8s, E2E-19 10.5s, E2E-21 9.2s. HIBP 스텁 `ok=6 unexpected=0` |
 | 미실행 | — | 로컬 Full E2E, 병합 전 그 브랜치의 수동 실행(`workflow_dispatch`) FULL([FE-D195](decisions.md#1-확정-결정) (5)), GitHub CI |
 
 로그인 수는 늘지 않았다(E2E-17·18 각 1, E2E-19 2, 새 E2E 없음). 실행 환경은 [test-spec](../test-spec.md) 3장이다.
