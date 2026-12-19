@@ -11,7 +11,7 @@
 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)). 테스트 클래스 이름은 구현할 때 더한다.
 
 이 표는 추적(요구사항이 어느 작업·기준에 대응하는지)이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적으며, 2026-12-18 기준 CM-W02~CM-W07 담당분과
-CM-T031(CM-FE-01)·CM-T032(CM-FE-02)(결과는 [FE comment regression-log](../frontend/comment/regression-log.md))를 실행했고(2장) CM-T033(CM-FE-03)은 구현 전이라 **미실행**이다.
+CM-T031(CM-FE-01)·CM-T032(CM-FE-02)·CM-T033(CM-FE-03, 로컬 E2E. 결과는 [FE comment regression-log](../frontend/comment/regression-log.md))를 실행했다(2장).
 
 | ID | 요구사항 | 합격 기준 | 원문 | 근거 | 담당 |
 | --- | --- | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ CM-T031(CM-FE-01)·CM-T032(CM-FE-02)(결과는 [FE comment regression-log](../fr
 | 구분 | 수 |
 | --- | --- |
 | CM-T 전체 | 38 (BE 합격 기준 35, FE 추적 3) |
-| 실행 | 전부 37(CM-T001~T032·T034~T038), 미실행 1(CM-T033, CM-FE-03) |
+| 실행 | 전부 38(CM-T033은 로컬 E2E, 병합 전 수동 실행 FULL 미실행) |
 | 원문 기능 요구사항 CM-01~CM-07 | 7/7 추적 |
 | 원문 테스트 명세 CMT-01~CMT-17 | 17/17 추적 |
 | 원문 10장 완료 기준 4문장 | 4/4 추적 |

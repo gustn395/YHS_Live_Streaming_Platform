@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process';
  * - 불변식: DB CHECK(BC-D022)에 더해 활성 세션이 사용한 세션 이력에 있는지(BC-D059)와 시각을 확인한다. 시각 생성은 DB `now()`(트랜잭션 시작 시각), 마감 경과 확인은 `clock_timestamp()`(실제 현재 시각) 기준이고,
  *   INTERRUPTED 마감은 중단 시각 + 180초(BC-D010 도메인 상수와 같은 값)다. 유예를 늘리지 않고 Scheduler도 끄지 않는다.
  * 이 Fixture로 확인하는 것은 상태별 화면·응답 직렬화이고, 실제 Streaming 상태 전이 검증이 아니다(FE-D106 (4)).
+ * 같은 실행 도구·안전장치로 채팅 기록(E2E-21, FE-D153)과 댓글(Comment 독립 E2E 페이지 넘김, FE-D196)도 넣는다. SQL은 용도마다 따로 둔다.
  */
 export type FixtureState = 'LIVE' | 'INTERRUPTED' | 'ENDED';
 
@@ -202,6 +203,49 @@ END
 $fixture$;
 `;
 
+/** 댓글 Fixture 한 번에 넣을 수 있는 최대 건수. 목록 size 상한(CM-D014)과 같고, 페이지 넘김 확인(21건)에 충분하다. */
+export const MAX_FIXTURE_COMMENTS = 100;
+
+/**
+ * 댓글 준비(Comment 독립 E2E 페이지 넘김, FE-D196). 그 테스트가 만든 방송(미삭제·소유자 일치)에 댓글이 없을 때만, 소유자가 쓴
+ * `댓글 1`~`댓글 N`을 넣는다. 작성 시각은 1시간 전부터 1초 간격(번호가 클수록 최신)이라 최신순 결과가 정해지고, 이 뒤에 화면에서 쓴 댓글은
+ * 항상 더 최신이다. ID는 DB가 발급하고 version은 새 Entity와 같은 0이다. Chat Fixture의 SQL·함수는 쓰지 않는다.
+ */
+const COMMENT_SQL = `
+SELECT set_config('e2e.broadcast_id', :'broadcast_id', true),
+       set_config('e2e.author_id', :'author_id', true),
+       set_config('e2e.comment_count', :'comment_count', true);
+DO $fixture$
+DECLARE
+  b_id  bigint      := current_setting('e2e.broadcast_id')::bigint;
+  a_id  bigint      := current_setting('e2e.author_id')::bigint;
+  total integer     := current_setting('e2e.comment_count')::integer;
+  base  timestamptz := now() - interval '1 hour';
+  n     integer;
+BEGIN
+  IF current_database() <> 'yhs' THEN
+    RAISE EXCEPTION 'Fixture 대상이 E2E DB(yhs)가 아님: %', current_database();
+  END IF;
+  PERFORM 1 FROM broadcasts WHERE id = b_id AND owner_id = a_id AND deleted_at IS NULL;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Fixture 대상 방송 없음(미삭제·소유자 일치 방송이어야 함)';
+  END IF;
+  PERFORM 1 FROM comments WHERE broadcast_id = b_id;
+  IF FOUND THEN
+    RAISE EXCEPTION 'Fixture 대상 방송에 이미 댓글이 있음(예상 건수·정렬을 정할 수 없음)';
+  END IF;
+  FOR i IN 1..total LOOP
+    INSERT INTO comments (broadcast_id, author_id, content, version, created_at, updated_at)
+    VALUES (b_id, a_id, '댓글 ' || i, 0, base + make_interval(secs => i), base + make_interval(secs => i));
+  END LOOP;
+  SELECT count(*) INTO n FROM comments WHERE broadcast_id = b_id AND deleted_at IS NULL;
+  IF n <> total THEN
+    RAISE EXCEPTION 'Fixture 사후 확인 실패: 댓글 % 건(기대 %)', n, total;
+  END IF;
+END
+$fixture$;
+`;
+
 function assertSafeId(name: string, value: number): void {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`Fixture 입력 오류: ${name}는 양의 안전 정수여야 합니다`);
@@ -318,6 +362,24 @@ export async function insertChatHistory(
   );
 }
 
+/** 그 테스트가 만든 방송(댓글 없음)에 소유자가 쓴 댓글(`댓글 1`~`댓글 N`, 번호가 클수록 최신)을 넣는다. N은 1~MAX_FIXTURE_COMMENTS. */
+export async function insertComments(
+  target: { broadcastId: number; authorId: number; count: number },
+  run: DockerRunner = runDocker,
+): Promise<void> {
+  assertSafeId('방송 ID', target.broadcastId);
+  assertSafeId('회원 ID', target.authorId);
+  assertSafeId('댓글 수', target.count);
+  if (target.count > MAX_FIXTURE_COMMENTS) {
+    throw new Error(`Fixture 입력 오류: 댓글 수는 ${MAX_FIXTURE_COMMENTS}건 이하여야 합니다`);
+  }
+  await runFixtureSql(
+    COMMENT_SQL,
+    { broadcast_id: String(target.broadcastId), author_id: String(target.authorId), comment_count: String(target.count) },
+    run,
+  );
+}
+
 /** 확인한 E2E DB에서 상수 SQL을 한 트랜잭션으로 실행한다. 값은 psql 변수로만 넘긴다. */
 async function runFixtureSql(sql: string, variables: Record<string, string>, run: DockerRunner): Promise<void> {
   const containerId = await verifiedE2eDatabaseContainerId(run);
@@ -348,7 +410,7 @@ async function runFixtureSql(sql: string, variables: Record<string, string>, run
  */
 function unknownOutcome(cause: string): Error {
   return new Error(
-    `Fixture 결과 불명${cause}. Fixture 변경(방송 상태·세션 이력 또는 채팅 기록)이 이미 커밋됐을 수 있습니다. ` +
+    `Fixture 결과 불명${cause}. Fixture 변경(방송 상태·세션 이력, 채팅 기록 또는 댓글)이 이미 커밋됐을 수 있습니다. ` +
       `E2E 스택을 초기화한 뒤(\`docker compose -p ${COMPOSE_PROJECT} -f infrastructure/docker/e2e/compose.yml down -v\`, test-spec 3장) 다시 실행하세요.`,
   );
 }
