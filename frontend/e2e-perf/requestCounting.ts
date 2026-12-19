@@ -7,6 +7,8 @@ import type { Page } from '@playwright/test';
  * RF-01 FE 요청 횟수 기준선의 공용 집계(RF-D011 (3), RF-D015 (1), RF-D016). 모든 시나리오가 실제 Backend(측정 서버)에 붙는다.
  * - Backend: `./gradlew :app:perfBaseline --args="--serve=초 --server-env=CHAT_WEBSOCKET_ALLOWED_ORIGINS=http://127.0.0.1:4174"`가
  *   시드한 서버. 출력 `##perfload-serving`의 app·broadcast 값을 환경변수로 넘긴다. 기본값은 없다(어느 서버에 붙는지 모르면 건너뛴다).
+ *   호스트 이름이 SMTP 인사에 맞지 않는 PC는 `--server-env=SPRING_MAIL_PROPERTIES_MAIL_SMTP_LOCALHOST=localhost`와
+ *   `--server-env=SPRING_MAIL_PROPERTIES_MAIL_HOST=localhost`를 더한다. `--server-env`는 허용 목록의 키만 받는다(PerfBaselineMain.serverEnv).
  *   - FRONTEND_API_PROXY_TARGET=http://127.0.0.1:<app>: `vite preview`가 `/api`·`/ws/chat`을 넘길 곳(vite.config.ts 프록시)
  *   - PERF_BROADCAST_ID: 대상 LIVE 방송
  * 세는 단위는 화면이 보낸 요청(메서드 + 경로, 숫자 ID는 {id})이다. 재생(WHEP)은 미디어 서버가 없다.

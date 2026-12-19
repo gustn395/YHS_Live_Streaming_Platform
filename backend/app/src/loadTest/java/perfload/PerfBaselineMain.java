@@ -29,7 +29,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.testcontainers.containers.GenericContainer;
@@ -45,10 +47,21 @@ import org.testcontainers.containers.GenericContainer;
  * </ul>
  *
  * <p>실행: {@code ./gradlew :app:perfBaseline --args="--warmup=50 --measure=300"}. {@code --serve=초}는 측정 없이 서버만 띄워 둔다(노출
- * 경계 실측용, 포트는 표준 출력의 {@code ##perfload-serving} 줄). 서버 환경을 덧붙일 때는
- * {@code --server-env=KEY=VALUE}(여러 번). 보고서는 {@code app/build/perf/}에 남는다.
+ * 경계 실측·FE 측정용, 포트는 표준 출력의 {@code ##perfload-serving} 줄). 서버 환경을 덧붙일 때는
+ * {@code --server-env=KEY=VALUE}(여러 번, 허용 목록만, {@link #serverEnv}). 보고서는 {@code app/build/perf/}에 남는다.
  */
 public final class PerfBaselineMain {
+
+    /*
+     * {@code --server-env}로 덧붙일 수 있는 서버 환경(RF-D017 (3)). 관리 포트·DB·Redis·SMTP·프로파일처럼 측정 격리를 정하는 설정은
+     * 두 목록에 없으므로 덮어쓸 수 없다. 서버를 띄우기 전에 거부한다. 키는 대소문자까지 정확히 같아야 한다.
+     */
+    /** 값을 제한하지 않는 키. */
+    private static final Set<String> SERVER_ENV_ANY_VALUE = Set.of("CHAT_WEBSOCKET_ALLOWED_ORIGINS");
+    /** 정해진 값만 받는 키: 이 PC의 SMTP 인사·Message-ID용 호스트 이름. 발송 대상(SPRING_MAIL_HOST·PORT)은 바꾸지 못한다. */
+    private static final Map<String, String> SERVER_ENV_FIXED_VALUE = Map.of(
+            "SPRING_MAIL_PROPERTIES_MAIL_SMTP_LOCALHOST", "localhost",
+            "SPRING_MAIL_PROPERTIES_MAIL_HOST", "localhost");
 
     private static final String MAILPIT_IMAGE = "axllent/mailpit:v1.21.0";
     private static final String PASSWORD = "perf-baseline-password-01";
@@ -68,6 +81,9 @@ public final class PerfBaselineMain {
     private static final Pattern MAIL_ID = Pattern.compile("\"ID\":\"([^\"]+)\"");
     private static final Pattern COMMAND_STAT = Pattern.compile("cmdstat_([\\w|]+):calls=(\\d+),usec=\\d+,usec_per_call=([0-9.]+)");
     private static final Pattern MEASUREMENT = Pattern.compile("\"statistic\":\"(\\w+)\",\"value\":([-0-9.Ee+]+)");
+
+    /** Mailpit·관리 포트 요청의 응답 제한 시간. 넘으면 예외로 측정을 끝내고 서버·컨테이너를 정리한다. */
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final StringBuilder report = new StringBuilder();
@@ -101,13 +117,36 @@ public final class PerfBaselineMain {
             } else if (arg.startsWith("--heap=")) {
                 heap = arg.substring(7);
             } else if (arg.startsWith("--server-env=")) {
-                String[] pair = arg.substring(13).split("=", 2);
-                extraEnv.put(pair[0], pair[1]);
+                Map.Entry<String, String> pair = serverEnv(arg.substring(13));
+                extraEnv.put(pair.getKey(), pair.getValue());
             } else {
                 throw new IllegalArgumentException("알 수 없는 인자: " + arg);
             }
         }
         new PerfBaselineMain(warmup, measure, serveSeconds).run(heap, extraEnv);
+    }
+
+    static Map.Entry<String, String> serverEnv(String pair) {
+        int equals = pair.indexOf('=');
+        if (equals <= 0) {
+            throw new IllegalArgumentException("--server-env는 KEY=VALUE 형식이어야 한다: " + pair);
+        }
+        String key = pair.substring(0, equals);
+        String value = pair.substring(equals + 1);
+        if (SERVER_ENV_ANY_VALUE.contains(key)) {
+            return Map.entry(key, value);
+        }
+        String fixed = SERVER_ENV_FIXED_VALUE.get(key);
+        if (fixed == null) {
+            Set<String> allowed = new TreeSet<>(SERVER_ENV_ANY_VALUE);
+            allowed.addAll(SERVER_ENV_FIXED_VALUE.keySet());
+            throw new IllegalArgumentException("--server-env로 바꿀 수 없는 설정이다(허용: "
+                    + String.join(", ", allowed) + "): " + key);
+        }
+        if (!fixed.equals(value)) {
+            throw new IllegalArgumentException("--server-env " + key + "는 " + fixed + "만 받는다");
+        }
+        return Map.entry(key, value);
     }
 
     private void run(String heap, Map<String, String> extraEnv) throws Exception {
@@ -260,7 +299,7 @@ public final class PerfBaselineMain {
             // 로그인마다 처음 온 방문자(CSRF 쿠키만)로 시작한다. 이전 로그인 쿠키가 있으면 이전 세션 정리가 측정에 섞인다
             cookies = new HashMap<>(visitor);
             String username = seed.loginUsers().get(user++);
-            List<String> before = mailIds(username);
+            List<String> before = mailIds(username, REQUEST_TIMEOUT);
             if (sampled) {
                 server.command("stats-reset");
             }
@@ -475,10 +514,10 @@ public final class PerfBaselineMain {
 
     // ---- Mailpit ----
 
-    private List<String> mailIds(String username) throws Exception {
+    private List<String> mailIds(String username, Duration timeout) throws Exception {
         String query = URLEncoder.encode("to:\"" + username + "@example.com\"", StandardCharsets.UTF_8);
-        String body = http.send(HttpRequest.newBuilder(URI.create(mailpitApi + "/api/v1/search?query=" + query)).build(),
-                HttpResponse.BodyHandlers.ofString()).body();
+        String body = http.send(HttpRequest.newBuilder(URI.create(mailpitApi + "/api/v1/search?query=" + query))
+                .timeout(timeout).build(), HttpResponse.BodyHandlers.ofString()).body();
         List<String> ids = new ArrayList<>();
         Matcher matcher = MAIL_ID.matcher(body);
         while (matcher.find()) {
@@ -487,13 +526,20 @@ public final class PerfBaselineMain {
         return ids;
     }
 
+    /** 요청 제한 시간: 기본값과 마감까지 남은 시간(최소 1ms) 중 짧은 것. */
+    private static Duration timeoutUntil(long deadlineNanos) {
+        Duration left = Duration.ofNanos(Math.max(deadlineNanos - System.nanoTime(), Duration.ofMillis(1).toNanos()));
+        return left.compareTo(REQUEST_TIMEOUT) < 0 ? left : REQUEST_TIMEOUT;
+    }
+
     private String waitForOtp(String username, List<String> before) throws Exception {
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
         while (System.nanoTime() < deadline) {
-            for (String id : mailIds(username)) {
+            // 검색·본문 조회 모두 OTP 대기 마감을 넘기지 않는다
+            for (String id : mailIds(username, timeoutUntil(deadline))) {
                 if (!before.contains(id)) {
                     String text = http.send(HttpRequest.newBuilder(URI.create(mailpitApi + "/api/v1/message/" + id))
-                            .build(), HttpResponse.BodyHandlers.ofString()).body();
+                            .timeout(timeoutUntil(deadline)).build(), HttpResponse.BodyHandlers.ofString()).body();
                     Matcher otp = OTP_LINE.matcher(text);
                     if (!otp.find()) {
                         throw new IllegalStateException("OTP 메일 본문에서 인증 번호를 찾지 못했다");
@@ -512,26 +558,44 @@ public final class PerfBaselineMain {
     private Map<String, Double> metric(String name) throws Exception {
         HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"
                         + server.managementPort() + "/actuator/metrics/" + name))
+                .timeout(REQUEST_TIMEOUT)
                 .header("Cookie", AuthCookieNames.ACCESS_TOKEN + "=" + accessToken).build(),
                 HttpResponse.BodyHandlers.ofString());
-        Map<String, Double> values = new TreeMap<>();
-        if (response.statusCode() != 200) {
-            return values;
+        return measurements(name, response.statusCode(), response.body());
+    }
+
+    /** 지표 응답의 통계 값. 정상 응답이 아니면 측정 실패다(0으로 바꾸지 않는다, RF-D017 (1)). */
+    static Map<String, Double> measurements(String name, int status, String body) {
+        if (status != 200) {
+            throw new IllegalStateException("관리 포트 지표를 읽지 못했다: " + name + " 상태 " + status);
         }
-        Matcher matcher = MEASUREMENT.matcher(response.body());
+        Map<String, Double> values = new TreeMap<>();
+        Matcher matcher = MEASUREMENT.matcher(body);
         while (matcher.find()) {
             values.put(matcher.group(1), Double.parseDouble(matcher.group(2)));
         }
         return values;
     }
 
+    /** 필수 통계 값. 없으면 측정 실패다. */
+    static double required(Map<String, Double> values, String name, String statistic) {
+        Double value = values.get(statistic);
+        if (value == null) {
+            throw new IllegalStateException("관리 포트 지표에 필수 통계가 없다: " + name + " " + statistic);
+        }
+        return value;
+    }
+
     private Snapshot hikari() throws Exception {
-        Map<String, Double> acquire = metric("hikaricp.connections.acquire");
-        Map<String, Double> usage = metric("hikaricp.connections.usage");
-        return new Snapshot(acquire.getOrDefault("COUNT", 0.0), acquire.getOrDefault("TOTAL_TIME", 0.0),
-                usage.getOrDefault("COUNT", 0.0), usage.getOrDefault("TOTAL_TIME", 0.0),
-                metric("hikaricp.connections.pending").getOrDefault("VALUE", -1.0),
-                metric("hikaricp.connections.max").getOrDefault("VALUE", -1.0));
+        String acquire = "hikaricp.connections.acquire";
+        String usage = "hikaricp.connections.usage";
+        String pending = "hikaricp.connections.pending";
+        String max = "hikaricp.connections.max";
+        Map<String, Double> acquired = metric(acquire);
+        Map<String, Double> used = metric(usage);
+        return new Snapshot(required(acquired, acquire, "COUNT"), required(acquired, acquire, "TOTAL_TIME"),
+                required(used, usage, "COUNT"), required(used, usage, "TOTAL_TIME"),
+                required(metric(pending), pending, "VALUE"), required(metric(max), max, "VALUE"));
     }
 
     /** {@code INFO commandstats}의 명령별 호출 수와 서버 처리 시간(요청당 평균). 명령 이름은 Redis 표기 그대로다. */

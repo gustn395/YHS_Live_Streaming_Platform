@@ -5,6 +5,7 @@ import { CONNECTED_KEY, countRequests, env, missingEnv, record } from './request
  * RF-01 FE 요청 횟수 기준선 — 로그인 상태 댓글 쓰기(RF-D015 (1)). 대역 응답 없이 실제 Backend와 정상 인증 세션으로 잰다.
  * - Backend: 비로그인 시나리오와 같은 측정 서버(실행 방법·FRONTEND_API_PROXY_TARGET·PERF_BROADCAST_ID는 requestCounting.ts). 더해서
  *   PERF_MAILPIT_URL(OTP 메일 읽기), PERF_LOGIN_USERNAME·PERF_LOGIN_PASSWORD(시드 계정)가 필요하다. 기본값은 없다.
+ *   같은 계정으로 60초 안에 다시 로그인하면 OTP 재발급 간격(MB-D015)에 걸려 429다. 연달아 실행할 때는 시드 계정(perf_login_01~31)을 바꾼다.
  * - 로그인은 화면에서 일반 로그인 → 이메일 OTP로 한다(OTP·요청 제한·세션 정책을 그대로 거친다). 로그인 요청은 세지 않고,
  *   로그인이 끝난 뒤 방송 상세에 새로 들어가는 순간부터 센다. 탭은 활성(visible)을 확인한다. 재생(WHEP)은 미디어 서버가 없다.
  */
@@ -49,7 +50,11 @@ test('로그인 상태 방송 상세(LIVE): 댓글 작성 → 수정 → 삭제 
   await page.getByLabel('아이디').fill(username);
   await page.getByLabel('비밀번호', { exact: true }).fill(env('PERF_LOGIN_PASSWORD'));
   const before = await mailIds(email);
+  const loginResponse = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === '/api/v1/auth/login' && r.request().method() === 'POST',
+  );
   await page.getByRole('button', { name: '로그인', exact: true }).click();
+  expect((await loginResponse).status(), '로그인 응답(429면 같은 계정의 OTP 재발급 간격 60초 안)').toBe(200);
   await expect(page.getByRole('heading', { name: '인증 번호 확인' })).toBeVisible();
   await page.getByLabel('인증 번호').fill(await waitForNewOtp(email, before));
   await page.getByRole('button', { name: '확인', exact: true }).click();

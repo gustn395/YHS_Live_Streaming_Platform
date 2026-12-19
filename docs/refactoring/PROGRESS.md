@@ -4,8 +4,8 @@
 
 ## 1. 작업 상태
 
-Issue 구성·순서는 [RF-D002](decisions.md#1-확정-결정), ID 표기는 [RF-D004](decisions.md#1-확정-결정)(작업 ID와 Issue 코드를 한 행에 함께 쓴다)다.
-"선행"은 그 Issue를 시작하기 전에 main에 있어야 하는 작업이다. 완료 기준이 이 영역의 합격 기준이고, 실행 결과는
+Issue 구성·권장 순서는 [RF-D002](decisions.md#1-확정-결정)(권장 순서와 필수 선행의 구분은 [RF-D017](decisions.md#1-확정-결정) (2)), ID 표기는 [RF-D004](decisions.md#1-확정-결정)(작업 ID와 Issue 코드를 한 행에 함께 쓴다)다.
+"선행"은 그 Issue를 시작하기 전에 main에 있어야 하는 필수 선행 작업이다. 완료 기준이 이 영역의 합격 기준이고, 실행 결과는
 [regression-log.md](regression-log.md)에 적는다. 모듈 정책·계약이 바뀌면 그 모듈 문서에 기록한다([RF-D001](decisions.md#1-확정-결정) (7)).
 
 | ID | Issue 코드 | 작업 | 대상 | 선행 | 완료 기준 | Issue | 상태 |

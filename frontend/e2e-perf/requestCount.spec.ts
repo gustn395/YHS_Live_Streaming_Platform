@@ -1,7 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { CONNECTED_KEY, OUT_FILE, countRequests, env, missingEnv, record } from './requestCounting';
+import { CONNECTED_KEY, countRequests, env, missingEnv, record } from './requestCounting';
 
 /**
  * RF-01 FE 요청 횟수 기준선 — 비로그인 시나리오(RF-D011 (3), RF-D016). RF-06(Query 전환) 전후를 같은 조건으로 비교하려고 조건을 고정한다.
@@ -27,11 +25,6 @@ const commentsResponse = (page: Page, pageIndex: number) =>
       (url.searchParams.get('page') ?? '0') === String(pageIndex)
     );
   });
-
-test.beforeAll(() => {
-  mkdirSync(path.dirname(OUT_FILE), { recursive: true });
-  writeFileSync(OUT_FILE, `# RF-01 FE 요청 횟수 기준선\n\n- 실행 시각: ${new Date().toISOString()}\n\n`);
-});
 
 test.beforeEach(() => {
   test.skip(missing.length > 0, `실제 Backend 측정 환경변수가 없습니다: ${missing.join(', ')}`);
