@@ -6,15 +6,46 @@
 
 - 역할 원문: [backend/README.md 5장](../../backend/README.md#5-모듈과-패키지-규칙)의 `donation/` 항목과
   [modules/donation/build.gradle.kts](../../backend/modules/donation/build.gradle.kts) 주석(후원: 후원 요청·결제(TossPayments)·내역).
+- 소유: 후원 주문, 결제 승인·대사, 확정 후원 내역·합계, 후원 확정 이벤트의 Outbox와 전달기([source-plan.md](source-plan.md) 원문 1의 6장,
+  [DN-D011](decisions.md#1-확정-결정)).
+- 소유하지 않음: 회원 인증(member·global), 방송 상태(broadcast), 채팅 메시지(chat), Toss 내부 결제 처리.
 
 ## 2. 액터
 
-- 미정 (결정 전)
+| 액터 | 설명 |
+| --- | --- |
+| 후원자 | 로그인한 ACTIVE 회원. LIVE 방송에 후원 주문을 만들고 결제한다([DN-D004](decisions.md#1-확정-결정)) |
+| 수신자 | 방송 소유자. 주문 생성 때 서버가 정한다 |
+| 시청자 | 비로그인 포함. 방송별 공개 후원 내역·합계를 본다([DN-D015](decisions.md#1-확정-결정)) |
+| Toss Payments | 외부 PG. 결제위젯 인증, 승인·조회 API, Webhook 발신([DN-D002](decisions.md#1-확정-결정)) |
+| 대사 스케줄러 | 불확실·미완료 거래를 PG 조회로 확정하는 서버 작업([DN-D008](decisions.md#1-확정-결정)) |
+| Outbox 전달기 | 후원 확정 이벤트를 Chat 소비 포트로 전달하는 서버 작업([DN-D011](decisions.md#1-확정-결정)) |
 
 ## 3. 유스케이스
 
-- 미정 (결정 전)
+| 유스케이스 | 액터 | 결정 | 작업 |
+| --- | --- | --- | --- |
+| 후원 주문 생성 | 후원자 | [DN-D003](decisions.md#1-확정-결정), [DN-D004](decisions.md#1-확정-결정) | DN-BE-02 |
+| 주문 상태 조회 | 후원자(주문 소유자) | [DN-D005](decisions.md#1-확정-결정) | DN-BE-02 |
+| 결제 포기 보고(→ CANCELED) | 후원자 | [DN-D005](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정) | DN-BE-02 |
+| 결제 승인 | 후원자 | [DN-D006](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정) | DN-BE-03 |
+| 거래 대사(만료·UNKNOWN 확정·외부 취소 감지) | 대사 스케줄러 | [DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정) | DN-BE-04 |
+| 후원 확정 이벤트 전달 | Outbox 전달기 | [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정) | DN-BE-05 |
+| 방송별 후원 내역·합계 조회 | 시청자 | [DN-D015](decisions.md#1-확정-결정) | DN-BE-06 |
+| Webhook 수신(재조회 트리거) | Toss Payments | [DN-D009](decisions.md#1-확정-결정) | DN-BE-07 |
 
 ## 4. 모듈 용어
 
-- 미정 (결정 전)
+두 모듈 이상이 쓰는 용어는 [GLOSSARY.md](../GLOSSARY.md)에 둔다. 아래는 donation 안에서만 쓰는 용어다.
+
+| 용어 | 뜻 |
+| --- | --- |
+| 후원 주문 (`donation_orders`) | 결제 전에 서버가 금액·수신자·방송을 확정해 둔 주문. 외부 식별자는 `orderId`([DN-D003](decisions.md#1-확정-결정)) |
+| 후원 (`donations`) | 승인이 확정된 후원. 주문당 최대 1건 |
+| 주문 상태 | PENDING·APPROVING·COMPLETED·FAILED·CANCELED·EXPIRED·UNKNOWN·REFUNDED([DN-D005](decisions.md#1-확정-결정)) |
+| 승인 선점 | PENDING → APPROVING 조건부 전이. 선점한 요청만 Toss 승인을 호출한다([DN-D006](decisions.md#1-확정-결정)) |
+| 후원 확정 로직 | 주문 COMPLETED·후원 저장·Outbox 저장을 한 트랜잭션에서 하는 단일 로직. 정상 승인과 대사가 함께 쓴다 |
+| 대사 | PG 조회 결과로 서버 주문 상태를 맞추는 작업. 상태 이름이 아니다(원문 RECONCILING, [DN-D005](decisions.md#1-확정-결정)) |
+| Outbox 행 상태 | PENDING(전달 대기·재시도)·SENT(Chat 저장 또는 기존 처리 확인)·FAILED(재시도 종결, 사유로 기한 초과·영구 거부 구분)([DN-D012](decisions.md#1-확정-결정), [DN-D014](decisions.md#1-확정-결정)) |
+| 결제 포기 | 결제위젯에서 사용자가 결제를 끝내지 않은 것. 주문은 CANCELED |
+| 외부 취소 | Toss 쪽(개발자센터 등)에서 일어난 결제 취소. 전액이면 REFUNDED, 부분이면 [DN-U05](decisions.md#2-미결) |

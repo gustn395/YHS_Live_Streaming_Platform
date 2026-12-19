@@ -36,7 +36,7 @@
 
 | 필요 | 담당 | 시점 | 상태 |
 | --- | --- | --- | --- |
-| `DonationCompletedEvent` 공개 계약 | Donation | CH-BE-12 착수 전 | 없음(Donation 미구현, [PROGRESS.md](PROGRESS.md) 2장 차단 요소) |
+| `DonationCompletedEvent` 공개 계약 | Donation | CH-BE-12 착수 전 | 없음(Donation 미구현, [PROGRESS.md](PROGRESS.md) 2장 차단 요소). 형태는 Donation이 `donation.app.api`에 정의하고 Chat이 구현하는 소비 포트([DN-D013](../donation/decisions.md#1-확정-결정)), 만들 작업은 donation DN-W06 |
 | 실기기 Caddy 허용 목록에 WebSocket 경로 라우팅 추가(기존 접속 경로, Chat 전용 인프라 없음) | 변경은 Chat(CH-BE-03), 설정 파일은 Streaming 인프라(`infrastructure/caddy/Caddyfile.device`, streaming Issue #134 작업이 PR #137로 main 병합) | CH-BE-03 | 반영(#149, PR #152): `/ws/chat` 하나만 Spring으로, smoke에 Upgrade·CONNECT 검사([CH-D019](decisions.md#1-확정-결정)) |
 | global 인증 결과 details에 검증된 토큰 만료 시각 추가(`AuthenticatedMember` 불변) | 결정은 공통([G-D023](../policy.md#3-공통-결정-이력)), 변경은 Chat(CH-BE-03), 파일은 global 인증 필터 | CH-BE-03 | 반영(#149, PR #152): `AccessTokenExpiry` |
 | 클라이언트 IP 판정 공개 계약 | 결정·변경은 Chat(CH-BE-13), 파일은 `member.app.api`([MB-D053](../member/decisions.md#1-확정-결정)) | CH-BE-13 | 반영(#180): `ClientIpApi` |
