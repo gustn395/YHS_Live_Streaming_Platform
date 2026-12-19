@@ -74,6 +74,23 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
 | 구독 제한 ERROR | 일반 실패로 재연결, 같은 code의 개인 전송 오류는 연결 유지 | [FE-D174](decisions.md#1-확정-결정) |
 | 검증 | Vitest + E2E-23 확장 + heartbeat 단절 실측 | [FE-D175](decisions.md#1-확정-결정) |
 
+### 1.6 Chat 통합 E2E (CH-FE-05)
+
+제품 코드와 Backend 계약은 바꾸지 않는다. 기존 E2E-22·23을 확장한다(구현은 2.6, Issue #209). 실제 기기 연결은 [CH-D068](../../chat/decisions.md#1-확정-결정).
+
+| 구성 | 설계 | 근거 |
+| --- | --- | --- |
+| E2E 구성 | 새 E2E·새 로그인 없음, 기존 검증 유지, 모바일은 비로그인 context의 기기 에뮬레이션 | [FE-D192](decisions.md#1-확정-결정) |
+| 방송 중단·종료 | 이미 시작한 방송을 도메인 전이와 같은 열 규칙의 SQL Fixture로 INTERRUPTED → ENDED, 화면은 상태 polling으로 반영 | [FE-D193](decisions.md#1-확정-결정) |
+| 도배 방지 | 같은 회원의 테스트용 STOMP 연결로 긴 창 소진 뒤 제품 화면 전송 거부 | [FE-D194](decisions.md#1-확정-결정) |
+
+도배 방지의 시간 경계([FE-D194](decisions.md#1-확정-결정) (3), 기본값 짧은 창 1초 2회·긴 창 10초 10회 기준):
+
+1. 같은 회원의 직전 전송 뒤 10.5초가 지난 뒤 시작해, 긴 창에 이번 소진 전송만 남게 한다.
+2. 테스트용 연결은 개인 오류 큐와 Topic을 구독하고 Topic 구독의 RECEIPT를 받은 뒤 보낸다. 한 건씩 결과(Topic의 자기 메시지 = 저장·차감, 개인 오류 = 거부, 5초 무응답)를 확인한 뒤 다음을 보내고, 2건마다 1.1초를 쉬어 짧은 창에 닿지 않게 한다. 성공·실패와 관계없이 DISCONNECT 뒤 소켓을 닫는다.
+3. 결과가 저장 10건 뒤 `COMMON_TOO_MANY_REQUESTS` 거부 1건이 아니면 긴 창 차감과 다르므로 판정 불가로 실패한다([CH-D026](../../chat/decisions.md#1-확정-결정) (2): 모든 전송이 유효·LIVE·서로 다른 `clientMessageId`라 통과한 요청은 모두 저장·차감된다). 저장은 기록 조회로 대조한다.
+4. 첫 소진 전송부터 제품 화면이 제한 오류를 받기까지 9초를 넘으면 첫 기록이 창에서 빠질 수 있으므로 판정 불가로 실패한다.
+
 ## 2. As-Is
 
 ### 2.1 통신 기반 (CH-FE-01 #154)
@@ -164,6 +181,13 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
 - 멈춤 안내([FE-D173](decisions.md#1-확정-결정)): `ChatConnectionView`의 `stopped`에 `connectFailed`이 있다. 마지막 시도가 `connect-failed`로 끝났을 때만 `true`이고, 패널이 같은 안내 영역의 멈춤 문구 뒤에 가능한 원인을 더한다. 값이 `stopped` 상태에만 있어 새 시도나 연결 성공 뒤에 남지 않는다.
 - 구독 제한([FE-D174](decisions.md#1-확정-결정)): STOMP ERROR `COMMON_TOO_MANY_REQUESTS`는 별도 처리 없이 일반 실패로 세고, 개인 오류 큐의 같은 code는 전송 안내로만 쓴다.
 - heartbeat: 실제 서버와 양방향 10초로 협상한다(E2E-23). 한 방향이 멈췄을 때의 감지는 방향별 1회 실측했고 CI가 계속 확인하지는 않는다([FE-D175](decisions.md#1-확정-결정), [regression-log](regression-log.md)).
+
+### 2.6 Chat 통합 E2E (CH-FE-05 #209)
+
+- `e2e/chat.spec.ts`: `exhaustSendLimit`(1.6절 시간 경계의 2~3)와 `historyContents`(기록 조회 최대 100건)를 더했다. E2E-22는 비로그인 모바일 context(`devices['Pixel 7']`)로 작성·삭제 수신, 공백 없는 300자 본문의 패널·목록 가로 넘침 0, 전송 제한, 모바일 스크롤과 새 메시지 버튼을 본다. E2E-23은 끝에서 INTERRUPTED(입력 막힘, 연결·기록 유지)와 ENDED(연결 정리, 접속자 수 숨김, 새로고침 뒤 REST 기록만)를 본다.
+- 같은 페이지에서 따로 연 STOMP 소켓(`sendChat`·`exhaustSendLimit`)이 프레임 기록기의 마지막 소켓을 바꾸므로, 연결 유지 판정은 제품 화면의 소켓을 미리 잡아 둔다.
+- `e2e/support/dbFixture.ts`: `advanceBroadcastState`를 더했다. LIVE → INTERRUPTED(중단 시각, 마감 = 중단 + 180초)와 INTERRUPTED → ENDED(종료 시각, 중단·마감 유지)만 허용하고, 활성 세션·시작 시각·세션 이력은 그대로 둔다(Broadcast `interrupt`·`end`). 출발 상태·행 수·사후 확인이 틀리면 예외로 한 트랜잭션 전체를 롤백한다. 기존 `applyBroadcastState`의 동작·계약은 그대로다.
+- 한계: 실제 상태 알림 수신, 타이머 취소·늦은 콜백 무효화는 E2E로 확인하지 않는다(Vitest가 근거, [FE-D193](decisions.md#1-확정-결정)). 모바일은 Chromium 에뮬레이션이다.
 
 ## 3. 공개 API
 
