@@ -83,3 +83,22 @@ FE comment 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 
 로그인이 1회 늘어 E2E-21이 7.5~15s에서 18~24s가 됐다(테스트 제한 30s). Full 한 실행의 로그인 1차 인증은 30회로 IP 제한(10분 30회, 수치 원본 MB-D018)에 닿는다([test-spec](../test-spec.md) 3장 5번 갱신).
 한계: 쿠키는 인증 쿠키 2개만 바꾸고 CSRF 쿠키는 소유자 것을 쓴다. 실제 다른 탭의 로그인은 CSRF 쿠키도 바꿀 수 있다. 실행 환경은 [test-spec](../test-spec.md) 3장 3·7번의 `down -v` 대신 기존 컨테이너를 다시 시작하고 중지했다.
+
+### 2026-12-19 CM-FE-03(Issue #210) Comment 독립 E2E·방송 상세 통합 검증 — 브랜치 `feature/210-frontend-comment-e2e`, 기준 커밋 2637a7b + 작업 트리(커밋 전)
+
+| 단계 | 명령·대상 | 결과 |
+| --- | --- | --- |
+| RED·GREEN Fixture | `npx vitest run e2e/support/dbFixture.test.ts` | `insertComments` 없이 새 테스트 7건 실패(`insertComments is not a function`), 기존 23건 통과 → 구현 뒤 30건 통과 |
+| 정적 검사 | `npm run typecheck`, `npm run lint` | 오류 0 / 0 |
+| 전체 Vitest | `npm test` | 1회차 2건 실패(Backend war 빌드와 동시 실행, 출력을 잘라 받아 실패한 테스트 이름 미확인), 2·3회차 통과(3회차 112파일 2386건). 바꾼 파일 중 Vitest 대상은 `dbFixture.test.ts`뿐이다 |
+| 로컬 E2E 실행 조건 | CI와 같은 값(`java -jar` war, `vite preview` 4173, HIBP·OIDC 스텁)과 이 PC의 메일 호스트 이름 설정(`SPRING_APPLICATION_JSON`). 기존 `yhs-e2e` 컨테이너를 다시 시작해 썼고(Volume 유지, DB 비밀번호만 이번 값) 끝난 뒤 중지 | `oidc-env-check: passed=True` |
+| 무효 실행 | 같은 시각에 다른 작업(Issue #209)이 같은 E2E 포트·컨테이너를 쓰고 있어 이 작업의 Backend·preview가 뜨지 못하고 Playwright가 그 작업의 서버에 붙음 | 결과를 쓰지 않는다 |
+| 무효 실행 | 메일 호스트 이름을 환경변수 이름(`SPRING_MAIL_PROPERTIES_...`)으로 넘겨 적용되지 않음. 로그인 뒤 OTP 화면이 10초 안에 뜨지 않아 4건 실패 | `SPRING_APPLICATION_JSON`으로 바꾸고 다시 실행 |
+| 로컬 E2E(④ 승인 범위) | `npx playwright test e2e/broadcast.spec.ts e2e/chat.spec.ts --grep "E2E-(17\|18\|19\|21)"` | **4건 통과(44.5s)**: E2E-17 11.3s, E2E-18 9.2s, E2E-19 12.2s, E2E-21 10.1s. HIBP 스텁 `ok=6 unexpected=0` |
+| 민감도 | E2E-18의 예상 순서를 오래된 순으로 바꿔 `--grep "E2E-18"` | 기대대로 실패(`1페이지 응답: 최신순 20건`). 원본 복원 뒤 파일 해시 일치, `frontend/src` diff 0 |
+| 자체 리뷰 반영 뒤 | 두 번째 페이지가 채팅 `BROADCAST_DELETED` 알림(FE-D163 (3))으로 먼저 화면을 끝낼 수 있어 그 알림도 POST 판정 뒤까지 보관하도록 E2E-17을 고침, 댓글 수 0건 단위 테스트 추가 | `dbFixture.test.ts` 31건 통과, typecheck·lint 오류 0, 전체 Vitest 112파일 2387건 통과, `npm run build` 성공 |
+| 로컬 E2E 재실행 | 같은 조건·명령 | **4건 통과(39.0s)**: E2E-17 9.7s, E2E-18 7.3s, E2E-19 9.6s, E2E-21 10.0s. 클릭 전에 삭제 알림이 실제로 와서 보관됐다(`보관한 채팅 삭제 알림` 단언 통과). HIBP 스텁 `ok=6 unexpected=0` |
+| 문서 검사 | 개인 하네스 `docs_lint.py`를 기준 커밋 2637a7b와 작업 트리에 각각 실행해 오류 목록 비교(도구 수정 없음) | 284 → 287. 늘어난 3건은 `docs/comment/PROGRESS.md` CM-FE-03 행의 FE-D195·FE-D196·FE-W35 "알 수 없는 접두어"로, 같은 행 형식의 CM-FE-01·02 행을 포함해 기준에 이미 224건 있는 유형이다(사용자 판정: 기존 형식 유지). 그 밖의 새 오류 0 |
+| 미실행 | — | 로컬 Full E2E, 병합 전 그 브랜치의 수동 실행(`workflow_dispatch`) FULL([FE-D195](decisions.md#1-확정-결정) (5)), GitHub CI |
+
+로그인 수는 늘지 않았다(E2E-17·18 각 1, E2E-19 2, 새 E2E 없음). 실행 환경은 [test-spec](../test-spec.md) 3장이다.

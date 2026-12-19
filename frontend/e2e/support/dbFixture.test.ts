@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyBroadcastState, insertChatHistory, type DockerResult, type DockerRunner } from './dbFixture';
+import { applyBroadcastState, insertChatHistory, insertComments, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: spawnMock }));
@@ -161,6 +161,56 @@ describe('insertChatHistory', () => {
   it('psql 스크립트 오류면 롤백됐다고 실패한다', async () => {
     const { run } = recorder([ONE_CONTAINER, { code: 3, stdout: '', stderr: 'ERROR:  Fixture 대상 방송 없음\n' }]);
     await expect(insertChatHistory({ broadcastId: 11, senderId: 7, count: 1 }, run)).rejects.toThrow(/롤백됨.*대상 방송 없음/s);
+  });
+});
+
+/** 댓글 준비(FE-D196). Chat Fixture와 같은 실행 도구·안전장치를 쓰고 SQL은 따로 둔다. */
+describe('insertComments', () => {
+  it('확인한 컨테이너에서 값은 psql 변수로만, SQL은 댓글 전용 상수로 보낸다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await insertComments({ broadcastId: 11, authorId: 7, count: 21 }, run);
+    expect(calls[0]?.args).toContain('label=com.docker.compose.project=yhs-e2e');
+    expect(calls[1]?.args).toEqual([
+      'exec', '-i', CONTAINER_ID,
+      'psql', '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-U', 'yhs', '-d', 'yhs',
+      '-v', 'broadcast_id=11', '-v', 'author_id=7', '-v', 'comment_count=21',
+      '-f', '-',
+    ]);
+    const sql = calls[1]?.input ?? '';
+    expect(sql).toContain(":'comment_count'");
+    expect(sql).toContain('INSERT INTO comments');
+    expect(sql).not.toContain('chat_messages');
+    expect(sql).not.toContain('21');
+  });
+
+  it.each([
+    ['방송 ID', { broadcastId: 0, authorId: 7, count: 1 }],
+    ['회원 ID', { broadcastId: 11, authorId: -1, count: 1 }],
+    ['댓글 수', { broadcastId: 11, authorId: 7, count: 1.5 }],
+    ['댓글 수(0건)', { broadcastId: 11, authorId: 7, count: 0 }],
+  ])('%s가 양의 안전 정수가 아니면 docker를 부르지 않는다', async (_label, target) => {
+    const { run, calls } = recorder([]);
+    await expect(insertComments(target, run)).rejects.toThrow('양의 안전 정수');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('댓글 수가 상한을 넘으면 docker를 부르지 않는다', async () => {
+    const { run, calls } = recorder([]);
+    await expect(insertComments({ broadcastId: 11, authorId: 7, count: MAX_FIXTURE_COMMENTS + 1 }, run)).rejects.toThrow(
+      `${MAX_FIXTURE_COMMENTS}건 이하`,
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it('상한과 같은 수는 보낸다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await insertComments({ broadcastId: 11, authorId: 7, count: MAX_FIXTURE_COMMENTS }, run);
+    expect(calls[1]?.args).toContain(`comment_count=${MAX_FIXTURE_COMMENTS}`);
+  });
+
+  it('psql 스크립트 오류면 롤백됐다고 실패한다', async () => {
+    const { run } = recorder([ONE_CONTAINER, { code: 3, stdout: '', stderr: 'ERROR:  Fixture 대상 방송에 이미 댓글이 있음\n' }]);
+    await expect(insertComments({ broadcastId: 11, authorId: 7, count: 21 }, run)).rejects.toThrow(/롤백됨.*이미 댓글이 있음/s);
   });
 });
 
