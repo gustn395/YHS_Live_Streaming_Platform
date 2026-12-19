@@ -96,6 +96,86 @@ END
 $fixture$;
 `;
 
+/**
+ * 이미 시작한 방송의 상태 전이(E2E-23, FE-D193). Broadcast 도메인 전이와 같은 열 규칙만 쓴다:
+ * - INTERRUPTED(Broadcast.interrupt): LIVE에서만. 활성 세션·시작 시각 유지, 중단 시각 = 지금, 마감 = 중단 시각 + 180초(BC-D010).
+ * - ENDED(Broadcast.end): INTERRUPTED에서만(E2E-23의 순서. 도메인의 LIVE→ENDED는 쓰지 않아 열지 않는다). 활성 세션·시작·중단 시각·마감 유지, 종료 시각 = 지금.
+ * 새 세션을 만들지 않으므로 세션 이력을 건드리지 않는다. 시각은 마지막 LIVE 전이(사용한 세션 이력의 최대 시각) 이후여야 한다.
+ */
+const ADVANCE_SQL = `
+SELECT set_config('e2e.broadcast_id', :'broadcast_id', true),
+       set_config('e2e.owner_id', :'owner_id', true),
+       set_config('e2e.target_state', :'target_state', true);
+DO $fixture$
+DECLARE
+  b_id        bigint      := current_setting('e2e.broadcast_id')::bigint;
+  o_id        bigint      := current_setting('e2e.owner_id')::bigint;
+  target      text        := current_setting('e2e.target_state');
+  t           timestamptz := now();
+  sources     text[];
+  v_status    text;
+  v_sid       uuid;
+  v_started   timestamptz;
+  v_interrupt timestamptz;
+  v_deadline  timestamptz;
+  v_sessions  bigint;
+  v_last_live timestamptz;
+  n           integer;
+BEGIN
+  IF current_database() <> 'yhs' THEN
+    RAISE EXCEPTION 'Fixture 대상이 E2E DB(yhs)가 아님: %', current_database();
+  END IF;
+  sources := CASE target WHEN 'INTERRUPTED' THEN ARRAY['LIVE'] WHEN 'ENDED' THEN ARRAY['INTERRUPTED'] END;
+  IF sources IS NULL THEN
+    RAISE EXCEPTION 'Fixture 상태 값 오류: %', target;
+  END IF;
+
+  SELECT status, active_stream_session_id, started_at, interrupted_at, reconnect_deadline_at
+    INTO v_status, v_sid, v_started, v_interrupt, v_deadline
+    FROM broadcasts
+   WHERE id = b_id AND owner_id = o_id AND deleted_at IS NULL AND status = ANY (sources)
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Fixture 대상 행 수 0 (%·미삭제·소유자 일치 방송 1건이어야 함)', array_to_string(sources, '·');
+  END IF;
+  SELECT count(*), max(used_at) INTO v_sessions, v_last_live FROM broadcast_stream_sessions WHERE broadcast_id = b_id;
+  IF v_last_live IS NULL OR t < v_last_live OR t < v_started OR (v_interrupt IS NOT NULL AND t < v_interrupt) THEN
+    RAISE EXCEPTION 'Fixture 시각 오류: 전이 시각이 마지막 LIVE 전이·시작·중단 시각보다 이르다(방송 %)', b_id;
+  END IF;
+
+  UPDATE broadcasts
+     SET status = target,
+         interrupted_at = CASE WHEN target = 'INTERRUPTED' THEN t ELSE interrupted_at END,
+         reconnect_deadline_at = CASE WHEN target = 'INTERRUPTED' THEN t + interval '180 seconds' ELSE reconnect_deadline_at END,
+         ended_at = CASE WHEN target = 'ENDED' THEN t ELSE ended_at END,
+         version = version + 1,
+         updated_at = t
+   WHERE id = b_id AND status = v_status AND active_stream_session_id = v_sid;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'Fixture 대상 행 수 % (전이 직전 상태·세션과 같은 방송 1건이어야 함)', n;
+  END IF;
+
+  -- 사후 확인: 활성 세션·시작 시각·세션 이력이 그대로이고, 상태별 시각이 도메인 전이와 같다
+  PERFORM 1
+     FROM broadcasts b
+    WHERE b.id = b_id
+      AND b.status = target
+      AND b.active_stream_session_id = v_sid
+      AND b.started_at = v_started
+      AND (SELECT count(*) FROM broadcast_stream_sessions s WHERE s.broadcast_id = b_id) = v_sessions
+      AND EXISTS (SELECT 1 FROM broadcast_stream_sessions s WHERE s.broadcast_id = b_id AND s.stream_session_id = v_sid)
+      AND (target <> 'INTERRUPTED' OR (b.interrupted_at = t AND b.reconnect_deadline_at = b.interrupted_at + interval '180 seconds'
+                                       AND b.reconnect_deadline_at > clock_timestamp() AND b.ended_at IS NULL))
+      AND (target <> 'ENDED' OR (b.ended_at = t AND b.interrupted_at IS NOT DISTINCT FROM v_interrupt
+                                 AND b.reconnect_deadline_at IS NOT DISTINCT FROM v_deadline));
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Fixture 사후 확인 실패(방송 %)', b_id;
+  END IF;
+END
+$fixture$;
+`;
+
 /** 채팅 기록 준비(E2E-21, FE-D153 (2)). ID는 DB가 순서대로 발급한다(CH-D008: 직접 넣지 않음). 실시간 전파는 일어나지 않는다. */
 const CHAT_HISTORY_SQL = `
 SELECT set_config('e2e.broadcast_id', :'broadcast_id', true),
@@ -198,6 +278,26 @@ export async function applyBroadcastState(
 
   await runFixtureSql(
     STATE_SQL,
+    { broadcast_id: String(target.broadcastId), owner_id: String(target.ownerId), target_state: target.state },
+    run,
+  );
+}
+
+/** 이미 시작한 방송이 E2E-23에서 거치는 전이(FE-D193). 기존 applyBroadcastState와 같은 대상 확인·실행 경로를 쓰고 그 계약은 바꾸지 않는다. */
+export type AdvanceState = 'INTERRUPTED' | 'ENDED';
+const ADVANCE_STATES: readonly AdvanceState[] = ['INTERRUPTED', 'ENDED'];
+
+/** 그 테스트가 시작한 방송 한 건(소유자 일치, LIVE→INTERRUPTED 또는 INTERRUPTED→ENDED)을 도메인 전이 규칙대로 바꾼다. 조건이 틀리면 전체를 롤백한다. */
+export async function advanceBroadcastState(
+  target: { broadcastId: number; ownerId: number; state: AdvanceState },
+  run: DockerRunner = runDocker,
+): Promise<void> {
+  assertSafeId('방송 ID', target.broadcastId);
+  assertSafeId('회원 ID', target.ownerId);
+  if (!ADVANCE_STATES.includes(target.state)) throw new Error('Fixture 입력 오류: 허용하지 않은 상태 값입니다');
+
+  await runFixtureSql(
+    ADVANCE_SQL,
     { broadcast_id: String(target.broadcastId), owner_id: String(target.ownerId), target_state: target.state },
     run,
   );
