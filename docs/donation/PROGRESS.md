@@ -13,7 +13,7 @@ main에 있어야 하는 작업이다. 구현 Issue(DN-W02~DN-W09, DN-FE-01~04)�
 
 | ID | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| DN-W00 | DN-DOC-01 | — | 초기 기획·결정 문서화 | CM-FE-03 병합 | 원문 보관·정정표·대조표, DN-D001~D016·DN-U01~U09·[G-D024](../policy.md#3-공통-결정-이력), DON-01~20·D-01~D-12·10장 완료 기준 DN-T·FE-T 추적, 13개 계획, FE 최소 문서([FE-D197](../frontend/decisions.md#1-확정-결정)), 정합성 검증. 코드·빌드 변경 없음 | #213 | 진행 중 |
+| DN-W00 | DN-DOC-01 | — | 초기 기획·결정 문서화 | CM-FE-03 병합 | 원문 보관·정정표·대조표, DN-D001~D016·DN-U01~U09·[G-D024](../policy.md#3-공통-결정-이력), DON-01~20·D-01~D-12·10장 완료 기준 DN-T·FE-T 추적, 13개 계획, FE 최소 문서([FE-D197](../frontend/decisions.md#1-확정-결정)), 정합성 검증. 코드·빌드 변경 없음 | #213 | 완료(PR #214) |
 | DN-W02 | DN-BE-01 | D-01 | Toss 클라이언트: 승인·조회, 고정 Idempotency-Key, 타임아웃, 결과 분류(성공·명확한 실패·불확실) | DN-W00, RF-09 | 대역으로 분류 테스트 통과, 실제 테스트 키 실측 기록([DN-D002](decisions.md#1-확정-결정), [DN-D016](decisions.md#1-확정-결정)). 결정: DN-U01 | — | 대기 |
 | DN-W03 | DN-BE-02 | D-02, D-04 | 주문 스키마·생성·조회·결제 포기(CANCELED), 자격·금액 검증 | DN-W00, RF-09 | 생성·거부 규칙과 상태 전이 테스트, API 계약 일치([DN-D003](decisions.md#1-확정-결정)~[DN-D005](decisions.md#1-확정-결정)). 결정: DN-U02 | — | 대기 |
 | DN-W04 | DN-BE-03 | D-03, D-06, D-07, D-10 | donations·Outbox 스키마, 승인(선점 → Toss → 확정), 공통 후원 확정 로직, 이벤트 페이로드 계약 | DN-W02, DN-W03 | 동시·중복 승인이 1건만 확정, 확정과 Outbox가 원자적, 금액 변조 거부([DN-D006](decisions.md#1-확정-결정), [DN-D013](decisions.md#1-확정-결정) (3)). 결정: DN-U03 | — | 대기 |
@@ -43,5 +43,5 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 ## 2. 차단 요소
 
-- 구현 Issue는 Refactoring RF-01~RF-09가 끝난 뒤 시작한다([DN-D001](decisions.md#1-확정-결정) (4)). RF 계획은 Issue 생성 전이라 저장소 문서에 없다.
+- 구현 Issue는 Refactoring RF-01~RF-09가 끝난 뒤 시작한다([DN-D001](decisions.md#1-확정-결정) (4)). RF 계획과 상태는 [refactoring PROGRESS](../refactoring/PROGRESS.md)다.
 - Chat 쪽 선행: DN-W06(DN-BE-05) → chat CH-W13(CH-BE-12) → CH-FE-06 → DN-FE-04. Chat 구현은 Chat Issue가 맡는다([chat PROGRESS](../chat/PROGRESS.md) 2장).

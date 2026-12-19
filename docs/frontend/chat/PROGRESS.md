@@ -13,7 +13,7 @@ FE chat 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별
 | FE-W27 | CH-FE-04 방송 상태 연동·자동 재연결·누락 복구(FE-D162~FE-D169) | #172 | 완료(PR #174). 실제 heartbeat 협상·단절 감지 확인은 FE-W28이 맡는다([FE-D175](decisions.md#1-확정-결정)) |
 | FE-W28 | CH-FE-08 채팅 접속자 수 표시, 연결 제한·heartbeat 대응(FE-D170~FE-D175) | #184 | 완료(PR #187) |
 | FE-W32 | CM-FE-05 방송 상세 채팅 테스트 간헐 실패 수정(계획 [comment PROGRESS](../../comment/PROGRESS.md), [CM-D023](../../comment/decisions.md#1-확정-결정)) | #198 | 완료(#202) |
-| FE-W34 | CH-FE-05 Chat 통합 E2E와 호스트 Caddy·실기기 채팅 연결 실측(FE-D192~FE-D194, [CH-D068](../../chat/decisions.md#1-확정-결정)) | #209 | 진행 중 |
+| FE-W34 | CH-FE-05 Chat 통합 E2E와 호스트 Caddy·실기기 채팅 연결 실측(FE-D192~FE-D194, [CH-D068](../../chat/decisions.md#1-확정-결정)) | #209 | 완료(PR #211) |
 
 ## 2. 차단 요소
 

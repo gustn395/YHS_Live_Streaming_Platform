@@ -37,6 +37,7 @@ org.gradle.java.installations.paths=C:/Program Files/Eclipse Adoptium/jdk-17.0.x
 | 전체 빌드 | `./gradlew build` | 테스트 + WAR 2개 (아래) |
 | 개발 실행 | `./gradlew :app:bootRun` | http://localhost:8080 |
 | 정리 | `./gradlew clean` | |
+| 성능 기준선(수동, Docker 필요) | `./gradlew :app:perfBaseline` | 보고서: `app/build/perf/`. 측정 전용 `perf` 프로파일(`app/src/loadTest/resources/application-perf.yml`, 산출물 제외)로 서버를 띄운다. 조건·결과·Metrics 노출 범위는 [refactoring regression-log](../docs/refactoring/regression-log.md), [RF-D011](../docs/refactoring/decisions.md#1-확정-결정)·[RF-D012](../docs/refactoring/decisions.md#1-확정-결정) |
 
 ```bash
 curl http://localhost:8080/actuator/health

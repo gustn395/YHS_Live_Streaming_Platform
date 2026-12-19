@@ -27,9 +27,9 @@ export default defineConfig([
     languageOptions: { ecmaVersion: 2023, globals: globals.browser },
   },
   { files: ['vite.config.ts', 'scripts/**/*.ts'], languageOptions: { globals: globals.node } },
-  // 로컬 E2E(FE-D039)·Streaming 실미디어 E2E(FE-D138): Node에서 실행하고 앱 소스(src)를 import하지 않는다(실제 화면만 조작한다).
+  // 로컬 E2E(FE-D039)·Streaming 실미디어 E2E(FE-D138)·RF-01 요청 횟수 측정(RF-D011): Node에서 실행하고 앱 소스(src)를 import하지 않는다(실제 화면만 조작한다).
   {
-    files: ['playwright.config.ts', 'playwright.media.config.ts', 'e2e/**/*.ts', 'e2e-media/**/*.ts'],
+    files: ['playwright.config.ts', 'playwright.media.config.ts', 'playwright.perf.config.ts', 'e2e/**/*.ts', 'e2e-media/**/*.ts', 'e2e-perf/**/*.ts'],
     languageOptions: { globals: globals.node },
     rules: restrict(R.alias, { regex: '(?:^|/)src(?:/|$)', message: 'E2E는 앱 소스를 import하지 않는다(실제 화면만 조작).' }),
   },

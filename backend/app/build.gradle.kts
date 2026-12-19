@@ -94,3 +94,14 @@ tasks.register<JavaExec>("chatLoadTest") {
     doFirst { systemProperty("chatload.server-classpath", loadTestClasspath.asPath) }
     outputs.upToDateWhen { false }
 }
+
+// RF-01 BE 성능 기준선(RF-D011). perf 프로파일 서버를 띄워 잰다(RF-D012). 보고서는 build/perf/. 예: ./gradlew :app:perfBaseline
+tasks.register<JavaExec>("perfBaseline") {
+    group = "verification"
+    description = "BE 성능 기준선 측정(수동 실행 전용, Docker 필요)"
+    classpath = loadTestClasspath
+    mainClass = "perfload.PerfBaselineMain"
+    workingDir = projectDir
+    doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
+    outputs.upToDateWhen { false }
+}

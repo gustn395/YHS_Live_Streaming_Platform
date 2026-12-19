@@ -69,6 +69,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | FE-D181 | TanStack Query 도입 계속 보류([FE-U06](#2-미결)): CM-FE-01(공개 댓글 목록)은 공통 API Client와 지역 상태로 구현하고, CM-FE-02(댓글 작성·수정·삭제)에서 다시 검토한다. | 조회 화면 하나에는 충분하고 방송 목록과 방식이 같다([FE-D092](#1-확정-결정)·[FE-D100](#1-확정-결정)). 쓰기 뒤 목록 갱신은 CM-FE-02에서 생긴다. | CM-FE-01 1라운드 Q7=a, Issue #191, 2026-12-17 |
 | FE-D188 | TanStack Query 도입 계속 보류([FE-U06](#2-미결)): CM-FE-02(댓글 작성·수정·삭제)도 공통 API Client와 지역 상태로 구현한다. 같은 서버 데이터를 여러 화면이 함께 쓰게 되면 다시 검토한다. | 댓글 목록을 쓰는 화면이 하나라 기존 재조회로 충분하다([FE-D181](#1-확정-결정)). | CM-FE-02 1라운드 Q1=a, Issue #195, 2026-12-17 |
 | FE-D197 | Donation 화면 문서 위치([FE-D090](#1-확정-결정) 적용): (1) Donation Backend 계약(후원 주문·승인·내역·합계 REST)과 Toss 결제위젯을 쓰는 화면(후원 폼·결제 요청, 승인 결과, 방송 상세 후원 영역, 통합 E2E)의 문서는 `docs/frontend/donation/`에 모듈 문서 7종으로 둔다. (2) ID는 FE 전체 단일 일련번호를 이어서 쓴다([FE-D091](#1-확정-결정) (1)). DN-W00에서는 원문 요구 추적에 필요한 FE-T만 먼저 받고(FE-T115~), FE-D·FE-U는 각 DN-FE 작업에서, FE-W는 착수 순서대로 받는다([PROGRESS.md](PROGRESS.md) 1장). 확정되지 않은 화면 구현 세부를 미리 적지 않는다([DN-D001](../donation/decisions.md#1-확정-결정)). (3) Donation 작업 계획(선행·완료 기준)은 [donation PROGRESS](../donation/PROGRESS.md)에 두고 상태 원본은 FE donation PROGRESS다([FE-D091](#1-확정-결정) (2)). | 후원 화면도 한 Backend 모듈(donation) 계약을 쓰는 화면이므로 FE-D090 (2) 분류 기준에 따라 모듈 폴더에 둔다([FE-D137](#1-확정-결정)·[FE-D139](#1-확정-결정)과 같은 방식). | DN-W00 Phase 2-5 승인 조건(FE 계획·선행을 기존 FE 문서 방식에 반영), Issue #213, 2026-12-19 |
+| FE-D198 | TanStack Query 도입과 적용 범위([FE-U06](#2-미결) 확정): (1) TanStack Query를 도입한다. 적용 대상은 Broadcast 목록·상세·상세 polling과 Comment 목록·작성·수정·삭제다. (2) Member·Chat·Streaming은 기존 공통 Client와 hook을 유지한다. (3) WebRTC 연결·MediaStream·PeerConnection, STOMP 연결·구독, 일반 UI 상태는 Query로 옮기지 않는다. (4) QueryClient는 FE shared가 소유하고, Query Key·Mutation·캐시 정책은 각 FE 모듈이 소유한다. (5) QueryClient 기본값도 서버 요청 자동 재시도 금지([FE-D007](#1-확정-결정))를 따른다. (6) 이전 작업은 Refactoring RF-06이 맡고, Query로 옮길 hook은 RF-05 공통화 대상에서 뺀다(작업 범위 분리는 [RF-D008](../refactoring/decisions.md#1-확정-결정)). `staleTime`·`gcTime`·Query Key 규칙·인증 변경 때 캐시 정리는 [RF-U02](../refactoring/decisions.md#2-미결)에서 정한다 | 같은 서버 데이터를 여러 화면이 함께 쓰고 쓰기 뒤 목록 갱신이 필요한 곳이 Broadcast·Comment로 모였다(FE-U06 재검토 조건, [FE-D188](#1-확정-결정)). 실시간 연결 상태는 서버 상태 캐시가 아니므로 대상에서 뺀다 | Refactoring 기획 Q1=a와 조건(2026-12-18), Issue #215 RF-01 Phase 2-5 승인 조건(적용 정책 원본은 FE-D198), 2026-12-19 |
 
 ## 2. 미결
 
@@ -79,7 +80,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | FE-U03 | 로그인 성공 뒤 이동 처리와 Open Redirect 방어 후속 | 확정 ([FE-D036](#1-확정-결정)) | FE 4차 보완. 결정 시점: 로그인 화면 FE 작업 |
 | FE-U04 | XSRF 자동 처리 활성화 방식 | 확정 ([FE-D020](#1-확정-결정): 자동 처리는 끈 채 공통 Client가 직접 부착) | FE 3차 Q1. 결정 시점: [G-U02](../policy.md#4-공통-미결) 확정 뒤 |
 | FE-U05 | React Router v8 이전 | 미결 | FE 4차 Q4. 결정 시점: 별도 작업 |
-| FE-U06 | TanStack Query 도입 | 미결 (보류. FE-07은 도입하지 않고 공통 Client와 레이아웃 범위 Context로 구현, [FE-D056](member/decisions.md#1-확정-결정). BC-FE-01도 도입 보류, [FE-D092](#1-확정-결정). BC-FE-02도 보류, [FE-D100](#1-확정-결정). CM-FE-01도 보류, [FE-D181](#1-확정-결정). CM-FE-02도 보류, [FE-D188](#1-확정-결정). 재검토: 같은 서버 데이터를 여러 화면이 함께 쓸 때) | FE 2차 Q5, FE-07 1라운드 Q4. 결정 시점: 목록·페이지 조회 화면(예: 방송 목록) FE 작업 |
+| FE-U06 | TanStack Query 도입 | 확정 ([FE-D198](#1-확정-결정)). 이전 경과: 보류. FE-07은 도입하지 않고 공통 Client와 레이아웃 범위 Context로 구현, [FE-D056](member/decisions.md#1-확정-결정). BC-FE-01도 도입 보류, [FE-D092](#1-확정-결정). BC-FE-02도 보류, [FE-D100](#1-확정-결정). CM-FE-01도 보류, [FE-D181](#1-확정-결정). CM-FE-02도 보류, [FE-D188](#1-확정-결정). 재검토: 같은 서버 데이터를 여러 화면이 함께 쓸 때 | FE 2차 Q5, FE-07 1라운드 Q4. 결정 시점: 목록·페이지 조회 화면(예: 방송 목록) FE 작업 |
 | FE-U07 | E2E 테스트 도구와 Frontend CI | 확정 (Frontend CI: [fe02-ci-split.md](../testing/fe02-ci-split.md#1-결정-사항) Q4, FE-D017·FE-D018). E2E는 [FE-U09](#2-미결)로 분리 | FE 1차 Q3, FE 2차 Q2. 분리: FE-02 1차 Q6, 2026-11-26 |
 | FE-U09 | E2E 테스트 도구 | 확정 ([FE-D039](#1-확정-결정): Playwright 로컬 전용) | FE-U07에서 분리(FE-02 1차 Q6). 결정 시점: 로그인·OTP 화면 FE 작업(FE-03에서 이월) |
 | FE-U11 | E2E([FE-D039](#1-확정-결정))의 GitHub Actions CI 연동 | 확정 ([FE-D044](#1-확정-결정). 구현 PR #34 Squash Merge, main push FULL E2E CI(L4) 정상 동작을 사용자가 직접 확인(2026-11-29). 실행 기록은 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 6장) | Issue #26. 결정 시점: FE-06(Issue #32) |
@@ -144,6 +145,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 | 2026-12-17 | FE-D181 기록, FE-U06 재검토 시점 갱신(Issue #191, CM-FE-01 1라운드 Q7). 댓글 화면 결정 FE-D176~FE-D180은 [comment/decisions.md](comment/decisions.md#1-확정-결정) |
 | 2026-12-17 | FE-D188 기록, FE-U06 재검토 조건 갱신(Issue #195, CM-FE-02 1라운드 Q1). 댓글 화면 결정 FE-D182~FE-D187은 [comment/decisions.md](comment/decisions.md#1-확정-결정) |
 | 2026-12-19 | FE-D197 기록(Issue #213, DN-W00). Donation 화면 문서는 [donation/](donation/INDEX.md), 계획은 [donation PROGRESS](../donation/PROGRESS.md) "Frontend" 표(DN-W00 Phase 2-5 승인 조건) |
+| 2026-12-19 | FE-D198 기록, FE-U06 확정(Issue #215, RF-01 Phase 2-5). 작업 범위 분리는 [RF-D008](../refactoring/decisions.md#1-확정-결정) |
 
 ## 4. 이동 표
 
