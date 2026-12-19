@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyBroadcastState, insertChatHistory, insertComments, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
+import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertComments, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: spawnMock }));
@@ -130,6 +130,72 @@ describe('applyBroadcastState', () => {
     const failure = applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'LIVE' }, run);
     await expect(failure).rejects.toThrow(/Fixture 결과 불명\(종료 코드 2\).*server closed.*down -v/s);
     await expect(failure).rejects.not.toThrow('롤백됨');
+  });
+});
+
+// E2E-23 상태 전이(FE-D193). 이미 LIVE인 방송을 Broadcast 도메인 전이(interrupt·end)와 같은 열 규칙으로 바꾼다. SQL의 불변식·롤백은 실제 DB에서
+// E2E-23과 수동 확인(regression-log)이 본다. 여기서는 부르는 명령·값 전달·입력 거부와 기존 applyBroadcastState의 계약 유지를 본다.
+describe('advanceBroadcastState', () => {
+  it('확인한 컨테이너에서 값은 psql 변수로만 넘기고 SQL은 상수로 stdin에 보낸다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await advanceBroadcastState({ broadcastId: 987654321, ownerId: 7, state: 'INTERRUPTED' }, run);
+    expect(calls[0]?.args).toContain('label=com.docker.compose.project=yhs-e2e');
+    expect(calls[1]?.args).toEqual([
+      'exec', '-i', CONTAINER_ID,
+      'psql', '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-U', 'yhs', '-d', 'yhs',
+      '-v', 'broadcast_id=987654321', '-v', 'owner_id=7', '-v', 'target_state=INTERRUPTED',
+      '-f', '-',
+    ]);
+    // 값은 SQL 본문에 끼워 넣지 않는다(상태 이름은 SQL의 허용 목록 상수로만 나온다)
+    expect(calls[1]?.input).toContain(":'target_state'");
+    expect(calls[1]?.input).not.toContain('987654321');
+  });
+
+  it('출발 상태를 도메인 전이와 같게 제한하고, 행 수·세션 불변식이 틀리면 예외로 전체를 롤백한다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await advanceBroadcastState({ broadcastId: 11, ownerId: 7, state: 'ENDED' }, run);
+    const sql = calls[1]?.input ?? '';
+    // E2E-23이 거치는 전이만: INTERRUPTED는 LIVE에서만, ENDED는 INTERRUPTED에서만(도메인의 LIVE→ENDED는 쓰지 않아 열지 않는다)
+    expect(sql).toContain("WHEN 'INTERRUPTED' THEN ARRAY['LIVE']");
+    expect(sql).toContain("WHEN 'ENDED' THEN ARRAY['INTERRUPTED']");
+    // 새 세션을 만들지 않는다: 활성 세션·세션 이력 수가 전이 전과 같아야 한다
+    expect(sql).not.toContain('INSERT INTO broadcast_stream_sessions');
+    expect(sql).toMatch(/IF n <> 1 THEN\s+RAISE EXCEPTION/);
+    expect(sql).toMatch(/IF NOT FOUND THEN\s+RAISE EXCEPTION 'Fixture 사후 확인 실패/);
+  });
+
+  it.each([
+    ['LIVE', 'LIVE'],
+    ['READY', 'READY'],
+    ['주입 문자열', "ENDED'; DROP TABLE broadcasts; --"],
+  ])('허용하지 않은 목표 상태(%s)면 docker를 부르지 않는다', async (_label, state) => {
+    const { run, calls } = recorder([]);
+    await expect(advanceBroadcastState({ broadcastId: 11, ownerId: 7, state: state as 'ENDED' }, run)).rejects.toThrow('상태');
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    ['방송 ID', { broadcastId: 0, ownerId: 7 }],
+    ['회원 ID', { broadcastId: 11, ownerId: 1.5 }],
+  ])('%s가 양의 안전 정수가 아니면 docker를 부르지 않는다', async (_label, ids) => {
+    const { run, calls } = recorder([]);
+    await expect(advanceBroadcastState({ ...ids, state: 'ENDED' }, run)).rejects.toThrow('양의 안전 정수');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('psql 스크립트 오류면 롤백됐다고 실패하고, 그 밖의 실패는 결과 불명으로 보고한다', async () => {
+    const rolledBack = recorder([ONE_CONTAINER, { code: 3, stdout: '', stderr: 'ERROR:  Fixture 대상 행 수 0\n' }]);
+    await expect(advanceBroadcastState({ broadcastId: 11, ownerId: 7, state: 'INTERRUPTED' }, rolledBack.run)).rejects.toThrow(/롤백됨.*대상 행 수 0/s);
+    const unknown = recorder([ONE_CONTAINER, { code: 2, stdout: '', stderr: 'server closed\n' }]);
+    await expect(advanceBroadcastState({ broadcastId: 11, ownerId: 7, state: 'ENDED' }, unknown.run)).rejects.toThrow(/결과 불명/);
+  });
+
+  it('기존 applyBroadcastState는 그대로 READY 방송만 바꾸고 새 세션 이력을 넣는다(계약 유지)', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'INTERRUPTED' }, run);
+    const sql = calls[1]?.input ?? '';
+    expect(sql).toContain("status = 'READY'");
+    expect(sql).toContain('INSERT INTO broadcast_stream_sessions');
   });
 });
 

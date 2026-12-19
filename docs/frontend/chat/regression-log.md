@@ -217,3 +217,24 @@ GitHub 공개 API로 조회한 push 실행 결과다. Full E2E 23건의 첫 main
 | 정적 검사·빌드 | `npx eslint .`, `npx tsc -b --noEmit`, `npm run build` | 0 / 0 / 0(`check-dist: 가안 표지 없음`, 500 kB 초과 청크 경고) |
 | 자체 리뷰의 확인 후보 | 같은 파일의 비슷한 즉시 단언 두 건을 최종 파일로 1,000회씩 반복 | 모두 1,000회 통과. 실패가 확인되지 않아 **확인 후보로만 남기고** 고치지 않았다: "상세 갱신과 LIVE·INTERRUPTED 전환에도 연결을 유지하고, 404면…", "방송을 바꾸면 이전 연결을 정리하고…" |
 | 미실행 | — | 로컬 E2E(제품 코드 무변경), Backend 빌드(무변경), GitHub CI(PR 이후) |
+
+### 2026-12-18 CH-FE-05(Issue #209) Chat 통합 E2E — 브랜치 `feature/209-frontend-chat-integration-e2e`, 기준 커밋 1641d17 + 작업 트리(커밋 전), 제품 코드 무변경
+
+범위는 [FE-D192](decisions.md#1-확정-결정)~[FE-D194](decisions.md#1-확정-결정)다. 실제 기기 실측(CH-T012)은 [chat regression-log](../../chat/regression-log.md)에 적는다.
+
+| 항목 | 명령·조건 | 결과 |
+| --- | --- | --- |
+| 로컬 E2E 실행 조건 | CH-FE-08과 같다(`vite preview` 4173, HIBP·OIDC 스텁, 메일 호스트 `localhost`, 비밀 값은 실행 프로세스 환경에서만 난수, 실행 스크립트는 저장소 밖, `oidc_env_check` `passed=True`). 이전 `yhs-e2e` 컨테이너의 Volume을 유지해 이전 테스트 데이터가 남은 상태였고, postgres 비밀번호는 이번 값으로 다시 맞췄다 | — |
+| 첫 실행 | `npx playwright test e2e/chat.spec.ts` | E2E-20·21 통과, E2E-22·23 실패. 원인은 모두 새 테스트 코드였다(제품 결함 아님): 개인 오류 큐 구독에 RECEIPT를 기다림(계약상 없음), 같은 페이지의 테스트용 소켓이 기록기의 마지막 소켓을 바꿈, 빈 입력의 보내기 버튼 비활성을 사전 조건으로 잘못 씀, 기존 `applyBroadcastState`가 READY 출발만 허용 |
+| 수정 뒤 | Topic RECEIPT만 기다림, 제품 소켓을 미리 잡음, 입력을 채운 뒤 확인, `advanceBroadcastState` 추가(사용자 승인으로 범위 확대) | E2E-22 단독 통과(30.2s), E2E-23 단독 통과(28.4s) |
+| Fixture 단위 테스트 | `npx vitest run e2e/support/dbFixture.test.ts` | 구현 전 8건 실패(함수 없음, 기존 `applyBroadcastState` 계약 단언은 통과) → 구현 뒤 32건 통과 |
+| Fixture 실제 DB 확인 | 이번 E2E가 만든 READY·ENDED 방송에 잘못된 출발 상태로 `advanceBroadcastState` 4회(READY→INTERRUPTED, READY→ENDED, ENDED→ENDED, ENDED→INTERRUPTED) | 4회 모두 psql 종료 코드 3(롤백), 상태·version·종료 시각 그대로. E2E-23이 만든 ENDED 방송: 시작 < 중단, 마감 − 중단 = 3분, 중단 ≤ 종료, 세션 이력 1건, 활성 세션 동일. 사후 확인 실패로 인한 롤백은 같은 한 트랜잭션 예외 경로라 따로 일으키지 않았다 |
+| 결함 주입(각각 독립, 복원 뒤 `frontend/src` diff 0) | (1) 전송 제한 code의 안내를 일반 실패 문구로 바꿈 → E2E-22 (2) INTERRUPTED에서도 입력 허용 → E2E-23 (3) 채팅 줄의 `overflow-wrap` 제거 → E2E-22 | (1) 제한 안내 미표시에서 실패 (2) "방송 중일 때만…" 안내 미표시에서 실패 (3) 목록 가로 넘침 3967px에서 실패. 매번 복원·재빌드. (3)의 첫 시도는 CRLF 때문에 주입이 적용되지 않아(테스트 통과) RED로 세지 않았고, 복원 단계가 넣은 중복 줄을 바이트 단위로 되돌려 diff 0을 확인한 뒤 다시 했다 |
+| 로컬 E2E(최종) | 2026-12-18 22:23~22:25, `npx playwright test e2e/chat.spec.ts` | 4건 통과(1.4분): E2E-20 15.8s, E2E-21 13.2s, E2E-22 29.2s, E2E-23 27.0s. 끝난 뒤 직접 띄운 프로세스 종료, 컨테이너 중지(Volume 유지) |
+| 정적 검사·빌드·Vitest | `npm run lint`, `npm run typecheck`, `npm run build`, `npx vitest run` | 0 / 0 / 0(`check-dist: 가안 표지 없음`) / 112파일 2388건 통과 |
+| Fixture 범위 축소(2026-12-19) | 사용하지 않는 LIVE→ENDED 출발을 빼고 ENDED는 INTERRUPTED에서만 허용(사용자 조건). 단위 테스트 단언을 먼저 바꿔 1건 실패 확인 → 수정 뒤 `npx vitest run e2e/support/dbFixture.test.ts` | 32건 통과, typecheck·eslint 0. E2E-23은 INTERRUPTED → ENDED만 쓰므로 다시 실행하지 않음 |
+| 실제 기기 실측 | CH-T012 | [chat regression-log](../../chat/regression-log.md) 2026-12-19 행 |
+| S6 반영(2026-12-19) | 새로고침 뒤 새 제품 소켓이 열린 뒤에 잡기, ENDED 새로고침 뒤 1초 지켜본 뒤 "새 연결 없음" 확인, 모바일 스크롤 넘침을 `expect.poll`로, Fixture 단위 테스트의 값 미포함 단언을 흔하지 않은 ID로 | Vitest `dbFixture.test.ts` 32건 통과, typecheck·eslint 0 |
+| 로컬 E2E(S6 반영 뒤) | 2026-12-19 20:18~20:24, `npx playwright test e2e/chat.spec.ts --grep "E2E-22\|E2E-23"` | 1회차: E2E-23 통과(31.2s), E2E-22 **실패**(36.8s). 첫 오류는 `finally`의 `mobileContext.close()`에서 trace `.network` 파일 `copyfile` ENOENT(`trace: retain-on-failure`)였고 그 앞의 단언 실패는 출력에 없음. 산출물은 다음 실행이 결과 폴더를 비워 남지 않음. 이후 E2E-22 단독 1회(29.2s)와 두 건 함께 3회 모두 통과(재현 0/4). **원인 미확정**: 테스트 본문이 아니라 Playwright trace 파일 정리 단계의 실패로 보이며 제품·테스트 코드 결함 근거는 없음. CI(Linux)에서 다시 나타나면 별도로 분석 |
+| Fixture 실제 DB 확인(최종) | 이번 E2E가 남긴 LIVE 방송에 `advanceBroadcastState` LIVE → ENDED 1회 | psql 종료 코드 3(롤백), 상태·version·종료 시각 그대로. 실행 뒤 직접 띄운 프로세스 종료, 컨테이너 중지(Volume 유지) |
+| 미실행 | — | 로컬 Full E2E(사용자 지시로 생략, GitHub CI에서 확인) |
