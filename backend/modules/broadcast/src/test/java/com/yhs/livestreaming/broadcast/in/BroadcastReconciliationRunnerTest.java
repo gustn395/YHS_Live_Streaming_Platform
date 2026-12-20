@@ -184,30 +184,80 @@ class BroadcastReconciliationRunnerTest {
     @Test
     void stopWaitsForTheRunningStepToFinish() throws Exception {
         CountDownLatch stepEntered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         AtomicInteger finished = new AtomicInteger();
-        ReconciliationRun slow = new ReconciliationRun() {
+        ReconciliationRun held = new ReconciliationRun() {
             @Override
             public void step() {
                 stepEntered.countDown();
-                long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300);
-                while (System.nanoTime() < until) { // 인터럽트를 무시하는 진행 중 작업(외부 호출 지연)을 흉내 낸다
-                    Thread.onSpinWait();
-                }
+                awaitIgnoringInterrupts(release); // 종료 요청(인터럽트)에 반응하지 않는 진행 중 작업(외부 호출 지연)을 흉내 낸다
                 finished.incrementAndGet();
             }
 
             @Override
             public boolean isFinished() {
-                return false;
+                return finished.get() > 0; // 첫 실행 한 번만 센다
             }
         };
-        BroadcastReconciliationRunner runner = runner(Optional.of(slow));
+        BroadcastReconciliationRunner runner = runner(Optional.of(held));
         runner.start();
         assertThat(stepEntered.await(5, TimeUnit.SECONDS)).isTrue();
 
-        runner.stop();
+        CountDownLatch stopperStarted = new CountDownLatch(1);
+        Thread stopper = new Thread(() -> {
+            stopperStarted.countDown();
+            runner.stop();
+        }, "reconcile-stopper");
+        try {
+            stopper.start();
+            assertThat(stopperStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            // 시작 전·반환 뒤를 대기 중으로 보지 않는다: 종료 대기(awaitTermination)의 시간 제한 대기에 들어간 것을 본다
+            assertThat(awaitState(stopper, Thread.State.TIMED_WAITING))
+                    .as("작업이 해제되기 전에는 stop()이 돌아오지 않고 종료를 기다린다").isTrue();
+            assertThat(finished.get()).isZero();
 
-        assertThat(finished.get()).as("stop()이 진행 중인 작업이 끝난 뒤 돌아온다").isEqualTo(1);
+            release.countDown();
+            stopper.join(TimeUnit.SECONDS.toMillis(5));
+
+            assertThat(stopper.isAlive()).as("작업이 끝나면 stop()이 돌아온다").isFalse();
+            assertThat(finished.get()).as("stop()은 진행 중인 작업이 끝난 뒤 돌아온다").isEqualTo(1);
+        } finally {
+            release.countDown();
+            stopper.join(TimeUnit.SECONDS.toMillis(5));
+        }
+    }
+
+    private static void awaitIgnoringInterrupts(CountDownLatch latch) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        boolean interrupted = false;
+        try {
+            while (latch.getCount() > 0 && System.nanoTime() < deadline) {
+                try {
+                    latch.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+                } catch (InterruptedException ex) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static boolean awaitState(Thread thread, Thread.State state) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            Thread.State current = thread.getState();
+            if (current == state) {
+                return true;
+            }
+            if (current == Thread.State.TERMINATED) {
+                return false;
+            }
+            Thread.sleep(5);
+        }
+        return false;
     }
 
     @Configuration(proxyBeanMethods = false)

@@ -36,4 +36,4 @@
 
 ## 2. 집계
 
-- 요구사항 27건(GL-T001~GL-T027). 아래 JUnit 건수는 GL-T024까지의 집계이며, RF-02(Issue #217)에서 더한 테스트는 [regression-log.md](regression-log.md) 실행 기록에 둔다. JUnit 테스트 100건(global 56, app 44: `SecurityChainIntegrationTest` 15, `CsrfIntegrationTest` 9, `AccessTokenCookieIntegrationTest` 6, `LiveStreamingApplicationTests` 3, OpenAPI 4, `ModuleBoundaryTest` 7). GL-T015는 `AuthOpenApiIntegrationTest`(member 쪽 app 테스트로 집계)가 확인한다. 실행 결과는 [regression-log.md](regression-log.md).
+- 요구사항 27건(GL-T001~GL-T027). 아래 JUnit 건수는 GL-T024까지의 집계이며, RF-02(Issue #217)에서 더한 테스트는 [refactoring regression-log.md](../refactoring/regression-log.md) 실행 기록에 둔다. JUnit 테스트 100건(global 56, app 44: `SecurityChainIntegrationTest` 15, `CsrfIntegrationTest` 9, `AccessTokenCookieIntegrationTest` 6, `LiveStreamingApplicationTests` 3, OpenAPI 4, `ModuleBoundaryTest` 7). GL-T015는 `AuthOpenApiIntegrationTest`(member 쪽 app 테스트로 집계)가 확인한다. 실행 결과는 [regression-log.md](regression-log.md).

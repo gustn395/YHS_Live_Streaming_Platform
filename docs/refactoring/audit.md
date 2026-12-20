@@ -48,7 +48,7 @@
 | RF-F16 | comment `app` 포트가 Spring Data `Page`를 드러낸다(broadcast도 같다) | `BE/comment/app/CommentRepository.java` | 유지 | 두 모듈이 같은 방식이고 바꿔도 이득이 작다 | 추정 |
 
 **RF-02 처리 결과**(Issue #217, 2026-12-20). 유형: 경계 강화·공통화·모듈 내부 개선·문서 정비·유지. 테스트 ID와 실행 결과는 각 test-spec과
-[regression-log.md](regression-log.md) 3장이다.
+[regression-log.md](regression-log.md) 1장이다.
 
 | ID | 유형 | 처리 |
 | --- | --- | --- |
