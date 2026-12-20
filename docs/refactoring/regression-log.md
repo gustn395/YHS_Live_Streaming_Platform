@@ -45,19 +45,77 @@ RF-01 변경(측정 도구·측정용 프로파일·검증 테스트·문서)만
 | 2026-12-20 02:58 | `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개)"` | 성공(BUILD SUCCESSFUL in 1m 53s). 로그인·OTP 확인·refresh 모두 200, 요청당 SQL 수는 00:49와 같음. 확인 실행이라 2.1절은 바꾸지 않음. 남은 컨테이너 0 | OTP 대기 경로 수정 뒤 실제 로그인 경로 확인 |
 | 2026-12-20 03:05 | 문서 링크 검사, `docs_lint`, 공개 점검 grep | 링크 문제 0. docs_lint 실패(종료 코드 1), 오류 323: 00:28 목록 대비 늘어난 2건은 `docs/comment/PROGRESS.md`의 `FE-D199` 참조 "알 수 없는 접두어 ID"(02:55 행과 같은 유형, FE-U15 참조가 FE-D199로 바뀜). 비밀 값·내부 IP 0건 | FE-D199 기록(FE-U15 Q1=a) 뒤 |
 | 2026-12-20 03:21 | `./gradlew :app:build` | 성공(BUILD SUCCESSFUL in 16m 45s). App 테스트 결과 파일 107개 모두 이번 실행, 실패·오류 0 | Bot 리뷰 반영 커밋 전 App build |
+| 2026-12-20 15:15 | 부모 환경에 `management.server.address=0.0.0.0`을 두고 `./gradlew :app:perfBaseline --args="--serve=120 --server-env=…(메일 호스트 이름 2개)"`, `netstat` | 재현: 관리 포트가 `0.0.0.0`·`[::]`에 열렸다(앱 포트는 127.0.0.1) | 2차 Bot 리뷰 확인(고치기 전, bff8c0e). 접두사 차단이 점 표기 키를 놓쳤다 |
+| 2026-12-20 15:18 | 부모 환경에 `spring.datasource.url=…:1/elsewhere`, `--serve=30` | 우회 안 됨: 서버가 측정용 DB로 떴다 | 도구가 넣는 `SPRING_DATASOURCE_URL`이 같은 속성에서 우선했다 |
+| 2026-12-20 15:19 | 부모 환경에 `spring.datasource.hikari.jdbc-url=…:1/elsewhere`, `--serve=30` | 재현: 서버가 그 주소로 접속하다 실패(`Connection refused`, "서버가 답하지 않는다") | 경쟁하는 값이 없는 다른 키 이름으로는 DB 대상이 바뀐다. Redis `spring.data.redis.url`도 같은 구조(실행 안 함) |
+| 2026-12-20 15:20 | `./gradlew :app:test --tests "perfload.PerfHttpTimeoutTest"` | red: 지금 동작(`HttpRequest.timeout`만)으로 헤더 뒤 본문이 멈춘 응답에서 5초 안에 끝나지 않음 → 구현 뒤 통과. 인터럽트 테스트는 인터럽트 분기의 취소를 지운 변형에서 실패("연결이 끊긴다"), 되돌린 뒤 3건 통과 | [RF-D018](decisions.md#1-확정-결정) (1). 서버 쪽에서 이어 쓰기가 실패하는 것으로 요청 취소를 확인한다 |
+| 2026-12-20 15:21 | `./gradlew :app:test --tests "perfload.PerfServerIsolationTest"` → `--tests "perfload.*"` | red: 3건 모두 실패(점 표기 키가 남음, 고정 인자 없음) → 구현 뒤 perfload 5개 클래스 3 + 3 + 8 + 13 + 3건 통과 | [RF-D018](decisions.md#1-확정-결정) (2)(3) |
+| 2026-12-20 15:22 | 부모 환경에 관리 주소·Hikari jdbc-url·Redis URL·메일 호스트 우회 값 4개를 두고 `--serve=60`, `netstat` | 앱·관리 포트 모두 `127.0.0.1`에만 열림 | 고친 뒤 15:15·15:19 재현 조건 확인 |
+| 2026-12-20 15:23 | 같은 우회 값 4개를 둔 채 `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개)"` | 성공(BUILD SUCCESSFUL in 1m 53s). 로그인(OTP 메일)·refresh(Redis 요청당 15.02회)·공개 조회 모두 200, 요청당 SQL 수는 00:49와 같음. 서버 로그에 우회 대상 접속 0건. 확인 실행이라 2.1절은 바꾸지 않음. 남은 컨테이너 0 | DB·Redis·SMTP가 측정용 저장소를 쓴 것을 실제 경로로 확인 |
+| 2026-12-20 15:26 | 측정 서버(`--serve`, 허용 목록 인자 3개) + `npm run e2e:perf`(전체) | 4건 통과(2.0m), 값 6·38·18·20(01:39와 같음). 비밀번호·OTP 출력 0건 | 환경을 허용 목록으로 바꾼 뒤 FE 측정 확인 |
+| 2026-12-20 15:46 | `./gradlew :app:compileLoadTestJava :app:test --tests "perfload.*"` + SecurityChain·App·ModuleBoundary, 문서 링크 검사, `docs_lint`, 공개 점검 grep | 성공. perfload 3 + 3 + 8 + 13 + 3건, 15 + 3 + 17건 통과. 링크 문제 0. docs_lint 실패(종료 코드 1), 오류 323(03:05와 같은 목록, 새 오류 없음). 비밀 값·내부 IP 0건 | 2차 Bot 리뷰 반영 뒤 S5 재검증 |
+| 2026-12-20 15:48 | 실행 폴더에 `app/config/application.yml`(`spring.data.redis.url: redis://127.0.0.1:1`)을 잠시 두고 `./gradlew :app:perfBaseline --args="--warmup=5 --measure=10 --server-env=…(메일 호스트 이름 2개)"` | 재현: 실패(exit 1). 로그인이 503 `COMMON_RATE_LIMIT_UNAVAILABLE`(서버가 그 Redis로 접속). 파일은 실행 뒤 지움 | 2차 자체 리뷰(Spec) 확인. 허용 목록·인자 고정 뒤에도 실행 폴더 설정 파일로 Redis 대상이 바뀐다(`url`이 host·port보다 우선) |
+| 2026-12-20 15:51 | `./gradlew :app:test --tests "perfload.*"` | red: OTP 대기 중 메일 서버가 본문을 멈추면 마감 판정 대신 `HttpTimeoutException`으로 끝남(1건 실패) → 구현 뒤 perfload 4 + 3 + 8 + 13 + 4건 통과 | [RF-D018](decisions.md#1-확정-결정) (1). 요청이 제한 시간을 넘으면 마감까지 다시 시도하고 "OTP 메일이 오지 않았다"로 끝난다 |
+| 2026-12-20 15:52 | 같은 설정 파일을 둔 채 같은 명령(측정 서버를 빈 임시 작업 폴더에서 띄우도록 고친 뒤) | 성공(BUILD SUCCESSFUL in 1m 41s). 로그인·refresh 200, Redis 요청당 15.02회. 파일은 실행 뒤 지움. 임시 작업 폴더 남은 것 0, 남은 컨테이너 0 | 15:48 재현 조건 확인 |
+| 2026-12-20 16:03 | 15:46과 같은 명령 | 성공. perfload 4 + 3 + 8 + 13 + 4건, 15 + 3 + 17건 통과. 링크 문제 0. docs_lint 실패(종료 코드 1), 오류 323(같은 목록). 비밀 값·내부 IP 0건 | 2차 자체 리뷰(S6) 반영 뒤 S5 재검증 |
+| 2026-12-20 16:23 | `./gradlew :app:build` | 성공(exit 0). App 테스트 1203건, 실패·오류·건너뜀 0. 남은 컨테이너 0 | 2차 Bot 리뷰 반영 Commit 직전 |
+| 2026-12-20 19:17 | `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개)"` | 성공(BUILD SUCCESSFUL in 1m 54s). 보고서 `baseline-20261220-191715.md`. 측정 전후 소스 해시 같음, 남은 컨테이너 0 | 2.1절 최종 기준선 재측정([RF-D018](decisions.md#1-확정-결정) (4)). 측정 소스는 2.1절 표. FE·Chat SEND는 반복하지 않음 |
 
 ## 2. 기준선
 
 ### 2.1 BE 주요 경로
 
 조건: 측정 도구 `./gradlew :app:perfBaseline`(`backend/app/src/loadTest/java/perfload/`). 실행 방식: Gradle `JavaExec`가 측정 도구를 띄우고,
-도구가 loadTest 클래스패스로 Spring Boot 서버를 별도 JVM으로 띄운다(WAR·`bootRun` 아님, 앱 포트는 127.0.0.1 임의 포트). PostgreSQL·Redis·Mailpit은
-Testcontainers(Docker)다. 측정 실행 2026-12-20 00:49(커밋 ff19ecc + RF-01 작업 트리). JDK 17.0.16(OpenJDK 64-Bit), Windows 10, 논리 CPU
+도구가 loadTest 클래스패스로 Spring Boot 서버를 별도 JVM으로 띄운다(WAR·`bootRun` 아님, 앱 포트는 127.0.0.1 임의 포트, 빈 임시 작업 폴더). PostgreSQL·Redis·Mailpit은
+Testcontainers(Docker)다. 측정 실행 2026-12-20 19:17(보고서 `baseline-20261220-191715.md`). JDK 17.0.16(OpenJDK 64-Bit), Windows 10, 논리 CPU
 12, 서버 힙 1g. Testcontainers postgres:17-alpine, redis:7.4-alpine, axllent/mailpit:v1.21.0. 서버는 perf 프로파일(관리 포트 분리, Hibernate
 Statistics 켬), Hikari 기본값(최대 10), 끈 주기 작업은 broadcast 자동 종료·대사, streaming 대사, chat 접속 갱신·보존 삭제, member 정리다.
 데이터는 방송 1,000(LIVE 900, INTERRUPTED 50, ENDED 50), 방송당 댓글 200(5% 삭제), 채팅 2,000(LIVE 방송 1개), 회원 100과 로그인용 31이다.
 한 클라이언트가 요청을 하나씩 보낸다(공개 조회 워밍업 50 + 측정 300, 로그인 3 + 25, Refresh 10 + 100). 이 PC의 JavaMail 역방향 DNS 지연을
 피하려고 서버 환경에 메일 호스트 이름 2개를 실행 인자로만 줬다(저장소 설정에는 넣지 않음).
+
+측정 소스([RF-D018](decisions.md#1-확정-결정) (4)): HEAD `bff8c0ec7915c23a24d2aca5a76e465bbec999b1`에 커밋하지 않은 Backend 변경 5개 파일(RF-D018 도구 변경)을 더한 작업 트리다(보고서 머리말 "작업 트리 변경 있음"). `git status --porcelain -- backend`에 나온 파일은 아래 5개뿐이고, 측정 직전과 직후의 `git hash-object` 값이 같았다. 이 5개 파일은 이 기록과 같은 커밋에 들어가므로, 그 커밋의 같은 경로 blob 해시로 측정 소스를 대조할 수 있다.
+
+| 파일 | blob 해시 | 상태 |
+| --- | --- | --- |
+| `backend/app/src/loadTest/java/perfload/PerfBaselineMain.java` | `73f881b83bdb75e1de1c2d71fc74d1139bcd406b` | 수정 |
+| `backend/app/src/loadTest/java/perfload/PerfServer.java` | `b9af3ecb450a60a075022baf6f65c6947b469259` | 수정 |
+| `backend/app/src/loadTest/java/perfload/PerfServerMain.java` | `67559def9e724f57365f1a773d4562f5b3e00934` | 수정 |
+| `backend/app/src/test/java/perfload/PerfHttpTimeoutTest.java` | `2da4583780b66d484f7ecc7752f5eb083cfb8626` | 새 파일(테스트, 측정에 쓰지 않음) |
+| `backend/app/src/test/java/perfload/PerfServerIsolationTest.java` | `c8e8308e3316616549d365eed97e38b2b7a94790` | 새 파일(테스트, 측정에 쓰지 않음) |
+
+| 경로 | 성공 표본 | 추가 상태 코드 | p50 ms | p95 ms | p99 ms | 최대 ms | 요청당 SQL(문장 / 엔티티 적재) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `GET /broadcasts` 첫 페이지 | 300 | — | 9.1 | 12.9 | 15.0 | 18.5 | 3 / 40 |
+| `GET /broadcasts` 깊은 페이지(45) | 300 | — | 8.1 | 15.5 | 18.3 | 35.1 | 3 / 40 |
+| `GET /broadcasts` 제목 검색 | 300 | — | 7.2 | 10.3 | 11.6 | 16.3 | 3 / 30 |
+| `GET /broadcasts/{id}` 상세 | 300 | — | 4.0 | 7.0 | 8.3 | 11.7 | 2 / 2 |
+| `GET /comments` 첫 페이지 | 300 | — | 6.5 | 8.5 | 9.7 | 11.2 | 4 / 41 |
+| `GET /comments` 마지막 페이지(9) | 300 | — | 5.6 | 11.2 | 14.0 | 17.6 | 3 / 21 |
+| `GET /chats` 최신 | 300 | — | 5.2 | 7.0 | 7.5 | 10.1 | 3 / 33 |
+| `GET /chats` before 커서 | 300 | — | 4.6 | 5.9 | 6.9 | 9.2 | 3 / 33 |
+| `POST /auth/login`(비밀번호 확인·OTP 메일) | 25 | 200×1, 401×1, 429×1 | 1,539.5 | 1,619.7 | 1,635.8 | 1,635.7 | 1 / 1 |
+| `POST /auth/otp/verify` | 25 | — | 20.4 | 24.6 | 27.7 | 27.7 | 2 / 2 |
+| `POST /auth/refresh` | 100 | 200×5, 401×5, 429×2 | 11.9 | 14.9 | 15.5 | 16.4 | 1 / 1 |
+- SQL 수: 공개 조회는 측정 뒤 요청을 하나씩 5번 보내 Statistics 차이를 쟀고 5번 모두 같았다. 요청이 없는 3초 동안의 변화는 0이었다(다른
+  SQL이 섞이지 않음). 로그인·OTP 확인·refresh는 요청 제한 창 안에서 재야 하므로 측정 표본의 마지막 5회(정상 응답)를 하나씩 쟀고 5번 모두
+  같았다. 응답 직후와 1초 뒤 값이 같아 응답 뒤 비동기 SQL은 없었다. 통계를 비우고 읽는 명령 자체의 SQL은 0이었다(비운 뒤 두 번 읽어 모두 0,
+  [RF-D015](decisions.md#1-확정-결정) (4)). Hibernate가 실행한 문장만 센다(JdbcTemplate 등 Hibernate 밖 SQL은 들어가지 않는다). 표의 "문장"은
+  준비된 문장 수, 상세·OTP 확인·refresh에서 쿼리 수보다 큰 것은 ID 조회(`find`)가 쿼리로 세이지 않기 때문이다.
+- 인증: CSRF·OTP 메일·IP 요청 제한을 그대로 거쳤다. 추가 상태 코드는 측정 표본 밖에서 보낸 것이다. 로그인은 제한(30/10분) 끝에서 틀린
+  비밀번호(401)·정상(200)·초과(429), Refresh는 없는 토큰 5건(401)과 제한(120/10분) 끝의 정상(200)·초과(429)다. 로그인 지연의 대부분은
+  비밀번호 해시 확인과 OTP 메일 발송으로 보이나, 이 측정은 구간별로 나누지 않았다.
+- HikariCP(측정 구간): 모든 경로에서 대기 0, 최대 풀 10. 연결 획득 평균은 공개 조회 0.01ms 이하, Refresh 0.04ms. 연결 사용 평균은 목록 첫
+  6.0, 깊은 5.9, 검색 5.2, 상세 2.2, 댓글 첫 4.5, 댓글 마지막 4.1, 채팅 최신 3.2, 채팅 커서 2.7, Refresh 1.3(ms).
+- Redis(Refresh 110회, 서버 `INFO commandstats`, 도구 자신의 명령 제외): 요청당 15.02회. HMGET 550(요청당 5), EVALSHA 220(2), HSET 220(2),
+  TYPE 220(2), INCR·PTTL·PEXPIREAT·EXISTS 각 110(1), PEXPIRE 1, EVAL 1(스크립트 최초 적재). 명령별 출처(요청 제한·세션 확인·회전)는 이
+  측정에서 나누지 않았다.
+- 한 번 실행한 값이다. 실행마다 p95가 크게 흔들린다: 깊은 페이지·검색 p95가 00:07 실행은 49.6·50.3ms, 00:49 실행은 9.4·9.2ms, 이번은 15.5·10.3ms다.
+  SQL 수는 세 실행이, Redis 명령 수(요청당 15.02회)는 00:49와 이번 실행이 같았다. 후속 Issue는 같은 명령을 여러 번 실행해 분포로 비교한다.
+
+#### 대체된 측정: 2026-12-20 00:49 (실행 이력)
+
+처음 기준선으로 적었던 측정이다(보고서 `baseline-20261220-005057.md`, 조건은 위와 같고 RF-D018 이전 도구). 측정 도구 버전: 실행 당시 작업 트리에 커밋하지 않은 변경이 있었다(보고서 머리말 "ff19ecc (작업 트리 변경 있음)"). 그래서 HEAD로 판정하지 않고 작업 세션의 도구 사용 기록으로 판정했다. 이 측정(1장 "00:49" 행)은 00:50:54에 명령을 시작했고 보고서 이름은 `baseline-20261220-005057.md`다(1장 행의 시각은 명령을 준비한 시각). 마지막 Backend 파일 수정은 그 전인 00:49:42이고, 그때부터 커밋 cfbdc7f(01:44)까지 Backend 파일을 바꾼 기록이 없다(그 사이 바뀐 것은 문서·FE뿐, Backend에는 읽기 명령만). 따라서 이 측정의 Backend(도구·측정용 프로파일·운영 코드)는 cfbdc7f의 `backend/`와 같다. 식별할 수 있어 재측정하지 않았다. 한계: 작업 세션 밖에서 손으로 바꾼 것은 이 기록으로 확인할 수 없다. 뒤의 도구 변경(bff8c0e의 [RF-D017](decisions.md#1-확정-결정), 그 뒤 [RF-D018](decisions.md#1-확정-결정))은 실패 처리·제한 시간·격리만 바꿨고, 같은 명령의 확인 실행(02:41·02:58은 bff8c0e와 같은 작업 트리, 15:23은 RF-D018 작업 트리)에서 요청당 SQL 수가 모두 같았다. 이 근거가 저장소 밖 작업 기록뿐이라 최종 기준선에서 빼고 위 측정으로 바꿨다([RF-D018](decisions.md#1-확정-결정) (4)).
 
 | 경로 | 성공 표본 | 추가 상태 코드 | p50 ms | p95 ms | p99 ms | 최대 ms | 요청당 SQL(문장 / 엔티티 적재) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -73,29 +131,13 @@ Statistics 켬), Hikari 기본값(최대 10), 끈 주기 작업은 broadcast 자
 | `POST /auth/otp/verify` | 25 | — | 21.7 | 43.9 | 49.2 | 49.2 | 2 / 2 |
 | `POST /auth/refresh` | 100 | 200×5, 401×5, 429×2 | 12.6 | 15.8 | 42.1 | 42.9 | 1 / 1 |
 
-- SQL 수: 공개 조회는 측정 뒤 요청을 하나씩 5번 보내 Statistics 차이를 쟀고 5번 모두 같았다. 요청이 없는 3초 동안의 변화는 0이었다(다른
-  SQL이 섞이지 않음). 로그인·OTP 확인·refresh는 요청 제한 창 안에서 재야 하므로 측정 표본의 마지막 5회(정상 응답)를 하나씩 쟀고 5번 모두
-  같았다. 응답 직후와 1초 뒤 값이 같아 응답 뒤 비동기 SQL은 없었다. 통계를 비우고 읽는 명령 자체의 SQL은 0이었다(비운 뒤 두 번 읽어 모두 0,
-  [RF-D015](decisions.md#1-확정-결정) (4)). Hibernate가 실행한 문장만 센다(JdbcTemplate 등 Hibernate 밖 SQL은 들어가지 않는다). 표의 "문장"은
-  준비된 문장 수, 상세·OTP 확인·refresh에서 쿼리 수보다 큰 것은 ID 조회(`find`)가 쿼리로 세이지 않기 때문이다.
-- 인증: CSRF·OTP 메일·IP 요청 제한을 그대로 거쳤다. 추가 상태 코드는 측정 표본 밖에서 보낸 것이다. 로그인은 제한(30/10분) 끝에서 틀린
-  비밀번호(401)·정상(200)·초과(429), Refresh는 없는 토큰 5건(401)과 제한(120/10분) 끝의 정상(200)·초과(429)다. 로그인 지연의 대부분은
-  비밀번호 해시 확인과 OTP 메일 발송으로 보이나, 이 측정은 구간별로 나누지 않았다.
-- HikariCP(측정 구간): 모든 경로에서 대기 0, 최대 풀 10. 연결 획득 평균은 공개 조회 0.01ms 이하, Refresh 0.10ms. 연결 사용 평균은 목록 첫
-  5.6, 깊은 4.7, 검색 4.7, 상세 2.2, 댓글 첫 4.7, 댓글 마지막 3.3, 채팅 최신 3.1, 채팅 커서 2.7, Refresh 1.5(ms).
-- Redis(Refresh 110회, 서버 `INFO commandstats`, 도구 자신의 명령 제외): 요청당 15.02회. HMGET 550(요청당 5), EVALSHA 220(2), HSET 220(2),
-  TYPE 220(2), INCR·PTTL·PEXPIREAT·EXISTS 각 110(1), PEXPIRE 1, EVAL 1(스크립트 최초 적재). 명령별 출처(요청 제한·세션 확인·회전)는 이
-  측정에서 나누지 않았다.
-- 한 번 실행한 값이다. 실행마다 p95가 크게 흔들린다: 같은 조건의 00:07 실행은 깊은 페이지 p95 49.6ms·검색 50.3ms였고 이번에는 9.4·9.2ms다.
-  SQL 수는 두 실행이 같았다. 후속 Issue는 같은 명령을 여러 번 실행해 분포로 비교한다.
-
 ### 2.2 FE 요청 횟수
 
 조건: `npm run e2e:perf`(`frontend/playwright.perf.config.ts`, `frontend/e2e-perf/`). Production Build(`npm run build`)를 `vite preview`로
 띄운다. Node v24.19.0, Playwright 1.65.0, Chromium(Desktop Chrome). 테스트마다 새 브라우저 컨텍스트(빈 캐시), 탭 활성(visible 확인), 실제
 시간. 측정 실행 2026-12-20 01:39. 이 측정은 CI에 들어가지 않는다.
 
-- 네 시나리오 모두 대역 응답 없이 2.1절과 같은 측정 서버(`perfBaseline --serve`, 시드 데이터 같음)에 `vite preview` 프록시로 붙는다
+- 네 시나리오 모두 대역 응답 없이 2.1절과 같은 측정 서버(`perfBaseline --serve`, 시드 데이터 같음. 도구는 01:39 실행 당시의 것으로 RF-D018 이전)에 `vite preview` 프록시로 붙는다
   ([RF-D016](decisions.md#1-확정-결정)). 서버 실행 인자: 메일 호스트 이름 2개, 채팅 허용 출처 `http://127.0.0.1:4174`. 대상 방송은 시드의 LIVE 방송이다.
 - 비로그인 시나리오 3개(`requestCount.spec.ts`): 환경변수 `FRONTEND_API_PROXY_TARGET`·`PERF_BROADCAST_ID`. 서버가 `members/me`·`auth/refresh`에
   401로 답한다. 값은 00:56의 대역 응답 측정과 같다.

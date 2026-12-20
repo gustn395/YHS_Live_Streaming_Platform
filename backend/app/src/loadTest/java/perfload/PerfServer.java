@@ -11,27 +11,44 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 /** {@link PerfServerMain}을 별도 프로세스로 띄우고 명령을 주고받는다. 서버 로그는 파일에 남긴다. 한 스레드에서 쓴다. */
 final class PerfServer implements AutoCloseable {
 
     /** 서버 클래스패스(loadTest 실행 클래스패스). Gradle 태스크가 넣는다. */
     static final String CLASSPATH_PROPERTY = "perfload.server-classpath";
-    /** 개발 PC의 설정이 측정 조건에 섞이지 않도록 물려받지 않는 환경변수의 접두사(chatload와 같은 기준). */
-    private static final List<String> NOT_INHERITED = List.of("SPRING_", "MEMBER_", "AUTH_", "CHAT_", "STREAMING_",
-            "BROADCAST_", "GOOGLE_", "SERVER_", "BACKEND_", "SPRINGDOC_", "MANAGEMENT_", "LOGGING_", "PERF_",
-            "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS");
+    /**
+     * 부모 프로세스에서 물려받는 환경변수: OS·JVM 실행에 필요한 것만(대소문자 무시). 그 밖은 표기(점·소문자·다른 키 이름)와 관계없이
+     * 물려받지 않는다. Spring이 환경변수를 프로파일 설정보다 우선하므로, 개발 PC의 값이 측정 격리를 바꾸지 못하게 한다(RF-D018 (2)).
+     */
+    private static final Set<String> INHERITED = Set.of("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP",
+            "TMPDIR", "USERPROFILE", "HOME", "USERNAME", "USER", "LANG", "LC_ALL", "TZ");
+    /** 명령줄 인자로 고정하는 저장소 접속 대상(환경변수 이름 → 설정 키). 명령줄 인자는 설정 파일·환경보다 우선한다. */
+    private static final Map<String, List<String>> PINNED_TARGETS = Map.of(
+            "SPRING_DATASOURCE_URL", List.of("spring.datasource.url", "spring.datasource.hikari.jdbc-url"),
+            "SPRING_DATA_REDIS_HOST", List.of("spring.data.redis.host"),
+            "SPRING_DATA_REDIS_PORT", List.of("spring.data.redis.port"),
+            "SPRING_MAIL_HOST", List.of("spring.mail.host"),
+            "SPRING_MAIL_PORT", List.of("spring.mail.port"));
     private static final String CLOSED = "(closed)";
 
     private final Process process;
     private final BufferedWriter commands;
     private final BlockingQueue<String> replies = new LinkedBlockingQueue<>();
     private final Path log;
+    /** 서버 프로세스의 작업 폴더. 빈 임시 폴더라 실행 폴더의 application.yml·config/를 읽지 않는다(RF-D018 (2)). */
+    private final Path workDir;
     private final int port;
     private final int managementPort;
     private final boolean statisticsEnabled;
@@ -46,6 +63,7 @@ final class PerfServer implements AutoCloseable {
         }
         // 클래스패스가 Windows 명령줄 길이 제한을 넘을 수 있어 인자 파일로 준다
         Path arguments = Files.createTempFile("perfload", ".args");
+        workDir = Files.createTempDirectory("perfload-server");
         Process started = null;
         try {
             Files.writeString(arguments, "-cp \"" + classpath.replace("\\", "/") + "\"");
@@ -53,9 +71,11 @@ final class PerfServer implements AutoCloseable {
                     Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                     "-Xms" + heap, "-Xmx" + heap, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
                     "@" + arguments, PerfServerMain.class.getName()));
-            ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
-            builder.environment().keySet().removeIf(key -> NOT_INHERITED.stream().anyMatch(key.toUpperCase()::startsWith));
-            builder.environment().putAll(variables);
+            command.addAll(pinnedArguments(variables));
+            ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).directory(workDir.toFile());
+            Map<String, String> environment = childEnvironment(System.getenv(), variables);
+            builder.environment().clear();
+            builder.environment().putAll(environment);
             started = builder.start();
             process = started;
             commands = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
@@ -70,10 +90,36 @@ final class PerfServer implements AutoCloseable {
             if (started != null) {
                 terminate(started);
             }
+            deleteWorkDir();
             throw failed;
         } finally {
             arguments.toFile().delete();
         }
+    }
+
+    /** 서버 프로세스의 환경: 부모 환경 중 {@link #INHERITED}와 측정 도구가 정한 값. */
+    static Map<String, String> childEnvironment(Map<String, String> parent, Map<String, String> variables) {
+        Map<String, String> child = new LinkedHashMap<>();
+        parent.forEach((key, value) -> {
+            if (INHERITED.contains(key.toUpperCase(Locale.ROOT))) {
+                child.put(key, value);
+            }
+        });
+        child.putAll(variables);
+        return child;
+    }
+
+    /** 측정 도구가 띄운 저장소를 가리키는 명령줄 인자. 다른 키 이름(예: Hikari jdbc-url)으로도 대상을 바꾸지 못하게 같이 고정한다. */
+    static List<String> pinnedArguments(Map<String, String> variables) {
+        List<String> pinned = new ArrayList<>();
+        new TreeMap<>(PINNED_TARGETS).forEach((variable, keys) -> {
+            String value = variables.get(variable);
+            if (value == null) {
+                throw new IllegalArgumentException("측정 서버 접속 대상이 없다: " + variable);
+            }
+            keys.forEach(key -> pinned.add("--" + key + "=" + value));
+        });
+        return pinned;
     }
 
     int port() {
@@ -104,15 +150,26 @@ final class PerfServer implements AutoCloseable {
     public void close() {
         try {
             commands.close();
-            if (process.waitFor(30, TimeUnit.SECONDS)) {
-                return;
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                terminate(process);
             }
         } catch (IOException alreadyClosed) {
-            // 이미 끝난 프로세스다
+            terminate(process); // 이미 끝났으면 바로 돌아온다
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            terminate(process);
+        } finally {
+            deleteWorkDir();
         }
-        terminate(process);
+    }
+
+    /** 끝난 서버의 작업 폴더를 지운다. 지우지 못해도 측정 결과에는 영향이 없어 넘어간다(OS 임시 폴더). */
+    private void deleteWorkDir() {
+        try (Stream<Path> paths = Files.walk(workDir)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+        } catch (IOException ignored) {
+            // 임시 폴더 정리 실패
+        }
     }
 
     /** 강제로 끝내고 종료를 확인한다(chatload ServerProcess와 같은 방식). 인터럽트 상태는 되돌려 놓는다. */

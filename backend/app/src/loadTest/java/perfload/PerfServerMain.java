@@ -37,12 +37,21 @@ public final class PerfServerMain {
             "--broadcast.reconciliation.enabled=false", "--streaming.reconciliation.enabled=false",
             "--chat.presence.enabled=false", "--chat.retention.cleanup.enabled=false", "--member.cleanup.enabled=false");
 
+    /**
+     * 명령줄 인자로 고정하는 측정 격리 설정(RF-D012·RF-D018 (3)). 명령줄 인자는 Spring 설정 출처 중 가장 우선하므로 환경변수·설정 파일이
+     * 관리 포트 주소·노출 범위와 프로파일을 바꾸지 못한다. 값은 application-perf.yml과 같다(PerfServerIsolationTest가 확인). 관리 포트
+     * 번호는 경계가 아니라 고정하지 않는다. 저장소 대상은 PerfServer가 고정한다.
+     */
+    static final List<String> PINNED = List.of("--spring.profiles.active=perf", "--server.address=127.0.0.1",
+            "--server.port=0", "--management.server.address=127.0.0.1",
+            "--management.endpoints.web.exposure.include=health,metrics");
+
     private PerfServerMain() {
     }
 
     public static void main(String[] args) throws Exception {
         List<String> options = new ArrayList<>(Arrays.asList(args));
-        options.addAll(List.of("--spring.profiles.active=perf", "--server.address=127.0.0.1", "--server.port=0"));
+        options.addAll(PINNED);
         options.addAll(SCHEDULERS_OFF);
         ConfigurableApplicationContext context = new SpringApplication(LiveStreamingApplication.class)
                 .run(options.toArray(String[]::new));

@@ -13,6 +13,7 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +33,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.testcontainers.containers.GenericContainer;
@@ -82,7 +87,11 @@ public final class PerfBaselineMain {
     private static final Pattern COMMAND_STAT = Pattern.compile("cmdstat_([\\w|]+):calls=(\\d+),usec=\\d+,usec_per_call=([0-9.]+)");
     private static final Pattern MEASUREMENT = Pattern.compile("\"statistic\":\"(\\w+)\",\"value\":([-0-9.Ee+]+)");
 
-    /** Mailpit·관리 포트 요청의 응답 제한 시간. 넘으면 예외로 측정을 끝내고 서버·컨테이너를 정리한다. */
+    /** OTP 메일을 기다리는 시간. */
+    private static final Duration OTP_WAIT = Duration.ofSeconds(30);
+    /** 앱 포트 요청의 응답 제한 시간(본문까지). */
+    private static final Duration APP_REQUEST_TIMEOUT = Duration.ofSeconds(30);
+    /** Mailpit·관리 포트 요청의 응답 제한 시간(본문까지, {@link #sendWithin}). 넘으면 예외로 측정을 끝내고 서버·컨테이너를 정리한다. */
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -299,7 +308,7 @@ public final class PerfBaselineMain {
             // 로그인마다 처음 온 방문자(CSRF 쿠키만)로 시작한다. 이전 로그인 쿠키가 있으면 이전 세션 정리가 측정에 섞인다
             cookies = new HashMap<>(visitor);
             String username = seed.loginUsers().get(user++);
-            List<String> before = mailIds(username, REQUEST_TIMEOUT);
+            List<String> before = mailIds(http, mailpitApi, username, REQUEST_TIMEOUT);
             if (sampled) {
                 server.command("stats-reset");
             }
@@ -311,7 +320,7 @@ public final class PerfBaselineMain {
             if (sampled) {
                 loginSql.add(settledStats());
             }
-            String code = waitForOtp(username, before);
+            String code = waitForOtp(http, mailpitApi, username, before, OTP_WAIT);
             if (sampled) {
                 server.command("stats-reset");
             }
@@ -483,8 +492,7 @@ public final class PerfBaselineMain {
 
     private HttpResponse<String> send(Map<String, String> cookies, String method, String path, String json)
             throws Exception {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + path))
-                .timeout(Duration.ofSeconds(30));
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + path));
         if (json == null) {
             request.method(method, HttpRequest.BodyPublishers.noBody());
         } else {
@@ -497,7 +505,7 @@ public final class PerfBaselineMain {
             request.header("Cookie", String.join("; ", cookies.entrySet().stream()
                     .map(cookie -> cookie.getKey() + "=" + cookie.getValue()).toList()));
         }
-        HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = sendWithin(http, request.build(), APP_REQUEST_TIMEOUT);
         for (String setCookie : response.headers().allValues("Set-Cookie")) {
             String pair = setCookie.split(";", 2)[0];
             int equals = pair.indexOf('=');
@@ -514,10 +522,11 @@ public final class PerfBaselineMain {
 
     // ---- Mailpit ----
 
-    private List<String> mailIds(String username, Duration timeout) throws Exception {
+    private static List<String> mailIds(HttpClient http, String mailpitApi, String username, Duration timeout)
+            throws Exception {
         String query = URLEncoder.encode("to:\"" + username + "@example.com\"", StandardCharsets.UTF_8);
-        String body = http.send(HttpRequest.newBuilder(URI.create(mailpitApi + "/api/v1/search?query=" + query))
-                .timeout(timeout).build(), HttpResponse.BodyHandlers.ofString()).body();
+        String body = sendWithin(http, HttpRequest.newBuilder(URI.create(mailpitApi + "/api/v1/search?query=" + query))
+                .build(), timeout).body();
         List<String> ids = new ArrayList<>();
         Matcher matcher = MAIL_ID.matcher(body);
         while (matcher.find()) {
@@ -526,26 +535,57 @@ public final class PerfBaselineMain {
         return ids;
     }
 
+    /**
+     * 응답 본문을 다 받을 때까지 {@code limit} 안에 끝나는 요청. {@code HttpRequest.timeout}은 응답 헤더까지만 기다리므로 본문이 멈추면
+     * 끝나지 않는다. 넘기거나 인터럽트되면 요청을 취소하고(JDK 16+의 sendAsync 취소는 진행 중인 교환을 끊는다) 예외로 알린다. 호출자의
+     * 마감 확인과 {@code run()}의 서버·컨테이너 정리가 이어진다.
+     */
+    static HttpResponse<String> sendWithin(HttpClient http, HttpRequest request, Duration limit)
+            throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<String>> response = http.sendAsync(
+                HttpRequest.newBuilder(request, (name, value) -> true).timeout(limit).build(),
+                HttpResponse.BodyHandlers.ofString());
+        try {
+            return response.get(limit.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException late) {
+            response.cancel(true);
+            throw new HttpTimeoutException("응답 본문이 " + limit.toMillis() + "ms 안에 끝나지 않았다: " + request.uri());
+        } catch (InterruptedException interrupted) {
+            response.cancel(true);
+            throw interrupted;
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof IOException io) {
+                throw io;
+            }
+            throw new IOException(failed.getCause());
+        }
+    }
+
     /** 요청 제한 시간: 기본값과 마감까지 남은 시간(최소 1ms) 중 짧은 것. */
     private static Duration timeoutUntil(long deadlineNanos) {
         Duration left = Duration.ofNanos(Math.max(deadlineNanos - System.nanoTime(), Duration.ofMillis(1).toNanos()));
         return left.compareTo(REQUEST_TIMEOUT) < 0 ? left : REQUEST_TIMEOUT;
     }
 
-    private String waitForOtp(String username, List<String> before) throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    static String waitForOtp(HttpClient http, String mailpitApi, String username, List<String> before, Duration wait)
+            throws Exception {
+        long deadline = System.nanoTime() + wait.toNanos();
         while (System.nanoTime() < deadline) {
-            // 검색·본문 조회 모두 OTP 대기 마감을 넘기지 않는다
-            for (String id : mailIds(username, timeoutUntil(deadline))) {
-                if (!before.contains(id)) {
-                    String text = http.send(HttpRequest.newBuilder(URI.create(mailpitApi + "/api/v1/message/" + id))
-                            .timeout(timeoutUntil(deadline)).build(), HttpResponse.BodyHandlers.ofString()).body();
-                    Matcher otp = OTP_LINE.matcher(text);
-                    if (!otp.find()) {
-                        throw new IllegalStateException("OTP 메일 본문에서 인증 번호를 찾지 못했다");
+            // 검색·본문 조회 모두 OTP 대기 마감을 넘기지 않는다. 요청이 제한 시간을 넘으면(요청은 취소됨) 마감을 다시 확인한다
+            try {
+                for (String id : mailIds(http, mailpitApi, username, timeoutUntil(deadline))) {
+                    if (!before.contains(id)) {
+                        String text = sendWithin(http, HttpRequest.newBuilder(URI.create(mailpitApi + "/api/v1/message/"
+                                + id)).build(), timeoutUntil(deadline)).body();
+                        Matcher otp = OTP_LINE.matcher(text);
+                        if (!otp.find()) {
+                            throw new IllegalStateException("OTP 메일 본문에서 인증 번호를 찾지 못했다");
+                        }
+                        return otp.group(1);
                     }
-                    return otp.group(1);
                 }
+            } catch (HttpTimeoutException late) {
+                continue;
             }
             Thread.sleep(100);
         }
@@ -556,11 +596,9 @@ public final class PerfBaselineMain {
 
     /** 관리 포트의 지표 하나. 관리 포트도 인증이 필요하다(RF-D012). */
     private Map<String, Double> metric(String name) throws Exception {
-        HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"
+        HttpResponse<String> response = sendWithin(http, HttpRequest.newBuilder(URI.create("http://127.0.0.1:"
                         + server.managementPort() + "/actuator/metrics/" + name))
-                .timeout(REQUEST_TIMEOUT)
-                .header("Cookie", AuthCookieNames.ACCESS_TOKEN + "=" + accessToken).build(),
-                HttpResponse.BodyHandlers.ofString());
+                .header("Cookie", AuthCookieNames.ACCESS_TOKEN + "=" + accessToken).build(), REQUEST_TIMEOUT);
         return measurements(name, response.statusCode(), response.body());
     }
 
