@@ -67,7 +67,7 @@ public class ApiV1BroadcastController implements ApiV1BroadcastSpec {
     public ResponseEntity<BroadcastResponse> create(@CurrentMember AuthenticatedMember me,
                                                     @Valid @RequestBody BroadcastCreateRequest request) {
         BroadcastResponse body = BroadcastResponse.from(
-                broadcasts.create(me.memberId(), request.title(), request.description()));
+                broadcasts.create(me.memberId(), request.expectedMemberId(), request.title(), request.description()));
         return ResponseEntity.created(URI.create("/api/v1/broadcasts/" + body.id())).body(body);
     }
 

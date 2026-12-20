@@ -7,6 +7,7 @@
 
 | 용어 | 뜻 | 쓰는 모듈 |
 | --- | --- | --- |
+| 예상 memberId(expected memberId) | 화면이 확인한 회원의 memberId. 요청에 실어 로그인한 회원(인증 주체)과 같은지 확인하는 데만 쓰는 보조 검증 값이다. 인증·인가 수단이 아니며 대상 회원·작성자·소유자를 정하지 않는다([G-D026](policy.md#3-공통-결정-이력)) | member(모든 기기 로그아웃·탈퇴·닉네임 변경), comment(댓글 작성), broadcast(방송 생성), frontend(전송) |
 | 로그인 세션(login session) | 로그인을 마친 회원의 인증 상태 한 건. sessionId로 식별하며, 서버의 허용 목록에 있을 때만 유효하다. 서블릿 HttpSession과 다른 개념이다 | global(검증 계약), member(발급·저장) |
 | 방송 상태(broadcast status) | 방송의 비즈니스 상태 READY·LIVE·INTERRUPTED·ENDED. 실제 미디어 연결 상태와 다른 개념이며, 실제 송출 확인 결과를 받아 broadcast가 확정한다 | broadcast(확정), streaming(전이 요청), chat·donation·recording(조회·이벤트) |
 | 송출 세션(stream session) | 방송자의 송출 연결 한 건. 세션 ID(UUID)로 식별하며 재연결하면 새 세션이 생긴다. 이전 세션의 이벤트는 현재 방송 상태를 바꾸지 않는다 | streaming(생성·검증), broadcast(현재 세션 ID·사용한 세션 기록 보관) |

@@ -70,6 +70,9 @@ class MemberOpenApiIntegrationTest {
                 .andExpect(jsonPath(PATCH_ME + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
                 .andExpect(jsonPath(PATCH_ME + ".responses['401']" + PROBLEM).value(PROBLEM_REF))
                 .andExpect(jsonPath(PATCH_ME + ".responses['403']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(PATCH_ME + ".responses['409']" + PROBLEM).value(PROBLEM_REF)) // MB-D055
+                .andExpect(jsonPath(PATCH_ME + ".responses['409'].description",
+                        org.hamcrest.Matchers.containsString("MEMBER_EXPECTED_MEMBER_MISMATCH")))
                 .andExpect(jsonPath(PATCH_ME + ".responses['503']" + PROBLEM).value(PROBLEM_REF))
                 .andExpect(jsonPath(PATCH_ME + ".parameters").doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.MemberProfileResponse.properties.memberId").exists())
@@ -78,6 +81,10 @@ class MemberOpenApiIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.MemberProfileResponse.properties.passwordHash")
                         .doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.NicknameUpdateRequest.properties.nickname").exists())
+                .andExpect(jsonPath("$.components.schemas.NicknameUpdateRequest.properties.expectedMemberId.type")
+                        .value("integer"))
+                .andExpect(jsonPath("$.components.schemas.NicknameUpdateRequest.required",
+                        org.hamcrest.Matchers.hasItem("expectedMemberId")))
                 .andExpect(jsonPath("$.components.schemas.NicknameUpdateRequest.properties.username")
                         .doesNotExist());
     }

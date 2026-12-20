@@ -3,6 +3,7 @@ package com.yhs.livestreaming.broadcast;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -28,6 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import testsupport.AppIntegrationTest;
+import testsupport.ExpectedMemberBodies;
 import testsupport.RealCsrf;
 
 /**
@@ -86,12 +88,17 @@ class BroadcastApiIntegrationTest {
         return post(BROADCASTS).contentType(MediaType.APPLICATION_JSON).content(json);
     }
 
+    /** 제목만 있는 정상 생성 본문. 예상 memberId는 화면이 확인한 회원이다(BC-D077 (1)). */
+    private static String titleOnly(long expectedMemberId) {
+        return "{\"title\":\"제목\",\"expectedMemberId\":" + expectedMemberId + "}";
+    }
+
     @Test
     void ownerCreatesReadyBroadcast() throws Exception { // BC-T001
         long owner = insertMember("owner01", "방송자");
 
         String body = mockMvc.perform(createRequest("""
-                        {"title":"  개발 라이브 ","description":" Spring Boot 방송 "}""")
+                        {"title":"  개발 라이브 ","description":" Spring Boot 방송 ","expectedMemberId":%d}""".formatted(owner))
                         .with(member(owner)).with(RealCsrf.token(csrf)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.ownerId").value(owner))
@@ -117,10 +124,37 @@ class BroadcastApiIntegrationTest {
     }
 
     @Test
+    void mismatchedExpectedMemberIsAConflictAndSavesNothing() throws Exception { // BC-T079, BC-D077 (1)
+        long owner = insertMember("owner01", "방송자");
+        long other = insertMember("other01", "다른 회원");
+
+        mockMvc.perform(createRequest(titleOnly(other))
+                        .with(member(owner)).with(RealCsrf.token(csrf)))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)) // G-D026 (5)
+                .andExpect(jsonPath("$.code").value("MEMBER_EXPECTED_MEMBER_MISMATCH"))
+                .andExpect(jsonPath("$.status").value(409));
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM broadcasts", Integer.class)).isZero();
+    }
+
+    @Test
+    void missingOrMalformedExpectedMemberIdIsBadRequestAndSavesNothing() throws Exception { // BC-T079, G-D026 (6)
+        long owner = insertMember("owner01", "방송자");
+        // "{}"는 지금 클라이언트(필드 없음)의 요청이다
+        for (Map.Entry<String, String> body : ExpectedMemberBodies.malformed(owner, "\"title\":\"제목\"").entrySet()) {
+            mockMvc.perform(createRequest(body.getKey()).with(member(owner)).with(RealCsrf.token(csrf)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(body.getValue()));
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM broadcasts", Integer.class)).isZero();
+    }
+
+    @Test
     void createReturnsLocationOfNewBroadcast() throws Exception { // BC-T001
         long owner = insertMember("owner01", "방송자");
 
-        String location = mockMvc.perform(createRequest("{\"title\":\"제목\"}")
+        String location = mockMvc.perform(createRequest(titleOnly(owner))
                         .with(member(owner)).with(RealCsrf.token(csrf)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.description").isEmpty())
@@ -135,7 +169,8 @@ class BroadcastApiIntegrationTest {
         long owner = insertMember("owner01", "방송자");
         long victim = insertMember("victim01", "다른 회원");
 
-        mockMvc.perform(createRequest("{\"title\":\"제목\",\"ownerId\":" + victim + "}")
+        mockMvc.perform(createRequest("{\"title\":\"제목\",\"ownerId\":" + victim
+                        + ",\"expectedMemberId\":" + owner + "}")
                         .with(member(owner)).with(RealCsrf.token(csrf)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.ownerId").value(owner));
@@ -145,7 +180,7 @@ class BroadcastApiIntegrationTest {
 
     @Test
     void anonymousCreateIsUnauthenticated() throws Exception { // BC-T002
-        mockMvc.perform(createRequest("{\"title\":\"제목\"}").with(RealCsrf.token(csrf)))
+        mockMvc.perform(createRequest(titleOnly(1L)).with(RealCsrf.token(csrf)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTH_UNAUTHENTICATED"));
 
@@ -156,7 +191,7 @@ class BroadcastApiIntegrationTest {
     void createWithoutCsrfIsForbidden() throws Exception { // BC-T002
         long owner = insertMember("owner01", "방송자");
 
-        mockMvc.perform(createRequest("{\"title\":\"제목\"}").with(member(owner)))
+        mockMvc.perform(createRequest(titleOnly(owner)).with(member(owner)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("AUTH_CSRF_INVALID"));
 
@@ -167,7 +202,8 @@ class BroadcastApiIntegrationTest {
     void invalidInputIsRejectedWithFieldErrors() throws Exception { // BC-T003(웹 계층 연결, 규칙 경계는 BroadcastCreateRequestTest)
         long owner = insertMember("owner01", "방송자");
 
-        mockMvc.perform(createRequest("{\"title\":\"   \",\"description\":\"" + "가".repeat(501) + "\"}")
+        mockMvc.perform(createRequest("{\"title\":\"   \",\"description\":\"" + "가".repeat(501)
+                        + "\",\"expectedMemberId\":" + owner + "}")
                         .with(member(owner)).with(RealCsrf.token(csrf)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
@@ -324,7 +360,7 @@ class BroadcastApiIntegrationTest {
 
     @Test
     void createRollsBackWhenOwnerIsMissing(CapturedOutput output) throws Exception { // BC-T040
-        mockMvc.perform(createRequest("{\"title\":\"제목\"}").with(member(987654L)).with(RealCsrf.token(csrf)))
+        mockMvc.perform(createRequest(titleOnly(987654L)).with(member(987654L)).with(RealCsrf.token(csrf)))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_ERROR"));
 
@@ -340,7 +376,7 @@ class BroadcastApiIntegrationTest {
         long owner = insertMember("owner01", "방송자");
         setStatus(owner, accountStatus);
 
-        mockMvc.perform(createRequest("{\"title\":\"제목\"}").with(member(owner)).with(RealCsrf.token(csrf)))
+        mockMvc.perform(createRequest(titleOnly(owner)).with(member(owner)).with(RealCsrf.token(csrf)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("AUTH_ACCESS_DENIED"));
 

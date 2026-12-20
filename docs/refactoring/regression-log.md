@@ -79,6 +79,33 @@ RF-02(#217, 브랜치 `feature/217-refactoring-module-boundary`, 기준 `origin/
 | 2026-12-20 21:04~21:21 | `./gradlew :app:build` (Commit 직전) | 성공(BUILD SUCCESSFUL 17분 11초). app 테스트 110개 클래스 1,212건, 실패·오류·건너뜀 0. 남은 컨테이너 0 | clean·전체 build 미실행(메모리 빌드 정책) |
 | 2026-12-20 21:35~21:39 | CodeRabbit 리뷰 반영: `BroadcastReconciliationRunnerTest.stopWaitsForTheRunningStepToFinish`를 고정 300ms 대기에서 해제 latch·별도 스레드 `stop()`·종료 대기(`TIMED_WAITING`) 확인으로 바꾼 뒤 `:modules:broadcast:test --tests "*BroadcastReconciliationRunnerTest"` | 운영 코드 그대로 통과 → `setAwaitTerminationSeconds`를 잠시 지우면 6건 중 1건 실패(의도한 RED, "작업이 해제되기 전에는 stop()이 돌아오지 않고 종료를 기다린다") → 되돌려 통과(운영 코드 diff 0). 같은 테스트 10회 반복 실패 0. 이어서 `:modules:broadcast:test --rerun` 259건 통과, `:app:build` UP-TO-DATE 성공(테스트만 바뀌어 App 입력 변화 없음). 남은 컨테이너 0 | BC-T069. 모든 대기에 제한 시간, 실패해도 `finally`에서 해제·정리 |
 
+RF-03(#219, 브랜치 `feature/219-refactoring-member-broadcast-integrity`, 기준 `origin/main` cccaf46). TDD 순서대로 적는다. 시각은
+따로 남기지 않았고(2026-12-20 밤, KST) 행 순서가 실행 순서다.
+
+| 시각 | 명령 | 결과 | 비고 |
+| --- | --- | --- | --- |
+| 2026-12-20 | `./gradlew :modules:member:test --tests "*MemberProfileServiceTest"` | RED 2건(불일치에 예외 없음, 정지 회원이 불일치보다 먼저 403) → 서비스 구현 뒤 14건 통과 | MB-T145 |
+| 2026-12-20 | `./gradlew :app:test --tests "*MemberProfileApiIntegrationTest"` | RED 15건 중 3건(409 기대에 403, 필드 없는 요청 400 기대에 200, 불일치 409 기대에 200) → DTO·Controller 뒤 15건 통과, 같은 실행에서 `MemberOpenApiIntegrationTest` 5건 통과 | MB-T145 |
+| 2026-12-20 | `./gradlew :modules:broadcast:test --tests "*BroadcastServiceCreateTest" --tests "*BroadcastCreateRequestTest"` | RED 39건 중 2건(서비스 불일치 미거부, DTO 필수 검증 없음). 시그니처만 넓힌 골격에서 실행 | BC-T079 |
+| 2026-12-20 | `./gradlew :app:test`(`BroadcastApiIntegrationTest`·`ManageBroadcastSecurityIntegrationTest`·`ManageBroadcastRenderingIntegrationTest`·`BroadcastOpenApiIntegrationTest`·`MemberOpenApiIntegrationTest`·`BroadcastCreateLockTimeoutIntegrationTest`·`BroadcastMemberStatusRaceIntegrationTest`) | RED 78건 중 26건(검증 없음, 등록 폼에 숨은 필드 없음, OpenAPI 미갱신) | BC-T079·T080 |
+| 2026-12-20 | `./gradlew :modules:broadcast:test :modules:member:test` | 성공(두 모듈 전체) | 구현 뒤 |
+| 2026-12-20 | `./gradlew :app:test`(위 7개 + `MemberProfileApiIntegrationTest`·`LogoutAllApiIntegrationTest`·`WithdrawalApiIntegrationTest`·`BroadcastPublicListApiIntegrationTest`·`RedisUnavailableIntegrationTest`) | 134건 중 1건 실패: 테스트가 없는 `broadcast_events` 테이블을 조회 → 그 단정을 지우고 `BroadcastApiIntegrationTest` 20건 통과 | 테스트 쪽 오류. 방송 이벤트는 애플리케이션 이벤트라 관리 화면 테스트가 따로 본다 |
+| 2026-12-20 | `./gradlew :app:test --tests "*ExpectedMemberMismatchContractTest" --tests "*BroadcastMutationApiIntegrationTest"` | 성공. 1 + 24건 | GL-T028. 계약을 고정하는 테스트라 처음부터 통과(RED 없음) |
+| 2026-12-20 | `./gradlew :modules:member:test --tests "*RedisMemberAuthStateRevokerTest"` | 성공. 14건 | MB-T146(RF-F22). 지금 구현이 적절한지 판정하는 테스트라 처음부터 통과(RED 없음) |
+| 2026-12-20 | `./gradlew :modules:member:test --tests "*RedisOtpChallengeStoreTest"` | 성공. 30건 | MB-T147(RF-F23). 처음부터 통과(RED 없음) |
+| 2026-12-20 | `./gradlew :app:test --tests "*BroadcastLifecycleConcurrencyIntegrationTest" --tests "*MemberProfileApiIntegrationTest" --tests "*BroadcastApiIntegrationTest" --tests "*ExpectedMemberMismatchContractTest"` | 성공. 23 + 15 + 20 + 1건 | RF-F21 회귀, GL-T028 범위 조정(문구 비교 제거·ProblemDetail 형식 단정) 뒤 |
+| 2026-12-20 | `bash -n infrastructure/docker/streaming/smoke-device.sh` | 성공(문법 오류 없음) | 아래 smoke 범위 |
+| 2026-12-20 | `./gradlew :modules:member:test :modules:broadcast:test :app:test`(관련 17개 클래스: 위 클래스 + `ModuleBoundaryTest`·`CommentCreateApiIntegrationTest`·`BroadcastMutationApiIntegrationTest`·`ExpectedMemberMismatchContractTest`·`BroadcastLifecycleConcurrencyIntegrationTest`) | 성공. member 638건, broadcast 261건, App 250건 | S5 |
+| 2026-12-20 | `./gradlew :modules:member:test --tests "*RedisOtpChallengeStoreTest" :modules:broadcast:test :app:test --tests "*ManageBroadcastSecurityIntegrationTest" --tests "*ManageBroadcastRenderingIntegrationTest"` | 성공. 30 + 261 + 40건 | S6 반영 뒤 재검증(관리 화면 null 검사 제거, MB-T147 정리 단정 위치) |
+| 2026-12-20 | `git fetch origin`, `git merge --ff-only origin/main` | cccaf46 → 50fc38f(RF-10 PR #222). 바뀐 파일은 `frontend/**`·`docs/frontend/**` 10개이고 이 브랜치의 미커밋 파일과 겹치지 않음 | RF-W10 Merge 선행 충족. Backend 코드 변경 없음 |
+| 2026-12-20 | `./gradlew :app:build`(Commit 직전, 50fc38f + 작업 트리) | 성공(20분 12초). App 111개 클래스 1232건, 실패·건너뜀 0 | 테스트 뒤 Testcontainers 컨테이너 남지 않음 |
+
+`smoke-device.sh` 변경(방송 생성·닉네임 변경에 `expectedMemberId`, 로그인 직후 `/api/v1/members/me`로 회원 ID 확보)은 실기기 smoke를
+실행하지 않았다. 실행한 범위: 셸 문법 검사뿐. 미검증: 8절(가입·로그인·OTP 뒤 CSRF 누락 403, 정상 PATCH 200, 다른 회원 방송 송출 거부)의
+실제 응답. 같은 요청 계약은 App 통합 테스트(MB-T145·BC-T079)가 실제 Backend로 확인했다.
+
+RF-10 쪽 확인(2026-12-20, GitHub Actions 공개 API 조회): RF-10 브랜치의 E2E CI는 pull_request 실행(569675a·af15dbb, `@slow` 제외 범위)만 성공했고 workflow_dispatch 실행은 없다. E2E-09는 `@slow`라 그 실행에 들어가지 않는다. 50fc38f의 main push E2E CI(FULL, run 50636672468)는 뒤에 성공으로 끝났다(사용자 직접 확인, 공개 API로 `Run Playwright (FULL)`·`Verify E2E result (count·scope)` 성공 조회). E2E-09는 그 커밋의 FULL 필수 목록에 있고 결과 검증 스크립트(`.github/ci/e2e_report.py`)가 필수 누락·건너뜀·실패를 실패로 판정하므로 실행·통과로 본다. 작업 로그 원문은 관리자 권한이 필요해 보지 못했다. Merge 뒤 검증이라는 한계와 예외 수용은 PROGRESS RF-W10 행에 적었다. 새 FE와 RF-03 Backend의 통합은 이 브랜치 Push 뒤 `e2e-ci` workflow_dispatch FULL로 확인한다(미실행). RF-05(#221)는 main에 없고 main에 OpenAPI 스냅샷·생성 타입이 없으므로 이 브랜치에서 갱신하지 않는다([RF-D019](decisions.md#1-확정-결정) (3)).
+
 ## 2. 기준선
 
 ### 2.1 BE 주요 경로

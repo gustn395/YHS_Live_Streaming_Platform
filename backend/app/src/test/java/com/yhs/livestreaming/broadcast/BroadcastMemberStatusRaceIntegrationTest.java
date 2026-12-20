@@ -156,7 +156,7 @@ class BroadcastMemberStatusRaceIntegrationTest {
             return null;
         }));
         assertThat(holding.await(10, TimeUnit.SECONDS)).isTrue();
-        Future<Object> create = pool.submit(() -> broadcasts.create(me, "방송", null));
+        Future<Object> create = pool.submit(() -> broadcasts.create(me, me, "방송", null));
         waitUntilALockWaits();
         // MB-T135: 실제 탈퇴 잠금이 행을 쥔 동안에도 일반 조회는 기다리지 않는다(커밋 전이라 ACTIVE)
         assertThat(assertTimeout(Duration.ofSeconds(2), () -> memberQueries.isActive(me))).isTrue();
@@ -183,7 +183,7 @@ class BroadcastMemberStatusRaceIntegrationTest {
             return null;
         }));
         assertThat(holding.await(10, TimeUnit.SECONDS)).isTrue();
-        Future<Object> create = pool.submit(() -> broadcasts.create(target, "방송", null));
+        Future<Object> create = pool.submit(() -> broadcasts.create(target, target, "방송", null));
         waitUntilALockWaits();
 
         release.countDown();
@@ -203,7 +203,7 @@ class BroadcastMemberStatusRaceIntegrationTest {
         LockHook.release = new CountDownLatch(1);
         LockHook.lockedSignal = locked;
 
-        Future<Object> create = pool.submit(() -> broadcasts.create(me, "방송", null));
+        Future<Object> create = pool.submit(() -> broadcasts.create(me, me, "방송", null));
         assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
         Future<Object> withdrawal = pool.submit(() -> {
             withdrawals.withdraw(new AuthenticatedMember(me, "USER", "s".repeat(43)), me, PASSWORD, null);
@@ -229,10 +229,10 @@ class BroadcastMemberStatusRaceIntegrationTest {
         LockHook.release = new CountDownLatch(1);
         LockHook.lockedSignal = locked;
 
-        Future<Object> first = pool.submit(() -> broadcasts.create(me, "첫 방송", null));
+        Future<Object> first = pool.submit(() -> broadcasts.create(me, me, "첫 방송", null));
         assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
 
-        Future<Object> second = pool.submit(() -> broadcasts.create(me, "둘째 방송", null));
+        Future<Object> second = pool.submit(() -> broadcasts.create(me, me, "둘째 방송", null));
         second.get(10, TimeUnit.SECONDS); // 첫 생성이 공유 잠금을 쥔 동안 끝난다
 
         LockHook.release.countDown();

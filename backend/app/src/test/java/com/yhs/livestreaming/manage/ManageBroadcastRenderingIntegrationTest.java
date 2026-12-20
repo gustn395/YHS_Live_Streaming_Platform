@@ -53,6 +53,8 @@ class ManageBroadcastRenderingIntegrationTest {
     private static final String XSS = "\"><script>alert('x')</script>&";
     private static final String XSS_ESCAPED = "&#034;&gt;&lt;script&gt;alert(&#039;x&#039;)&lt;/script&gt;&amp;";
     private static final Pattern FORM = Pattern.compile("<form\\b[^>]*>(.*?)</form>", Pattern.DOTALL);
+    private static final Pattern HIDDEN_MEMBER = Pattern.compile(
+            "<input type=\"hidden\" name=\"expectedMemberId\" value=\"([0-9]+)\">");
     private static final Pattern HIDDEN_CSRF = Pattern.compile(
             "<input type=\"hidden\" name=\"_csrf\" value=\"([^\"]+)\"");
     private static final AtomicInteger CREATED_SESSIONS = new AtomicInteger();
@@ -102,6 +104,7 @@ class ManageBroadcastRenderingIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(200);
         String form = form(response.body());
         assertThat(form).containsPattern(HIDDEN_CSRF.pattern());
+        assertThat(hiddenMember(response.body())).isEqualTo(String.valueOf(owner)); // BC-T080, BC-D077 (2)
         assertThat(inputTag(form, "title")).contains("required").doesNotContain("maxlength");
         assertThat(form).contains("<textarea").contains("name=\"description\"").doesNotContain("maxlength");
         assertThat(response.body()).contains("data-submit-once").contains("<script>").contains("pageshow");
@@ -113,7 +116,7 @@ class ManageBroadcastRenderingIntegrationTest {
         HttpResponse<String> page = send(get("/manage/broadcasts/new").header("Cookie", accessCookie));
         String cookies = accessCookie + "; XSRF-TOKEN=" + cookieValue(setCookie(page, "XSRF-TOKEN"));
 
-        HttpResponse<String> submitted = submit(cookies, formFields(hiddenCsrf(page.body()), "개발 라이브", "설명"));
+        HttpResponse<String> submitted = submit(cookies, formFields(hiddenCsrf(page.body()), hiddenMember(page.body()), "개발 라이브", "설명"));
 
         assertThat(submitted.statusCode()).isEqualTo(303);
         assertThat(submitted.headers().firstValue("Location")).hasValueSatisfying(
@@ -134,7 +137,7 @@ class ManageBroadcastRenderingIntegrationTest {
         String cookies = accessCookie + "; XSRF-TOKEN=" + cookieValue(setCookie(page, "XSRF-TOKEN"));
 
         HttpResponse<String> response = submit(cookies,
-                formFields(hiddenCsrf(page.body()), XSS, XSS + "가".repeat(500)));
+                formFields(hiddenCsrf(page.body()), hiddenMember(page.body()), XSS, XSS + "가".repeat(500)));
 
         assertThat(response.statusCode()).isEqualTo(400);
         String form = form(response.body());
@@ -142,6 +145,42 @@ class ManageBroadcastRenderingIntegrationTest {
         assertThat(form).contains(">" + XSS_ESCAPED + "가".repeat(500) + "</textarea>");
         assertThat(response.body()).doesNotContain("<script>alert").contains("설명은 500자 이하");
         assertThat(form).containsPattern(HIDDEN_CSRF.pattern());
+        assertThat(hiddenMember(response.body())).isEqualTo(String.valueOf(owner));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM broadcasts", Integer.class)).isZero();
+        assertNoSession(response);
+    }
+
+    @Test
+    void otherMembersHiddenIdGetsConflictPageWithoutEchoingInput() throws Exception { // BC-T080, BC-D077 (2)
+        long other = insertMember("other01", "다른 회원");
+        HttpResponse<String> page = send(get("/manage/broadcasts/new").header("Cookie", accessCookie));
+        String cookies = accessCookie + "; XSRF-TOKEN=" + cookieValue(setCookie(page, "XSRF-TOKEN"));
+
+        HttpResponse<String> response = submit(cookies,
+                formFields(hiddenCsrf(page.body()), String.valueOf(other), XSS, "설명 입력값"));
+
+        assertThat(response.statusCode()).isEqualTo(409);
+        assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
+                type -> assertThat(type).startsWith("text/html"));
+        assertThat(response.body()).contains("data-error-status=\"409\"")
+                .contains("다른 계정으로 로그인되어 방송을 등록하지 않았습니다. 등록 화면을 다시 열어 주세요.")
+                .doesNotContain("방송 상태가 바뀌어") // BC-D044 문구와 다르다
+                .doesNotContain(XSS_ESCAPED).doesNotContain("설명 입력값").doesNotContain("name=\"title\"");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM broadcasts", Integer.class)).isZero();
+        assertNoSession(response);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "abc", "1.5"})
+    void malformedHiddenIdGetsBadRequestPageWithoutEchoingInput(String hidden) throws Exception { // BC-T080
+        HttpResponse<String> page = send(get("/manage/broadcasts/new").header("Cookie", accessCookie));
+        String cookies = accessCookie + "; XSRF-TOKEN=" + cookieValue(setCookie(page, "XSRF-TOKEN"));
+
+        HttpResponse<String> response = submit(cookies, formFields(hiddenCsrf(page.body()), hidden, XSS, "설명 입력값"));
+
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(response.body()).contains("data-error-status=\"400\"").contains("요청을 처리하지 못했습니다")
+                .doesNotContain(XSS_ESCAPED).doesNotContain("설명 입력값").doesNotContain("name=\"title\"");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM broadcasts", Integer.class)).isZero();
         assertNoSession(response);
     }
@@ -151,7 +190,7 @@ class ManageBroadcastRenderingIntegrationTest {
         HttpResponse<String> page = send(get("/manage/broadcasts/new").header("Cookie", accessCookie));
         String cookies = accessCookie + "; XSRF-TOKEN=" + cookieValue(setCookie(page, "XSRF-TOKEN"));
 
-        HttpResponse<String> response = submit(cookies, formFields(hiddenCsrf(page.body()), "   ", ""));
+        HttpResponse<String> response = submit(cookies, formFields(hiddenCsrf(page.body()), hiddenMember(page.body()), "   ", ""));
 
         assertThat(response.statusCode()).isEqualTo(400);
         assertThat(response.body()).contains("제목은 1~150자");
@@ -176,7 +215,7 @@ class ManageBroadcastRenderingIntegrationTest {
         String token = hiddenCsrf(page.body());
         String tampered = (token.charAt(0) == 'A' ? 'B' : 'A') + token.substring(1);
 
-        HttpResponse<String> response = submit(cookies, formFields(tampered, "제목", ""));
+        HttpResponse<String> response = submit(cookies, formFields(tampered, hiddenMember(page.body()), "제목", ""));
 
         assertThat(response.statusCode()).isEqualTo(403);
         assertThat(response.body()).contains("data-error-status=\"403\"");
@@ -197,7 +236,7 @@ class ManageBroadcastRenderingIntegrationTest {
             jdbc.update("UPDATE members SET account_status = ? WHERE id = ?", accountStatus, owner);
         }
 
-        HttpResponse<String> response = submit(cookies, formFields(hiddenCsrf(page.body()), "제목", ""));
+        HttpResponse<String> response = submit(cookies, formFields(hiddenCsrf(page.body()), hiddenMember(page.body()), "제목", ""));
 
         assertThat(response.statusCode()).isEqualTo(403);
         assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
@@ -219,7 +258,7 @@ class ManageBroadcastRenderingIntegrationTest {
                 lock.setLong(1, owner);
                 lock.executeQuery().close();
             }
-            HttpResponse<String> response = submit(cookies, formFields(hiddenCsrf(page.body()), "제목", ""));
+            HttpResponse<String> response = submit(cookies, formFields(hiddenCsrf(page.body()), hiddenMember(page.body()), "제목", ""));
             holder.rollback();
 
             assertThat(response.statusCode()).isEqualTo(409);
@@ -347,9 +386,10 @@ class ManageBroadcastRenderingIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.ofString(body)));
     }
 
-    private static String formFields(String csrf, String title, String description) {
+    private static String formFields(String csrf, String expectedMemberId, String title, String description) {
         Map<String, String> fields = new LinkedHashMap<>();
         fields.put("_csrf", csrf);
+        fields.put("expectedMemberId", expectedMemberId);
         fields.put("title", title);
         fields.put("description", description);
         return fields.entrySet().stream().map(e -> e.getKey() + "=" + encode(e.getValue()))
@@ -373,6 +413,13 @@ class ManageBroadcastRenderingIntegrationTest {
     }
 
     /** 폼 안 숨김 필드의 값(HTML 엔티티 없음: XOR 토큰은 Base64 URL 문자만 쓴다). */
+    /** 등록 폼이 그린 예상 memberId 숨은 필드 값(BC-D077 (2)). */
+    private static String hiddenMember(String body) {
+        Matcher matcher = HIDDEN_MEMBER.matcher(form(body));
+        assertThat(matcher.find()).as("폼 안 예상 memberId 숨은 필드").isTrue();
+        return matcher.group(1);
+    }
+
     private static String hiddenCsrf(String body) {
         Matcher matcher = HIDDEN_CSRF.matcher(form(body));
         assertThat(matcher.find()).as("폼 안 CSRF 숨김 필드").isTrue();

@@ -5,8 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.yhs.livestreaming.global.auth.LoginSessionStatus;
 import com.yhs.livestreaming.global.auth.LoginSessionStoreUnavailableException;
+import com.yhs.livestreaming.member.app.session.LoginSessionStore.RotateResult;
 import com.yhs.livestreaming.member.app.session.MemberAuthStateRevoker.Scope;
 import com.yhs.livestreaming.member.app.session.NewLoginSession;
+import com.yhs.livestreaming.member.app.session.RefreshRotation;
+import com.yhs.livestreaming.member.app.session.RefreshTokenRecord;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +24,9 @@ import org.springframework.context.annotation.Import;
 /**
  * MB-T086(정지)·MB-T087(해제)·MB-T088(역할 변경)·MB-T096(모든 기기 로그아웃)의 Redis 정리 범위(MB-D038, MB-D039, MB-D035 ⑤).
  * 다른 회원의 세션·Challenge·재설정 토큰은 지우지 않는다.
+ * MB-T146(RF-F22): Refresh 회전과 정지가 겹칠 때. 회전은 세션(sid)을 새로 만들지 않고 현재 Refresh 해시만 바꾸며, 정지는 관리자
+ * 변경 트랜잭션 안에서 이 정리를 부른다(AdminMemberChangeService). 두 Lua는 각각 원자적이므로 순서는 "회전이 먼저 끝남"과 "조회 뒤
+ * 정지가 먼저 끝남" 두 가지다. 두 경우 모두 정지 뒤 쓸 수 있는 세션·Refresh가 남지 않는다.
  */
 @DataRedisTest
 @Import({RedisLoginSessionStore.class, RedisMemberAuthStateRevoker.class, RedisMemberAuthStateRevokerTest.ClockConfig.class})
@@ -93,6 +99,41 @@ class RedisMemberAuthStateRevokerTest extends RedisTestSupport {
         assertThat(redisTemplate.hasKey("auth:otp:member:7:current")).isTrue();
         assertThat(redisTemplate.hasKey("auth:pwreset:" + "o".repeat(64))).isTrue();
         assertThat(redisTemplate.hasKey("auth:pwreset:member:7:current")).isTrue();
+    }
+
+    @Test
+    void disableAfterACompletedRotationRevokesTheRotatedRefreshToo() { // MB-T146(RF-F22): 회전 먼저
+        session(FIRST, MEMBER, 'a');
+        String oldHash = "a".repeat(64);
+        String newHash = "n".repeat(64);
+        RefreshTokenRecord looked = sessions.findRefresh(oldHash).orElseThrow();
+        assertThat(sessions.rotate(new RefreshRotation(FIRST, MEMBER, oldHash, newHash, looked.expiresAt())))
+                .isEqualTo(RotateResult.ROTATED);
+
+        revoker.revoke(MEMBER, Scope.DISABLE);
+
+        assertThat(sessions.verify(FIRST, MEMBER)).isEqualTo(LoginSessionStatus.NOT_FOUND); // 새로 받은 Access도 거부
+        assertThat(redisTemplate.hasKey("auth:refresh:" + newHash)).isFalse();
+        assertThat(sessions.findRefresh(newHash)).isEmpty();
+        assertThat(sessions.findRefresh(oldHash)).isEmpty(); // USED 기록이 남아도 세션이 없어 쓸 수 없다
+        assertThat(redisTemplate.hasKey(INDEX)).isFalse();
+    }
+
+    @Test
+    void disableBetweenLookupAndRotationLeavesNothingToRotate() { // MB-T146(RF-F22): 조회 뒤 정지 먼저
+        session(FIRST, MEMBER, 'a');
+        String oldHash = "a".repeat(64);
+        String newHash = "n".repeat(64);
+        RefreshTokenRecord looked = sessions.findRefresh(oldHash).orElseThrow();
+
+        revoker.revoke(MEMBER, Scope.DISABLE);
+        RotateResult result = sessions.rotate(new RefreshRotation(looked.sessionId(), looked.memberId(), oldHash,
+                newHash, looked.expiresAt()));
+
+        assertThat(result).isEqualTo(RotateResult.INVALID);
+        assertThat(sessions.verify(FIRST, MEMBER)).isEqualTo(LoginSessionStatus.NOT_FOUND); // 세션을 되살리지 않는다
+        assertThat(redisTemplate.hasKey("auth:refresh:" + newHash)).isFalse();
+        assertThat(redisTemplate.keys("auth:session:*")).isEmpty();
     }
 
     @Test

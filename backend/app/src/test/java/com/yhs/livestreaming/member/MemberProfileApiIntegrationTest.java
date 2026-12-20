@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -152,7 +153,7 @@ class MemberProfileApiIntegrationTest {
         jdbc.update("UPDATE members SET account_type = 'GOOGLE', username = NULL, password_hash = NULL WHERE id = ?",
                 browser.memberId());
 
-        mockMvc.perform(changeNickname(browser, "{\"nickname\":\"구글 닉네임\"}"))
+        mockMvc.perform(changeNickname(browser, "{\"expectedMemberId\":" + browser.memberId() + ",\"nickname\":\"구글 닉네임\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.nickname").value("구글 닉네임"))
                 .andExpect(jsonPath("$.username").isEmpty());
@@ -195,7 +196,7 @@ class MemberProfileApiIntegrationTest {
         Browser browser = loggedIn("tester01");
 
         mockMvc.perform(changeNickname(browser,
-                        "{\"nickname\":\"  새 닉네임  \",\"username\":\"hacker\",\"email\":\"x@example.com\"}"))
+                        "{\"expectedMemberId\":" + browser.memberId() + ",\"nickname\":\"  새 닉네임  \",\"username\":\"hacker\",\"email\":\"x@example.com\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.nickname").value("새 닉네임"))
                 .andExpect(jsonPath("$.username").value("tester01"))
@@ -212,7 +213,7 @@ class MemberProfileApiIntegrationTest {
         Browser browser = loggedIn("tester01");
 
         for (String nickname : new String[] {"a", " ", "제어\\u0007문자", "가".repeat(21)}) {
-            mockMvc.perform(changeNickname(browser, "{\"nickname\":\"" + nickname + "\"}"))
+            mockMvc.perform(changeNickname(browser, "{\"expectedMemberId\":" + browser.memberId() + ",\"nickname\":\"" + nickname + "\"}"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
                     .andExpect(jsonPath("$.errors[?(@.field == 'nickname')]").exists());
@@ -226,7 +227,7 @@ class MemberProfileApiIntegrationTest {
         Browser browser = loggedIn("tester01");
 
         mockMvc.perform(patch(ME).cookie(browser.access()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"nickname\":\"새 닉네임\"}"))
+                        .content("{\"expectedMemberId\":" + browser.memberId() + ",\"nickname\":\"새 닉네임\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("AUTH_CSRF_INVALID"));
         assertThat(jdbc.queryForObject("SELECT nickname FROM members WHERE id = ?", String.class,
@@ -238,7 +239,7 @@ class MemberProfileApiIntegrationTest {
         Browser browser = loggedIn("tester01");
         jdbc.update("UPDATE members SET account_status = 'DISABLED' WHERE id = ?", browser.memberId());
 
-        MockHttpServletResponse response = mockMvc.perform(changeNickname(browser, "{\"nickname\":\"새 닉네임\"}"))
+        MockHttpServletResponse response = mockMvc.perform(changeNickname(browser, "{\"expectedMemberId\":" + browser.memberId() + ",\"nickname\":\"새 닉네임\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("MEMBER_ACCOUNT_DISABLED"))
                 .andReturn().getResponse();
@@ -246,6 +247,57 @@ class MemberProfileApiIntegrationTest {
         assertAuthCookiesCleared(response);
         assertThat(jdbc.queryForObject("SELECT nickname FROM members WHERE id = ?", String.class,
                 browser.memberId())).isEqualTo("테스터");
+    }
+
+    @Test
+    void mismatchedExpectedMemberIsAConflictAndChangesNothing() throws Exception { // MB-T145, MB-D055 ③
+        Browser browser = loggedIn("tester01");
+        String sid = onlySessionId();
+
+        MockHttpServletResponse response = mockMvc.perform(changeNickname(browser,
+                        "{\"expectedMemberId\":" + (browser.memberId() + 1) + ",\"nickname\":\"새 닉네임\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)) // G-D026 (5)
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.code").value("MEMBER_EXPECTED_MEMBER_MISMATCH"))
+                .andReturn().getResponse();
+
+        assertThat(response.getCookies()).isEmpty(); // 인증 쿠키·CSRF 토큰 유지
+        assertThat(jdbc.queryForObject("SELECT nickname FROM members WHERE id = ?", String.class,
+                browser.memberId())).isEqualTo("테스터");
+        assertThat(redis.keys("auth:session:*")).containsExactly("auth:session:" + sid);
+    }
+
+    @Test
+    void missingOrMalformedExpectedMemberIdIsBadRequestAndChangesNothing() throws Exception { // MB-T145, MB-D055 ②③
+        Browser browser = loggedIn("tester01");
+
+        // 모든 기기 로그아웃(MB-T132)과 같은 형식 규칙. 필드가 없는 본문은 지금 Frontend(옛 클라이언트)의 요청이다
+        for (Map.Entry<String, String> body : testsupport.ExpectedMemberBodies
+                .malformed(browser.memberId(), "\"nickname\":\"새 닉네임\"").entrySet()) {
+            String withNickname = body.getKey();
+            MockHttpServletResponse response = mockMvc.perform(changeNickname(browser, withNickname)).andReturn()
+                    .getResponse();
+            assertThat(response.getStatus()).as(withNickname).isEqualTo(400);
+            assertThat(response.getContentAsString()).as(withNickname).contains("\"" + body.getValue() + "\"");
+            assertThat(response.getCookies()).as(withNickname).isEmpty();
+        }
+        assertThat(jdbc.queryForObject("SELECT nickname FROM members WHERE id = ?", String.class,
+                browser.memberId())).isEqualTo("테스터");
+        assertThat(redis.keys("auth:session:*")).hasSize(1);
+    }
+
+    @Test
+    void mismatchIsJudgedBeforeTheMemberStatusRecheck() throws Exception { // MB-T145, MB-D055 ④
+        Browser browser = loggedIn("tester01");
+        jdbc.update("UPDATE members SET account_status = 'DISABLED' WHERE id = ?", browser.memberId());
+
+        mockMvc.perform(changeNickname(browser,
+                        "{\"expectedMemberId\":" + (browser.memberId() + 1) + ",\"nickname\":\"새 닉네임\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MEMBER_EXPECTED_MEMBER_MISMATCH"));
+
+        assertThat(redis.keys("auth:session:*")).hasSize(1); // 상태 재확인(세션 폐기)까지 가지 않는다
     }
 
     // ----- 도우미 -----

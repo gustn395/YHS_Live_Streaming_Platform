@@ -98,10 +98,12 @@ public class BroadcastService {
     /**
      * READY 방송을 만든다. 저장 전에 소유자 회원 행을 공유 잠금으로 잡고 상태를 판정한다(BC-D068): ACTIVE가 아니면 403, 회원이
      * 없으면 500(BC-D027). 잠금은 이 트랜잭션이 끝날 때까지 유지되어 탈퇴·정지와 직렬화된다. 잠금 대기 초과(55P03)만 409로 바꾸고
-     * 그 밖의 DB 오류는 그대로 둔다(BC-D069). 어느 경우든 예외로 트랜잭션 전체가 롤백된다.
+     * 그 밖의 DB 오류는 그대로 둔다(BC-D069). 어느 경우든 예외로 트랜잭션 전체가 롤백된다. 그보다 먼저 화면이 확인한 회원과
+     * 인증 주체가 같은지 본다: 다르면 잠금·저장 없이 409다(BC-D077 (3)).
      */
     @Transactional
-    public BroadcastDetail create(long ownerId, String title, String description) {
+    public BroadcastDetail create(long ownerId, long expectedMemberId, String title, String description) {
+        ExpectedMemberCheck.require(ownerId, expectedMemberId);
         MemberAccountStatus ownerStatus = lockOwnerStatus(ownerId)
                 .orElseThrow(() -> ownerNotFound("none", ownerId));
         if (ownerStatus != MemberAccountStatus.ACTIVE) {

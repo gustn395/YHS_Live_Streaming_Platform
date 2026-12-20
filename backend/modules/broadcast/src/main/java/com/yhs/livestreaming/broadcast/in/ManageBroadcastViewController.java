@@ -2,6 +2,7 @@ package com.yhs.livestreaming.broadcast.in;
 
 import com.yhs.livestreaming.broadcast.app.BroadcastErrorCode;
 import com.yhs.livestreaming.broadcast.app.BroadcastService;
+import com.yhs.livestreaming.broadcast.app.ExpectedMemberCheck;
 import com.yhs.livestreaming.broadcast.domain.Broadcast;
 import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
 import com.yhs.livestreaming.broadcast.in.dto.BroadcastCreateRequest;
@@ -9,6 +10,7 @@ import com.yhs.livestreaming.broadcast.in.dto.BroadcastUpdateRequest;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.CurrentMember;
 import com.yhs.livestreaming.global.error.BusinessException;
+import com.yhs.livestreaming.global.error.CommonErrorCode;
 import com.yhs.livestreaming.global.security.manage.ManagePaths;
 import com.yhs.livestreaming.global.security.manage.ManageResult;
 import jakarta.servlet.http.HttpServletResponse;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.view.RedirectView;
 
 /**
@@ -42,6 +45,10 @@ class ManageBroadcastViewController {
     static final String BASE_PATH = ManagePaths.HOME + "/broadcasts";
     static final int PAGE_SIZE = 20;
     private static final String EDIT_VIEW = "manage/broadcasts/edit";
+    private static final String ERROR_VIEW = "error/manage-error";
+    private static final String ERROR_STATUS_ATTRIBUTE = "errorStatus";
+    private static final String ERROR_REASON_ATTRIBUTE = "errorReason";
+    private static final String EXPECTED_MEMBER_MISMATCH_REASON = "expected-member-mismatch";
     private static final ZoneId DISPLAY_ZONE = ZoneId.of("Asia/Seoul");
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
             .withZone(DISPLAY_ZONE);
@@ -66,21 +73,49 @@ class ManageBroadcastViewController {
         return "manage/broadcasts/list";
     }
 
+    /** 등록 폼. 화면을 그리는 회원의 memberId를 숨은 필드로 넣는다(BC-D077 (2)). */
     @GetMapping(BASE_PATH + "/new")
-    String newForm(Model model) {
-        model.addAttribute("form", new BroadcastCreateRequest(null, null));
+    String newForm(@CurrentMember AuthenticatedMember me, Model model) {
+        model.addAttribute("form", new BroadcastCreateRequest(null, null, me.memberId()));
         return "manage/broadcasts/new";
     }
 
+    /**
+     * 등록(BC-D038·BC-D077 (2)). 판정 순서: 숨은 예상 memberId 형식(없거나 틀리면 400 공통 오류 화면, 입력을 다시 그리지 않음) →
+     * 회원 일치(서비스와 같은 판정, 다르면 409 오류 화면에 전용 문구) → 제목·설명 검증(400 재렌더링, 입력 유지) → 생성.
+     */
     @PostMapping(BASE_PATH)
     Object create(@CurrentMember AuthenticatedMember me, @Valid @ModelAttribute("form") BroadcastCreateRequest form,
                   BindingResult errors, HttpServletResponse response) {
-        if (errors.hasErrors()) {
-            response.setStatus(HttpStatus.BAD_REQUEST.value());
-            return "manage/broadcasts/new";
+        if (form.expectedMemberId() == null || errors.hasFieldErrors("expectedMemberId")) {
+            throw new BusinessException(CommonErrorCode.INVALID_INPUT, "요청 값이 올바르지 않습니다.");
         }
-        broadcasts.create(me.memberId(), form.title(), form.description());
+        try {
+            ExpectedMemberCheck.require(me.memberId(), form.expectedMemberId());
+            if (errors.hasErrors()) {
+                response.setStatus(HttpStatus.BAD_REQUEST.value());
+                return "manage/broadcasts/new";
+            }
+            broadcasts.create(me.memberId(), form.expectedMemberId(), form.title(), form.description());
+        } catch (BusinessException ex) {
+            if (!ExpectedMemberCheck.isMismatch(ex)) {
+                throw ex;
+            }
+            return expectedMemberMismatchPage();
+        }
         return seeOther(ManageResult.CREATED);
+    }
+
+    /**
+     * 예상 memberId 불일치 화면: 관리 화면 공통 오류 JSP를 409로 그리고, 사유 속성으로 BC-D044와 다른 고정 문구를 고르게 한다.
+     * 다른 오류의 처리 흐름(관리 화면 오류 처리기)은 그대로다.
+     */
+    private static ModelAndView expectedMemberMismatchPage() {
+        ModelAndView page = new ModelAndView(ERROR_VIEW);
+        page.setStatus(HttpStatus.CONFLICT);
+        page.addObject(ERROR_STATUS_ATTRIBUTE, HttpStatus.CONFLICT.value());
+        page.addObject(ERROR_REASON_ATTRIBUTE, EXPECTED_MEMBER_MISMATCH_REASON);
+        return page;
     }
 
     /** 수정 화면. 존재·소유권을 판정한 뒤 현재 값을 보인다(BC-D042 (1)). */

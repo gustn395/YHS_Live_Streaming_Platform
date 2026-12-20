@@ -75,6 +75,17 @@ class BroadcastMutationApiIntegrationTest {
     }
 
     @Test
+    void updateIgnoresAnExpectedMemberIdField() throws Exception { // GL-T028, G-D026 (3)(6): 대상 밖 API는 모르는 필드로 무시
+        long id = insertBroadcast("READY");
+
+        mockMvc.perform(update(id, "{\"title\":\"새 제목\",\"expectedMemberId\":" + (owner + 1) + "}")
+                        .with(member(owner)).with(RealCsrf.token(csrf)))
+                .andExpect(status().isNoContent());
+
+        assertThat(row(id).get("title")).isEqualTo("새 제목");
+    }
+
+    @Test
     void normalizedIdenticalUpdatePreservesVersionAndUpdatedAt() throws Exception {
         long id = insertBroadcast("READY");
         Map<String, Object> before = row(id);

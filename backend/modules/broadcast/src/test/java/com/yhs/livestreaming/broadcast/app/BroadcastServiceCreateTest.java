@@ -32,6 +32,7 @@ import org.springframework.data.domain.Page;
 /**
  * BC-T070·BC-T073 판정 부분(BC-D068·BC-D069): 생성은 저장 전에 소유자 회원 행 공유 잠금으로 상태를 읽고 판정한다. 실제 잠금·경쟁은
  * app 통합 테스트(BroadcastMemberStatusRaceIntegrationTest)가 맡는다.
+ * BC-T079(서비스): 예상 memberId가 인증 주체와 다르면 잠금·저장 전에 409로 끝난다(BC-D077).
  */
 class BroadcastServiceCreateTest {
 
@@ -45,10 +46,23 @@ class BroadcastServiceCreateTest {
     void activeOwnerCreatesAfterTakingTheShareLock() {
         locks.status = Optional.of(MemberAccountStatus.ACTIVE);
 
-        BroadcastDetail created = service().create(OWNER, "방송", null);
+        BroadcastDetail created = service().create(OWNER, OWNER, "방송", null);
 
         assertThat(created.ownerNickname()).isEqualTo("닉");
         assertThat(calls).containsExactly("lock:" + OWNER, "save");
+    }
+
+    @Test
+    void mismatchedExpectedMemberIsRejectedBeforeTheShareLock() { // BC-T079, BC-D077 (1)·(3)
+        locks.status = Optional.of(MemberAccountStatus.ACTIVE);
+
+        assertThatThrownBy(() -> service().create(OWNER, OWNER + 1, "방송", null))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.errorCode()).isEqualTo(BroadcastErrorCode.EXPECTED_MEMBER_MISMATCH);
+                    assertThat(e.errorCode().status().value()).isEqualTo(409);
+                    assertThat(e.errorCode().code()).isEqualTo("MEMBER_EXPECTED_MEMBER_MISMATCH");
+                });
+        assertThat(calls).isEmpty(); // 회원 행 잠금(BC-D068)·저장 전에 끝난다
     }
 
     @ParameterizedTest
@@ -56,7 +70,7 @@ class BroadcastServiceCreateTest {
     void inactiveOwnerIsDeniedWithoutSaving(MemberAccountStatus status) {
         locks.status = Optional.of(status);
 
-        assertThatThrownBy(() -> service().create(OWNER, "방송", null))
+        assertThatThrownBy(() -> service().create(OWNER, OWNER, "방송", null))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.errorCode()).isEqualTo(CommonErrorCode.ACCESS_DENIED));
         assertThat(calls).containsExactly("lock:" + OWNER);
@@ -66,7 +80,7 @@ class BroadcastServiceCreateTest {
     void missingOwnerIsAServerErrorWithoutSaving() { // BC-D027
         locks.status = Optional.empty();
 
-        assertThatThrownBy(() -> service().create(OWNER, "방송", null)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service().create(OWNER, OWNER, "방송", null)).isInstanceOf(IllegalStateException.class);
         assertThat(calls).containsExactly("lock:" + OWNER);
     }
 
@@ -75,7 +89,7 @@ class BroadcastServiceCreateTest {
         // 실제 체인(MB-T134): CannotAcquireLockException -> Hibernate LockTimeoutException -> PSQLException(55P03)
         locks.failure = lockFailure("lock timeout", new SQLException("canceling statement due to lock timeout", "55P03"));
 
-        assertThatThrownBy(() -> service().create(OWNER, "방송", null))
+        assertThatThrownBy(() -> service().create(OWNER, OWNER, "방송", null))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.errorCode()).isEqualTo(BroadcastErrorCode.BROADCAST_CHANGE_CONFLICT))
                 .hasMessage("회원 상태 변경과 겹쳐 방송을 만들지 못했습니다. 잠시 뒤 다시 시도하세요.");
@@ -87,7 +101,7 @@ class BroadcastServiceCreateTest {
     void lockFailuresOtherThanWaitTimeoutPropagateUnchanged(CannotAcquireLockException failure) { // BC-D069 (1)
         locks.failure = failure;
 
-        assertThatThrownBy(() -> service().create(OWNER, "방송", null)).isSameAs(failure);
+        assertThatThrownBy(() -> service().create(OWNER, OWNER, "방송", null)).isSameAs(failure);
         assertThat(calls).containsExactly("lock:" + OWNER);
     }
 
@@ -110,7 +124,7 @@ class BroadcastServiceCreateTest {
         DataAccessResourceFailureException down = new DataAccessResourceFailureException("connection lost");
         locks.failure = down;
 
-        assertThatThrownBy(() -> service().create(OWNER, "방송", null)).isSameAs(down);
+        assertThatThrownBy(() -> service().create(OWNER, OWNER, "방송", null)).isSameAs(down);
         assertThat(calls).containsExactly("lock:" + OWNER);
     }
 

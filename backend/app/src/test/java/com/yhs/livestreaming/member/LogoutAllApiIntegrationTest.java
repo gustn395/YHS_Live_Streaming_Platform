@@ -236,23 +236,7 @@ class LogoutAllApiIntegrationTest {
      * 다른 값(문자열·소수·지수·boolean·Long 초과·배열)은 역직렬화 오류({@code COMMON_BAD_REQUEST})다.
      */
     static Map<String, String> malformedBodies(long me) {
-        Map<String, String> bodies = new java.util.LinkedHashMap<>();
-        String invalid = "COMMON_INVALID_INPUT";
-        String unreadable = "COMMON_BAD_REQUEST";
-        bodies.put("", unreadable);
-        bodies.put("{", unreadable);
-        bodies.put("{}", invalid);
-        bodies.put("{\"expectedMemberId\":null}", invalid);
-        bodies.put("{\"expectedMemberId\":0}", invalid);
-        bodies.put("{\"expectedMemberId\":-1}", invalid);
-        bodies.put("{\"expectedMemberId\":\"" + me + "\"}", unreadable);
-        bodies.put("{\"expectedMemberId\":" + me + ".0}", unreadable);
-        bodies.put("{\"expectedMemberId\":" + me + ".5}", unreadable);
-        bodies.put("{\"expectedMemberId\":" + me + "e0}", unreadable);
-        bodies.put("{\"expectedMemberId\":true}", unreadable);
-        bodies.put("{\"expectedMemberId\":9223372036854775808}", unreadable);
-        bodies.put("{\"expectedMemberId\":[" + me + "]}", unreadable);
-        return bodies;
+        return testsupport.ExpectedMemberBodies.malformed(me);
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder logoutAll(Browser browser,

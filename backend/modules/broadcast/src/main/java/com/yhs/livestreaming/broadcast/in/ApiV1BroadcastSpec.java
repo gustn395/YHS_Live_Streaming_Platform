@@ -48,14 +48,16 @@ public interface ApiV1BroadcastSpec {
                             schema = @Schema(type = "string")),
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = BroadcastResponse.class))),
-            @ApiResponse(responseCode = "400", description = "제목·설명 형식 오류(code=COMMON_INVALID_INPUT, errors[]) 또는 "
-                    + "본문 없음·JSON 오류(code=COMMON_BAD_REQUEST)",
+            @ApiResponse(responseCode = "400", description = "제목·설명·expectedMemberId 형식 오류(필드 없음 포함, "
+                    + "code=COMMON_INVALID_INPUT, errors[]) 또는 본문 없음·JSON 오류·expectedMemberId가 정수 리터럴이 아님"
+                    + "(code=COMMON_BAD_REQUEST)",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "403", description = "활성 회원이 아님(AUTH_ACCESS_DENIED) 또는 CSRF 실패(AUTH_CSRF_INVALID)",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
-            @ApiResponse(responseCode = "409", description = "회원 상태 변경과 경쟁해 확인 제한 시간 초과. code=BROADCAST_CHANGE_CONFLICT",
+            @ApiResponse(responseCode = "409", description = "회원 상태 변경과 경쟁해 확인 제한 시간 초과(code=BROADCAST_CHANGE_CONFLICT) "
+                    + "또는 화면이 확인한 회원과 로그인한 회원이 다름(code=MEMBER_EXPECTED_MEMBER_MISMATCH, BC-D077). 저장하지 않는다",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "500", description = OWNER_MISSING_DESC,
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))

@@ -73,8 +73,8 @@ public class ApiV1MemberController implements ApiV1MemberSpec {
     public ResponseEntity<MemberProfileResponse> changeNickname(@CurrentMember AuthenticatedMember me,
                                                                 @Valid @RequestBody NicknameUpdateRequest request,
                                                                 HttpServletResponse httpResponse) {
-        return ResponseEntity.ok(MemberProfileResponse.from(
-                clearingCookiesOnRevoke(httpResponse, () -> profileService.changeNickname(me, request.nickname()))));
+        return ResponseEntity.ok(MemberProfileResponse.from(clearingCookiesOnRevoke(httpResponse,
+                () -> profileService.changeNickname(me, request.expectedMemberId(), request.nickname()))));
     }
 
     /** 비밀번호 변경(MB-D033): 성공하면 204이고 이 브라우저의 쿠키·CSRF 토큰은 그대로다. 다른 세션은 서비스가 폐기한다. */

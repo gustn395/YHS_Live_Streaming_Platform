@@ -63,6 +63,7 @@
   `BroadcastDetail`, `BroadcastErrorCode`(`BROADCAST_NOT_FOUND`·`BROADCAST_DELETE_NOT_ALLOWED`·`BROADCAST_CHANGE_CONFLICT`), 저장소 포트 `BroadcastRepository`(save·findById·findActiveById·findActiveByOwner·findPublic),
   `StreamPathIdGenerator`(`@Component`). page·size·곱 범위 검사는 서비스의 private `PageArgs`가 내 방송·공개 목록에 같이 쓴다([BC-D025](decisions.md#1-확정-결정)·[BC-D033](decisions.md#1-확정-결정)).
   수정·삭제는 `@Transactional`과 JPA Dirty Checking을 사용하며 소유권 거부는 공통 `ACCESS_DENIED`다. 정규화된 동일 값 수정은 강제 갱신하지 않는다(BC-D028).
+- 생성의 예상 memberId 검증(RF-03, Issue #219, [BC-D077](decisions.md#1-확정-결정)): `BroadcastService.create(ownerId, expectedMemberId, …)`가 맨 앞에서 `app.ExpectedMemberCheck.require`로 인증 주체와 비교한다. 다르면 `BroadcastErrorCode.EXPECTED_MEMBER_MISMATCH`(409, 코드 문자열은 member와 같고 member 타입을 참조하지 않음)이고 잠금·저장을 하지 않는다. `BroadcastCreateRequest`는 `expectedMemberId`(`@NotNull @Positive`)를 두고 JSON은 `@JsonCreator`로 정수 리터럴만 받는다(폼 바인딩은 생성자 바인딩).
 - 생성의 회원 상태 판정(BC-W12, Issue #90, PR #92): `BroadcastService.create`가 저장 전에 `member.app.api.MemberStatusLockApi.lockStatusForShare`(회원 행 `FOR SHARE`, 생성 트랜잭션에 합류)로 상태를 읽는다. 없으면 `IllegalStateException` → 500. 소유자 없음 ERROR 로그(BC-D027)는 경로에 따라 구분된다: 저장된 방송을 읽는 상세·내 방송·공개 목록은 기존대로 실제 `broadcastId`, 생성은 저장 전 판정이라 `broadcastId=none`(메시지 형식은 `ownerNotFound` 한 곳). ACTIVE가 아니면 `BusinessException(ACCESS_DENIED)` → 403(관리 화면은 `ManageExceptionResolver`의 403 HTML), 잠금 호출에서 나온 `CannotAcquireLockException` 중 가장 깊은 원인(`NestedExceptionUtils.getMostSpecificCause`)이 SQLState 55P03인 `SQLException`일 때만 `BROADCAST_CHANGE_CONFLICT` 409(문구는 생성용 `CREATE_CONFLICT_DETAIL`)로 바꾼다. 40P01·40001·SQLState 확인 불가와 그 밖의 DB 오류는 원래 예외를 그대로 던진다(실제 체인 `CannotAcquireLockException` → Hibernate `LockTimeoutException` → `PSQLException`, MB-T134에서 확인. [BC-D068](decisions.md#1-확정-결정)·[BC-D069](decisions.md#1-확정-결정)). Spec 생성 API에 403(`AUTH_ACCESS_DENIED`)·409 설명을 더했다. 테스트: 모듈 `BroadcastServiceCreateTest`, app `BroadcastApiIntegrationTest`·`ManageBroadcastRenderingIntegrationTest`(BC-T070), `BroadcastMemberStatusRaceIntegrationTest`(BC-T071·T072·T074, MB-T135, 대기하는 쪽이 테스트 대기보다 오래 기다리도록 테스트 전용 `lock-timeout` 30s), `BroadcastCreateLockTimeoutIntegrationTest`(BC-T073, 500ms), 관리 화면 409 HTML은 `ManageBroadcastRenderingIntegrationTest`(BC-T073), `BroadcastOpenApiIntegrationTest`.
 - out: `BroadcastJpaRepository`(삭제 제외 조회 파생 쿼리, 공개 목록 JPQL `@Query` 2개(검색 없음·있음)와 명시적 countQuery. 검색은 Hibernate HQL 확장 `ilike ... escape '\'`),
   `BroadcastRepositoryAdapter`(내 방송 정렬 createdAt·id 내림차순, 공개 목록 검색어 `\`·`%`·`_` 이스케이프 뒤 `%…%` 바인딩) [BC-D031](decisions.md#1-확정-결정)·[BC-D034](decisions.md#1-확정-결정).
@@ -125,6 +126,7 @@
 - 관리 화면 방송 등록·내 방송 목록(BC-W06, Issue #75, PR #77): in `ManageBroadcastViewController`(GET `/manage/broadcasts` → `manage/broadcasts/list`,
   GET `/manage/broadcasts/new` → `manage/broadcasts/new`, POST `/manage/broadcasts`). 소유자는 `@CurrentMember`, 폼은 REST와 같은
   `BroadcastCreateRequest`를 `@Valid @ModelAttribute("form")`으로 바인딩(ownerId 필드 없음)하고 `BroadcastService.create`·`findMine`을 그대로 쓴다.
+  등록 폼은 화면을 그린 회원 ID를 숨은 필드 `expectedMemberId`로 넣는다. 제출은 숨은 필드 형식(없거나 틀리면 `CommonErrorCode.INVALID_INPUT`을 던져 관리 화면 오류 처리기가 400 공통 오류 화면) → 회원 일치(서비스와 같은 `ExpectedMemberCheck`, 불일치만 Controller가 잡아 `error/manage-error`를 409·`errorReason=expected-member-mismatch`로 그리고 JSP가 BC-D044와 다른 고정 문구를 고른다) → 제목·설명 검증 순서다([BC-D077](decisions.md#1-확정-결정) (2)).
   검증 실패는 같은 View를 400으로(다시 그리는 값은 BC-D024 정규화(strip, 공백만인 설명은 null) 뒤 값), 성공은 `RedirectView` 303 `?result=created`(global `ManageResult.CREATED`, [BC-D038](decisions.md#1-확정-결정)·[BC-D039](decisions.md#1-확정-결정)).
   page 정규화는 Controller의 `normalizePage`(크기 20), 목록 줄은 public 중첩 record `ManageBroadcastItem`(상태 문구·`Asia/Seoul` 시각, JSP EL이
   반사로 읽으므로 public, [BC-D041](decisions.md#1-확정-결정)). JSP `manage/broadcasts/new.jsp`(폼 안 `csrf-field.jspf`, 제목 `required`, 인라인 중복 제출 방지
@@ -161,7 +163,7 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 
 | Method | 경로 | 인증 | 응답 |
 | --- | --- | --- | --- |
-| POST | `/api/v1/broadcasts` | Access 쿠키 + CSRF | 201 + Location + 상세(`application/json`). 400·401·403·409([BC-D069](decisions.md#1-확정-결정))·500 |
+| POST | `/api/v1/broadcasts` | Access 쿠키 + CSRF | 201 + Location + 상세(`application/json`). 400·401·403·409([BC-D069](decisions.md#1-확정-결정), 예상 memberId 불일치 [BC-D077](decisions.md#1-확정-결정))·500 |
 | GET | `/api/v1/broadcasts/{id}` (숫자) | 공개 | 200 상세. 404 `BROADCAST_NOT_FOUND`·500 |
 | GET | `/api/v1/broadcasts/me` | Access 쿠키 | 200 페이지(page·size). 400·401 |
 | GET | `/api/v1/broadcasts` | 공개 | 200 공개 목록 페이지(keyword·page·size, LIVE·INTERRUPTED만). 400·500 |

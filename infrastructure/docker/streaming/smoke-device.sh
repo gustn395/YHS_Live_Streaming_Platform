@@ -401,18 +401,25 @@ else
     code=$(api POST /api/v1/auth/otp/verify "{\"code\":\"$otp\"}")
     otp=""
     { [ "$code" = "200" ] || [ "$code" = "204" ]; } || { ng "테스트 계정 $tag OTP 확인 → $code"; return 1; }
+    # 로그인한 회원 ID를 이 쿠키 파일과 함께 기억한다. 방송 생성·닉네임 변경은 "화면이 확인한 회원"으로 이 값을 보낸다(G-D026)
+    code=$(api GET /api/v1/members/me - no)
+    id=$(json_field memberId)
+    { [ "$code" = "200" ] && [ -n "$id" ]; } || { ng "테스트 계정 $tag 회원 ID 조회 → $code"; return 1; }
+    printf '%s' "$id" >"$JAR.mid"
     ok "테스트 계정 $tag 가입·로그인·OTP 확인(HTTPS 출처, Secure 쿠키 유지)"
   }
+  member_id() { cat "$JAR.mid" 2>/dev/null; } # 현재 $JAR 회원이 로그인 때 확인한 회원 ID
   create_broadcast() { # create_broadcast → 방송 ID 출력(실패면 빈 값)
     local code
-    code=$(api POST /api/v1/broadcasts "{\"title\":\"smoke ${RUN}\"}")
+    code=$(api POST /api/v1/broadcasts "{\"title\":\"smoke ${RUN}\",\"expectedMemberId\":$(member_id)}")
     [ "$code" = "201" ] && json_field id
   }
   if login_member a; then
     JAR_A=$JAR
-    code=$(api PATCH /api/v1/members/me "{\"nickname\":\"T${RUN:0:6}\"}" no)
+    # 토큰 누락 요청도 올바른 본문(예상 회원 ID 포함)으로 보내, 403이 본문 형식이 아니라 CSRF 때문임을 확인한다
+    code=$(api PATCH /api/v1/members/me "{\"nickname\":\"T${RUN:0:6}\",\"expectedMemberId\":$(member_id)}" no)
     [ "$code" = "403" ] && ok "토큰 누락 PATCH /api/v1/members/me → 403 (거부)" || ng "토큰 누락 PATCH /api/v1/members/me → $code (기대 403)"
-    code=$(api PATCH /api/v1/members/me "{\"nickname\":\"T${RUN:0:6}\"}" yes)
+    code=$(api PATCH /api/v1/members/me "{\"nickname\":\"T${RUN:0:6}\",\"expectedMemberId\":$(member_id)}" yes)
     [ "$code" = "200" ] && ok "정상 CSRF PATCH /api/v1/members/me → 200" || ng "정상 CSRF PATCH /api/v1/members/me → $code (기대 200)"
 
     # 다른 회원 방송의 송출 거부(ST-T056): A 방송의 송출 경로는 A가 송출 준비를 해야 알 수 있다.
