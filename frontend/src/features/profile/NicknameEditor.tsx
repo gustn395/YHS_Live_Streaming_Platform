@@ -6,9 +6,11 @@ import styles from '../../shared/ui/AuthForm.module.css';
 import { COMMON_TEXT } from '../../shared/ui/commonText';
 import { FormBanner } from '../../shared/ui/FormBanner';
 import { errorBanner, statusBanner, useBanner } from '../../shared/ui/formFeedback';
+import type { AuthState } from '../auth/authState';
+import { principalMemberId } from '../auth/memberAuthApi';
 import { useAuth } from '../auth/useAuth';
 import { javaStrip, validateNickname } from '../signup/signupValidation';
-import { MEMBER_ACCOUNT_DISABLED, updateNickname } from './memberProfileApi';
+import { isExpectedMemberMismatch, MEMBER_ACCOUNT_DISABLED, updateNickname } from './memberProfileApi';
 import { sameOwner, type ProfileOwner } from './memberProfileContext';
 import { PROFILE_TEXT } from './profileText';
 import { useMemberProfile } from './useMemberProfile';
@@ -16,13 +18,18 @@ import { useMemberProfile } from './useMemberProfile';
 const INPUT_ID = 'profile-nickname';
 const ERROR_ID = 'profile-nickname-error';
 
+/** 지금 인증 주체가 화면이 확인한 주체(내 정보 화면이 보여 준 회원 프로필의 세대·memberId)와 같은지. */
+function isScreenOwner(state: AuthState<unknown>, owner: ProfileOwner): boolean {
+  return state.status === 'authenticated' && state.epoch === owner.epoch && principalMemberId(state.principal) === owner.memberId;
+}
+
 /**
  * 닉네임 인라인 수정(FE-D058 (2)·(4)). 수정 모드·입력값·검증 오류·저장 상태는 이 컴포넌트의 지역 상태다(FE-D056 (1)).
  * 인증 주체(세대·memberId)가 바뀌면 화면이 이 컴포넌트를 새로 만들고, 늦게 온 응답은 시작 주체를 비교해 버린다(FE-D057).
  */
 export function NicknameEditor({ client }: { client: ApiClient }) {
   const { profile, owner, replaceProfile } = useMemberProfile();
-  const { reportSessionEnd } = useAuth();
+  const { state: authState, reportSessionEnd } = useAuth();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -73,6 +80,11 @@ export function NicknameEditor({ client }: { client: ApiClient }) {
       show(errorBanner(PROFILE_TEXT.renewed));
       return;
     }
+    if (isExpectedMemberMismatch(failure)) {
+      // 서버가 회원 불일치로 거부했다(닉네임은 바뀌지 않음). 모든 기기 로그아웃·탈퇴와 같이 재인증 필요로만 바꾼다(FE-D200 (2)·FE-D080 (2)).
+      reportSessionEnd(start.epoch, 'reauthRequired');
+      return;
+    }
     const form = classifyFormFailure(failure);
     switch (form.kind) {
       case 'silent':
@@ -121,6 +133,8 @@ export function NicknameEditor({ client }: { client: ApiClient }) {
       return;
     }
     const start = owner;
+    // 화면 주체(세대·memberId)가 지금 인증 주체와 다르면 보내지 않는다. 주체가 바뀌면 화면이 이 컴포넌트를 새로 만든다(FE-D200 (1)).
+    if (!isScreenOwner(authState, start)) return;
     const nickname = javaStrip(value);
     savingRef.current = true;
     setSaving(true);

@@ -21,3 +21,20 @@ FE member 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [doc
 - 2026-12-02 FE-11(Issue #63) 회원 탈퇴 화면 — 브랜치 `feature/63-frontend-withdrawal`, 기준 커밋 87525be + 작업 트리(커밋 전)
 
 이후 이 모듈의 실행 기록은 이 파일에 적는다.
+
+### 2026-12-20 Refactoring RF-10(Issue #220) 닉네임 변경 예상 memberId 전송 — 브랜치 `feature/220-frontend-expected-member-id`, 기준 커밋 cccaf46 + 작업 트리(커밋 전)
+
+[FE-D200](decisions.md#1-확정-결정), FE-T119·FE-T056·FE-T057·E2E-09. 명령은 `frontend/`에서 실행했다.
+
+| 단계 | 명령·범위 | 결과 |
+| --- | --- | --- |
+| RED | 본문 단언 3건(FE-T056·FE-T057·API) 수정, FE-T119 새 테스트 작성 뒤 `npx vitest run src/features/profile/NicknameEditor.test.tsx src/features/profile/memberProfileApi.test.ts` | 7건 실패(본문에 `expectedMemberId` 없음 3건+API 1건, 보내기 전 주체 비교 없음 2건, 409 회원 불일치 처리 없음 1건), 37건 통과. 새 테스트 중 다른 409·코드 없는 409·같은 코드의 400·403 4건과 저장 중 세대 변경 뒤 늦은 409 1건은 기존 코드에서도 통과(넓게 판정하는 구현을 막는 회귀 방지) |
+| GREEN | `npx vitest run src/features/profile` | 3파일 58건 통과 |
+| 회귀 | `npx vitest run src/features/profile src/app/pages/MyInfoPage src/app/layout/AppLayout.test.tsx` | 5파일 81건 통과 |
+| 정적 검사·빌드 | `npm run lint`, `npm run typecheck`, `npm run build` | 모두 종료 코드 0(build는 기존 500 kB chunk 경고만, `check-dist` 통과) |
+| S6 리뷰 반영 뒤 재검증(22:40) | E2E-09 리스너 해제·예외 처리, `/me` 단언을 저장 클릭~PATCH 순서로 좁힘, 테스트 도우미 정리 뒤 위 회귀 명령·`lint`·`typecheck` | 5파일 81건 통과, 정적 검사 종료 코드 0 |
+| E2E-09 | `npx playwright test --list e2e/profile.spec.ts` | 목록 1건. 실행은 **미실행**: 이 브랜치의 `e2e-ci` workflow_dispatch FULL로 확인한다(FE-D200 (4)) |
+| 새 FE → 기존 BE 호환성 | 현재 main Backend가 여분 필드 `expectedMemberId`를 무시하고 닉네임을 저장하는지 | **검증 예정**: 위 FULL(E2E-09) 통과 전까지 확인되지 않음 |
+| 실제 Backend 409 | 예상 memberId 불일치 409 | **미실행**: RF-03(#219)이 맡는다. 이 작업은 대역 응답(FE-T119 (3)·(4))으로만 확인 |
+
+기존 테스트가 보장해 새로 만들지 않은 항목: 응답 memberId 불일치의 재인증 보고(`NicknameEditor.test.tsx` FE-T057, 안내 없음 단언만 더함), 저장 중 로그아웃 뒤 늦은 성공 응답 무시(`AppLayout.test.tsx` FE-T059).
