@@ -173,6 +173,9 @@ backend/
    global 공통 설정만 `@Import`하고 다른 도메인 모듈은 올리지 않는다)도 그 모듈에 두고, 테스트 전용 설정 클래스(`<Domain>PersistenceTestApplication`)를
    쓴다(도메인 모듈에는 `@SpringBootApplication`이 없다).
    여러 모듈을 함께 올리거나 전체 애플리케이션 컨텍스트가 필요한 통합 테스트(`@SpringBootTest`, API·모듈 경계 검사 등)는 `app` 모듈에 둔다.
+4. REST 응답 DTO(`in/dto`의 `*Response` record)는 모든 필드에 `@Schema(requiredMode = Schema.RequiredMode.REQUIRED)`를 달고,
+   null이 올 수 있는 필드에만 `nullable = true`를 더한다([RF-D021](../docs/refactoring/decisions.md#1-확정-결정)). REST 계약을 바꾸면
+   OpenAPI 스냅샷과 FE 생성 타입을 다시 만든다([docs/api/README.md](../docs/api/README.md)).
 
 ### 새 모듈 추가 절차 (예: `global`)
 

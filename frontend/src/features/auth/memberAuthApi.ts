@@ -1,4 +1,7 @@
+import { isPositiveId } from '../../shared/api/responseGuards';
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
+import type { ApiSchema } from '../../shared/api/contract';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
 
 /** 인증 주체(FE-D050). 로그인 성공·Refresh·`/me` 응답에서 같은 모양으로 만든다. 토큰은 HttpOnly 쿠키에만 있다. */
@@ -16,7 +19,7 @@ export function principalMemberId(principal: unknown): number | null {
 
 function parsePrincipalFields(body: Record<string, unknown>): AuthPrincipal {
   const { memberId, role } = body;
-  if (typeof memberId !== 'number' || !Number.isSafeInteger(memberId) || memberId < 1) throw new Error('memberId 형식 오류');
+  if (!isPositiveId(memberId)) throw new Error('memberId 형식 오류');
   if (typeof role !== 'string' || role === '') throw new Error('role 형식 오류');
   return { memberId, role };
 }
@@ -50,7 +53,7 @@ function parseMemberProfile(data: unknown, status: number): AuthPrincipal {
  */
 export function fetchMe(client: ApiClient, signal?: AbortSignal): Promise<AuthPrincipal> {
   return client.request(
-    { method: 'get', path: '/v1/members/me', authScope: 'initialization', ...(signal === undefined ? {} : { signal }) },
+    { method: 'get', path: '/v1/members/me', authScope: 'initialization', ...withSignal(signal) },
     parseMemberProfile,
   );
 }
@@ -58,7 +61,7 @@ export function fetchMe(client: ApiClient, signal?: AbortSignal): Promise<AuthPr
 /** Refresh(`POST /api/v1/auth/refresh`, MB-D020). 공통 잠금 안에서만 부른다(FE-D046). 자동 재시도 없음. */
 export function refreshSession(client: ApiClient, signal?: AbortSignal): Promise<AuthPrincipal> {
   return client.request(
-    { method: 'post', path: '/v1/auth/refresh', authScope: 'none', ...(signal === undefined ? {} : { signal }) },
+    { method: 'post', path: '/v1/auth/refresh', authScope: 'none', ...withSignal(signal) },
     parseLoginSuccess,
   );
 }
@@ -69,7 +72,7 @@ export function refreshSession(client: ApiClient, signal?: AbortSignal): Promise
  */
 export function verifyOtpCode(client: ApiClient, code: string, signal?: AbortSignal): Promise<AuthPrincipal> {
   return client.request(
-    { method: 'post', path: '/v1/auth/otp/verify', authScope: 'none', data: { code }, ...(signal === undefined ? {} : { signal }) },
+    { method: 'post', path: '/v1/auth/otp/verify', authScope: 'none', data: { code } satisfies ApiSchema<'OtpVerifyRequest'>, ...withSignal(signal) },
     parseLoginSuccess,
   );
 }
@@ -91,8 +94,8 @@ export function revokeAllSessions(client: ApiClient, expectedMemberId: number, s
       authScope: 'session',
       authCookieLock: true,
       // 화면이 확인한 회원 ID. 서버는 인증 주체와 일치하는지만 검증한다(FE-D080 (1), member MB-D048, BE-14 #61).
-      data: { expectedMemberId },
-      ...(signal === undefined ? {} : { signal }),
+      data: { expectedMemberId } satisfies ApiSchema<'ExpectedMemberRequest'>,
+      ...withSignal(signal),
     },
     parseNoContent,
   );
@@ -101,7 +104,7 @@ export function revokeAllSessions(client: ApiClient, expectedMemberId: number, s
 /** 로그아웃(`POST /api/v1/auth/logout`, MB-D022). 204만 성공이다(FE-D052). 자동 Refresh·재시도 없음. */
 export function logoutRequest(client: ApiClient, signal?: AbortSignal): Promise<void> {
   return client.request(
-    { method: 'post', path: '/v1/auth/logout', authScope: 'none', ...(signal === undefined ? {} : { signal }) },
+    { method: 'post', path: '/v1/auth/logout', authScope: 'none', ...withSignal(signal) },
     parseNoContent,
   );
 }

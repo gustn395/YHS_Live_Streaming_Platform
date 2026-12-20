@@ -21,7 +21,7 @@
 | Q4 | 공통 CI 결정·검증의 원본은 이 문서다. Frontend 전용 결정은 `FE-D017`부터 frontend decisions.md에 두고 공통 본문을 중복하지 않는다. FE-U07은 Frontend CI(확정, 이 문서)와 E2E(미결, FE-U09)로 나눈다 | 1차 Q6·보완 |
 | Q5 | FE-02 PR에서 Gate Job이 생성된 것을 확인한 뒤 사용자가 Ruleset을 바꾼다. 기존 설정을 백업하고, 필수 체크를 `backend-build`에서 Gate 2개로 바꾸고, 의도적 실패 → 차단 → 되돌리기 → 차단 해제를 확인하고, 복구 절차를 둔다. Merge 뒤 main push·`workflow_dispatch`를 검증한다. 전환 기간에는 다른 PR의 생성·Merge를 보류한다(BE-03 개발은 계속). Merge 뒤 BE-03 브랜치 갱신 절차를 검토한다. GitHub Settings 변경은 사용자가 한다 | 1차 Q7·보완 |
 | Q6 (E2E 영역 추가 부분 변경 → [fe06](fe06-e2e-ci.md) Q2·Q3) | 감지 스크립트는 Python 3 표준 라이브러리로 쓰고, 로컬 composite action으로 감싸고, unittest로 검증한다. 판정: unittest 실패 → Gate FAIL(Fallback 성공으로 덮지 않음). git diff·merge-base 실패 → 양쪽 Fallback build. 빈 변경 목록 → 양쪽 Fallback. 정상 미변경 → 정상 생략. 감지 Job 취소 → 차단. 결과 누락·형식 오류 → 정상 생략으로 처리하지 않음. Fallback은 build를 실제로 실행해야 하며, 실행하지 않은 build를 성공으로 처리하지 않는다 | 2차 Q1·보완 |
-| Q7 (E2E 영역 추가 부분 변경 → [fe06](fe06-e2e-ci.md) Q2) | 빈 변경 목록은 양쪽 Fallback이다. `docs/api/**`는 양쪽을 실행한다(계약 형식·원본 경로는 미결로 둔다) | 2차 Q2 |
+| Q7 (E2E 영역 추가 부분 변경 → [fe06](fe06-e2e-ci.md) Q2, 계약 형식·원본 경로 확정 → [RF-D020](../refactoring/decisions.md#1-확정-결정)) | 빈 변경 목록은 양쪽 Fallback이다. `docs/api/**`는 양쪽을 실행한다(계약 형식·원본 경로는 미결로 둔다) | 2차 Q2 |
 | Q8 | 운영 코드에 실패 스위치를 두지 않는다. 실제 git 감지 실패는 임시 Workflow 커밋으로 재현해 Fallback·Gate를 확인한 뒤 되돌린다. PR은 전체 diff를 보므로 FE-02 PR 안에서는 Backend만·Frontend만 바뀐 경우를 검증할 수 없다. 그래서 검증을 L1 단위 테스트, L2 임시 Git 저장소, L3 FE-02 PR 내부, L4 Merge 뒤 별도 검증 PR로 나눈다 | 2차 Q3·보완 |
 | Q9 | 공통 CI 시나리오는 이 문서(4장)에, Frontend 전용 요구사항은 FE-T018에 둔다 | 2차 Q5 |
 | Q10 | Ruleset 전환 직전에 PR #15 상태를 확인한다. 아직 병합되지 않았으면 전환부터 FE-02 Merge와 전환 검증이 끝날 때까지 #15의 Merge를 보류한다(개발·리뷰 대응은 계속). Merge 뒤 필요하면 `git merge origin/main` 또는 GitHub Update branch(merge)로 갱신한다. Rebase·Force Push는 하지 않는다 | 2차 Q6·보완 |

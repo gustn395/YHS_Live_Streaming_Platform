@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import type { BroadcastDetail } from '../broadcast/broadcastApi';
+import type { BroadcastDetail } from '../broadcast';
 import { createBroadcastEnding } from './broadcastEnding';
 import { CameraStudio } from './CameraStudio';
 import { PcStudio } from './PcStudio';

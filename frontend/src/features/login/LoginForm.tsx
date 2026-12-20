@@ -1,3 +1,4 @@
+import { MEMBER_ACCOUNT_DISABLED } from '../../shared/api/authErrorCodes';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { isApiError, type ApiFailure } from '../../shared/api/apiError';
@@ -6,7 +7,7 @@ import { retryMinutes } from '../../shared/time/deadline';
 import styles from '../../shared/ui/AuthForm.module.css';
 import { FormBanner } from '../../shared/ui/FormBanner';
 import { errorBanner, statusBanner, useBanner, useRetryBlock } from '../../shared/ui/formFeedback';
-import type { OtpRequired } from '../otp/otpApi';
+import type { OtpRequired } from '../otp';
 import { submitLogin, type LoginInput } from './loginApi';
 import { LOGIN_TEXT } from './loginText';
 
@@ -62,7 +63,7 @@ export function LoginForm({
       case 'rejected':
         // 형식이 틀린 입력(400)도 로그인 실패와 같다(MB-D011)
         if (failure.status === 401 || failure.status === 400) return show(errorBanner(LOGIN_TEXT.loginFailed));
-        if (failure.status === 403 && failure.code === 'MEMBER_ACCOUNT_DISABLED') return show(errorBanner(LOGIN_TEXT.disabled));
+        if (failure.status === 403 && failure.code === MEMBER_ACCOUNT_DISABLED) return show(errorBanner(LOGIN_TEXT.disabled));
         // 그 밖의 403·5xx도 권한 없음 화면으로 가지 않고 여기 머문다(FE-D040 (2))
         return show(errorBanner(LOGIN_TEXT.common));
     }

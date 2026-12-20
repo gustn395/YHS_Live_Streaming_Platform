@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../shared/api/apiClient';
-import type { BroadcastStatus } from '../broadcast/broadcastApi';
+import type { BroadcastStatus } from '../broadcast';
 import { useViewerCount } from './useViewerCount';
 import styles from './WatchPlayer.module.css';
 import { VIEWER_TEXT } from './watchText';

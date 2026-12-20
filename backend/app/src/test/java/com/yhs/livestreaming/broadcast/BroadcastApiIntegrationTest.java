@@ -230,6 +230,8 @@ class BroadcastApiIntegrationTest {
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 
         assertThat(body).doesNotContain("a".repeat(32)).doesNotContain("streamPathId");
+        // 비는 값도 키를 넣어 보낸다(OpenAPI 스냅샷의 required·nullable 근거, RF-D021)
+        assertThat(body).contains("\"startedAt\":null", "\"endedAt\":null", "\"description\":null");
     }
 
     @Test

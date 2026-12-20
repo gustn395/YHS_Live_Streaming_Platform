@@ -30,7 +30,7 @@
 | frontend (React SPA) | FE | [frontend/INDEX.md](frontend/INDEX.md) | [AGENTS.md](../frontend/AGENTS.md) |
 | refactoring (기존 모듈 통합 Refactoring, 코드 모듈 아님) | RF | [refactoring/INDEX.md](refactoring/INDEX.md) | 고칠 모듈의 `AGENTS.md` |
 
-`docs/api/`, `docs/architecture/`는 아직 비어 있다(`.gitkeep`).
+`docs/api/`는 REST 계약의 OpenAPI 스냅샷([api/README.md](api/README.md))을 둔다. `docs/architecture/`는 아직 비어 있다(`.gitkeep`).
 
 ## 2. 원본 관계
 
@@ -53,6 +53,7 @@
 | 모듈 기획안 원문(입력 기록, 현재 규칙 아님) | `docs/<module>/source-plan.md` (있는 모듈만) | 고치지 않는다. 바뀐 내용은 결정 ID로 적고, 요구사항은 `<P>-T###`로 추적한다 |
 | WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 형식·오류) | `docs/chat/stomp-protocol.md` ([CH-D001](chat/decisions.md#1-확정-결정)) | REST 계약은 Spec과 `module.md`, 결정은 decisions, 실행 결과는 regression-log에 두고 이 문서는 링크한다 |
 | WHIP/WHEP 미디어 프로토콜·MediaMTX 인프라 실행 | `docs/streaming/media-protocol.md` ([ST-D010](streaming/decisions.md#1-확정-결정)) | REST 계약은 Spec, 결정은 decisions, 실행 결과는 regression-log에 두고 이 문서는 링크한다 |
+| REST 계약의 기계 판독 사본(OpenAPI 스냅샷)·FE 생성 타입 | 원본 순서: BE Controller·Spec 인터페이스 → springdoc 명세 → `docs/api/openapi.json` → `frontend/src/shared/api/generated/openapi.ts` ([RF-D020](refactoring/decisions.md#1-확정-결정)) | 스냅샷·생성 타입은 손으로 고치지 않는다. REST 계약을 바꾸는 쪽이 같은 변경에서 스냅샷 → 생성 타입 순서로 다시 만든다. 절차는 [api/README.md](api/README.md) |
 | Step 3 결정 Q1~Q10 | `backend/README.md` 9장 | 옮기지 않고 링크한다 |
 | Step 4 결정 Q1~Q7 | `docs/testing/step4-ci-coderabbit.md` 1장 | 옮기지 않고 링크한다 |
 | Step 4.5 결정 | `docs/testing/step4-5-agent-harness.md` 1장 | 옮기지 않고 링크한다 |

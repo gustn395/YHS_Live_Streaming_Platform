@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { isBroadcastNotFound, type BroadcastStatus } from '../broadcast/broadcastApi';
+import { type BroadcastStatus, isBroadcastNotFound } from '../broadcast';
 import { fetchViewerCount } from './streamingApi';
 
 /** 시청자 수 조회 간격(FE-D134 (1)). 앞 요청이 끝난 뒤부터 센다. 서버 캐시(ST-D046 5초)와 같다. */

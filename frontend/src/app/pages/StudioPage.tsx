@@ -1,3 +1,4 @@
+import { RetryableError } from '../../shared/ui/RetryableError';
 import { useCallback, useState } from 'react';
 import { Navigate, useParams } from 'react-router';
 import { principalMemberId } from '../../features/auth/memberAuthApi';
@@ -41,10 +42,8 @@ function StudioSection({ id }: { id: number }) {
   const [entered, setEntered] = useState(false);
   const memberId = state.status === 'authenticated' ? principalMemberId(state.principal) : null;
 
-  const retry = (
-    <button type="button" aria-disabled={busy} onClick={() => !busy && refresh()}>
-      {BROADCAST_DETAIL_TEXT.retry}
-    </button>
+  const failure = (message: string) => (
+    <RetryableError message={message} retryLabel={BROADCAST_DETAIL_TEXT.retry} onRetry={refresh} busy={busy} />
   );
 
   switch (view.kind) {
@@ -53,20 +52,10 @@ function StudioSection({ id }: { id: number }) {
     case 'notFound':
       return <p role="alert">{BROADCAST_DETAIL_TEXT.notFound}</p>;
     case 'error':
-      return (
-        <div role="alert">
-          <p>{BROADCAST_DETAIL_TEXT.loadError}</p>
-          {retry}
-        </div>
-      );
+      return failure(BROADCAST_DETAIL_TEXT.loadError);
     case 'loaded': {
       const { broadcast, stale } = view;
-      const staleAlert = stale && (
-        <div role="alert">
-          <p>{BROADCAST_DETAIL_TEXT.staleWarning}</p>
-          {retry}
-        </div>
-      );
+      const staleAlert = stale && failure(BROADCAST_DETAIL_TEXT.staleWarning);
       if (memberId === null || broadcast.ownerId !== memberId) return <p role="alert">{STUDIO_TEXT.notOwner}</p>;
       if (!entered) {
         // LIVE는 다른 화면의 송출이 끊겨 INTERRUPTED가 될 때까지 안내와 상태 조회만 한다

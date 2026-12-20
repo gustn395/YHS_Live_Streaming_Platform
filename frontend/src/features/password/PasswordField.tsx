@@ -1,5 +1,5 @@
 import { useState, type Ref } from 'react';
-import styles from '../signup/SignupForm.module.css';
+import styles from '../../shared/ui/MemberForm.module.css';
 import { PASSWORD_TEXT } from './passwordText';
 
 interface PasswordFieldProps {

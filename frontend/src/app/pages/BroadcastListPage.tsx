@@ -1,3 +1,4 @@
+import { RetryableError } from '../../shared/ui/RetryableError';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router';
 import { BroadcastList } from '../../features/broadcast/BroadcastList';
@@ -100,12 +101,13 @@ export function BroadcastListPage() {
         }}
       >
         {outcome?.kind === 'error' && (
-          <div role="alert">
-            <p>{BROADCAST_TEXT.loadError}</p>
-            <button ref={retryRef} type="button" className={formStyles.secondary} onClick={reload}>
-              {BROADCAST_TEXT.retry}
-            </button>
-          </div>
+          <RetryableError
+            message={BROADCAST_TEXT.loadError}
+            retryLabel={BROADCAST_TEXT.retry}
+            onRetry={reload}
+            className={formStyles.secondary}
+            retryRef={retryRef}
+          />
         )}
         {shown !== null && <ListResult shown={shown} busy={loading} targetPage={page} onPage={goTo} />}
       </div>

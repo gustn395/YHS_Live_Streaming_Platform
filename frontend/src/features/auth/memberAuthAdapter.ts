@@ -1,3 +1,4 @@
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { ApiError } from '../../shared/api/apiError';
 import type { AuthAdapter, AuthLifecycle, LogoutOutcome } from './authAdapter';
@@ -39,7 +40,7 @@ export function createMemberAuthAdapter(dependencies: Dependencies): AuthAdapter
   const post = (message: AuthMessage) => channel?.post(message);
 
   async function exclusive<T>(fn: (signal: AbortSignal | undefined) => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-    const outcome = await lock.run((held) => fn(held.signal), signal === undefined ? {} : { signal });
+    const outcome = await lock.run((held) => fn(held.signal), withSignal(signal));
     switch (outcome.status) {
       case 'acquired':
         return outcome.value;
@@ -69,7 +70,7 @@ export function createMemberAuthAdapter(dependencies: Dependencies): AuthAdapter
     markers,
     verifyOtp: (code, signal) => exclusive((s) => verifyOtpCode(client, code, s), signal),
     async runExclusive(fn, signal) {
-      const outcome = await lock.run((held) => fn(held.signal), signal === undefined ? {} : { signal });
+      const outcome = await lock.run((held) => fn(held.signal), withSignal(signal));
       switch (outcome.status) {
         case 'acquired':
           return outcome.value;

@@ -205,4 +205,25 @@ class BroadcastOpenApiIntegrationTest {
         assertThat(mine).containsExactlyElementsOf(expected);
         assertThat(publicList).containsExactlyElementsOf(expected);
     }
+
+    /**
+     * RF-D021 대표 사례: required(키가 항상 있음)와 nullable(값이 null일 수 있음)은 따로 본다. 상태에 따라 비는 시각과 설명은
+     * required이면서 null 허용(OpenAPI 3.1 타입 배열), 항상 있는 값은 null 불가다. 실제 null 응답은 BroadcastApiIntegrationTest(BC-T004).
+     */
+    @Test
+    void detailSchemaSeparatesRequiredFromNullable() throws Exception {
+        String docs = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String base = "$.components.schemas.BroadcastResponse";
+
+        List<String> required = JsonPath.read(docs, base + ".required");
+        assertThat(required).contains("id", "title", "status", "startedAt", "description", "endedAt");
+        for (String nullable : List.of("description", "startedAt", "interruptedAt", "reconnectDeadlineAt", "endedAt")) {
+            assertThat((Object) JsonPath.read(docs, base + ".properties." + nullable + ".type")).as(nullable)
+                    .isEqualTo(List.of("string", "null"));
+        }
+        assertThat((Object) JsonPath.read(docs, base + ".properties.title.type")).isEqualTo("string");
+        assertThat((Object) JsonPath.read(docs, base + ".properties.id.type")).isEqualTo("integer");
+    }
 }

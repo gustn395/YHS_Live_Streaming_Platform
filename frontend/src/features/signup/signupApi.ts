@@ -1,4 +1,7 @@
+import { isPositiveId } from '../../shared/api/responseGuards';
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
+import type { ApiSchema } from '../../shared/api/contract';
 import { normalizeUsername, type SignupInput } from './signupValidation';
 
 /** Backend SignupResponse. 가입 직후 계정은 PENDING이다(MB-D003). */
@@ -12,7 +15,7 @@ function parseSignupResult(data: unknown, status: number): SignupResult {
   if (status !== 201) throw new Error('가입 응답 상태 오류');
   if (typeof data !== 'object' || data === null) throw new Error('가입 응답 형식 오류');
   const { memberId, accountStatus } = data as Record<string, unknown>;
-  if (typeof memberId !== 'number' || !Number.isSafeInteger(memberId) || memberId < 1) throw new Error('memberId 형식 오류');
+  if (!isPositiveId(memberId)) throw new Error('memberId 형식 오류');
   if (accountStatus !== 'PENDING') throw new Error('accountStatus 형식 오류');
   return { memberId, accountStatus };
 }
@@ -33,8 +36,8 @@ export function submitSignup(client: ApiClient, input: SignupInput, signal?: Abo
         passwordConfirm: input.passwordConfirm,
         email: input.email,
         nickname: input.nickname,
-      },
-      ...(signal === undefined ? {} : { signal }),
+      } satisfies ApiSchema<'SignupRequest'>,
+      ...withSignal(signal),
     },
     parseSignupResult,
   );

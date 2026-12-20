@@ -1,4 +1,4 @@
-/* 회원가입 폼(FE-D027, FE-D028). 색·간격은 src/styles/tokens.css의 CSS 변수만 쓴다. */
+/* 회원가입·비밀번호 폼(FE-D027, FE-D028)이 함께 쓰는 입력·토글 모양. 업무 규칙이 없는 표시 스타일이라 shared에 둔다(FE-D201 (5)). 색·간격은 src/styles/tokens.css의 CSS 변수만 쓴다. */
 .form {
   display: flex;
   flex-direction: column;

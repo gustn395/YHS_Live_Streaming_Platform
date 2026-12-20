@@ -1,5 +1,7 @@
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { parseOtpRequired, type OtpRequired } from '../otp/otpApi';
+import type { ApiSchema } from '../../shared/api/contract';
+import { type OtpRequired, parseOtpRequired } from '../otp';
 
 export interface LoginInput {
   username: string;
@@ -17,8 +19,8 @@ export function submitLogin(client: ApiClient, input: LoginInput, signal?: Abort
       method: 'post',
       path: '/v1/auth/login',
       authScope: 'none',
-      data: { username: input.username, password: input.password },
-      ...(signal === undefined ? {} : { signal }),
+      data: { username: input.username, password: input.password } satisfies ApiSchema<'LoginRequest'>,
+      ...withSignal(signal),
     },
     parseOtpRequired,
   );

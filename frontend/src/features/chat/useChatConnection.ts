@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { principalMemberId } from '../auth/memberAuthApi';
-import { useAuth } from '../auth/useAuth';
-import type { MemberProfileContextValue } from '../profile/memberProfileContext';
-import { useMemberProfile } from '../profile/useMemberProfile';
+import { principalMemberId, useAuth } from '../auth';
+import { type MemberProfileContextValue, useMemberProfile } from '../profile';
 import { openChatConnection, type ChatConnection } from './chatConnection';
 import { createReconnector, type Reconnector } from './chatReconnect';
 import type { ChatSendError } from './chatSend';

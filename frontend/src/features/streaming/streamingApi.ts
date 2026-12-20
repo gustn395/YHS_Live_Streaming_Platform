@@ -1,31 +1,19 @@
+import { isCount } from '../../shared/api/responseGuards';
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
+import type { ApiSchema } from '../../shared/api/contract';
 import { isApiError } from '../../shared/api/apiError';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
-import type { BroadcastStatus } from '../broadcast/broadcastApi';
+import type { BroadcastStatus } from '../broadcast';
 
 /** 송출 준비 결과(StreamStartResponse, ST-D020). publishCredential은 1회용 원문이므로 저장하거나 로그에 남기지 않는다. */
-export interface PreparedStream {
-  broadcastId: number;
-  streamSessionId: string;
-  publishUrl: string;
-  publishCredential: string;
-  /** ISO-8601 문자열 그대로 둔다. */
-  credentialExpiresAt: string;
-}
+export type PreparedStream = ApiSchema<'StreamStartResponse'>;
 
 /** 재생 정보(StreamPlaybackResponse, ST-D031). playbackUrl은 LIVE·INTERRUPTED일 때만 있고, 있어도 재생 가능을 보장하지 않는다. */
-export interface StreamPlayback {
-  broadcastId: number;
-  status: BroadcastStatus;
-  playbackUrl: string | null;
-}
+export type StreamPlayback = ApiSchema<'StreamPlaybackResponse'>;
 
 /** 송출 상태(StreamStatusResponse, ST-D032). 두 값은 일시적으로 어긋날 수 있고, 실제 연결 여부를 보장하지 않는다. */
-export interface StreamStatus {
-  broadcastId: number;
-  status: BroadcastStatus;
-  publishConfirmed: boolean;
-}
+export type StreamStatus = ApiSchema<'StreamStatusResponse'>;
 
 /** 방송 종료 결과(StreamStopResponse, ST-D036). mediaStopped=false는 송출 연결 차단을 확인하지 못했다는 뜻이지 방송이 끝나지 않았다는 뜻이 아니다. */
 export interface StoppedBroadcast {
@@ -35,10 +23,7 @@ export interface StoppedBroadcast {
 }
 
 /** 시청자 수(ViewerCountResponse, ST-D047). 사람 수가 아니라 시청 연결 수이고(ST-D045), null은 집계 불가다(0과 다름). */
-export interface ViewerCountResponse {
-  broadcastId: number;
-  viewerCount: number | null;
-}
+export type ViewerCountResponse = ApiSchema<'ViewerCountResponse'>;
 
 /** 상태가 빠지면 컴파일되지 않는다. */
 const STATUSES: Record<BroadcastStatus, true> = { READY: true, LIVE: true, INTERRUPTED: true, ENDED: true };
@@ -92,11 +77,10 @@ function parseStopped(data: unknown, status: number, broadcastId: number): Stopp
 
 function parseViewerCount(data: unknown, status: number, broadcastId: number): ViewerCountResponse {
   const { viewerCount } = fieldsOf(data, status, 200, broadcastId);
-  if (viewerCount !== null && !(Number.isSafeInteger(viewerCount) && (viewerCount as number) >= 0)) throw new Error('viewerCount 형식 오류');
+  if (viewerCount !== null && !isCount(viewerCount)) throw new Error('viewerCount 형식 오류');
   return { broadcastId, viewerCount: viewerCount as number | null };
 }
 
-const withSignal = (signal: AbortSignal | undefined) => (signal === undefined ? {} : { signal });
 
 /** 송출 준비(ST-D020). 소유자만 쓰는 session 범위 요청이고, 상태를 바꾸므로 자동으로 다시 보내지 않는다(FE-D047). */
 export function prepareStream(client: ApiClient, broadcastId: number, signal?: AbortSignal): Promise<PreparedStream> {

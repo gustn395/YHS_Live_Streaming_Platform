@@ -1,3 +1,4 @@
+import { MEMBER_ACCOUNT_DISABLED } from '../../shared/api/authErrorCodes';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { isApiError, type ApiFailure } from '../../shared/api/apiError';
@@ -105,7 +106,7 @@ export function OtpForm({ client, ready, otpExpiresAt, resendAvailableAt, onVeri
         const { status, code: errorCode } = failure;
         if (status === 401 && errorCode === 'AUTH_OTP_CHALLENGE_INVALID') return onRestart('challengeInvalid');
         if (status === 401 && errorCode === 'AUTH_LOGIN_FAILED') return onRestart('loginFailed');
-        if (status === 403 && errorCode === 'MEMBER_ACCOUNT_DISABLED') return onRestart('disabled');
+        if (status === 403 && errorCode === MEMBER_ACCOUNT_DISABLED) return onRestart('disabled');
         if (status === 401 && errorCode === 'AUTH_OTP_MISMATCH') {
           updateCode('');
           setFocusKey((k) => k + 1);

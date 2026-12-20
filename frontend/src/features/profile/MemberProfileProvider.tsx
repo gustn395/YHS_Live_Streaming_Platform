@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { isApiError } from '../../shared/api/apiError';
-import { principalMemberId } from '../auth/memberAuthApi';
-import { useAuth } from '../auth/useAuth';
+import { principalMemberId, useAuth } from '../auth';
 import { fetchProfile, isAccountDisabled, type MemberProfile } from './memberProfileApi';
 import { MemberProfileContext, sameOwner, type MemberProfileContextValue, type ProfileOwner } from './memberProfileContext';
 
