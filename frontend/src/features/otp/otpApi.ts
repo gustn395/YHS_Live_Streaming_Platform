@@ -1,6 +1,7 @@
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
-import { verifyOtpCode, type AuthPrincipal } from '../auth/memberAuthApi';
+import { type AuthPrincipal, verifyOtpCode } from '../auth';
 
 /** 재발송 최소 간격(MB-D015). 안내용이고 최종 판단은 서버 429다. */
 export const RESEND_INTERVAL_SECONDS = 60;
@@ -44,7 +45,7 @@ export function resendOtp(client: ApiClient, signal?: AbortSignal): Promise<OtpR
       method: 'post',
       path: '/v1/auth/otp/resend',
       authScope: 'none',
-      ...(signal === undefined ? {} : { signal }),
+      ...withSignal(signal),
     },
     parseOtpRequired,
   );

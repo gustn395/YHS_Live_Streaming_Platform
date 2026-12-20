@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import type { BroadcastStatus } from '../broadcast/broadcastApi';
+import type { BroadcastStatus } from '../broadcast';
 import { playWithFallback, type AutoplayResult } from './autoplay';
 import { createPlaybackSession, type PlaybackSession, type PlaybackState } from './playbackSession';
 import styles from './WatchPlayer.module.css';

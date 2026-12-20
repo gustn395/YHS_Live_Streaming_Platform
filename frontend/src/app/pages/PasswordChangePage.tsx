@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { PasswordChangeForm } from '../../features/password/PasswordChangeForm';
 import { PASSWORD_TEXT } from '../../features/password/passwordText';
 import { useMemberProfile } from '../../features/profile/useMemberProfile';
+import { RetryableError } from '../../shared/ui/RetryableError';
 import { apiClient } from '../apiClient';
 import styles from './MyInfoPage.module.css';
 import { PASSWORD_CHANGED_NOTICE, type MyInfoPageState } from './myInfoFlowState';
@@ -24,12 +25,7 @@ export function PasswordChangePage() {
   let body;
   if (status === 'error') {
     body = (
-      <div role="alert">
-        <p>{PASSWORD_TEXT.profileLoadFailed}</p>
-        <button type="button" onClick={retry}>
-          {PASSWORD_TEXT.retry}
-        </button>
-      </div>
+      <RetryableError message={PASSWORD_TEXT.profileLoadFailed} retryLabel={PASSWORD_TEXT.retry} onRetry={retry} />
     );
   } else if (profile === null || owner === null || ownerKey === null) {
     body = <p role="status">{PASSWORD_TEXT.profileLoading}</p>;

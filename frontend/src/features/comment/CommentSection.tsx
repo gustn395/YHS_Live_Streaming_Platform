@@ -1,9 +1,9 @@
+import { RetryableError } from '../../shared/ui/RetryableError';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { principalMemberId } from '../auth/memberAuthApi';
-import { useAuth } from '../auth/useAuth';
-import { BROADCAST_TIME_FORMAT } from '../broadcast/broadcastDisplay';
+import { principalMemberId, useAuth } from '../auth';
+import { BROADCAST_TIME_FORMAT } from '../broadcast';
 import type { Comment, CommentPage } from './commentApi';
 import { CommentForm } from './CommentForm';
 import styles from './CommentSection.module.css';
@@ -307,12 +307,13 @@ export function CommentSection({ client, broadcastId, loginHref, onBroadcastNotF
           </div>
         )}
         {failed && (
-          <div role="alert">
-            <p>{COMMENT_TEXT.loadError}</p>
-            <button ref={retryRef} type="button" className={styles.button} onClick={list.reload}>
-              {COMMENT_TEXT.retry}
-            </button>
-          </div>
+          <RetryableError
+            message={COMMENT_TEXT.loadError}
+            retryLabel={COMMENT_TEXT.retry}
+            onRetry={list.reload}
+            className={styles.button}
+            retryRef={retryRef}
+          />
         )}
         {shown !== null && shown.items.length > 0 && (
           <>

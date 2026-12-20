@@ -1,6 +1,9 @@
+import { MEMBER_ACCOUNT_DISABLED, MEMBER_EXPECTED_MEMBER_MISMATCH } from '../../shared/api/authErrorCodes';
+import { isPositiveId } from '../../shared/api/responseGuards';
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
+import type { ApiSchema } from '../../shared/api/contract';
 import type { ApiFailure } from '../../shared/api/apiError';
-import { MEMBER_EXPECTED_MEMBER_MISMATCH } from '../../shared/api/authErrorCodes';
 
 /** Backend AccountType·AccountStatus 열거값(member MemberProfileResponse). */
 const ACCOUNT_TYPES = ['LOCAL', 'GOOGLE'] as const;
@@ -40,7 +43,7 @@ export function parseProfileResponse(data: unknown, status: number, expectedMemb
   if (typeof data !== 'object' || data === null) throw new Error('회원 프로필 응답 형식 오류');
   const body = data as Record<string, unknown>;
   const { memberId, accountType, username, email, emailVerified, nickname, role, accountStatus } = body;
-  if (typeof memberId !== 'number' || !Number.isSafeInteger(memberId) || memberId < 1) throw new Error('memberId 형식 오류');
+  if (!isPositiveId(memberId)) throw new Error('memberId 형식 오류');
   if (memberId !== expectedMemberId) return { type: 'memberMismatch' };
   if (!isOneOf(ACCOUNT_TYPES, accountType)) throw new Error('accountType 형식 오류');
   const usernameValid = accountType === 'LOCAL' ? typeof username === 'string' : username === null;
@@ -56,9 +59,7 @@ export function parseProfileResponse(data: unknown, status: number, expectedMemb
   };
 }
 
-/** member 오류 코드: 정지된 계정(MB-D028). 서버가 세션을 폐기하고 인증 쿠키를 지운 확정 응답이다. */
-export const MEMBER_ACCOUNT_DISABLED = 'MEMBER_ACCOUNT_DISABLED';
-
+/** 정지된 계정(MB-D028)의 403. 서버가 세션을 폐기하고 인증 쿠키를 지운 확정 응답이다. */
 export const isAccountDisabled = (failure: ApiFailure): boolean =>
   failure.kind === 'http' && failure.status === 403 && failure.problem?.code === MEMBER_ACCOUNT_DISABLED;
 
@@ -74,7 +75,7 @@ interface ProfileRequestOptions {
  */
 export function fetchProfile(client: ApiClient, { expectedMemberId, signal }: ProfileRequestOptions): Promise<ProfileResult> {
   return client.request(
-    { method: 'get', path: '/v1/members/me', authScope: 'session', authCookieLock: true, ...(signal === undefined ? {} : { signal }) },
+    { method: 'get', path: '/v1/members/me', authScope: 'session', authCookieLock: true, ...withSignal(signal) },
     (data, status) => parseProfileResponse(data, status, expectedMemberId),
   );
 }
@@ -100,8 +101,8 @@ export function updateNickname(
       path: '/v1/members/me',
       authScope: 'session',
       authCookieLock: true,
-      data: { nickname, expectedMemberId },
-      ...(signal === undefined ? {} : { signal }),
+      data: { nickname, expectedMemberId } satisfies ApiSchema<'NicknameUpdateRequest'>,
+      ...withSignal(signal),
     },
     (data, status) => parseProfileResponse(data, status, expectedMemberId),
   );

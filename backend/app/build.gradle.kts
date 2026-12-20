@@ -57,6 +57,10 @@ dependencies {
     testImplementation("org.springframework:spring-messaging")
     // 느린 연결의 쓰기를 멈추는 세션 대역(CH-T052). spring-messaging처럼 컴파일에만 필요하고 런타임은 chat 모듈이 가져온다
     testImplementation("org.springframework:spring-websocket")
+    // 테스트가 읽는 응답 DTO의 @Schema(requiredMode) enum 값 해석용(RF-D021). 모듈은 springdoc을 implementation으로 두어 테스트 컴파일
+    // 클래스패스에 어노테이션이 없으면 javac가 "unknown enum constant" 경고를 낸다. 버전 중복을 피하려고 swagger-annotations 단독 좌표 대신
+    // 같은 springdoc alias를 쓰고, 런타임·운영 의존성과 모듈 공개 범위는 바꾸지 않는다(testCompileOnly)
+    testCompileOnly(libs.springdoc.openapi.starter.webmvc.ui)
     // 모듈 경계 검사(G-D015): 다른 모듈은 member.app.api만 참조, global은 도메인 모듈을 참조하지 않음
     testImplementation(libs.archunit.junit5)
 
@@ -82,6 +86,26 @@ val loadTestClasspath = loadTest.runtimeClasspath
 tasks.test {
     inputs.files(loadTestClasspath).withNormalizer(ClasspathNormalizer::class)
     doFirst { systemProperty("chatload.server-classpath", loadTestClasspath.asPath) }
+}
+
+// OpenAPI 스냅샷(RF-D020). 커밋된 docs/api/openapi.json을 test 태스크 입력으로 둬서 스냅샷만 바뀌어도 증분 실행에서 비교가 생략되지 않게 한다.
+// 비교 테스트(OpenApiSnapshotTest)는 읽기만 한다. 갱신은 openApiSnapshot 태스크만 한다(docs/api/README.md).
+val openApiSnapshotFile = rootProject.layout.projectDirectory.file("../docs/api/openapi.json").asFile
+tasks.test {
+    inputs.files(openApiSnapshotFile).withPropertyName("openApiSnapshot").withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("openapi.snapshot.file", openApiSnapshotFile.absolutePath)
+}
+
+tasks.register<Test>("openApiSnapshot") {
+    systemProperty("openapi.snapshot.file", openApiSnapshotFile.absolutePath)
+    group = "documentation"
+    description = "springdoc 명세로 docs/api/openapi.json을 다시 만든다(계약을 바꾼 뒤 수동 실행)"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter { includeTestsMatching("com.yhs.livestreaming.openapi.OpenApiSnapshotTest") }
+    systemProperty("openapi.snapshot.update", "true")
+    outputs.file(openApiSnapshotFile)
+    outputs.upToDateWhen { false }
 }
 
 // 채팅 부하 측정(CH-T034). 실행 방법은 docs/chat/module.md "부하 측정 도구". 예: ./gradlew :app:chatLoadTest --args="--runs=1000x20@0"

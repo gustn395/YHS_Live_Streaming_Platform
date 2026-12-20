@@ -1,4 +1,6 @@
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
+import type { ApiSchema } from '../../shared/api/contract';
 
 /**
  * 비밀번호 API(member BE-09, MB-D033·MB-D034, member module.md API 표). 성공 상태는 엄격히 본다:
@@ -9,12 +11,11 @@ const expectStatus = (expected: number) => (_data: unknown, status: number): voi
   if (status !== expected) throw new Error('비밀번호 API 응답 상태 오류');
 };
 
-const withSignal = (signal: AbortSignal | undefined) => (signal === undefined ? {} : { signal });
 
 /** 재설정 요청: 공개(none) POST. 응답은 계정 유무와 관계없이 202다. 인증 쿠키를 바꾸지 않아 잠금을 쓰지 않는다(FE-D069). */
 export function requestPasswordReset(client: ApiClient, { email, signal }: { email: string; signal?: AbortSignal }): Promise<void> {
   return client.request(
-    { method: 'post', path: '/v1/auth/password-reset', authScope: 'none', data: { email }, ...withSignal(signal) },
+    { method: 'post', path: '/v1/auth/password-reset', authScope: 'none', data: { email } satisfies ApiSchema<'PasswordResetRequest'>, ...withSignal(signal) },
     expectStatus(202),
   );
 }
@@ -25,7 +26,7 @@ export function confirmPasswordReset(
   { token, newPassword, signal }: { token: string; newPassword: string; signal?: AbortSignal },
 ): Promise<void> {
   return client.request(
-    { method: 'post', path: '/v1/auth/password-reset/confirm', authScope: 'none', data: { token, newPassword }, ...withSignal(signal) },
+    { method: 'post', path: '/v1/auth/password-reset/confirm', authScope: 'none', data: { token, newPassword } satisfies ApiSchema<'PasswordResetConfirmRequest'>, ...withSignal(signal) },
     expectStatus(204),
   );
 }
@@ -44,7 +45,7 @@ export function changePassword(
       path: '/v1/members/me/password',
       authScope: 'session',
       authCookieLock: true,
-      data: { currentPassword, newPassword },
+      data: { currentPassword, newPassword } satisfies ApiSchema<'PasswordChangeRequest'>,
       ...withSignal(signal),
     },
     expectStatus(204),

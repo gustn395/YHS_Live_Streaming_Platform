@@ -1,3 +1,4 @@
+import { RetryableError } from '../../shared/ui/RetryableError';
 import { Navigate, Outlet, useLocation } from 'react-router';
 import type { InitError } from './authState';
 import { AUTH_TEXT } from './authText';
@@ -20,12 +21,7 @@ export function RequireAuth() {
     case 'initializing':
       if (state.initError === null) return <p role="status">{AUTH_TEXT.checking}</p>;
       return (
-        <div role="alert">
-          <p>{initErrorMessage(state.initError)}</p>
-          <button type="button" onClick={retry}>
-            다시 시도
-          </button>
-        </div>
+        <RetryableError message={initErrorMessage(state.initError)} retryLabel="다시 시도" onRetry={retry} />
       );
     case 'unauthenticated': {
       // 회원 탈퇴 성공(FE-D084): 이동은 이 가드 한 곳만 한다. 탈퇴한 계정의 화면으로 돌아갈 곳(from)은 붙이지 않는다.

@@ -1,4 +1,6 @@
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
+import type { ApiSchema } from '../../shared/api/contract';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
 
 /** 본인 확인 수단(FE-D081 (1)): LOCAL은 현재 비밀번호, GOOGLE은 탈퇴 OTP(앞자리 0을 유지하는 문자열). */
@@ -31,8 +33,8 @@ export function issueWithdrawalOtp(client: ApiClient, expectedMemberId: number, 
       authScope: 'session',
       authCookieLock: true,
       // 화면이 확인한 회원 ID. 서버는 인증 주체와 일치하는지만 검증한다(MB-D048).
-      data: { expectedMemberId },
-      ...(signal === undefined ? {} : { signal }),
+      data: { expectedMemberId } satisfies ApiSchema<'ExpectedMemberRequest'>,
+      ...withSignal(signal),
     },
     parseIssued,
   );
@@ -49,8 +51,8 @@ export function withdraw(client: ApiClient, proof: WithdrawalProof, expectedMemb
       path: '/v1/members/me/withdrawal',
       authScope: 'session',
       authCookieLock: true,
-      data: { ...proof, expectedMemberId },
-      ...(signal === undefined ? {} : { signal }),
+      data: { ...proof, expectedMemberId } satisfies ApiSchema<'WithdrawalRequest'>,
+      ...withSignal(signal),
     },
     parseNoContent,
   );

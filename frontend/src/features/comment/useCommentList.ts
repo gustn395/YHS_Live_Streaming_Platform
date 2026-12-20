@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { isBroadcastNotFound } from '../broadcast/broadcastApi';
+import { isBroadcastNotFound } from '../broadcast';
 import { fetchComments, type Comment, type CommentPage } from './commentApi';
 
 export interface CommentListView {

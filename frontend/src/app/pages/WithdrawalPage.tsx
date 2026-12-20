@@ -2,6 +2,7 @@ import { Link } from 'react-router';
 import { useMemberProfile } from '../../features/profile/useMemberProfile';
 import { WithdrawalForm } from '../../features/withdrawal/WithdrawalForm';
 import { WITHDRAWAL_TEXT } from '../../features/withdrawal/withdrawalText';
+import { RetryableError } from '../../shared/ui/RetryableError';
 import { apiClient } from '../apiClient';
 import styles from './MyInfoPage.module.css';
 
@@ -16,12 +17,7 @@ export function WithdrawalPage() {
   let body;
   if (status === 'error') {
     body = (
-      <div role="alert">
-        <p>{WITHDRAWAL_TEXT.profileLoadFailed}</p>
-        <button type="button" onClick={retry}>
-          {WITHDRAWAL_TEXT.retryLoad}
-        </button>
-      </div>
+      <RetryableError message={WITHDRAWAL_TEXT.profileLoadFailed} retryLabel={WITHDRAWAL_TEXT.retryLoad} onRetry={retry} />
     );
   } else if (profile === null || owner === null) {
     body = <p role="status">{WITHDRAWAL_TEXT.profileLoading}</p>;

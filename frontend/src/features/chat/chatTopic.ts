@@ -1,4 +1,5 @@
-import { isPositiveId, parseChatMessage, type ChatMessage } from './chatApi';
+import { isPositiveId } from '../../shared/api/responseGuards';
+import { parseChatMessage, type ChatMessage } from './chatApi';
 
 /** `/topic/chat/{broadcastId}`에서 받는 이벤트(CH-D018, stomp-protocol 3.1). 다른 type은 그 기능의 Issue가 더한다. */
 export type ChatTopicEvent =

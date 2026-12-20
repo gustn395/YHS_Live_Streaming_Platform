@@ -1,3 +1,4 @@
+import { AUTH_SESSION_STORE_UNAVAILABLE, COMMON_RATE_LIMIT_UNAVAILABLE, MEMBER_ACCOUNT_DISABLED } from '../../shared/api/authErrorCodes';
 import { isApiError } from '../../shared/api/apiError';
 import { classifyFormFailure } from '../../shared/api/formFailure';
 import { ApiRequestError } from '../../shared/api/requestOptions';
@@ -30,9 +31,9 @@ export type PasswordOutcome =
 
 /** API별로 "반영 안 됨"으로 확정할 수 있는 503 코드. 그 밖의 503은 결과 불명이다. */
 const RETRYABLE_503: Record<PasswordApi, readonly string[]> = {
-  resetRequest: ['COMMON_RATE_LIMIT_UNAVAILABLE'],
-  resetConfirm: ['AUTH_SESSION_STORE_UNAVAILABLE', 'COMMON_RATE_LIMIT_UNAVAILABLE', 'MEMBER_PASSWORD_CHECK_UNAVAILABLE'],
-  change: ['AUTH_SESSION_STORE_UNAVAILABLE', 'MEMBER_PASSWORD_CHECK_UNAVAILABLE'],
+  resetRequest: [COMMON_RATE_LIMIT_UNAVAILABLE],
+  resetConfirm: [AUTH_SESSION_STORE_UNAVAILABLE, COMMON_RATE_LIMIT_UNAVAILABLE, 'MEMBER_PASSWORD_CHECK_UNAVAILABLE'],
+  change: [AUTH_SESSION_STORE_UNAVAILABLE, 'MEMBER_PASSWORD_CHECK_UNAVAILABLE'],
 };
 
 /** API별 필드 오류 대상. */
@@ -84,7 +85,7 @@ function classifyRejected(
   // 500(COMMON_INTERNAL_ERROR 포함)과 그 밖의 5xx는 커밋 결과를 확인하지 못한 것으로 본다(MB-D035).
   if (status >= 500) return { type: 'unknown' };
   if (api === 'change') {
-    if (status === 403 && code === 'MEMBER_ACCOUNT_DISABLED') return { type: 'accountDisabled' };
+    if (status === 403 && code === MEMBER_ACCOUNT_DISABLED) return { type: 'accountDisabled' };
     if (status === 409) return { type: 'conflict' };
     if (status === 400 && code === 'MEMBER_CURRENT_PASSWORD_MISMATCH') return { type: 'currentMismatch' };
     if (status === 400 && code === 'MEMBER_PASSWORD_CHANGE_NOT_ALLOWED') return { type: 'changeNotAllowed' };

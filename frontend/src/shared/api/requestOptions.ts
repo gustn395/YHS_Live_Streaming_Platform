@@ -25,6 +25,12 @@ export interface ApiRequest {
   authCookieLock?: true;
 }
 
+/**
+ * 선택 signal을 요청 옵션에 펼쳐 넣는다(RF-F43). 없으면 키를 넣지 않는다(exactOptionalPropertyTypes에서 `signal: undefined`를
+ * 막는다). 있으면 같은 AbortSignal을 그대로 넘긴다.
+ */
+export const withSignal = (signal: AbortSignal | undefined): { signal?: AbortSignal } => (signal === undefined ? {} : { signal });
+
 /** 요청을 보내기 전에 잡은 호출 코드의 잘못. 서버 응답 오류(ApiError)와 구분한다. */
 export class ApiRequestError extends Error {
   override readonly name = 'ApiRequestError';

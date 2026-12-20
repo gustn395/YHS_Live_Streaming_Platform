@@ -1,4 +1,4 @@
-import { PASSWORD_MAX, PASSWORD_MIN, validatePassword } from '../signup/signupValidation';
+import { PASSWORD_MAX, PASSWORD_MIN, validatePassword } from '../signup';
 import { PASSWORD_TEXT } from './passwordText';
 
 /**

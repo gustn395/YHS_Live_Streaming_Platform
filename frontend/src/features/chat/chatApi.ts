@@ -1,3 +1,5 @@
+import { isCount, isPositiveId } from '../../shared/api/responseGuards';
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { isApiError } from '../../shared/api/apiError';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
@@ -5,7 +7,8 @@ import { parseIsoInstant } from '../../shared/time/isoInstant';
 /** 메시지 유형(CH-D010). 지금은 TEXT만 있다. */
 export type ChatMessageType = 'TEXT';
 
-/** 채팅 메시지 한 건(원문 4.4, CH-D012 (4)). 기록 조회 항목과 Topic `CHAT_MESSAGE`의 data가 같은 형식이다(CH-D018). */
+/** 채팅 메시지 한 건(원문 4.4, CH-D012 (4)). 기록 조회 항목과 Topic `CHAT_MESSAGE`의 data가 같은 형식이다(CH-D018).
+ * STOMP 계약을 함께 쓰므로 생성 타입으로 바꾸지 않고, REST 계약과 같은지만 타입 검사로 본다(RF-F42, src/test/restContract.test.ts). */
 export interface ChatMessage {
   messageId: number;
   broadcastId: number;
@@ -34,8 +37,6 @@ export interface ChatHistoryQuery {
   size?: number;
 }
 
-/** 1 이상의 안전한 정수 ID(메시지·회원·방송). Topic 파서도 같이 쓴다. */
-export const isPositiveId = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
 
 /** 이 방송의 메시지인지 확인하고 돌려준다. 어긋나면 던진다(REST는 공통 Client가 invalid-response로 바꾼다). */
 export function parseChatMessage(value: unknown, broadcastId: number): ChatMessage {
@@ -64,14 +65,14 @@ function parseConnectionCount(data: unknown, status: number, broadcastId: number
   if (status !== 200 || typeof data !== 'object' || data === null) throw new Error('접속자 수 응답 형식 오류');
   const { broadcastId: owner, connectionCount } = data as Record<string, unknown>;
   if (owner !== broadcastId) throw new Error('방송 ID 불일치');
-  if (connectionCount !== null && !(Number.isSafeInteger(connectionCount) && (connectionCount as number) >= 0)) throw new Error('connectionCount 형식 오류');
+  if (connectionCount !== null && !isCount(connectionCount)) throw new Error('connectionCount 형식 오류');
   return connectionCount as number | null;
 }
 
 /** 채팅 접속자 수 조회(CH-D047). 사람 수가 아니라 구독이 등록된 채팅 연결 수이고(CH-D044), null은 집계 불가다(0과 다름, CH-D048). 공개 경로다. */
 export function fetchChatConnectionCount(client: ApiClient, broadcastId: number, signal?: AbortSignal): Promise<number | null> {
   return client.request(
-    { method: 'get', path: `/v1/broadcasts/${broadcastId}/chats/connections`, authScope: 'none', ...(signal === undefined ? {} : { signal }) },
+    { method: 'get', path: `/v1/broadcasts/${broadcastId}/chats/connections`, authScope: 'none', ...withSignal(signal) },
     (data, status) => parseConnectionCount(data, status, broadcastId),
   );
 }
@@ -88,7 +89,7 @@ export function fetchChatHistory(client: ApiClient, broadcastId: number, query: 
       path: `/v1/broadcasts/${broadcastId}/chats`,
       authScope: 'none',
       ...(Object.keys(params).length === 0 ? {} : { params }),
-      ...(signal === undefined ? {} : { signal }),
+      ...withSignal(signal),
     },
     (data, status) => parseHistory(data, status, broadcastId),
   );

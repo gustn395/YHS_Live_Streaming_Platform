@@ -1,5 +1,5 @@
 import { COMMON_TEXT } from '../../shared/ui/commonText';
-import { PASSWORD_MAX, PASSWORD_MIN } from '../signup/signupValidation';
+import { PASSWORD_MAX, PASSWORD_MIN } from '../signup';
 
 /**
  * 비밀번호 변경·재설정 화면 고정 문구(FE-D063~FE-D068). 서버의 detail·title은 표시하지 않는다(필드 오류 문구 제외).
