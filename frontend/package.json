@@ -14,7 +14,8 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "e2e:smoke": "playwright test --grep @smoke",
-    "e2e:media": "playwright test -c playwright.media.config.ts"
+    "e2e:media": "playwright test -c playwright.media.config.ts",
+    "e2e:perf": "playwright test -c playwright.perf.config.ts"
   },
   "dependencies": {
     "@stomp/stompjs": "7.5.0",

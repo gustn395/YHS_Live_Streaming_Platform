@@ -28,7 +28,7 @@ donation 모듈 결정 이력·이유·미결의 원본이다. 현재 유효한 
 
 초기 기획에서 정하지 않은 구현 단계 결정이다([DN-D001](#1-확정-결정) (5)). "결정 시점"은 [PROGRESS.md](PROGRESS.md)의 Issue 별칭이다.
 다른 모듈이 정한 계약(BC-D·MB-D·CH-D·G-D)은 다시 정하지 않는다. 주문·승인 API에 예상 회원 일치 확인([CM-D024](../comment/decisions.md#1-확정-결정))을 적용할지는 공통 미결
-[G-U03](../policy.md#4-공통-미결)을 따르며 여기에 따로 두지 않는다(Refactoring 기획에서 RF-03이 다룰 예정, RF 계획은 Issue 생성 전이라 저장소 문서에 없다).
+[G-U03](../policy.md#4-공통-미결)을 따르며 여기에 따로 두지 않는다(Refactoring RF-03이 정한다, [RF-D003](../refactoring/decisions.md#1-확정-결정)).
 
 | ID | 미결 | 상태 | 출처·결정 시점 |
 | --- | --- | --- | --- |

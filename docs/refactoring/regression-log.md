@@ -1,0 +1,205 @@
+# refactoring — regression-log
+
+실제로 실행한 측정·테스트 결과만 적는다. 기준선 기록 항목은 [RF-D011](decisions.md#1-확정-결정) (4)를 따른다(커밋 SHA·주요 실행
+설정·측정 조건). 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
+
+## 1. 실행 기록
+
+RF-01(#215, 브랜치 `feature/215-refactoring-baseline-audit`). 측정 시점의 운영 코드는 `origin/main` ff19ecc와 같다. 작업 트리에는
+RF-01 변경(측정 도구·측정용 프로파일·검증 테스트·문서)만 있었다. 시각은 KST.
+
+| 시각 | 명령 | 결과 | 비고 |
+| --- | --- | --- | --- |
+| 2026-12-19(23:56 이전) | `./gradlew :app:test --tests "perfload.PerfProfileIntegrationTest"` (측정용 프로파일 파일 없이) | 실패(의도한 RED). 8건 중 4건 실패: 관리 포트가 앱 포트와 같음, Statistics 꺼짐, 비루프백 연결 허용, 관리 포트 metrics 401 | 앞선 두 번은 테스트 코드 오류(메서드 이름 충돌로 컴파일 실패, 설정 클래스 탐색 실패)라 RED로 치지 않았다 |
+| 2026-12-19 23:56 | 같은 명령(`application-perf.yml` 추가 뒤) | 7건 통과, 1건 실패: 관리 포트 익명 metrics 401 | 관리 포트에도 같은 보안 체인이 걸린다. 인가 규칙을 바꾸지 않고(RF-D012 (2)·(4)) 테스트를 "익명 401, 인증 200"으로 나눴다 |
+| 2026-12-19 23:57 | 같은 명령 | 성공. 8건 통과 | 2장 표 |
+| 2026-12-20 00:04 | `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개)"` | 성공(exit 0). 결과는 쓰지 않는다 | 공개 목록은 LIVE·INTERRUPTED만 보여 주는데([BC-D031](../broadcast/decisions.md#1-확정-결정)) 공개 대상 데이터가 60건뿐이라 깊은 페이지가 비었다. Lettuce 명령 지표가 노출되지 않았다. 데이터 분포와 Redis 측정 방식(서버 `INFO commandstats`)을 고쳐 다시 쟀다 |
+| 2026-12-20 00:07 | 같은 명령 | 성공(exit 0). 00:49 재측정으로 대체 | 2.1절. 보고서 원본 `backend/app/build/perf/baseline-20261220-000737.md`(Git 밖). 측정 컨테이너는 끝나며 정리됐다 |
+| 2026-12-20 00:10 | `npm run e2e:perf` (frontend) | 성공(3건 통과). 결과는 쓰지 않는다 | STOMP 대역이 구독 RECEIPT를 보내지 않아 화면이 60초 동안 6번 다시 연결했다. 대역을 고쳐 다시 쟀다 |
+| 2026-12-20 00:13 | 같은 명령 | 성공(3건 통과). 00:56 재측정으로 대체(값 같음) | 2.2절. 원본 OS 임시 폴더 `yhs-e2e-perf/request-counts.md` |
+| 2026-12-20 00:15 | `npm run build` (frontend, 시간 측정) | 성공. 10.4초(명령 전체, `tsc -b` 포함). Vite 번들 단계 271ms | 2.3절 |
+| 2026-12-20 00:15 | `npm test` (frontend, 시간 측정) | 성공. 112 파일, 2,396건 통과. Vitest Duration 68.0초, 명령 전체 68.9초 | 2.3절. 직전에 `npm ci`로 의존성을 lockfile과 맞췄다(로컬 `node_modules`에 `@stomp/stompjs`가 없어 타입 검사가 실패했다) |
+| 2026-12-20 00:17~00:27 | `./gradlew :app:perfBaseline --args="--serve=600"` + 실측용 Caddy 컨테이너(`compose.yml` + `compose.device.yml`, caddy만) | 3장 | 노출 경계 실측. 실측 뒤 Caddy 컨테이너를 멈췄다(삭제 안 함) |
+| 2026-12-20(00:20 무렵) | `./gradlew :app:bootWar` 뒤 `jar tf` | 성공. WAR의 설정 파일은 `WEB-INF/classes/application.yml` 하나이고 `application-perf.yml`·`perfload`·`chatload` 항목 없음 | 측정용 프로파일이 운영에서 켜지지 않음(RF-D012 (3)) |
+| 2026-12-20 00:24 | `./gradlew :app:test --tests "perfload.PerfProfileIntegrationTest" --tests "*SecurityChainIntegrationTest" --tests "*LiveStreamingApplicationTests" --tests "*ModuleBoundaryTest"` | 성공. 8 + 15 + 3 + 17건 통과 | 기본 프로파일의 Actuator 정책(G-D011)·보안 체인·모듈 경계가 그대로인지 확인 |
+| 2026-12-20 00:28 | `python -I .claude/harness/tools/docs_lint.py` | 실패(종료 코드 1). 오류 321. RF-01 전(`origin/main` 문서) 311 | 늘어난 10건은 모두 "알 수 없는 접두어 ID"다: `RF-D###` 8건(backend/README·docs/INDEX·chat·comment·streaming PROGRESS·donation decisions), streaming PROGRESS의 `FE-T100`·`FE-T103` 2건(FE 접두어는 기존에도 같은 오류). 검사기는 RF 접두어와 `docs/refactoring/` 폴더를 모르므로 이 폴더는 검사 대상 밖이다. 검사기는 고치지 않았다(④ 조건) |
+| 2026-12-20 00:31~00:35 | `./gradlew :app:perfBaseline --args="--serve=900"` + 실측용 Caddy 컨테이너 재시작 | 3장(같은 PC 컨테이너의 인증 요청 범위, 토큰 잔존 검색) | RF-D014 조건 확인. 끝난 뒤 서버 작업을 멈추고 실측용 Compose 프로젝트(컨테이너 1·Volume 2·네트워크 1, 다른 프로젝트와 공유 없음 확인)를 `down -v`로 지웠다 |
+| 2026-12-20 00:36 | `./gradlew :app:test --tests "perfload.PerfProfileIntegrationTest"` (`application-perf.yml` 주석 추가 뒤) | 성공. 8건 통과 | |
+| 2026-12-20 00:37 | `./gradlew :app:compileLoadTestJava :app:test` (00:24와 같은 4개 테스트 클래스) | 성공. 8 + 15 + 3 + 17건 통과 | S5 검증 |
+| 2026-12-20 00:49 | `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개)"` | 성공(exit 0). 기준선으로 쓴다 | S6 지적 반영 뒤 재측정: 측정 서버 종료 대기·로그 실패 원인 보존, 로그인·OTP 확인·refresh의 요청당 SQL 수, 통계 명령 자체 SQL 확인([RF-D015](decisions.md#1-확정-결정)). 보고서 `backend/app/build/perf/baseline-20261220-005057.md`(Git 밖). 끝난 뒤 남은 컨테이너 0 |
+| 2026-12-20 00:53 | `./gradlew :app:perfBaseline --args="--serve=900 --server-env=…(메일 호스트 이름 2개) --server-env=CHAT_WEBSOCKET_ALLOWED_ORIGINS=http://127.0.0.1:4174"` + `npm run e2e:perf`(아래 환경변수) | 성공(4건 통과). 결과는 쓰지 않는다 | 로그인 상태 시나리오 첫 실행. 채팅 연결 1회가 실제로 성립했는지 결과에 남지 않아, STOMP `CONNECTED` 수신 확인을 테스트에 넣고 다시 쟀다 |
+| 2026-12-20 00:56 | 같은 서버로 `npm run e2e:perf` 재실행 | 성공(4건 통과). 01:39 재측정으로 대체(비로그인 3개를 실제 Backend로 바꿈, 값 같음) | 실제 Backend 시나리오 값은 첫 실행과 같다. 끝난 뒤 서버 작업을 멈췄고 남은 컨테이너 0 |
+| 2026-12-20 01:00 | `./gradlew :app:compileLoadTestJava :app:test`(00:24와 같은 4개 테스트 클래스), FE `tsc -p tsconfig.e2e.json`·`eslint`(측정 파일), `docs_lint` | 성공. 8 + 15 + 3 + 17건 통과, 타입·lint 오류 0. docs_lint 오류 321(00:28과 같은 목록, 새 오류 없음) | S6 지적 반영 뒤 S5 재검증 |
+| 2026-12-20 01:31 | `./gradlew :app:build` | 성공(BUILD SUCCESSFUL in 17m). App 테스트 결과 1179건, 실패·오류·건너뜀 0 | Commit 직전 App build |
+| 2026-12-20 01:36 | `./gradlew :app:perfBaseline --args="--serve=1500 --server-env=CHAT_WEBSOCKET_ALLOWED_ORIGINS=http://127.0.0.1:4174"` + `npm run e2e:perf`(아래 환경변수) | 실패(3건 통과, 1건 실패). 결과는 쓰지 않는다 | 비로그인 3개를 실제 Backend로 바꾼 첫 실행([RF-D016](decisions.md#1-확정-결정)). 로그인 시나리오가 "로그인 중…"에서 멈췄다. 이 PC에 필요한 메일 호스트 이름 2개를 `--server-env`로 주지 않은 실행 조건 누락이다(00:53·00:56은 줬다). 서버를 멈추고 같은 조건으로 다시 띄웠다 |
+| 2026-12-20 01:39 | `./gradlew :app:perfBaseline --args="--serve=1500 --server-env=…(메일 호스트 이름 2개) --server-env=CHAT_WEBSOCKET_ALLOWED_ORIGINS=http://127.0.0.1:4174"` + `npm run e2e:perf`, FE `tsc -p tsconfig.e2e.json`·`eslint`(측정 파일) | 성공(4건 통과, 1.9m). 타입·lint 오류 0. 기준선으로 쓴다 | 2.2절. 네 시나리오 모두 실제 Backend. 비로그인 값은 대역 응답 측정(00:56)과 같다. 비밀번호·OTP 출력 0건. 끝난 뒤 서버 작업을 멈췄고 남은 컨테이너 0. Backend 코드·설정은 바뀌지 않아 `:app:build`(01:31)는 다시 돌리지 않았다 |
+| 2026-12-20 01:47 | FE `tsc -p tsconfig.e2e.json`·`eslint`(측정 파일), 문서 링크 검사, `docs_lint` | 성공. 타입·lint 오류 0, 링크 문제 0. docs_lint 오류 321(00:28과 같은 목록, 새 오류 없음) | RF-D016 반영 뒤 영향 범위 S5 재검증. Backend 코드·설정은 01:31 `:app:build` 뒤 바뀌지 않았다 |
+| 2026-12-20 02:38 | `./gradlew :app:test --tests "perfload.PerfServerEnvGuardTest"`, `--tests "perfload.PerfMetricParseTest"` | red 확인: 13건 중 12건, 3건 중 2건 실패(거부해야 할 키를 받음, 비정상 응답·통계 누락을 0으로 바꿈) → 구현 뒤 16건 통과 | Bot 리뷰 반영([RF-D017](decisions.md#1-확정-결정) (1)(3)). 테스트를 먼저 쓰고 지금 동작으로 실패를 확인했다 |
+| 2026-12-20 02:41 | `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개, 허용 목록)"` | 성공(BUILD SUCCESSFUL in 2m 2s). 확인 실행으로 쓰고 2.1절 기준선(00:49)은 바꾸지 않는다 | 지표 수집 실패 처리·응답 제한 시간 반영 뒤. 관리 포트 지표를 모두 정상으로 읽었다(HikariCP 대기 0, 최대 풀 10). 요청당 SQL 수는 00:49와 모두 같고, p50·p95는 실행 간 변동 범위다(예: 목록 첫 페이지 8.2·11.1ms, refresh 12.8·16.4ms). 보고서 `backend/app/build/perf/baseline-20261220-024115.md`(Git 밖). 남은 컨테이너 0 |
+| 2026-12-20 02:44 | 측정 서버(`--serve`, 허용 목록 인자 3개) + `npm run e2e:perf`(전체) → 로그인 spec만 → 비로그인 spec만 | 전체 4건 통과, 비로그인만 3건 통과. 로그인 spec만 실행은 실패(결과 쓰지 않음). 보고서는 세 실행 모두 새로 만들어졌다(실행 시각 갱신, 그 실행의 시나리오만 들어감) | 보고서 초기화를 실행 단위 globalSetup으로 옮긴 확인. 로그인 단독 실패 원인: 직전 전체 실행과 같은 계정으로 60초 안에 다시 로그인해 OTP 재발급 간격([MB-D015](../member/decisions.md#1-확정-결정))에 걸림(직접 요청으로 같은 계정 곧바로 재로그인 429 `AUTH_OTP_RATE_LIMITED`, 다른 계정 200 확인) |
+| 2026-12-20 02:50 | 같은 서버로 로그인 spec만(최근 로그인한 계정) → 로그인 spec만(다른 계정) → 전체(다른 계정), FE `tsc`·`eslint` | 첫 실행은 의도한 실패(로그인 응답 Expected 200, Received 429). 둘째 1건 통과(24.4s), 셋째 4건 통과(1.8m), 값 6·38·18·20(01:39와 같음). 타입·lint 오류 0. 비밀번호·OTP 출력 0건. 서버 작업을 멈췄고 남은 컨테이너 0 | 로그인 spec이 로그인 응답 상태를 확인해 원인이 보이게 실패하도록 고침. 연달아 실행할 때 시드 계정을 바꾸라는 안내를 spec 머리말에 적음 |
+| 2026-12-20 02:53 | `./gradlew :app:compileLoadTestJava :app:test --tests "perfload.*"` + SecurityChain·App·ModuleBoundary | 성공. 3 + 8 + 13 + 15 + 3 + 17건 통과 | Bot 리뷰 반영 뒤 영향 범위 재검증 |
+| 2026-12-20 02:55 | 문서 링크 검사, `docs_lint` | 링크 문제 0. docs_lint 실패(종료 코드 1), 오류 323: 00:28 목록에서 2건 늘었다. 둘 다 `docs/comment/PROGRESS.md`에 새로 쓴 FE 접두어 참조(02:57 S6 반영 뒤 `FE-U15`, 다시 검사해 같은 2건)의 "알 수 없는 접두어 ID"로, 같은 파일의 FE 접두어 참조에 이미 있는 유형이다. 검사기는 고치지 않았다 | Bot 리뷰 반영 뒤 |
+| 2026-12-20 02:57 | 자체 리뷰(S6) 반영 뒤 `./gradlew :app:compileLoadTestJava :app:test --tests "perfload.*"`(3개 클래스), FE `tsc`·`eslint` | 성공. 3 + 8 + 13건 통과, 타입·lint 오류 0 | OTP 대기의 메일 검색도 남은 마감 시간을 넘지 않게 함, 허용 목록을 "값 제한 없음"·"정해진 값" 두 상수로 나눔 |
+| 2026-12-20 02:58 | `./gradlew :app:perfBaseline --args="--server-env=SPRING_DATASOURCE_URL=…"` | 의도한 실패(BUILD FAILED in 4s): `IllegalArgumentException: --server-env로 바꿀 수 없는 설정이다(허용: …): SPRING_DATASOURCE_URL`. 컨테이너·서버를 만들기 전에 끝남(남은 컨테이너 0) | [RF-D017](decisions.md#1-확정-결정) (3) 실제 실행 확인 |
+| 2026-12-20 02:58 | `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개)"` | 성공(BUILD SUCCESSFUL in 1m 53s). 로그인·OTP 확인·refresh 모두 200, 요청당 SQL 수는 00:49와 같음. 확인 실행이라 2.1절은 바꾸지 않음. 남은 컨테이너 0 | OTP 대기 경로 수정 뒤 실제 로그인 경로 확인 |
+| 2026-12-20 03:05 | 문서 링크 검사, `docs_lint`, 공개 점검 grep | 링크 문제 0. docs_lint 실패(종료 코드 1), 오류 323: 00:28 목록 대비 늘어난 2건은 `docs/comment/PROGRESS.md`의 `FE-D199` 참조 "알 수 없는 접두어 ID"(02:55 행과 같은 유형, FE-U15 참조가 FE-D199로 바뀜). 비밀 값·내부 IP 0건 | FE-D199 기록(FE-U15 Q1=a) 뒤 |
+| 2026-12-20 03:21 | `./gradlew :app:build` | 성공(BUILD SUCCESSFUL in 16m 45s). App 테스트 결과 파일 107개 모두 이번 실행, 실패·오류 0 | Bot 리뷰 반영 커밋 전 App build |
+| 2026-12-20 15:15 | 부모 환경에 `management.server.address=0.0.0.0`을 두고 `./gradlew :app:perfBaseline --args="--serve=120 --server-env=…(메일 호스트 이름 2개)"`, `netstat` | 재현: 관리 포트가 `0.0.0.0`·`[::]`에 열렸다(앱 포트는 127.0.0.1) | 2차 Bot 리뷰 확인(고치기 전, bff8c0e). 접두사 차단이 점 표기 키를 놓쳤다 |
+| 2026-12-20 15:18 | 부모 환경에 `spring.datasource.url=…:1/elsewhere`, `--serve=30` | 우회 안 됨: 서버가 측정용 DB로 떴다 | 도구가 넣는 `SPRING_DATASOURCE_URL`이 같은 속성에서 우선했다 |
+| 2026-12-20 15:19 | 부모 환경에 `spring.datasource.hikari.jdbc-url=…:1/elsewhere`, `--serve=30` | 재현: 서버가 그 주소로 접속하다 실패(`Connection refused`, "서버가 답하지 않는다") | 경쟁하는 값이 없는 다른 키 이름으로는 DB 대상이 바뀐다. Redis `spring.data.redis.url`도 같은 구조(실행 안 함) |
+| 2026-12-20 15:20 | `./gradlew :app:test --tests "perfload.PerfHttpTimeoutTest"` | red: 지금 동작(`HttpRequest.timeout`만)으로 헤더 뒤 본문이 멈춘 응답에서 5초 안에 끝나지 않음 → 구현 뒤 통과. 인터럽트 테스트는 인터럽트 분기의 취소를 지운 변형에서 실패("연결이 끊긴다"), 되돌린 뒤 3건 통과 | [RF-D018](decisions.md#1-확정-결정) (1). 서버 쪽에서 이어 쓰기가 실패하는 것으로 요청 취소를 확인한다 |
+| 2026-12-20 15:21 | `./gradlew :app:test --tests "perfload.PerfServerIsolationTest"` → `--tests "perfload.*"` | red: 3건 모두 실패(점 표기 키가 남음, 고정 인자 없음) → 구현 뒤 perfload 5개 클래스 3 + 3 + 8 + 13 + 3건 통과 | [RF-D018](decisions.md#1-확정-결정) (2)(3) |
+| 2026-12-20 15:22 | 부모 환경에 관리 주소·Hikari jdbc-url·Redis URL·메일 호스트 우회 값 4개를 두고 `--serve=60`, `netstat` | 앱·관리 포트 모두 `127.0.0.1`에만 열림 | 고친 뒤 15:15·15:19 재현 조건 확인 |
+| 2026-12-20 15:23 | 같은 우회 값 4개를 둔 채 `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개)"` | 성공(BUILD SUCCESSFUL in 1m 53s). 로그인(OTP 메일)·refresh(Redis 요청당 15.02회)·공개 조회 모두 200, 요청당 SQL 수는 00:49와 같음. 서버 로그에 우회 대상 접속 0건. 확인 실행이라 2.1절은 바꾸지 않음. 남은 컨테이너 0 | DB·Redis·SMTP가 측정용 저장소를 쓴 것을 실제 경로로 확인 |
+| 2026-12-20 15:26 | 측정 서버(`--serve`, 허용 목록 인자 3개) + `npm run e2e:perf`(전체) | 4건 통과(2.0m), 값 6·38·18·20(01:39와 같음). 비밀번호·OTP 출력 0건 | 환경을 허용 목록으로 바꾼 뒤 FE 측정 확인 |
+| 2026-12-20 15:46 | `./gradlew :app:compileLoadTestJava :app:test --tests "perfload.*"` + SecurityChain·App·ModuleBoundary, 문서 링크 검사, `docs_lint`, 공개 점검 grep | 성공. perfload 3 + 3 + 8 + 13 + 3건, 15 + 3 + 17건 통과. 링크 문제 0. docs_lint 실패(종료 코드 1), 오류 323(03:05와 같은 목록, 새 오류 없음). 비밀 값·내부 IP 0건 | 2차 Bot 리뷰 반영 뒤 S5 재검증 |
+| 2026-12-20 15:48 | 실행 폴더에 `app/config/application.yml`(`spring.data.redis.url: redis://127.0.0.1:1`)을 잠시 두고 `./gradlew :app:perfBaseline --args="--warmup=5 --measure=10 --server-env=…(메일 호스트 이름 2개)"` | 재현: 실패(exit 1). 로그인이 503 `COMMON_RATE_LIMIT_UNAVAILABLE`(서버가 그 Redis로 접속). 파일은 실행 뒤 지움 | 2차 자체 리뷰(Spec) 확인. 허용 목록·인자 고정 뒤에도 실행 폴더 설정 파일로 Redis 대상이 바뀐다(`url`이 host·port보다 우선) |
+| 2026-12-20 15:51 | `./gradlew :app:test --tests "perfload.*"` | red: OTP 대기 중 메일 서버가 본문을 멈추면 마감 판정 대신 `HttpTimeoutException`으로 끝남(1건 실패) → 구현 뒤 perfload 4 + 3 + 8 + 13 + 4건 통과 | [RF-D018](decisions.md#1-확정-결정) (1). 요청이 제한 시간을 넘으면 마감까지 다시 시도하고 "OTP 메일이 오지 않았다"로 끝난다 |
+| 2026-12-20 15:52 | 같은 설정 파일을 둔 채 같은 명령(측정 서버를 빈 임시 작업 폴더에서 띄우도록 고친 뒤) | 성공(BUILD SUCCESSFUL in 1m 41s). 로그인·refresh 200, Redis 요청당 15.02회. 파일은 실행 뒤 지움. 임시 작업 폴더 남은 것 0, 남은 컨테이너 0 | 15:48 재현 조건 확인 |
+| 2026-12-20 16:03 | 15:46과 같은 명령 | 성공. perfload 4 + 3 + 8 + 13 + 4건, 15 + 3 + 17건 통과. 링크 문제 0. docs_lint 실패(종료 코드 1), 오류 323(같은 목록). 비밀 값·내부 IP 0건 | 2차 자체 리뷰(S6) 반영 뒤 S5 재검증 |
+| 2026-12-20 16:23 | `./gradlew :app:build` | 성공(exit 0). App 테스트 1203건, 실패·오류·건너뜀 0. 남은 컨테이너 0 | 2차 Bot 리뷰 반영 Commit 직전 |
+| 2026-12-20 19:17 | `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개)"` | 성공(BUILD SUCCESSFUL in 1m 54s). 보고서 `baseline-20261220-191715.md`. 측정 전후 소스 해시 같음, 남은 컨테이너 0 | 2.1절 최종 기준선 재측정([RF-D018](decisions.md#1-확정-결정) (4)). 측정 소스는 2.1절 표. FE·Chat SEND는 반복하지 않음 |
+
+## 2. 기준선
+
+### 2.1 BE 주요 경로
+
+조건: 측정 도구 `./gradlew :app:perfBaseline`(`backend/app/src/loadTest/java/perfload/`). 실행 방식: Gradle `JavaExec`가 측정 도구를 띄우고,
+도구가 loadTest 클래스패스로 Spring Boot 서버를 별도 JVM으로 띄운다(WAR·`bootRun` 아님, 앱 포트는 127.0.0.1 임의 포트, 빈 임시 작업 폴더). PostgreSQL·Redis·Mailpit은
+Testcontainers(Docker)다. 측정 실행 2026-12-20 19:17(보고서 `baseline-20261220-191715.md`). JDK 17.0.16(OpenJDK 64-Bit), Windows 10, 논리 CPU
+12, 서버 힙 1g. Testcontainers postgres:17-alpine, redis:7.4-alpine, axllent/mailpit:v1.21.0. 서버는 perf 프로파일(관리 포트 분리, Hibernate
+Statistics 켬), Hikari 기본값(최대 10), 끈 주기 작업은 broadcast 자동 종료·대사, streaming 대사, chat 접속 갱신·보존 삭제, member 정리다.
+데이터는 방송 1,000(LIVE 900, INTERRUPTED 50, ENDED 50), 방송당 댓글 200(5% 삭제), 채팅 2,000(LIVE 방송 1개), 회원 100과 로그인용 31이다.
+한 클라이언트가 요청을 하나씩 보낸다(공개 조회 워밍업 50 + 측정 300, 로그인 3 + 25, Refresh 10 + 100). 이 PC의 JavaMail 역방향 DNS 지연을
+피하려고 서버 환경에 메일 호스트 이름 2개를 실행 인자로만 줬다(저장소 설정에는 넣지 않음).
+
+측정 소스([RF-D018](decisions.md#1-확정-결정) (4)): HEAD `bff8c0ec7915c23a24d2aca5a76e465bbec999b1`에 커밋하지 않은 Backend 변경 5개 파일(RF-D018 도구 변경)을 더한 작업 트리다(보고서 머리말 "작업 트리 변경 있음"). `git status --porcelain -- backend`에 나온 파일은 아래 5개뿐이고, 측정 직전과 직후의 `git hash-object` 값이 같았다. 이 5개 파일은 이 기록과 같은 커밋에 들어가므로, 그 커밋의 같은 경로 blob 해시로 측정 소스를 대조할 수 있다.
+
+| 파일 | blob 해시 | 상태 |
+| --- | --- | --- |
+| `backend/app/src/loadTest/java/perfload/PerfBaselineMain.java` | `73f881b83bdb75e1de1c2d71fc74d1139bcd406b` | 수정 |
+| `backend/app/src/loadTest/java/perfload/PerfServer.java` | `b9af3ecb450a60a075022baf6f65c6947b469259` | 수정 |
+| `backend/app/src/loadTest/java/perfload/PerfServerMain.java` | `67559def9e724f57365f1a773d4562f5b3e00934` | 수정 |
+| `backend/app/src/test/java/perfload/PerfHttpTimeoutTest.java` | `2da4583780b66d484f7ecc7752f5eb083cfb8626` | 새 파일(테스트, 측정에 쓰지 않음) |
+| `backend/app/src/test/java/perfload/PerfServerIsolationTest.java` | `c8e8308e3316616549d365eed97e38b2b7a94790` | 새 파일(테스트, 측정에 쓰지 않음) |
+
+| 경로 | 성공 표본 | 추가 상태 코드 | p50 ms | p95 ms | p99 ms | 최대 ms | 요청당 SQL(문장 / 엔티티 적재) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `GET /broadcasts` 첫 페이지 | 300 | — | 9.1 | 12.9 | 15.0 | 18.5 | 3 / 40 |
+| `GET /broadcasts` 깊은 페이지(45) | 300 | — | 8.1 | 15.5 | 18.3 | 35.1 | 3 / 40 |
+| `GET /broadcasts` 제목 검색 | 300 | — | 7.2 | 10.3 | 11.6 | 16.3 | 3 / 30 |
+| `GET /broadcasts/{id}` 상세 | 300 | — | 4.0 | 7.0 | 8.3 | 11.7 | 2 / 2 |
+| `GET /comments` 첫 페이지 | 300 | — | 6.5 | 8.5 | 9.7 | 11.2 | 4 / 41 |
+| `GET /comments` 마지막 페이지(9) | 300 | — | 5.6 | 11.2 | 14.0 | 17.6 | 3 / 21 |
+| `GET /chats` 최신 | 300 | — | 5.2 | 7.0 | 7.5 | 10.1 | 3 / 33 |
+| `GET /chats` before 커서 | 300 | — | 4.6 | 5.9 | 6.9 | 9.2 | 3 / 33 |
+| `POST /auth/login`(비밀번호 확인·OTP 메일) | 25 | 200×1, 401×1, 429×1 | 1,539.5 | 1,619.7 | 1,635.8 | 1,635.7 | 1 / 1 |
+| `POST /auth/otp/verify` | 25 | — | 20.4 | 24.6 | 27.7 | 27.7 | 2 / 2 |
+| `POST /auth/refresh` | 100 | 200×5, 401×5, 429×2 | 11.9 | 14.9 | 15.5 | 16.4 | 1 / 1 |
+- SQL 수: 공개 조회는 측정 뒤 요청을 하나씩 5번 보내 Statistics 차이를 쟀고 5번 모두 같았다. 요청이 없는 3초 동안의 변화는 0이었다(다른
+  SQL이 섞이지 않음). 로그인·OTP 확인·refresh는 요청 제한 창 안에서 재야 하므로 측정 표본의 마지막 5회(정상 응답)를 하나씩 쟀고 5번 모두
+  같았다. 응답 직후와 1초 뒤 값이 같아 응답 뒤 비동기 SQL은 없었다. 통계를 비우고 읽는 명령 자체의 SQL은 0이었다(비운 뒤 두 번 읽어 모두 0,
+  [RF-D015](decisions.md#1-확정-결정) (4)). Hibernate가 실행한 문장만 센다(JdbcTemplate 등 Hibernate 밖 SQL은 들어가지 않는다). 표의 "문장"은
+  준비된 문장 수, 상세·OTP 확인·refresh에서 쿼리 수보다 큰 것은 ID 조회(`find`)가 쿼리로 세이지 않기 때문이다.
+- 인증: CSRF·OTP 메일·IP 요청 제한을 그대로 거쳤다. 추가 상태 코드는 측정 표본 밖에서 보낸 것이다. 로그인은 제한(30/10분) 끝에서 틀린
+  비밀번호(401)·정상(200)·초과(429), Refresh는 없는 토큰 5건(401)과 제한(120/10분) 끝의 정상(200)·초과(429)다. 로그인 지연의 대부분은
+  비밀번호 해시 확인과 OTP 메일 발송으로 보이나, 이 측정은 구간별로 나누지 않았다.
+- HikariCP(측정 구간): 모든 경로에서 대기 0, 최대 풀 10. 연결 획득 평균은 공개 조회 0.01ms 이하, Refresh 0.04ms. 연결 사용 평균은 목록 첫
+  6.0, 깊은 5.9, 검색 5.2, 상세 2.2, 댓글 첫 4.5, 댓글 마지막 4.1, 채팅 최신 3.2, 채팅 커서 2.7, Refresh 1.3(ms).
+- Redis(Refresh 110회, 서버 `INFO commandstats`, 도구 자신의 명령 제외): 요청당 15.02회. HMGET 550(요청당 5), EVALSHA 220(2), HSET 220(2),
+  TYPE 220(2), INCR·PTTL·PEXPIREAT·EXISTS 각 110(1), PEXPIRE 1, EVAL 1(스크립트 최초 적재). 명령별 출처(요청 제한·세션 확인·회전)는 이
+  측정에서 나누지 않았다.
+- 한 번 실행한 값이다. 실행마다 p95가 크게 흔들린다: 깊은 페이지·검색 p95가 00:07 실행은 49.6·50.3ms, 00:49 실행은 9.4·9.2ms, 이번은 15.5·10.3ms다.
+  SQL 수는 세 실행이, Redis 명령 수(요청당 15.02회)는 00:49와 이번 실행이 같았다. 후속 Issue는 같은 명령을 여러 번 실행해 분포로 비교한다.
+
+#### 대체된 측정: 2026-12-20 00:49 (실행 이력)
+
+처음 기준선으로 적었던 측정이다(보고서 `baseline-20261220-005057.md`, 조건은 위와 같고 RF-D018 이전 도구). 측정 도구 버전: 실행 당시 작업 트리에 커밋하지 않은 변경이 있었다(보고서 머리말 "ff19ecc (작업 트리 변경 있음)"). 그래서 HEAD로 판정하지 않고 작업 세션의 도구 사용 기록으로 판정했다. 이 측정(1장 "00:49" 행)은 00:50:54에 명령을 시작했고 보고서 이름은 `baseline-20261220-005057.md`다(1장 행의 시각은 명령을 준비한 시각). 마지막 Backend 파일 수정은 그 전인 00:49:42이고, 그때부터 커밋 cfbdc7f(01:44)까지 Backend 파일을 바꾼 기록이 없다(그 사이 바뀐 것은 문서·FE뿐, Backend에는 읽기 명령만). 따라서 이 측정의 Backend(도구·측정용 프로파일·운영 코드)는 cfbdc7f의 `backend/`와 같다. 식별할 수 있어 재측정하지 않았다. 한계: 작업 세션 밖에서 손으로 바꾼 것은 이 기록으로 확인할 수 없다. 뒤의 도구 변경(bff8c0e의 [RF-D017](decisions.md#1-확정-결정), 그 뒤 [RF-D018](decisions.md#1-확정-결정))은 실패 처리·제한 시간·격리만 바꿨고, 같은 명령의 확인 실행(02:41·02:58은 bff8c0e와 같은 작업 트리, 15:23은 RF-D018 작업 트리)에서 요청당 SQL 수가 모두 같았다. 이 근거가 저장소 밖 작업 기록뿐이라 최종 기준선에서 빼고 위 측정으로 바꿨다([RF-D018](decisions.md#1-확정-결정) (4)).
+
+| 경로 | 성공 표본 | 추가 상태 코드 | p50 ms | p95 ms | p99 ms | 최대 ms | 요청당 SQL(문장 / 엔티티 적재) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `GET /broadcasts` 첫 페이지 | 300 | — | 8.4 | 10.3 | 11.7 | 15.2 | 3 / 40 |
+| `GET /broadcasts` 깊은 페이지(45) | 300 | — | 7.0 | 9.4 | 11.8 | 14.2 | 3 / 40 |
+| `GET /broadcasts` 제목 검색 | 300 | — | 6.7 | 9.2 | 10.5 | 14.7 | 3 / 30 |
+| `GET /broadcasts/{id}` 상세 | 300 | — | 3.9 | 6.8 | 8.8 | 9.8 | 2 / 2 |
+| `GET /comments` 첫 페이지 | 300 | — | 6.3 | 9.2 | 11.4 | 28.9 | 4 / 41 |
+| `GET /comments` 마지막 페이지(9) | 300 | — | 5.1 | 7.1 | 8.2 | 9.0 | 3 / 21 |
+| `GET /chats` 최신 | 300 | — | 5.0 | 6.5 | 7.6 | 8.6 | 3 / 33 |
+| `GET /chats` before 커서 | 300 | — | 4.4 | 5.9 | 6.6 | 8.5 | 3 / 33 |
+| `POST /auth/login`(비밀번호 확인·OTP 메일) | 25 | 200×1, 401×1, 429×1 | 1,572.1 | 1,625.7 | 1,638.7 | 1,638.6 | 1 / 1 |
+| `POST /auth/otp/verify` | 25 | — | 21.7 | 43.9 | 49.2 | 49.2 | 2 / 2 |
+| `POST /auth/refresh` | 100 | 200×5, 401×5, 429×2 | 12.6 | 15.8 | 42.1 | 42.9 | 1 / 1 |
+
+### 2.2 FE 요청 횟수
+
+조건: `npm run e2e:perf`(`frontend/playwright.perf.config.ts`, `frontend/e2e-perf/`). Production Build(`npm run build`)를 `vite preview`로
+띄운다. Node v24.19.0, Playwright 1.65.0, Chromium(Desktop Chrome). 테스트마다 새 브라우저 컨텍스트(빈 캐시), 탭 활성(visible 확인), 실제
+시간. 측정 실행 2026-12-20 01:39. 이 측정은 CI에 들어가지 않는다.
+
+- 네 시나리오 모두 대역 응답 없이 2.1절과 같은 측정 서버(`perfBaseline --serve`, 시드 데이터 같음. 도구는 01:39 실행 당시의 것으로 RF-D018 이전)에 `vite preview` 프록시로 붙는다
+  ([RF-D016](decisions.md#1-확정-결정)). 서버 실행 인자: 메일 호스트 이름 2개, 채팅 허용 출처 `http://127.0.0.1:4174`. 대상 방송은 시드의 LIVE 방송이다.
+- 비로그인 시나리오 3개(`requestCount.spec.ts`): 환경변수 `FRONTEND_API_PROXY_TARGET`·`PERF_BROADCAST_ID`. 서버가 `members/me`·`auth/refresh`에
+  401로 답한다. 값은 00:56의 대역 응답 측정과 같다.
+- 로그인 시나리오 1개(`requestCountAuthenticated.spec.ts`, [RF-D015](decisions.md#1-확정-결정) (1)): 화면에서 시드 계정으로 일반 로그인 → 이메일 OTP(Mailpit)를
+  마친 뒤, 같은 컨텍스트에서 LIVE 방송 상세에 새로 들어가는 순간부터 센다. 환경변수 `FRONTEND_API_PROXY_TARGET`·`PERF_MAILPIT_URL`·
+  `PERF_BROADCAST_ID`·`PERF_LOGIN_USERNAME`·`PERF_LOGIN_PASSWORD`(기본값 없음, 없으면 건너뜀)와 서버의 채팅 허용 출처
+  `http://127.0.0.1:4174`를 실행 인자로 줬다. 채팅 연결은 STOMP `CONNECTED` 수신으로 실제 성립을 확인했다. 재생 미디어 서버는 없다.
+
+| 시나리오(사용자 행동·시간) | 전체 | 내역 |
+| --- | --- | --- |
+| 공개 방송 목록: 첫 진입 → 다음 페이지 → 제목 검색 "게임" → 10초 대기 | 6 | 목록 3, `members/me` 1, `auth/csrf` 1, `auth/refresh` 1 |
+| 방송 상세(LIVE): 첫 진입 후 60초 입력 없음 | 38 | 상세 13, 시청자 수 12, 채팅 접속자 수 6, 채팅 기록 1, 댓글 1, 재생 정보 1, 채팅 연결 1, `members/me` 1, `auth/csrf` 1, `auth/refresh` 1 |
+| 방송 상세: 첫 진입 → 댓글 다음 → 이전 → 10초 대기 | 18 | 상세 4, 시청자 수 3, 채팅 접속자 수 2, 댓글 3, 채팅 기록 1, 재생 정보 1, 채팅 연결 1, `members/me` 1, `auth/csrf` 1, `auth/refresh` 1 |
+| 로그인 상태 방송 상세(LIVE, 실제 Backend): 첫 진입 → 댓글 작성 → 수정 → 삭제 → 10초 대기 | 20 | 상세 4, 시청자 수 3, 채팅 접속자 수 2, 댓글 목록 3, 댓글 작성 1, 댓글 수정 1, 댓글 삭제 1, 채팅 기록 1, 재생 정보 1, 채팅 연결 1, `members/me` 2(`auth/csrf`·`auth/refresh` 없음) |
+
+- 재생(WHEP) 요청은 네 시나리오 모두 0건이었다(미디어 서버가 없어 플레이어가 WHEP 요청까지 가지 않았다). 재생 경로의 요청 수는 이
+  기준선에 들어 있지 않다.
+- 숨김 탭은 이 기준선에 없다. RF-W06에서 필요하면 같은 설정에 시나리오를 더한다.
+
+### 2.3 FE 빌드·테스트
+
+각 1회 측정이다(워밍업 없음, 직전에 `npm ci`). 반복 비교는 후속 Issue가 같은 명령으로 한다.
+
+| 항목 | 값 | 조건 |
+| --- | --- | --- |
+| Production Build | 10.4초(명령 전체), Vite 번들 271ms | `npm run build`(`tsc -b` + `vite build` + `checkDist`). Node v24.19.0 |
+| 번들 크기 | JS 597.09kB(gzip 186.24kB), CSS 14.74kB(gzip 2.81kB), HTML 0.47kB. `dist` 합계 598KB | 같은 빌드. Vite 500kB 경고가 JS 한 덩어리에 나온다 |
+| 단위 테스트 | 112 파일, 2,396건, Vitest Duration 68.0초 | `npm test`(Vitest, jsdom) |
+
+### 2.4 Chat SEND (기존 기록 재사용)
+
+[chat regression-log](../chat/regression-log.md)의 CH-BE-15(#205, 커밋 1641d17) 최종 측정을 같은 조건의 기준선으로 쓴다. 1641d17 이후
+`origin/main`(ff19ecc)까지 chat·global·member·broadcast 운영 코드, `backend/app/src/main`·`src/loadTest`, Gradle 설정은 바뀌지 않았다
+(`git diff --stat 1641d17 origin/main -- …` 결과 없음). 기준 부하(1,000 연결 × 20건/s, 조회 캐시 한도 0) p95 17.9·17.1ms, p99 22.5·21.4ms,
+서버 CPU 0.55~0.57코어, 과부하 2,000×80 p95/p99 626/817ms다. SEND당 SQL 수는 이 기록에 없으므로 RF-W08에서 잰다.
+
+## 3. 측정용 Metrics 노출 검증 (RF-D012)
+
+| 확인 | 방법 | 결과 |
+| --- | --- | --- |
+| 필요한 Metrics 정상 조회 | `PerfProfileIntegrationTest`, 실측 도구 | 관리 포트에서 인증된 요청은 `hikaricp.*` 200. 익명은 401(관리 포트에도 같은 보안 체인). 실측 도구는 Access Token으로 조회했다 |
+| 비루프백 주소로 관리 포트 직접 접근 차단 | 테스트(비루프백 IPv4마다 연결), 실측 `curl http://<호스트 LAN IP>:<관리 포트>` | 거부(연결 실패) |
+| 앱 포트 우회 차단 | 테스트, 실측 | 앱 포트 `/actuator/metrics`: 익명 401, 인증 회원·관리자 404. 이 프로파일에서는 앱 포트 `/actuator/health`도 404(health는 관리 포트로 옮겨진다) |
+| Caddy 경유 우회 차단 | 실측(`Caddyfile.device`) | `/actuator/health`·`/actuator/metrics`·`/api/../actuator/metrics` 모두 404. `/api/v1/broadcasts`는 200(정상 전달 확인) |
+| 같은 PC 컨테이너 → 관리 포트 | 실측(Caddy 컨테이너에서 `host.docker.internal:<관리 포트>`) | **연결됨.** Docker Desktop(Windows)은 `host.docker.internal` 연결을 호스트 루프백으로 넘겨 127.0.0.1 바인딩으로 막지 못한다. 닿는 범위: 익명은 health 200(`status`·`groups`만), metrics·env 401. 유효한 Access Token(정상 로그인·OTP로 받음)은 `/actuator` 목록·health·metrics 200(목록 링크는 health·metrics뿐, health 본문은 익명과 같음), env·env 항목·configprops·beans·heapdump·threaddump·loggers·mappings·info·prometheus·shutdown은 모두 404. 같은 경로의 앱 포트 metrics·env는 토큰이 있어도 404. Caddy 설정은 관리 포트로 넘기지 않는다. 신뢰할 수 있는 로컬 측정 환경을 전제로 받아들인 한계다([RF-D014](decisions.md#1-확정-결정)) |
+| 기본 프로파일 G-D011 유지 | 기존 `SecurityChainIntegrationTest`·`LiveStreamingApplicationTests` | 통과(00:24, 00:37 각 15·3건, 1장) |
+| 측정용 프로파일이 운영에서 켜지지 않음 | `jar tf` | WAR에 `application-perf.yml` 없음 |
+| 기존 health·Docker·CI 헬스체크 영향 | 설정 검토, 이 PR의 CI([RF-D015](decisions.md#1-확정-결정) (2)) | 설정: 기본 프로파일 설정(`application.yml`)과 보안 체인을 바꾸지 않았다. CI(`e2e-ci.yml`)는 perf 프로파일을 쓰지 않는다. 실행 확인(2026-12-20): 이 PR의 E2E CI(run 50512919222, cfbdc7f, `pull_request`)에서 앱 포트 `/actuator/health`가 200을 줄 때까지 기다리는 `Start Backend` 단계(150초 마감, 초과·프로세스 종료면 실패)가 실행돼 성공했다(16:48:08~16:48:23Z, 15초). 이어서 `Run Playwright (PR, @slow 제외)`·`Verify E2E result (count·scope)`와 Gate `e2e-ci`도 성공. 단계 결과는 GitHub Actions API의 작업 목록으로 확인했다(로그 본문은 보지 않음) |
+| 실제 실행 구조에서 측정 도구 접근 | 실측 | 호스트 127.0.0.1에서 관리 포트 health 200, 인증 metrics 200 |
+| 측정 도구의 Access Token이 남지 않음 | 코드 검토, 실행 뒤 검색 | 도구는 토큰을 메모리에만 두고 metrics 요청의 Cookie 헤더로만 보낸다(출력·보고서에 쓰지 않음). 실측 뒤 받은 토큰 값으로 `backend/app/build/perf/`(보고서·서버 로그)와 실행 로그를 검색해 일치 0건, 토큰 형태(`eyJ….eyJ`)·쿠키 이름(`yhs_at=`) 검색도 0건. FE 측정 결과 폴더도 0건. 확인용 토큰 파일은 확인 뒤 지웠다 |
+
+## 4. PROGRESS 정리 판정 (RF-D013)
+
+2026-12-20에 모듈 PROGRESS의 "진행 중" 행을 `origin/main` 병합 커밋과 각 행의 완료 기준으로 판정했다. 병합은 `git log origin/main`에서
+PR 번호로 확인했다. 병합 뒤 main CI 결과는 이번에 확인하지 않았다(미확인, 상태 칸에 적지 않음).
+
+| 행 | 병합 | 완료 조건 판정 | 바꾼 상태 |
+| --- | --- | --- | --- |
+| broadcast BC-W11 | PR #96 d4124b3 | 충족(상태 칸이 이미 "구현·검증 완료, Merge 전") | 완료(PR #96) |
+| member MB-W23 | PR #143 96abcab | 충족(MB-U06 확정·적용, 실기기 IP 보존은 ST-T058~T060 통과로 기록됨) | 완료(PR #143) |
+| chat CH-FE-05, FE chat FE-W34 | PR #211 3388b4e | 충족([CH-D068](../chat/decisions.md#1-확정-결정)의 실측 판정 기록이 PR에 있음) | 완료(PR #211). Chat 독립 완료 조건([CH-D061](../chat/decisions.md#1-확정-결정)) 4개 모두 완료 |
+| comment CM-FE-03, FE comment FE-W35 | PR #212 40b77bc | 예외로 충족([FE-D199](../frontend/comment/decisions.md#1-확정-결정), 2026-12-20 Bot 리뷰 뒤 정정): [FE-D195](../frontend/comment/decisions.md#1-확정-결정) (5)가 요구한 병합 전 그 브랜치의 수동 실행(`workflow_dispatch`) FULL 기록이 GitHub Actions에 없다(그 브랜치 실행은 `pull_request` 6건). 병합 뒤 main push E2E CI(run 50492810417, 40b77bc)의 `Run Playwright (FULL)`·`Verify E2E result (count·scope)` 단계는 성공 | 완료(PR #212). 병합 뒤 main FULL 성공으로 충족을 인정하는 예외([FE-D199](../frontend/comment/decisions.md#1-확정-결정), FE-U15 Q1=a). Comment 독립 완료 조건([CM-D025](../comment/decisions.md#1-확정-결정)) 4개 모두 완료 |
+| donation DN-W00 | PR #214 ff19ecc | 충족(문서 작업) | 완료(PR #214) |
+| streaming ST-W18 | PR #137 692723d | 미충족: 외부망 ST-T057 판정이 남았다(#134 열림) | 진행 중 유지, 남은 조건을 상태 칸·2장 차단 요소에 적음 |
+| streaming ST-FE-07, FE streaming FE-W22 | PR #147 3a19276 | 미충족: FE-T100(LAN 송출 측 실제 Wi-Fi 단절)·FE-T103(기기 쪽 ICE 후보 쌍) 미검증 | 진행 중 유지, 남은 조건을 상태 칸·2장 차단 요소에 적음 |

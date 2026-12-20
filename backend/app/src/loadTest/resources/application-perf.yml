@@ -1,0 +1,22 @@
+# 측정용 프로파일 perf(docs/refactoring/decisions.md RF-D007·RF-D012). 성능 기준선 측정과 그 검증 테스트에서만 켠다.
+# - loadTest 소스셋에만 있어 운영 WAR에 들어가지 않는다. 운영에서 perf를 켜도 이 파일이 없어 아무것도 바뀌지 않는다.
+# - 관리 포트(Actuator)를 앱 포트와 분리하고 127.0.0.1에만 묶는다. 앱 포트에는 Actuator가 없으므로 인가 규칙(SecurityFilterChain)은
+#   바꾸지 않는다. 관리 포트에도 같은 보안 체인이 걸려 metrics는 인증된 요청만 받는다(health는 기존대로 공개).
+#   Caddy는 앱 포트만 넘기므로 관리 포트에 닿지 않는다. 이 프로파일에서는 health도 관리 포트로 옮겨진다.
+#   한계: Docker Desktop에서는 같은 PC의 컨테이너가 host.docker.internal로 관리 포트에 닿는다(호스트 루프백으로 넘어옴).
+#   신뢰할 수 있는 로컬 측정 환경에서만 이 프로파일을 켠다(RF-D014).
+# - 포트는 PERF_MANAGEMENT_PORT(기본 0 = 빈 포트 자동 배정)다. 측정 도구는 서버가 알려 준 실제 포트를 쓴다.
+management:
+  server:
+    address: 127.0.0.1
+    port: ${PERF_MANAGEMENT_PORT:0}
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+
+spring:
+  jpa:
+    properties:
+      # 요청당 SQL 수 측정(RF-D007). 테스트·측정 환경에서만 켠다.
+      "[hibernate.generate_statistics]": true
