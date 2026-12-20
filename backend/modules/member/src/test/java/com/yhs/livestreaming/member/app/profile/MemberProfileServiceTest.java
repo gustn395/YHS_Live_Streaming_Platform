@@ -16,7 +16,10 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 
-/** MB-T055·MB-T056·MB-T057(서비스): 내 정보 조회·닉네임 수정과 매 요청 상태 재확인·세션 폐기(MB-D028). */
+/**
+ * MB-T055·MB-T056·MB-T057(서비스): 내 정보 조회·닉네임 수정과 매 요청 상태 재확인·세션 폐기(MB-D028).
+ * MB-T145(서비스): 닉네임 수정의 예상 memberId가 다르면 아무것도 바꾸지 않는다(MB-D055).
+ */
 class MemberProfileServiceTest {
 
     private static final String SID = "S".repeat(43);
@@ -98,7 +101,7 @@ class MemberProfileServiceTest {
     void activeMemberChangesNickname() { // MB-T057
         members.add(ProfileFakes.local(1L, "tester01", AccountStatus.ACTIVE));
 
-        MemberProfile profile = service.changeNickname(me(1L), "새 닉네임");
+        MemberProfile profile = service.changeNickname(me(1L), 1L, "새 닉네임");
 
         assertThat(profile.nickname()).isEqualTo("새 닉네임");
         assertThat(profile.username()).isEqualTo("tester01");
@@ -111,7 +114,7 @@ class MemberProfileServiceTest {
         members.afterNicknameUpdate = () -> org.springframework.test.util.ReflectionTestUtils.setField(
                 members.byId.get(1L), "accountStatus", AccountStatus.DISABLED);
 
-        MemberProfile profile = service.changeNickname(me(1L), "새 닉네임");
+        MemberProfile profile = service.changeNickname(me(1L), 1L, "새 닉네임");
 
         assertThat(profile.nickname()).isEqualTo("새 닉네임");
         assertThat(sessions.revoked).isEmpty();
@@ -123,7 +126,7 @@ class MemberProfileServiceTest {
         members.forcedUpdateRows.push(1);
         members.forcedUpdateRows.push(0);
 
-        MemberProfile retried = service.changeNickname(me(1L), "새 닉네임");
+        MemberProfile retried = service.changeNickname(me(1L), 1L, "새 닉네임");
 
         assertThat(retried.memberId()).isEqualTo(1L);
         assertThat(retried.nickname()).isEqualTo("새 닉네임");
@@ -131,7 +134,7 @@ class MemberProfileServiceTest {
 
         members.forcedUpdateRows.push(0);
         members.forcedUpdateRows.push(0);
-        assertThatThrownBy(() -> service.changeNickname(me(1L), "다른 닉네임"))
+        assertThatThrownBy(() -> service.changeNickname(me(1L), 1L, "다른 닉네임"))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(sessions.revoked).isEmpty();
     }
@@ -146,7 +149,7 @@ class MemberProfileServiceTest {
             }
         };
 
-        assertThatThrownBy(() -> service.changeNickname(me(1L), "새 닉네임"))
+        assertThatThrownBy(() -> service.changeNickname(me(1L), 1L, "새 닉네임"))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(CommonErrorCode.UNAUTHENTICATED));
         assertThat(sessions.revoked).containsExactly(SID + ":1");
@@ -164,7 +167,7 @@ class MemberProfileServiceTest {
             }
         };
 
-        assertThatThrownBy(() -> service.changeNickname(me(1L), "새 닉네임"))
+        assertThatThrownBy(() -> service.changeNickname(me(1L), 1L, "새 닉네임"))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED));
         assertThat(sessions.revoked).containsExactly(SID + ":1");
@@ -175,14 +178,37 @@ class MemberProfileServiceTest {
     void disabledOrMissingMemberCannotChangeNickname() { // MB-T057
         members.add(ProfileFakes.local(3L, "tester03", AccountStatus.DISABLED));
 
-        assertThatThrownBy(() -> service.changeNickname(me(3L), "바꾼이름"))
+        assertThatThrownBy(() -> service.changeNickname(me(3L), 3L, "바꾼이름"))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.ACCOUNT_DISABLED));
-        assertThatThrownBy(() -> service.changeNickname(me(99L), "바꾼이름"))
+        assertThatThrownBy(() -> service.changeNickname(me(99L), 99L, "바꾼이름"))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(CommonErrorCode.UNAUTHENTICATED));
         assertThat(members.nicknameUpdates).isEmpty();
         assertThat(members.byId.get(3L).getNickname()).isEqualTo("닉네임3");
         assertThat(sessions.revoked).containsExactly(SID + ":3", SID + ":99");
+    }
+
+    @Test
+    void mismatchedExpectedMemberChangesNothing() { // MB-T145, MB-D055 ③·④
+        members.add(ProfileFakes.local(1L, "tester01", AccountStatus.ACTIVE));
+
+        assertThatThrownBy(() -> service.changeNickname(me(1L), 7L, "새 닉네임"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.EXPECTED_MEMBER_MISMATCH));
+        assertThat(members.nicknameUpdates).isEmpty();
+        assertThat(members.byId.get(1L).getNickname()).isEqualTo("닉네임1");
+        assertThat(sessions.revoked).isEmpty();
+    }
+
+    @Test
+    void mismatchIsJudgedBeforeMemberStatusRecheck() { // MB-T145, MB-D055 ④: 상태 재확인·세션 폐기보다 먼저
+        members.add(ProfileFakes.local(3L, "tester03", AccountStatus.DISABLED));
+
+        assertThatThrownBy(() -> service.changeNickname(me(3L), 7L, "새 닉네임"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(MemberErrorCode.EXPECTED_MEMBER_MISMATCH));
+        assertThat(sessions.revoked).isEmpty();
+        assertThat(members.nicknameUpdates).isEmpty();
     }
 }

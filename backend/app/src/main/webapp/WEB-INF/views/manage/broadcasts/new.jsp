@@ -8,6 +8,8 @@
 <h1>방송 등록</h1>
 <form method="post" action="/manage/broadcasts" data-submit-once>
 <%@ include file="../csrf-field.jspf" %>
+<%-- 화면을 그린 회원(BC-D077 (2)). 제출 때 인증 주체와 비교만 하고 소유자를 정하지 않는다. --%>
+<input type="hidden" name="expectedMemberId" value="<c:out value='${form.expectedMemberId}'/>">
   <p>
     <label for="title">제목</label>
     <input type="text" id="title" name="title" required value="<c:out value='${form.title}'/>">

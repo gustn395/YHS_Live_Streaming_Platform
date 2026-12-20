@@ -81,7 +81,8 @@ class BroadcastCreateLockTimeoutIntegrationTest {
             }
 
             mockMvc.perform(post("/api/v1/broadcasts").contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"title\":\"방송\"}").with(member(me)).with(RealCsrf.token(csrf)))
+                            .content("{\"title\":\"방송\",\"expectedMemberId\":" + me + "}")
+                            .with(member(me)).with(RealCsrf.token(csrf)))
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code").value(BroadcastErrorCode.BROADCAST_CHANGE_CONFLICT.code()));
             holder.rollback();

@@ -63,12 +63,16 @@ public interface ApiV1MemberSpec {
             security = {@SecurityRequirement(name = ACCESS_SCHEME), @SecurityRequirement(name = CSRF_SCHEME)})
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "수정한 내 정보"),
-            @ApiResponse(responseCode = "400", description = "닉네임 형식 오류. code=COMMON_INVALID_INPUT, errors[]",
+            @ApiResponse(responseCode = "400", description = "닉네임·expectedMemberId 형식 오류(필드 없음 포함, "
+                    + "code=COMMON_INVALID_INPUT, errors[]) 또는 JSON 오류·expectedMemberId가 정수 리터럴이 아님(code=COMMON_BAD_REQUEST)",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료·회원 없음. code=AUTH_UNAUTHENTICATED",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "403",
                     description = "CSRF 실패(code=AUTH_CSRF_INVALID) 또는 사용이 중지된 계정(code=MEMBER_ACCOUNT_DISABLED)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409",
+                    description = "화면이 확인한 회원과 로그인한 회원이 다름. code=MEMBER_EXPECTED_MEMBER_MISMATCH(MB-D055). 변경하지 않고 쿠키 유지",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "503", description = "인증 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))

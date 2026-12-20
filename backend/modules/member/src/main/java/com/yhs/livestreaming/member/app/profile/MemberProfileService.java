@@ -3,6 +3,7 @@ package com.yhs.livestreaming.member.app.profile;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
+import com.yhs.livestreaming.member.app.ExpectedMemberCheck;
 import com.yhs.livestreaming.member.app.MemberErrorCode;
 import com.yhs.livestreaming.member.app.MemberRepository;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
@@ -42,7 +43,9 @@ public class MemberProfileService {
         return toProfile(requireActive(me));
     }
 
-    public MemberProfile changeNickname(AuthenticatedMember me, String nickname) {
+    /** 예상 memberId(MB-D055)는 회원 조회·상태 재확인·변경보다 먼저 확인하고, 다르면 아무것도 바꾸지 않고 409로 끝낸다. */
+    public MemberProfile changeNickname(AuthenticatedMember me, long expectedMemberId, String nickname) {
+        ExpectedMemberCheck.require(me, expectedMemberId);
         if (members.updateNicknameOfActive(me.memberId(), nickname, clock.instant()) == 0) {
             requireActive(me); // ACTIVE가 아니면 세션을 폐기하고 여기서 끝난다
             if (members.updateNicknameOfActive(me.memberId(), nickname, clock.instant()) == 0) {

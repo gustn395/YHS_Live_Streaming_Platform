@@ -16,9 +16,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +30,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 /**
  * MB-T023·MB-T024·MB-T025·MB-T026(저장소): OTP Challenge 생명주기(MB-D015~D017). Lua로 제한 검사·카운터·TTL·검증·소비를
  * 원자 처리하고, version으로 재발송·검증·발송 실패 보상의 경합을 구분한다.
+ * MB-T147(RF-F23): 같은 OTP의 동시 소비는 한 번만 성공하고, 소비가 끝난 Challenge는 재발송으로 되살아나지 않는다. 재발송이 먼저인
+ * 순서는 {@code verifyComputedForAnOlderVersionIsAConflictAndIsNotCountedAsFailure}가 본다.
  */
 @DataRedisTest
 class RedisOtpChallengeStoreTest extends RedisTestSupport {
@@ -276,6 +280,66 @@ class RedisOtpChallengeStoreTest extends RedisTestSupport {
         assertThat(raced.status()).isEqualTo(Status.VERSION_CONFLICT);
         assertThat(template.hasKey("auth:otp:member:42:fail:24h")).isFalse();
         assertThat(template.opsForHash().get("auth:otp:challenge:ch-1", "attempts")).isEqualTo("0");
+    }
+
+    @Test
+    void resendAfterTheOtpWasConsumedIsInvalidAndRecreatesNothing() { // MB-T147(RF-F23): 확인이 먼저 끝남
+        issueConfirmed("ch-1", "hmac-1");
+        OtpChallengeSnapshot beforeVerify = store.find("ch-1").orElseThrow();
+        assertThat(store.verify(beforeVerify, "hmac-1", now).status()).isEqualTo(Status.OK);
+        passInterval();
+
+        OtpStoreResult resent = store.resend(beforeVerify, "hmac-2", "digest-" + "hmac-2", KEY_ID,
+                now.plusSeconds(300), now);
+
+        assertThat(resent.status()).isEqualTo(Status.INVALID_CHALLENGE);
+        assertThat(template.hasKey("auth:otp:challenge:ch-1")).isFalse();
+        assertThat(template.hasKey("auth:otp:member:42:current")).isFalse();
+    }
+
+    @Test
+    void concurrentVerificationsOfTheSameOtpConsumeItExactlyOnce() throws Exception { // MB-T147(RF-F23)
+        issueConfirmed("ch-1", "hmac-1");
+        OtpChallengeSnapshot shown = store.find("ch-1").orElseThrow();
+        int callers = 8;
+        CountDownLatch ready = new CountDownLatch(callers);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(callers);
+        boolean terminated;
+        try {
+            List<Future<OtpStoreResult>> results = new ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                results.add(pool.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("시작 신호 대기 시간 초과");
+                    }
+                    return store.verify(shown, "hmac-1", now);
+                }));
+            }
+            assertThat(ready.await(10, TimeUnit.SECONDS)).as("모든 호출이 시작 지점에 도착").isTrue();
+            start.countDown();
+
+            long ok = 0;
+            for (Future<OtpStoreResult> result : results) {
+                OtpStoreResult outcome = result.get(10, TimeUnit.SECONDS);
+                if (outcome.status() == Status.OK) {
+                    ok++;
+                    assertThat(outcome.memberId()).isEqualTo(MEMBER);
+                } else {
+                    assertThat(outcome.status()).isEqualTo(Status.INVALID_CHALLENGE);
+                }
+            }
+            assertThat(ok).isEqualTo(1); // 로그인 완료(세션 생성)로 이어지는 성공은 한 번뿐이다
+        } finally {
+            start.countDown();
+            pool.shutdownNow();
+            terminated = pool.awaitTermination(10, TimeUnit.SECONDS);
+        }
+        assertThat(terminated).as("실행기 정리").isTrue();
+        assertThat(template.hasKey("auth:otp:challenge:ch-1")).isFalse();
+        assertThat(template.hasKey("auth:otp:member:42:current")).isFalse();
+        assertThat(template.hasKey("auth:otp:member:42:fail:24h")).isFalse(); // 늦은 호출은 실패로 세지 않는다
     }
 
     @Test

@@ -87,7 +87,13 @@ class BroadcastOpenApiIntegrationTest {
                 .andExpect(jsonPath(CREATE + ".responses['409']" + PROBLEM).value(PROBLEM_REF)) // BC-D069
                 .andExpect(jsonPath(CREATE + ".responses['409'].description",
                         org.hamcrest.Matchers.containsString("BROADCAST_CHANGE_CONFLICT")))
+                .andExpect(jsonPath(CREATE + ".responses['409'].description", // BC-D077 (1)
+                        org.hamcrest.Matchers.containsString("MEMBER_EXPECTED_MEMBER_MISMATCH")))
                 .andExpect(jsonPath(CREATE + ".responses['500']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath("$.components.schemas.BroadcastCreateRequest.properties.expectedMemberId.type")
+                        .value("integer"))
+                .andExpect(jsonPath("$.components.schemas.BroadcastCreateRequest.required",
+                        org.hamcrest.Matchers.hasItem("expectedMemberId")))
                 .andExpect(jsonPath("$.components.schemas.BroadcastCreateRequest.properties.title").exists())
                 .andExpect(jsonPath("$.components.schemas.BroadcastCreateRequest.properties.description").exists())
                 .andExpect(jsonPath("$.components.schemas.BroadcastCreateRequest.properties.ownerId").doesNotExist());

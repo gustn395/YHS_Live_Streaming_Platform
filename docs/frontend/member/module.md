@@ -80,8 +80,8 @@ FE member 모듈(member Backend 계약(인증 API의 가입·로그인·OTP·Goo
     같은 브라우저(같은 로그인 세션)의 한 탭에서 재발급한 뒤 다른 탭에서 옛 번호를 내면 불일치로 새 OTP의 시도 횟수와 24시간 실패 횟수(로그인 OTP와
     합산)가 소모된다. 후속 개선 후보: ① 탭 알림에 발급 사실 공유(FE-D051 계약 변경) ② Backend가 발급 ID를 받아 다른 발급이면 무효 처리(member 결정
     필요) ③ 화면에 "다른 탭에서 다시 받았다면 최신 메일의 번호를 입력" 안내.
-  - 한계: 세대가 바뀌기 전에 서버에 전달된 PATCH는 취소되지 않는다. 다른 회원 쿠키로 바뀐 경우는 Backend가 예상 memberId 검증을 적용한 뒤(Refactoring
-    RF-03 #219) 저장 전에 409로 거부된다(FE-D200). 다른 탭의 닉네임 변경은 새로고침·레이아웃 재마운트 때 반영된다.
+  - 한계: 세대가 바뀌기 전에 서버에 전달된 PATCH는 취소되지 않는다. 다른 회원 쿠키로 바뀐 경우는 Backend가 예상 memberId 검증([MB-D055](../../member/decisions.md#1-확정-결정))을 적용한 뒤
+    저장 전에 409로 거부된다(FE-D200). 다른 탭의 닉네임 변경은 새로고침·레이아웃 재마운트 때 반영된다.
 - 비밀번호 변경·재설정(FE-08, FE-D063~FE-D070), `src/features/password/`:
   - `passwordApi.ts`: `requestPasswordReset`(POST `/auth/password-reset` `{email}`, none, 202만 성공)·`confirmPasswordReset`(POST `/auth/password-reset/confirm`
     `{token,newPassword}`, none, 204만)·`changePassword`(PUT `/members/me/password` `{currentPassword,newPassword}`, session·`authCookieLock`, 204만). 그 밖의 2xx는
@@ -115,7 +115,7 @@ FE member 모듈(member Backend 계약(인증 API의 가입·로그인·OTP·Goo
 | 대상 | 의존 내용 | 근거 |
 | --- | --- | --- |
 | Backend 인증 계약 | 로그인·OTP·Google 로그인: `POST /api/v1/auth/login`·`/otp/resend`·`/otp/verify`, `GET /api/v1/auth/oauth2/authorization/google`, 실패 이동 `/login?error=`·성공 이동 `/login/otp`. 인증 복원·만료 대응·로그아웃(FE-05): `GET /api/v1/members/me`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, 모든 기기 로그아웃(FE-10) `POST /api/v1/members/me/sessions/revoke-all`(요청·응답·오류 코드는 [member module.md](../../member/module.md) API 표) | [FE-D034](../decisions.md#1-확정-결정)~[FE-D038](decisions.md#1-확정-결정), [FE-D045](../decisions.md#1-확정-결정)~[FE-D052](../decisions.md#1-확정-결정), [FE-D076](decisions.md#1-확정-결정) |
-| Backend 내 정보 | `GET`·`PATCH /api/v1/members/me`(응답 `MemberProfileResponse`, 오류 코드는 [member module.md](../../member/module.md) API 표), 닉네임 규칙 MB-D008. PATCH 본문 `expectedMemberId`(필수 여부·409 계약은 Refactoring RF-03 #219에서 기록 예정) | [FE-D056](decisions.md#1-확정-결정)~[FE-D058](decisions.md#1-확정-결정), [FE-D200](decisions.md#1-확정-결정), MB-D028 |
+| Backend 내 정보 | `GET`·`PATCH /api/v1/members/me`(응답 `MemberProfileResponse`, 오류 코드는 [member module.md](../../member/module.md) API 표), 닉네임 규칙 MB-D008. PATCH 본문 `expectedMemberId`(필수, 불일치 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`: [MB-D055](../../member/decisions.md#1-확정-결정)·[G-D026](../../policy.md#3-공통-결정-이력)) | [FE-D056](decisions.md#1-확정-결정)~[FE-D058](decisions.md#1-확정-결정), [FE-D200](decisions.md#1-확정-결정), MB-D028 |
 | Backend 회원가입 | `POST /api/v1/auth/signup` 요청·응답·오류 코드([member module.md](../../member/module.md) API 표), 검증 규칙(MB-D004·D005·D008) | [FE-D022](decisions.md#1-확정-결정), [FE-D031](../decisions.md#1-확정-결정) |
 
 ## 5. 데이터 모델
