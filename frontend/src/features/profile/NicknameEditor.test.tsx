@@ -387,9 +387,16 @@ describe('예상 memberId 불일치(FE-T119)', () => {
       return problem(409, 'MEMBER_EXPECTED_MEMBER_MISMATCH')();
     });
     await saveNew(user);
+    // 요청이 대역 서버에 도착해 응답을 기다리는 중에 세대가 바뀐다
+    await waitFor(() => expect(counts.patch).toBe(1));
     changeAuth(2, 7);
+    // 새 주체의 프로필을 다시 받아 편집기가 다시 그려졌고, 이전 요청은 아직 저장 중이다
+    await waitFor(() => expect(counts.get).toBe(2));
+    expect(await screen.findByRole('button', { name: PROFILE_TEXT.cancel })).toBeDisabled();
     held.open();
-    await settle();
+    // 완료 신호: 응답 처리 경로(catch → finally)가 끝나야 저장 중 상태가 풀려 취소가 다시 켜진다. 그 뒤에 부재를 단언한다.
+    // 전제: setup은 편집기에 key를 주지 않아 세대가 바뀌어도 편집기가 다시 만들어지지 않는다(ownerRef가 null이 아니어야 finally가 저장 중을 푼다)
+    await waitFor(() => expect(cancelButton()).toBeEnabled());
     expect(counts.patch).toBe(1);
     expect(reportSessionEnd).not.toHaveBeenCalled();
     expect(screen.queryByRole('alert')).toBeNull();

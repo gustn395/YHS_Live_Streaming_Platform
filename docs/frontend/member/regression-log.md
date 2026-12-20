@@ -38,3 +38,17 @@ FE member 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [doc
 | 실제 Backend 409 | 예상 memberId 불일치 409 | **미실행**: RF-03(#219)이 맡는다. 이 작업은 대역 응답(FE-T119 (3)·(4))으로만 확인 |
 
 기존 테스트가 보장해 새로 만들지 않은 항목: 응답 memberId 불일치의 재인증 보고(`NicknameEditor.test.tsx` FE-T057, 안내 없음 단언만 더함), 저장 중 로그아웃 뒤 늦은 성공 응답 무시(`AppLayout.test.tsx` FE-T059).
+
+### 2026-12-20 Refactoring RF-10(Issue #220) CodeRabbit 대응 — 브랜치 `feature/220-frontend-expected-member-id`, 기준 커밋 af15dbb + 작업 트리(커밋 전)
+
+PR #222 지적 1건: FE-T119 (3)의 `저장 중 세대가 바뀌면 늦게 온 409로 재인증 보고·안내를 하지 않는다`(`NicknameEditor.test.tsx`)가 고정 대기 뒤 부재만 단언했다. 응답 처리 경로의 완료 신호를 기다린 뒤 단언하도록 테스트만 고쳤다(방법은 테스트 주석). 운영 코드는 바꾸지 않았다. 대조군(같은 409의 정상 처리 테스트)은 재사용하지 않았다: 늦은 응답 경로 자체의 완료를 같은 테스트에서 확인하므로 처리 시간 비교가 필요 없다.
+
+분석(실행 결과 아님): 기존 테스트는 처리 완료를 기다리지 않아 처리가 대기 시간보다 늦는 환경에서는 변이를 놓칠 수 있다. FE-T119 (2)의 주체 검사는 첫 `await` 전 동기 경로라 정상 코드의 통과는 대기 시간과 무관하다.
+
+| 단계 | 명령·범위 | 결과 |
+| --- | --- | --- |
+| 지적 확인 | 운영 코드 `catch`의 `stillCurrent()` 검사를 잠시 지우고 기존 테스트 3회 | 3회 모두 실패(`reportSessionEnd` 1회 호출) |
+| 변이(수정한 테스트) | 같은 검사 제거 뒤 `npx vitest run src/features/profile/NicknameEditor.test.tsx -t "늦게 온 409"` 3회 | 3회 모두 실패(`expected "vi.fn()" to not be called at all, but actually been called 1 times`) |
+| 원복 | 검사 복구(운영 코드 diff 0줄) 뒤 같은 테스트 20회, 파일 전체 5회 | 20/20 통과, 파일 23건 5/5 통과 |
+| 다른 `settle()` 사용처 | FE-T119 (2) 보내기 전 검사 테스트. `isScreenOwner` 검사를 잠시 지우고 3회(테스트는 바꾸지 않음) | 3회 모두 실패(요청 1건). 복구 뒤 운영 코드 diff 0줄 |
+| 재검증(23:09, S6 재리뷰 반영 뒤) | 같은 테스트 10회, `npx vitest run src/features/profile src/app/pages/MyInfoPage src/app/layout/AppLayout.test.tsx`, `npm run lint`, `npm run typecheck`, `npm run build` | 10/10 통과, 5파일 81건 통과, 나머지 종료 코드 0(build는 기존 chunk 경고만, `check-dist` 통과) |
