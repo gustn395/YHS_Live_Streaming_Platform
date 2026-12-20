@@ -2,6 +2,7 @@ package com.yhs.livestreaming.member.app.admin;
 
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
+import com.yhs.livestreaming.global.paging.PageArgs;
 import com.yhs.livestreaming.member.app.MemberErrorCode;
 import java.util.Locale;
 
@@ -31,11 +32,9 @@ public class AdminMemberQueryService {
     }
 
     public AdminMemberPage search(AdminMemberSearch search) {
-        int page = search.page() == null ? 0 : search.page();
-        int size = search.size() == null ? DEFAULT_SIZE : search.size();
-        if (page < 0 || size < 1 || size > MAX_SIZE || (long) page * size > Integer.MAX_VALUE) {
-            throw invalid("페이지 번호는 0 이상, 크기는 1~" + MAX_SIZE + "여야 합니다.");
-        }
+        PageArgs args = PageArgs.of(search.page(), search.size(), DEFAULT_SIZE, MAX_SIZE);
+        int page = args.page();
+        int size = args.size();
         AdminMemberCriteria criteria = new AdminMemberCriteria(page, size, search.status(), search.role(),
                 search.accountType(), term(search.username(), MAX_USERNAME_TERM),
                 term(search.email(), MAX_EMAIL_TERM));

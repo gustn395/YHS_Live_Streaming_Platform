@@ -3,6 +3,7 @@ package com.yhs.livestreaming.comment.in;
 import com.yhs.livestreaming.comment.domain.CommentContent;
 import com.yhs.livestreaming.comment.domain.InvalidCommentContentException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
+import com.yhs.livestreaming.global.error.ProblemResponses;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -30,20 +31,12 @@ final class CommentContentProblems {
             case MALFORMED_SURROGATE -> invalidInput("댓글에 올바르지 않은 문자가 있습니다.");
             case NOT_NORMALIZED -> { // 사용자 입력이 아니라 호출 코드의 오류다
                 log.error("정규화하지 않은 본문으로 CommentContent를 만들었다", ex);
-                yield problem(CommonErrorCode.INTERNAL_ERROR, "서버 오류가 발생했습니다.");
+                yield ProblemResponses.of(CommonErrorCode.INTERNAL_ERROR, "서버 오류가 발생했습니다.");
             }
         };
     }
 
     private static ResponseEntity<ProblemDetail> invalidInput(String message) {
-        ResponseEntity<ProblemDetail> response = problem(CommonErrorCode.INVALID_INPUT, "요청 값이 올바르지 않습니다.");
-        response.getBody().setProperty("errors", List.of(Map.of("field", FIELD, "message", message)));
-        return response;
-    }
-
-    private static ResponseEntity<ProblemDetail> problem(CommonErrorCode error, String detail) {
-        ProblemDetail body = ProblemDetail.forStatusAndDetail(error.status(), detail);
-        body.setProperty("code", error.code());
-        return ResponseEntity.status(error.status()).body(body);
+        return ProblemResponses.invalidInput(List.of(Map.of("field", FIELD, "message", message)));
     }
 }

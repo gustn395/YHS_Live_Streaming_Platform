@@ -19,8 +19,8 @@ public interface ChatMessageRepository {
     /**
      * 같은 방송 저장 잠금을 호출자 트랜잭션이 끝날 때까지 잡는다(없으면 예외). 멱등 판정이 동시 재전송과 경쟁하지 않도록 호출자는
      * "잠금 → {@link #findBySenderAndClientMessageId} → {@link ChatMessage#matchRetry} → 없을 때만 {@link #append}" 순서를
-     * 지킨다(CH-D007 (2)). 이 잠금은 방송 단위라 다른 방송에서 같은 멱등 키가 동시에 오면 막지 못하고 UNIQUE 위반이 난다. 그 위반의 충돌
-     * 변환과 롤백은 CH-BE-04가 처리·검증한다. 멱등 키 전용 잠금은 두지 않는다.
+     * 지킨다(CH-D007 (2)). 이 잠금은 방송 단위라 다른 방송에서 같은 멱등 키가 동시에 오면 막지 못하고 UNIQUE 위반이 난다. 그 위반은
+     * 저장소 구현이 {@link ChatMessageIdConflictException}으로 바꾸고 트랜잭션은 롤백 대상이다(CH-D022 (3)). 멱등 키 전용 잠금은 두지 않는다.
      */
     void lockBroadcast(long broadcastId);
 

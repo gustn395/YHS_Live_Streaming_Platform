@@ -61,6 +61,24 @@ RF-01 변경(측정 도구·측정용 프로파일·검증 테스트·문서)만
 | 2026-12-20 16:23 | `./gradlew :app:build` | 성공(exit 0). App 테스트 1203건, 실패·오류·건너뜀 0. 남은 컨테이너 0 | 2차 Bot 리뷰 반영 Commit 직전 |
 | 2026-12-20 19:17 | `./gradlew :app:perfBaseline --args="--warmup=50 --measure=300 --server-env=…(메일 호스트 이름 2개)"` | 성공(BUILD SUCCESSFUL in 1m 54s). 보고서 `baseline-20261220-191715.md`. 측정 전후 소스 해시 같음, 남은 컨테이너 0 | 2.1절 최종 기준선 재측정([RF-D018](decisions.md#1-확정-결정) (4)). 측정 소스는 2.1절 표. FE·Chat SEND는 반복하지 않음 |
 
+RF-02(#217, 브랜치 `feature/217-refactoring-module-boundary`, 기준 `origin/main` dcc162a). TDD 순서대로 적는다. 시각은 KST이고, 20:25
+이전 행은 시각을 따로 남기지 않았다.
+
+| 시각 | 명령 | 결과 | 비고 |
+| --- | --- | --- | --- |
+| 2026-12-20(20:25 이전) | `./gradlew :app:test --tests "*ModuleBoundaryTest"` | 실패(의도한 RED). 24건 중 2건: 영속 Port 판정 조건이 비어 기대 11개를 못 찾음, 위반 대상에서 예외 없음 → 판정 구현 뒤 24건 통과 | 공개 API·계층 규칙은 처음부터 통과(현재 위반 0, fixture로 금지 판정 확인). GL-T019 |
+| 2026-12-20(20:25 이전) | `:modules:global:test --tests "*PageArgsTest"`, `:modules:member:test --tests "*AdminMemberQueryServiceTest"` | RED: 골격(예외)으로 10건 실패, 관리자 문구 테스트 9건 중 1건 실패 → 구현·교체 뒤 통과 | GL-T025. 컴파일 실패는 RED로 치지 않고 골격을 둔 뒤 확인 |
+| 2026-12-20(20:25 이전) | `:modules:global:test --tests "*ProblemResponsesTest"` | RED 2건 실패(골격) → 구현 뒤 1건 실패: 테스트가 `type`을 `about:blank`로 기대했으나 Spring이 만든 값은 null | 테스트 기대를 "바꾸기 전 조립(`forStatus`)과 같은 값"으로 고쳐 통과. 구현은 바꾸지 않음. GL-T026 |
+| 2026-12-20(20:25 이전) | 모듈 특성 테스트 4개 클래스(broadcast·comment·member·chat, 6건) | 교체 전 코드에서 통과 → `ProblemResponses`로 교체 뒤 같은 테스트와 global·member·broadcast·comment·chat 모듈 테스트 통과 | 응답 필드·값·순서 동일 확인(④ Q3) |
+| 2026-12-20(20:25 이전) | `:modules:broadcast:test --tests "*BroadcastReconciliationRunnerTest"` | RED 6건 중 1건: `stop()`이 진행 중 작업 완료 전에 돌아옴 → 종료 대기 추가 뒤 통과 | BC-T069, RF-F08 |
+| 2026-12-20(20:25 이전) | `:app:test --tests "*SecurityFilterChainOrderIntegrationTest"` | 통과(특성 테스트). MediaMTX 체인 순서를 +110 → +90으로 잠시 바꾸면 2건 모두 실패, 원복 뒤 diff 없음 | GL-T027, 운영 코드 변경 없음 |
+| 2026-12-20(20:25 이전) | `:modules:streaming:test --tests "*ConnectionIdsTest"` → `:modules:streaming:test` | RED 17건(골격) → 세 함수 교체 뒤 streaming 테스트 전체 통과 | ST-T061. 기존 발행 인가·신호 테스트가 거부·대문자 조건을 함께 확인 |
+| 2026-12-20 20:25~20:34 | `./gradlew :modules:global:test :modules:member:test :modules:broadcast:test :modules:comment:test :modules:chat:test :modules:streaming:test`, 이어서 `:app:test`(관련 22개 클래스: `ModuleBoundaryTest`, 보안 체인 2개, OpenAPI 5개, broadcast·comment·chat·member API 통합 14개) | 성공. global 136, member 632, broadcast 259, comment 138, chat 545, streaming 649, app 326건. 실패·오류·건너뜀 0. 남은 컨테이너 0 | 전체 `:app:build`는 Commit 직전에 실행 |
+| 2026-12-20(20:50경) | S6 리뷰 반영 뒤 `:modules:global:test :modules:streaming:test`, `:app:test`(`ModuleBoundaryTest`, `ChatHistoryApiIntegrationTest`, `PasswordChangeApiIntegrationTest`, `BroadcastMutationTransactionIntegrationTest`, `SecurityChainIntegrationTest`) | 성공. global 136, streaming 649, app 88건. 실패·오류 0. 남은 컨테이너 0 | 통합 테스트 3개에 `application/problem+json` 확인을 더함(바꾸기 전에도 같은 동작이라 RED 없음, GL-T026) |
+| 2026-12-20(21:00경) | S10·S7 뒤 G-D025 (2)·audit 기록을 마치고 `:modules:global:test :modules:streaming:test :modules:member:test :modules:broadcast:test :modules:comment:test :modules:chat:test`, `:app:test`(20:50경과 같은 5개 클래스) | 성공. member 632, broadcast 259, comment 138, chat 545건 실행, 실패·오류 0. global·streaming·app 테스트는 입력이 20:50경 실행과 같아 UP-TO-DATE(다시 실행하지 않음) | 문서만 바뀐 뒤의 재확인(S5) |
+| 2026-12-20 21:04~21:21 | `./gradlew :app:build` (Commit 직전) | 성공(BUILD SUCCESSFUL 17분 11초). app 테스트 110개 클래스 1,212건, 실패·오류·건너뜀 0. 남은 컨테이너 0 | clean·전체 build 미실행(메모리 빌드 정책) |
+| 2026-12-20 21:35~21:39 | CodeRabbit 리뷰 반영: `BroadcastReconciliationRunnerTest.stopWaitsForTheRunningStepToFinish`를 고정 300ms 대기에서 해제 latch·별도 스레드 `stop()`·종료 대기(`TIMED_WAITING`) 확인으로 바꾼 뒤 `:modules:broadcast:test --tests "*BroadcastReconciliationRunnerTest"` | 운영 코드 그대로 통과 → `setAwaitTerminationSeconds`를 잠시 지우면 6건 중 1건 실패(의도한 RED, "작업이 해제되기 전에는 stop()이 돌아오지 않고 종료를 기다린다") → 되돌려 통과(운영 코드 diff 0). 같은 테스트 10회 반복 실패 0. 이어서 `:modules:broadcast:test --rerun` 259건 통과, `:app:build` UP-TO-DATE 성공(테스트만 바뀌어 App 입력 변화 없음). 남은 컨테이너 0 | BC-T069. 모든 대기에 제한 시간, 실패해도 `finally`에서 해제·정리 |
+
 ## 2. 기준선
 
 ### 2.1 BE 주요 경로
@@ -185,7 +203,7 @@ Statistics 켬), Hikari 기본값(최대 10), 끈 주기 작업은 broadcast 자
 | 같은 PC 컨테이너 → 관리 포트 | 실측(Caddy 컨테이너에서 `host.docker.internal:<관리 포트>`) | **연결됨.** Docker Desktop(Windows)은 `host.docker.internal` 연결을 호스트 루프백으로 넘겨 127.0.0.1 바인딩으로 막지 못한다. 닿는 범위: 익명은 health 200(`status`·`groups`만), metrics·env 401. 유효한 Access Token(정상 로그인·OTP로 받음)은 `/actuator` 목록·health·metrics 200(목록 링크는 health·metrics뿐, health 본문은 익명과 같음), env·env 항목·configprops·beans·heapdump·threaddump·loggers·mappings·info·prometheus·shutdown은 모두 404. 같은 경로의 앱 포트 metrics·env는 토큰이 있어도 404. Caddy 설정은 관리 포트로 넘기지 않는다. 신뢰할 수 있는 로컬 측정 환경을 전제로 받아들인 한계다([RF-D014](decisions.md#1-확정-결정)) |
 | 기본 프로파일 G-D011 유지 | 기존 `SecurityChainIntegrationTest`·`LiveStreamingApplicationTests` | 통과(00:24, 00:37 각 15·3건, 1장) |
 | 측정용 프로파일이 운영에서 켜지지 않음 | `jar tf` | WAR에 `application-perf.yml` 없음 |
-| 기존 health·Docker·CI 헬스체크 영향 | 설정 검토, 이 PR의 CI([RF-D015](decisions.md#1-확정-결정) (2)) | 설정: 기본 프로파일 설정(`application.yml`)과 보안 체인을 바꾸지 않았다. CI(`e2e-ci.yml`)는 perf 프로파일을 쓰지 않는다. 실행 확인(2026-12-20): 이 PR의 E2E CI(run 50512919222, cfbdc7f, `pull_request`)에서 앱 포트 `/actuator/health`가 200을 줄 때까지 기다리는 `Start Backend` 단계(150초 마감, 초과·프로세스 종료면 실패)가 실행돼 성공했다(16:48:08~16:48:23Z, 15초). 이어서 `Run Playwright (PR, @slow 제외)`·`Verify E2E result (count·scope)`와 Gate `e2e-ci`도 성공. 단계 결과는 GitHub Actions API의 작업 목록으로 확인했다(로그 본문은 보지 않음) |
+| 기존 health·Docker·CI 헬스체크 영향 | 설정 검토, 이 PR의 CI([RF-D015](decisions.md#1-확정-결정) (2)) | 설정: 기본 프로파일 설정(`application.yml`)과 보안 체인을 바꾸지 않았다. CI(`e2e-ci.yml`)는 perf 프로파일을 쓰지 않는다. 실행 확인(2026-12-20): 이 PR의 E2E CI(run 50512919222, cfbdc7f, `pull_request`)에서 앱 포트 `/actuator/health`가 200을 줄 때까지 기다리는 `Start Backend` 단계(150초 마감, 초과·프로세스 종료면 실패)가 실행돼 성공했다(16:48:08~16:48:23Z, 15초). 이어서 `Run Playwright (PR, @slow 제외)`·`Verify E2E result (count·scope)`와 Gate `e2e-ci`도 성공. 단계 결과는 GitHub Actions API의 작업 목록으로 확인했다(로그 본문은 보지 않음). 병합 직전 마지막 헤드(ef7b815, PR #216)의 E2E CI(run 50612747875, `pull_request`)에서도 `Start Backend`가 실행돼 성공했다(10:24:10~10:24:23Z, 13초). 같은 헤드의 Backend CI·Frontend CI도 성공(2026-12-20 RF-02 Phase 2-5에서 같은 방법으로 확인). 병합 커밋 dcc162a의 main CI는 확인 시점에 Frontend CI만 성공, Backend CI·E2E CI는 실행 중이라 결과 미확인 |
 | 실제 실행 구조에서 측정 도구 접근 | 실측 | 호스트 127.0.0.1에서 관리 포트 health 200, 인증 metrics 200 |
 | 측정 도구의 Access Token이 남지 않음 | 코드 검토, 실행 뒤 검색 | 도구는 토큰을 메모리에만 두고 metrics 요청의 Cookie 헤더로만 보낸다(출력·보고서에 쓰지 않음). 실측 뒤 받은 토큰 값으로 `backend/app/build/perf/`(보고서·서버 로그)와 실행 로그를 검색해 일치 0건, 토큰 형태(`eyJ….eyJ`)·쿠키 이름(`yhs_at=`) 검색도 0건. FE 측정 결과 폴더도 0건. 확인용 토큰 파일은 확인 뒤 지웠다 |
 

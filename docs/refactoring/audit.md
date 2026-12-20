@@ -39,13 +39,35 @@
 | RF-F07 | global 세션 저장소 예외를 member의 모든 Redis 장애(OTP·요청 제한·OAuth state)에 쓴다. 이름과 쓰임이 다르다 | `LoginSessionStoreUnavailableException` 사용처(`BE/member/out/redis/RedisOtpChallengeStore.java` 등) | 개선 | 503 매핑([G-D018](../policy.md#3-공통-결정-이력))은 유지 | 확인 |
 | RF-F08 | 시작 실행기(`ApplicationReadyEvent` + 전용 단일 스레드 스케줄러)가 3벌이고 종료 대기 설정이 다르다(broadcast만 `setAwaitTerminationSeconds` 없음) | `BE/broadcast/in/BroadcastReconciliationRunner.java`, `BE/streaming/in/StreamReconciliationRunner.java`, `BE/chat/in/ChatRetentionCleanupRunner.java` | 개선 | 공통화 또는 유지 근거. 종료 대기 차이의 영향은 추정이므로 테스트로 확인. Clock은 모두 global `TimeConfig`라 유지 | 차이는 확인, 영향은 추정 |
 | RF-F09 | SecurityFilterChain 순서가 흩어진 숫자다(`HIGHEST_PRECEDENCE + 100`, `+ 110`) | `BE/member/in/MemberOAuthSecurityConfig.java`, `BE/streaming/in/MediaMtxAuthSecurityConfig.java` | 개선 | global 순서 상수 후보. 체인 순서·인가 결과가 바뀌지 않는 회귀 테스트 | 확인 |
-| RF-F10 | 클라이언트 IP 판정의 공개 계약(`ClientIpApi`)을 member `in` 어댑터가 구현하고 chat이 쓴다 | `BE/member/app/api/ClientIpApi.java`, `BE/member/in/ClientIpResolver.java` | 개선 | [MB-D053](../member/decisions.md#1-확정-결정) ④ 결정(global 이동 또는 member 유지와 근거, RF-W02) | 확인 |
+| RF-F10 | 클라이언트 IP 판정의 공개 계약(`ClientIpApi`)을 member `in` 어댑터가 구현하고 chat이 쓴다 | `BE/member/app/api/ClientIpApi.java`, `BE/member/in/ClientIpResolver.java` | 개선 | [MB-D053](../member/decisions.md#1-확정-결정) ④ 결정(global 이동 또는 member 유지와 근거, RF-W02). 결정: member 유지([MB-D054](../member/decisions.md#1-확정-결정), 2026-12-20). 처리 결과는 아래 "RF-02 처리 결과" | 확인 |
 | RF-F11 | global `module.md` 3장 공개 API 표에 다른 모듈이 쓰는 `CommonErrorCode`(import 23개 파일)·`LoginSessionStoreUnavailableException`(20개 파일) 등이 없다. member `module.md`의 `app.api` 칸에 `MemberStatusLockApi`가 없다 | `docs/global/module.md` 3장, `docs/member/module.md` 패키지 표 `app.api` 행 | 개선 | 공개 API 표 갱신(RF-W02 완료 기준) | 확인 |
 | RF-F12 | 자동 종료·대사 주석과 BC-D064 (4)가 공용 스케줄러를 "Spring Boot 자동 구성"이라고 적지만, 실제로는 global이 `taskScheduler`를 직접 등록한다 | `BE/broadcast/in/BroadcastAutoEndScheduler.java`, `BE/global/scheduling/GlobalSchedulingConfig.java` | 개선 | 주석 정정. 결정 본문은 바꾸지 않고 상태·정정 기록([docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)) | 확인 |
 | RF-F13 | 코드 주석이 끝난 작업을 앞으로 할 일처럼 적는다("CH-BE-04가 처리·검증한다") | `BE/chat/app/ChatMessageRepository.java` 클래스 주석 | 개선 | 문구 정리(RF-W08에서 함께 해도 된다) | 확인 |
 | RF-F14 | streaming 내부에 UUID 정규화 함수가 3벌이다(반환형이 다름) | `BE/streaming/app/PublishAuthorizationService.java`, `PublishSignalService.java`, `StreamStartService.java` `canonicalUuid` | 개선 | 모듈 내부 정리(global 대상 아님) | 확인 |
 | RF-F15 | 실패 추적 클래스 두 개 | `BE/broadcast/app/MaintenanceFailureTracker.java`(대상별 백오프·포기), `BE/streaming/app/RepeatedFailureLog.java`(로그 양 제한) | 유지 | 책임이 달라 실제 중복이 아니다([RF-D005](decisions.md#1-확정-결정) (1)) | 확인 |
 | RF-F16 | comment `app` 포트가 Spring Data `Page`를 드러낸다(broadcast도 같다) | `BE/comment/app/CommentRepository.java` | 유지 | 두 모듈이 같은 방식이고 바꿔도 이득이 작다 | 추정 |
+
+**RF-02 처리 결과**(Issue #217, 2026-12-20). 유형: 경계 강화·공통화·모듈 내부 개선·문서 정비·유지. 테스트 ID와 실행 결과는 각 test-spec과
+[regression-log.md](regression-log.md) 1장이다.
+
+| ID | 유형 | 처리 |
+| --- | --- | --- |
+| RF-F01 | 경계 강화 | streaming·comment 공개 API 규칙(chat 규칙은 이미 `chat.app.api` 기준이라 그대로 둔다), 모든 모듈의 계층 방향 규칙([G-D025](../policy.md#3-공통-결정-이력)), `in`의 영속 저장소 Port 참조 금지(책임으로 판정: 구현체가 `out`에서 DB에 접근하는 Port 11개), `comment.in`의 상태 변경 금지를 더했다. 기존 broadcast 규칙과 fixture는 그대로 둔다(GL-T019). 한계: DB가 아닌 저장소(Redis)에 있는 업무 상태 Port(`LoginSessionStore`·`OtpChallengeStore` 등)는 영속 Port 판정에 들지 않아 `in`이 직접 써도 잡지 못한다. 2026-12-20 기준 그런 사용은 0건이고, 사용이 생기면 검사 확대를 검토한다([G-D025](../policy.md#3-공통-결정-이력) (2)와 같은 방식, S7 뒤 사용자 Q1=a) |
+| RF-F02 | 공통화 | global `paging.PageArgs`로 합쳤다. broadcast·comment 응답은 그대로이고 관리자 회원 목록 detail 문구만 같은 문구로 바뀌었다(GL-T025) |
+| RF-F03 | 유지 | API 계약(OpenAPI 스키마 이름·필드)을 바꾸지 않으려고 페이지 응답 record 4개를 그대로 둔다. RF-W05 스냅샷 기준은 바뀌지 않는다 |
+| RF-F04 | 공통화 | global `error.ProblemResponses`를 공개하고 지역 처리기 5곳과 global 처리기가 쓴다. 응답 필드·값·순서는 바꾸기 전과 같다(GL-T026) |
+| RF-F05 | 유지 | 분류 때 판단 그대로(책임이 작고 스크립트 경로가 모듈 소유) |
+| RF-F06 | 유지 | 운영 Redis 키(`ratelimit:`)를 바꾸지 않는다. 바꾸면 운영 키 이전이 필요하고 얻는 것은 이름 정리뿐이다 |
+| RF-F07 | 문서 정비 | 예외 이름은 503 매핑 계약 때문에 유지하고, Javadoc과 global 공개 API 표에 실제 쓰임(member 인증용 Redis 저장소 전체)을 적었다 |
+| RF-F08 | 모듈 내부 개선 | broadcast 대사 실행기에 종료 대기 5초를 더했다(streaming·chat과 같음, BC-T069) |
+| RF-F09 | 경계 강화 | 순서 숫자는 각 모듈에 두고, 체인 순서·대표 경로 매칭 회귀 테스트를 더했다(GL-T027). global 순서 상수는 두지 않는다 |
+| RF-F10 | 유지 | member에 둔다([MB-D054](../member/decisions.md#1-확정-결정)) |
+| RF-F11 | 문서 정비 | global `module.md` 3장에 빠진 공개 타입(`CommonErrorCode`·`LoginSessionStoreUnavailableException`·`LoginSessionStatus`·`AccessTokenExpiry`·OpenAPI 스킴 상수, 새 `ProblemResponses`·`PageArgs`)과 member `app.api`의 `MemberStatusLockApi`를 적고, 병합 전 표기를 고쳤다 |
+| RF-F12 | 문서 정비 | 자동 종료·대사 주석(broadcast·streaming)과 BC-T069를 고치고 BC-D064 사실 정정을 broadcast `decisions.md` 3장에 적었다(결정 본문 유지) |
+| RF-F13 | 문서 정비 | 주석을 현재 동작(저장소 구현이 충돌 예외로 바꾸고 롤백 대상, CH-D022 (3))으로 고쳤다. RF-W08로 넘기지 않았다 |
+| RF-F14 | 모듈 내부 개선 | streaming `app.ConnectionIds` 하나로 합쳤다. 허용·거부 조건과 정규화 결과는 같다(ST-T061) |
+| RF-F15 | 유지 | 분류 때 판단 그대로(책임이 다르다) |
+| RF-F16 | 유지 | 분류 때 판단 그대로 |
 
 ### 2.2 RF-03 Member·Broadcast 정합성·보안
 

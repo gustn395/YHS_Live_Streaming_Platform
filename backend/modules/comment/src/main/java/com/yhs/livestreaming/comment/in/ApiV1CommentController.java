@@ -11,6 +11,7 @@ import com.yhs.livestreaming.comment.in.dto.CommentResponse;
 import com.yhs.livestreaming.comment.in.dto.CommentUpdateRequest;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.CurrentMember;
+import com.yhs.livestreaming.global.error.ProblemResponses;
 import jakarta.validation.Valid;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
@@ -81,9 +82,7 @@ public class ApiV1CommentController implements ApiV1CommentSpec {
     @ExceptionHandler(OptimisticLockingFailureException.class)
     public ResponseEntity<ProblemDetail> handleChangeConflict(OptimisticLockingFailureException ex) {
         CommentErrorCode error = CommentErrorCode.COMMENT_CHANGE_CONFLICT;
-        ProblemDetail body = ProblemDetail.forStatusAndDetail(error.status(), error.detail());
-        body.setProperty("code", error.code());
-        return ResponseEntity.status(error.status()).body(body);
+        return ProblemResponses.of(error, error.detail());
     }
 
     @ExceptionHandler(InvalidCommentContentException.class)

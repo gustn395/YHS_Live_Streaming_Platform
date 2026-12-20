@@ -9,6 +9,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.Dependency;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
@@ -19,7 +21,9 @@ import com.yhs.livestreaming.architecture.fixture.AllowedBroadcastConsumer;
 import com.yhs.livestreaming.architecture.fixture.AllowedChatConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenBroadcastConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenChatConsumer;
+import com.yhs.livestreaming.architecture.fixture.ForbiddenCommentConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenMemberConsumer;
+import com.yhs.livestreaming.architecture.fixture.ForbiddenStreamingConsumer;
 import com.yhs.livestreaming.broadcast.app.BroadcastRepository;
 import com.yhs.livestreaming.broadcast.app.BroadcastService;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastDeletedEvent;
@@ -30,9 +34,26 @@ import com.yhs.livestreaming.broadcast.domain.BroadcastStatus;
 import com.yhs.livestreaming.broadcast.in.archfixture.ReadingEntry;
 import com.yhs.livestreaming.broadcast.in.archfixture.RepositoryAccessingEntry;
 import com.yhs.livestreaming.broadcast.in.archfixture.StateChangingEntry;
+import com.yhs.livestreaming.broadcast.out.BroadcastRepositoryAdapter;
 import com.yhs.livestreaming.chat.app.api.archfixture.PublicChatContract;
 import com.yhs.livestreaming.chat.domain.ChatMessage;
+import com.yhs.livestreaming.comment.app.CommentDetail;
+import com.yhs.livestreaming.comment.app.archfixture.InAccessingService;
+import com.yhs.livestreaming.comment.app.archfixture.OutAccessingService;
 import com.yhs.livestreaming.comment.domain.Comment;
+import com.yhs.livestreaming.comment.domain.archfixture.AppAccessingDomain;
+import com.yhs.livestreaming.comment.in.archfixture.CommentEditingEntry;
+import com.yhs.livestreaming.comment.in.archfixture.CommentReadingEntry;
+import com.yhs.livestreaming.comment.in.archfixture.OutAccessingEntry;
+import com.yhs.livestreaming.comment.in.dto.CommentResponse;
+import com.yhs.livestreaming.comment.out.CommentRepositoryAdapter;
+import com.yhs.livestreaming.member.app.limit.RequestRateLimiter;
+import com.yhs.livestreaming.member.app.profile.MemberStatusLockStore;
+import com.yhs.livestreaming.member.in.archfixture.RateLimiterUsingEntry;
+import com.yhs.livestreaming.member.in.archfixture.StatusLockAccessingEntry;
+import com.yhs.livestreaming.member.out.MemberStatusLockStoreAdapter;
+import com.yhs.livestreaming.member.out.redis.RedisRequestRateLimiter;
+import com.yhs.livestreaming.streaming.domain.StreamSession;
 import com.yhs.livestreaming.global.archfixture.ForbiddenGlobalDependency;
 import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
@@ -42,6 +63,7 @@ import com.yhs.livestreaming.member.domain.AccountStatus;
 import com.yhs.livestreaming.member.domain.Member;
 import com.yhs.livestreaming.streaming.app.StreamStopService;
 import com.yhs.livestreaming.streaming.archfixture.CyclicStreamingSide;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -107,6 +129,75 @@ class ModuleBoundaryTest {
             .orShould().callMethodWhere(CHANGES_BROADCAST_STATE)
             .as("broadcast.in은 저장소에 직접 접근하거나 Broadcast 상태를 직접 바꾸지 않는다(BC-D072)");
 
+    /** comment·streaming 밖의 코드는 각 모듈의 공개 패키지만 참조한다(G-D015, RF-02). 지금은 두 모듈 모두 공개 계약이 없다. */
+    static final ArchRule ONLY_STREAMING_PUBLIC_API = noClasses()
+            .that().resideOutsideOfPackage(BASE + ".streaming..")
+            .should().dependOnClassesThat(resideInAPackage(BASE + ".streaming..")
+                    .and(not(resideInAPackage(BASE + ".streaming.app.api.."))))
+            .as("streaming 밖의 코드는 streaming.app.api 패키지만 참조한다(G-D015)");
+
+    static final ArchRule ONLY_COMMENT_PUBLIC_API = noClasses()
+            .that().resideOutsideOfPackage(BASE + ".comment..")
+            .should().dependOnClassesThat(resideInAPackage(BASE + ".comment..")
+                    .and(not(resideInAPackage(BASE + ".comment.app.api.."))))
+            .as("comment 밖의 코드는 comment.app.api 패키지만 참조한다(G-D015)");
+
+    /** G-D025 (1): 계층 의존 방향. 다른 모듈 참조는 공개 API 규칙이 따로 막는다. */
+    static final ArchRule IN_DOES_NOT_USE_OUT = noClasses()
+            .that().resideInAPackage(BASE + ".*.in..")
+            .should().dependOnClassesThat().resideInAPackage(BASE + ".*.out..")
+            .as("in은 out을 참조하지 않는다(G-D025)");
+
+    static final ArchRule APP_DOES_NOT_USE_IN_OR_OUT = noClasses()
+            .that().resideInAPackage(BASE + ".*.app..")
+            .should().dependOnClassesThat().resideInAnyPackage(BASE + ".*.in..", BASE + ".*.out..")
+            .as("app은 in·out을 참조하지 않는다(G-D025)");
+
+    static final ArchRule DOMAIN_IS_INNERMOST = noClasses()
+            .that().resideInAPackage(BASE + ".*.domain..")
+            .should().dependOnClassesThat().resideInAnyPackage(BASE + ".*.app..", BASE + ".*.in..", BASE + ".*.out..")
+            .as("domain은 app·in·out을 참조하지 않는다(G-D025)");
+
+    /**
+     * 영속 저장소 Port(RF-02 ④): app 패키지의 인터페이스 가운데 out 구현체가 DB에 접근하는 것. 이름이 아니라 구현체의 책임으로
+     * 판정한다(이름에 Repository가 없는 MemberStatusLockStore도 포함). Redis·SMTP·STOMP 등 DB가 아닌 Port는 대상이 아니다.
+     */
+    static final DescribedPredicate<JavaClass> PERSISTENCE_PORT = DescribedPredicate.describe(
+            "영속 저장소 Port(out 구현체가 DB에 접근하는 app 인터페이스)",
+            type -> type.isInterface() && resideInAPackage(BASE + ".*.app..").test(type)
+                    && type.getAllSubclasses().stream().anyMatch(ModuleBoundaryTest::isDatabaseAdapter));
+
+    /** DB 접근 타입: Spring Data Repository(모든 *JpaRepository), JPA EntityManager, JDBC. */
+    private static final List<String> DATABASE_ACCESS_TYPES = List.of(
+            "org.springframework.data.repository.Repository", "jakarta.persistence.EntityManager",
+            "org.springframework.jdbc.core.JdbcOperations", "org.springframework.jdbc.core.simple.JdbcClient");
+
+    private static boolean isDatabaseAdapter(JavaClass type) {
+        return resideInAPackage(BASE + ".*.out..").test(type) && type.getDirectDependenciesFromSelf().stream()
+                .map(Dependency::getTargetClass)
+                .anyMatch(target -> DATABASE_ACCESS_TYPES.stream().anyMatch(target::isAssignableTo));
+    }
+
+    /** G-D025 (2)·BC-D072 (5) 형식: 진입 계층은 영속 저장소 Port를 직접 쓰지 않고 같은 모듈 app 서비스를 거친다. */
+    static final ArchRule ENTRY_DOES_NOT_USE_PERSISTENCE_PORTS = noClasses()
+            .that().resideInAPackage(BASE + ".*.in..")
+            .should().dependOnClassesThat(PERSISTENCE_PORT)
+            .as("in은 영속 저장소 Port에 직접 접근하지 않는다(G-D025, BC-D072)");
+
+    /** Comment Entity의 상태를 바꾸는 메서드(생성 포함). Comment에 상태 변경 메서드를 더하면 이 집합도 함께 고친다. */
+    private static final Set<String> COMMENT_STATE_CHANGING_METHODS = Set.of("create", "edit", "softDelete");
+
+    private static final DescribedPredicate<JavaMethodCall> CHANGES_COMMENT_STATE = DescribedPredicate.describe(
+            "Comment 상태 변경 메서드 " + COMMENT_STATE_CHANGING_METHODS,
+            call -> call.getTargetOwner().isAssignableTo(Comment.class)
+                    && COMMENT_STATE_CHANGING_METHODS.contains(call.getName()));
+
+    /** G-D025 (2): comment.in은 Comment를 읽기만 하고 상태를 직접 바꾸지 않는다(BC-D072 (5)와 같은 형식, RF-02 ④ Q1=c). */
+    static final ArchRule COMMENT_ENTRY_DOES_NOT_CHANGE_STATE = noClasses()
+            .that().resideInAPackage(BASE + ".comment.in..")
+            .should().callMethodWhere(CHANGES_COMMENT_STATE)
+            .as("comment.in은 Comment 상태를 직접 바꾸지 않는다(G-D025, BC-D072)");
+
     /** global은 도메인 모듈을 참조하지 않는다(G-D001). */
     static final ArchRule GLOBAL_DOES_NOT_DEPEND_ON_DOMAINS = noClasses()
             .that().resideInAPackage(BASE + ".global..")
@@ -164,6 +255,12 @@ class ModuleBoundaryTest {
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ChatMessage.class)).isTrue(); // CH-T037 chat 운영 코드
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ForbiddenChatConsumer.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(Comment.class)).isTrue(); // CM-T030 comment 운영 코드
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(StreamSession.class)).isTrue(); // RF-02 streaming 규칙 대상
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(CommentRepositoryAdapter.class)).isTrue(); // 계층 규칙 대상
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(ForbiddenStreamingConsumer.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(CommentEditingEntry.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(OutAccessingEntry.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(StatusLockAccessingEntry.class)).isFalse();
     }
 
     @Test
@@ -280,6 +377,104 @@ class ModuleBoundaryTest {
                 .hasMessageContaining(CyclicStreamingSide.class.getName())
                 .hasMessageContaining(CyclicBroadcastSide.class.getName());
         assertThatCode(() -> MODULES_ARE_FREE_OF_CYCLES.check(oneWay)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void otherModulesUseOnlyTheStreamingAndCommentPublicApi() { // RF-02(G-D015)
+        ONLY_STREAMING_PUBLIC_API.check(PRODUCTION);
+        ONLY_COMMENT_PUBLIC_API.check(PRODUCTION);
+    }
+
+    @Test
+    void ruleCatchesAReferenceToStreamingOrCommentInternals() {
+        JavaClasses streaming = new ClassFileImporter()
+                .importClasses(ForbiddenStreamingConsumer.class, StreamSession.class);
+        JavaClasses comment = new ClassFileImporter().importClasses(ForbiddenCommentConsumer.class, Comment.class);
+        JavaClasses outside = new ClassFileImporter()
+                .importClasses(AllowedBroadcastConsumer.class, BroadcastDeletedEvent.class);
+
+        assertThatThrownBy(() -> ONLY_STREAMING_PUBLIC_API.check(streaming)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(ForbiddenStreamingConsumer.class.getName());
+        assertThatThrownBy(() -> ONLY_COMMENT_PUBLIC_API.check(comment)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(ForbiddenCommentConsumer.class.getName());
+        assertThatCode(() -> ONLY_STREAMING_PUBLIC_API.check(outside)).doesNotThrowAnyException();
+        assertThatCode(() -> ONLY_COMMENT_PUBLIC_API.check(outside)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void layersDependInwardOnly() { // G-D025 (1)
+        IN_DOES_NOT_USE_OUT.check(PRODUCTION);
+        APP_DOES_NOT_USE_IN_OR_OUT.check(PRODUCTION);
+        DOMAIN_IS_INNERMOST.check(PRODUCTION);
+    }
+
+    @Test
+    void layerRulesCatchOutwardDependencies() {
+        JavaClasses inToOut = new ClassFileImporter()
+                .importClasses(OutAccessingEntry.class, CommentRepositoryAdapter.class);
+        JavaClasses appToOut = new ClassFileImporter()
+                .importClasses(OutAccessingService.class, CommentRepositoryAdapter.class);
+        JavaClasses appToIn = new ClassFileImporter().importClasses(InAccessingService.class, CommentResponse.class);
+        JavaClasses domainToApp = new ClassFileImporter().importClasses(AppAccessingDomain.class, CommentDetail.class);
+        JavaClasses inReadsSameModuleDomain = new ClassFileImporter() // G-D025 (2): 같은 모듈 in → domain 읽기는 허용
+                .importClasses(CommentReadingEntry.class, Comment.class, ReadingEntry.class, Broadcast.class,
+                        BroadcastStatus.class, BroadcastService.class);
+
+        assertThatThrownBy(() -> IN_DOES_NOT_USE_OUT.check(inToOut)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(OutAccessingEntry.class.getName());
+        assertThatThrownBy(() -> APP_DOES_NOT_USE_IN_OR_OUT.check(appToOut)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(OutAccessingService.class.getName());
+        assertThatThrownBy(() -> APP_DOES_NOT_USE_IN_OR_OUT.check(appToIn)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(InAccessingService.class.getName());
+        assertThatThrownBy(() -> DOMAIN_IS_INNERMOST.check(domainToApp)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(AppAccessingDomain.class.getName());
+        assertThatCode(() -> IN_DOES_NOT_USE_OUT.check(inReadsSameModuleDomain)).doesNotThrowAnyException();
+        assertThatCode(() -> DOMAIN_IS_INNERMOST.check(inReadsSameModuleDomain)).doesNotThrowAnyException();
+        assertThatCode(() -> ENTRY_DOES_NOT_USE_PERSISTENCE_PORTS.check(inReadsSameModuleDomain))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> COMMENT_ENTRY_DOES_NOT_CHANGE_STATE.check(inReadsSameModuleDomain))
+                .doesNotThrowAnyException();
+    }
+
+    /** RF-02 ④ 조건: 영속 저장소 Port 판정은 현재 확인된 11개를 모두 찾고, DB가 아닌 Port는 넣지 않는다. */
+    @Test
+    void persistencePortPredicateFindsExactlyTheDatabasePorts() {
+        Set<String> found = PRODUCTION.stream().filter(PERSISTENCE_PORT).map(JavaClass::getSimpleName)
+                .collect(java.util.stream.Collectors.toSet());
+
+        org.assertj.core.api.Assertions.assertThat(found).containsExactlyInAnyOrder(
+                "MemberRepository", "GoogleAccountRepository", "WithdrawalRepository", "AdminMemberChangeRepository",
+                "AdminMemberQueryRepository", "MemberStatusLockStore", "ExpiredPendingMemberStore",
+                "BroadcastRepository", "StreamSessionRepository", "ChatMessageRepository", "CommentRepository");
+        org.assertj.core.api.Assertions.assertThat(found).doesNotContain( // in이 정상적으로 쓰는 DB 밖 Port 포함
+                "RequestRateLimiter", "OAuthStateStore", "ChatBroadcastNoticePublisher", "LoginSessionStore",
+                "OtpChallengeStore", "ChatPresenceStore", "MediaSessionReader", "OtpMailSender");
+    }
+
+    @Test
+    void entryDoesNotUsePersistencePorts() { // G-D025 (2), BC-D072 (5)
+        ENTRY_DOES_NOT_USE_PERSISTENCE_PORTS.check(PRODUCTION);
+        COMMENT_ENTRY_DOES_NOT_CHANGE_STATE.check(PRODUCTION);
+    }
+
+    @Test
+    void ruleCatchesEntryUsingPersistencePortsOrChangingComment() {
+        JavaClasses broadcastPort = new ClassFileImporter().importClasses(RepositoryAccessingEntry.class,
+                BroadcastRepository.class, BroadcastRepositoryAdapter.class);
+        JavaClasses statusLockPort = new ClassFileImporter().importClasses(StatusLockAccessingEntry.class,
+                MemberStatusLockStore.class, MemberStatusLockStoreAdapter.class);
+        JavaClasses redisPort = new ClassFileImporter().importClasses(RateLimiterUsingEntry.class,
+                RequestRateLimiter.class, RedisRequestRateLimiter.class);
+        JavaClasses commentEditing = new ClassFileImporter().importClasses(CommentEditingEntry.class, Comment.class);
+
+        assertThatThrownBy(() -> ENTRY_DOES_NOT_USE_PERSISTENCE_PORTS.check(broadcastPort))
+                .isInstanceOf(AssertionError.class).hasMessageContaining(RepositoryAccessingEntry.class.getName());
+        assertThatThrownBy(() -> ENTRY_DOES_NOT_USE_PERSISTENCE_PORTS.check(statusLockPort))
+                .isInstanceOf(AssertionError.class).hasMessageContaining(StatusLockAccessingEntry.class.getName());
+        assertThatCode(() -> ENTRY_DOES_NOT_USE_PERSISTENCE_PORTS.check(redisPort)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> COMMENT_ENTRY_DOES_NOT_CHANGE_STATE.check(commentEditing))
+                .isInstanceOf(AssertionError.class).hasMessageContaining(CommentEditingEntry.class.getName())
+                .hasMessageContaining("edit(");
     }
 
     @Test

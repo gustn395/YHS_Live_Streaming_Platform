@@ -153,7 +153,7 @@ backend/
 | `domain` | 엔티티, 값 객체, 도메인 규칙. 프레임워크 의존 최소화 |
 | `out` | 나가는 어댑터: JPA/MyBatis Repository, Redis, MediaMTX·결제·S3 클라이언트 |
 
-- 의존 방향: `in → app → domain`, `out → app(포트 구현)·domain`. `app`은 `out`을 직접 참조하지 않고 포트 인터페이스로만 쓴다.
+- 의존 방향: `in → app → domain`, `out → app(포트 구현)·domain`. `app`은 `out`을 직접 참조하지 않고 포트 인터페이스로만 쓴다. 같은 모듈의 `in`은 `domain`(엔티티 읽기·Enum·값 객체·도메인 예외)을 직접 참조할 수 있다. 계층 자동 검사는 [G-D025](../docs/policy.md#3-공통-결정-이력)를 따른다.
 - 다른 도메인은 그 도메인의 `app` 공개 API로만 호출한다. 다른 도메인의 `domain`·`out`을 직접 참조하지 않는다. 공개 패키지와 자동 검사(ArchUnit)는 [G-D015](../docs/policy.md#3-공통-결정-이력)를 따른다(member는 `member.app.api`).
 - 계층 패키지(`in/app/domain/out`)는 미리 만들지 않는다(Q2). 그 계층의 코드를 처음 넣을 때 만든다.
 
