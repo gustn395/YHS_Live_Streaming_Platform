@@ -10,7 +10,6 @@ import com.yhs.livestreaming.streaming.domain.StreamSessionStatus;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -142,7 +141,7 @@ public class StreamStartService {
 
     /** 연결 식별자 형식이 잘못됐으면 조회하지 않고 판정 불가다. */
     private PublishSessionState findOnMediaServer(StreamSession session) {
-        return canonicalUuid(session.getConnectionId()).map(media::findPublishSession).orElse(PublishSessionState.UNKNOWN);
+        return ConnectionIds.canonical(session.getConnectionId()).map(media::findPublishSession).orElse(PublishSessionState.UNKNOWN);
     }
 
     /** MediaMTX가 그 연결이 없다고 정상 응답(404)했는지. 장애로 조회하지 못했으면 503으로 거부한다(ST-D043). */
@@ -151,19 +150,6 @@ public class StreamStartService {
             throw rejected(StreamingErrorCode.MEDIA_SERVER_UNAVAILABLE);
         }
         return state == PublishSessionState.ABSENT;
-    }
-
-    /** 정규 UUID 문자열이면 그 값. */
-    static Optional<UUID> canonicalUuid(String value) {
-        if (value == null) {
-            return Optional.empty();
-        }
-        try {
-            UUID parsed = UUID.fromString(value);
-            return parsed.toString().equalsIgnoreCase(value) ? Optional.of(parsed) : Optional.empty();
-        } catch (IllegalArgumentException ex) {
-            return Optional.empty();
-        }
     }
 
     private static BusinessException rejected(StreamingErrorCode error) {

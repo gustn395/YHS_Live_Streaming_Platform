@@ -9,6 +9,7 @@ import com.yhs.livestreaming.global.auth.AuthenticatedMember;
 import com.yhs.livestreaming.global.auth.CurrentMember;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
+import com.yhs.livestreaming.global.error.ProblemResponses;
 import org.springframework.beans.propertyeditors.CustomNumberEditor;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -83,14 +84,11 @@ public class ApiV1ChatController implements ApiV1ChatSpec {
     /**
      * 숫자가 아니거나 범위를 넘는 경로·쿼리 값(예: {@code before=abc})은 범위 밖 값과 같은 400 {@code COMMON_INVALID_INPUT}이다(CH-D012
      * (2)). 전역 처리는 이 경우를 {@code COMMON_BAD_REQUEST}로 내므로 이 컨트롤러에서만 바꾼다(④ 설계 세부 Q1). 본문은 공통 형식(ProblemDetail
-     * + code, G-D003)이고 형제 컨트롤러의 지역 처리기와 같은 방식으로 만든다(global 내부 처리기는 공개 API가 아니다). detail에는 어느
+     * + code, G-D003)이고 global 공개 팩토리 {@code ProblemResponses}로 만든다(RF-02 F04). detail에는 어느
      * 값이 틀렸는지(파라미터 이름)만 담고 입력 값은 되돌려 쓰지 않는다.
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ProblemDetail> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
-        CommonErrorCode error = CommonErrorCode.INVALID_INPUT;
-        ProblemDetail body = ProblemDetail.forStatusAndDetail(error.status(), ex.getName() + " 값은 범위 안의 정수여야 합니다.");
-        body.setProperty("code", error.code());
-        return ResponseEntity.status(error.status()).body(body);
+        return ProblemResponses.of(CommonErrorCode.INVALID_INPUT, ex.getName() + " 값은 범위 안의 정수여야 합니다.");
     }
 }

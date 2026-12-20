@@ -131,7 +131,7 @@ public class StreamReconciliationService {
 
     private boolean correct(StreamSession session) {
         // 세션을 읽은 뒤 조회한다. 연결은 세션보다 먼저 생기므로, 세션이 있는데 연결이 없으면 이미 끝난 연결이다
-        Optional<UUID> connectionId = StreamStartService.canonicalUuid(session.getConnectionId());
+        Optional<UUID> connectionId = ConnectionIds.canonical(session.getConnectionId());
         if (connectionId.isEmpty()) {
             return true;
         }

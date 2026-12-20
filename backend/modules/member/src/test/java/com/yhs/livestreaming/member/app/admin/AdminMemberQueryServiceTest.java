@@ -61,6 +61,13 @@ class AdminMemberQueryServiceTest {
     }
 
     @Test
+    void pagingErrorUsesTheCommonPageArgsDetail() { // RF-02 F02: global PageArgs로 모아 다른 목록과 같은 문구(곱 한도 포함)
+        assertThatThrownBy(() -> service.search(new AdminMemberSearch(null, 101, null, null, null, null, null)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("페이지 번호는 0 이상, 크기는 1~100이고 번호×크기는 2147483647 이하여야 합니다.");
+    }
+
+    @Test
     void rejectsOutOfRangePagingAndSearchTerms() { // MB-T084
         assertInvalid(() -> service.search(new AdminMemberSearch(-1, null, null, null, null, null, null)));
         assertInvalid(() -> service.search(new AdminMemberSearch(null, 0, null, null, null, null, null)));

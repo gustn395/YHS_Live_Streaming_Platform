@@ -177,6 +177,39 @@ class BroadcastReconciliationRunnerTest {
                 .filter(thread -> thread.isAlive() && thread.getName().startsWith("broadcast-reconcile-")).count();
     }
 
+    /**
+     * RF-02 F08: 앱 종료 때 진행 중인 대사 한 번이 끝날 때까지(최대 5초) 기다린다. streaming·chat 실행기와 같은 종료 대기라, 뒤이어 닫히는
+     * DB 연결을 진행 중인 작업이 쓰지 않는다.
+     */
+    @Test
+    void stopWaitsForTheRunningStepToFinish() throws Exception {
+        CountDownLatch stepEntered = new CountDownLatch(1);
+        AtomicInteger finished = new AtomicInteger();
+        ReconciliationRun slow = new ReconciliationRun() {
+            @Override
+            public void step() {
+                stepEntered.countDown();
+                long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300);
+                while (System.nanoTime() < until) { // 인터럽트를 무시하는 진행 중 작업(외부 호출 지연)을 흉내 낸다
+                    Thread.onSpinWait();
+                }
+                finished.incrementAndGet();
+            }
+
+            @Override
+            public boolean isFinished() {
+                return false;
+            }
+        };
+        BroadcastReconciliationRunner runner = runner(Optional.of(slow));
+        runner.start();
+        assertThat(stepEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+        runner.stop();
+
+        assertThat(finished.get()).as("stop()이 진행 중인 작업이 끝난 뒤 돌아온다").isEqualTo(1);
+    }
+
     @Configuration(proxyBeanMethods = false)
     static class ServiceConfig {
         @Bean

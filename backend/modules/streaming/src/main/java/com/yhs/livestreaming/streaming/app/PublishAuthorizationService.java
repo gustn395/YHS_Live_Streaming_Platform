@@ -87,7 +87,7 @@ public class PublishAuthorizationService {
         }
         String connectionId = null;
         if (request.id() != null && !request.id().isBlank()) {
-            connectionId = canonicalUuid(request.id());
+            connectionId = ConnectionIds.canonical(request.id()).map(UUID::toString).orElse(null);
             if (connectionId == null) {
                 return MediaMtxAuthResult.DENIED_CONNECTION_ID;
             }
@@ -167,16 +167,5 @@ public class PublishAuthorizationService {
         byte[] a = (presented == null ? "" : presented).getBytes(StandardCharsets.UTF_8);
         byte[] b = expected.getBytes(StandardCharsets.UTF_8);
         return MessageDigest.isEqual(a, b) && presented != null;
-    }
-
-    /** 정규 UUID 표기(8-4-4-4-12 hex)일 때만 소문자 표기로 돌려준다. {@code UUID.fromString}은 짧은 구획도 받으므로 다시 비교한다. */
-    private static String canonicalUuid(String value) {
-        try {
-            UUID parsed = UUID.fromString(value);
-            String canonical = parsed.toString();
-            return canonical.equalsIgnoreCase(value) ? canonical : null;
-        } catch (IllegalArgumentException ex) {
-            return null;
-        }
     }
 }

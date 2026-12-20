@@ -41,7 +41,7 @@
 | `app.profile` | `MemberProfileService`, `MemberProfile`, `MemberQueryService`(공개 인터페이스 구현, package-private) | 내 정보 조회·닉네임 수정과 매 요청 상태 재확인([MB-D028](decisions.md#1-확정-결정)), 다른 모듈용 회원 조회 구현([MB-D029](decisions.md#1-확정-결정)) |
 | `app.cleanup` | `PendingMemberCleanupService`, `ExpiredPendingMemberStore`(포트), `MemberCleanupProperties`, `MemberCleanupConfig`, `CleanupResult` | 만료 PENDING 정리 배치([MB-D030](decisions.md#1-확정-결정)) |
 | `app.admin` | `AdminMemberChangeService`, `AdminMemberQueryService`, `AdminMemberChangeRepository`·`AdminMemberQueryRepository`(포트), `AdminMemberView`, `AdminMemberSearch`·`AdminMemberCriteria`·`AdminMemberPage`, `MemberAdminProperties`, `MemberAdminConfig` | 관리자 상태·역할 변경과 조회(MB-D036~D038). 아래 "관리자 회원 관리" |
-| `app.api` | `MemberQueryApi`, `MemberSummary`, `MemberAccountStatus`, `ClientIpApi` | 다른 모듈이 참조할 수 있는 유일한 member 패키지([G-D015](../policy.md#3-공통-결정-이력)) |
+| `app.api` | `MemberQueryApi`, `MemberSummary`, `MemberAccountStatus`, `MemberStatusLockApi`, `ClientIpApi` | 다른 모듈이 참조할 수 있는 유일한 member 패키지([G-D015](../policy.md#3-공통-결정-이력)) |
 | `app.password` | `DummyPasswordHash` | 없는 username·GOOGLE 로그인의 같은 비용 비교 |
 | `out` | `MemberJpaRepository`(+ `JpaSpecificationExecutor`, 관리 변경용 `set_config`·advisory lock·조건부 상태·역할 UPDATE), `AdminMemberChangeRepositoryAdapter`, `AdminMemberQueryRepositoryAdapter`, `MemberAdminActionJpaRepository`, `MemberRepositoryAdapter`, `OAuthAccountJpaRepository`, `GoogleAccountRepositoryAdapter`(트랜잭션 직접, provider·sub UNIQUE 충돌만 동시 가입으로 변환), `HibpPwnedPasswordsClient`, `HibpProperties`, `HibpClientConfig` | HIBP: 아래 "유출 비밀번호 검사". 저장: `saveAndFlush`로 즉시 INSERT하고, `uk_members_username`·`ux_members_local_email` 위반만 409로 바꾼다. 그 밖의 제약 위반은 제약 이름·SQLState만 WARN으로 남기고 원인 없는 `IllegalStateException`(500)으로 던진다(DB 상세에 든 개인정보를 응답·로그에 싣지 않으려고). 로그인용 `findByUsername`·`findById`, 조건부 UPDATE 2개(재해시: 기존 해시 조건, 활성화: PENDING·`created_at > now-24h` 조건, 둘 다 짧은 트랜잭션 하나) |
 | `out.redis` | `RedisLoginSessionStore`(+`LoginSessionVerifier` 구현), `RedisMemberAuthStateRevoker`, `RedisOtpChallengeStore`, `RedisOAuthStateStore`, `RedisLoginAttemptLimiter`, `RedisRequestRateLimiter`, `RedisCredentialChangeStore`, `RedisPasswordChangeAttemptLimiter`, `RedisPasswordResetTokenStore`, `RedisLuaScripts`, `RedisKeys` | 아래 "Redis 키·Lua". Redis 오류는 인증 흐름 503 `AUTH_SESSION_STORE_UNAVAILABLE`, 요청 제한 503 `COMMON_RATE_LIMIT_UNAVAILABLE` |
@@ -202,7 +202,7 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
 
 ### 회원 상태 공유 잠금 (broadcast BC-W12)
 
-- 결정: [MB-D049](decisions.md#1-확정-결정). Issue #90 작업 트리, Merge 전. 이 절은 구현 위치만 적는다.
+- 결정: [MB-D049](decisions.md#1-확정-결정). Issue #90(PR #92로 병합). 이 절은 구현 위치만 적는다.
 - app: 공개 계약 `app.api.MemberStatusLockApi`, 구현 `app.profile.MemberStatusLockService`(MANDATORY, `MemberAdminProperties.lockTimeout()` 사용, 상태 변환은 `MemberQueryService.toPublic` 재사용), 전용 포트 `app.profile.MemberStatusLockStore`(기존 `MemberRepository`는 바꾸지 않음).
 - out: `MemberStatusLockStoreAdapter`가 같은 트랜잭션에서 `current_setting('lock_timeout')` → `set_config(…, true)` → `select account_status from members where id = ? for share`(Entity 미적재) → 성공 시 이전 값 복원. 쿼리는 `MemberJpaRepository`의 `currentLockTimeout`·`findAccountStatusForShare`(기존 `setLocalLockTimeout` 재사용).
 - 테스트: `app.profile.MemberStatusLockPersistenceTest`(MB-T133·T134, 연결 풀 1개로 실패 뒤 설정 유출·실제 원인 체인 확인. MB-T135는 보조), MB-T135 실제 탈퇴 잠금 경로는 app `BroadcastMemberStatusRaceIntegrationTest`.
@@ -213,10 +213,10 @@ username·IP는 SHA-256 hex로 키에 쓴다. 원문이 키 목록에 남지 않
   - `findById(long)` → `Optional<MemberSummary>`
   - `findAllByIds(Collection<Long>)` → `List<MemberSummary>`: 최대 `MAX_BATCH_SIZE`(100)개(중복 포함, 넘으면 `IllegalArgumentException`), 빈 목록이면 조회 없이 빈 결과, 없는 ID는 빠지고 같은 ID는 한 번, 순서 보장 없음
   - `isActive(long)`: ACTIVE일 때만 참
-- `com.yhs.livestreaming.member.app.api.MemberStatusLockApi`(BC-W12 / Issue #90 작업 트리, Merge 전. 구현은 `app.profile.MemberStatusLockService`, `@Transactional(propagation = MANDATORY)`, [MB-D049](decisions.md#1-확정-결정)):
+- `com.yhs.livestreaming.member.app.api.MemberStatusLockApi`(BC-W12, Issue #90 PR #92로 병합. 구현은 `app.profile.MemberStatusLockService`, `@Transactional(propagation = MANDATORY)`, [MB-D049](decisions.md#1-확정-결정)):
   - `lockStatusForShare(long)` → `Optional<MemberAccountStatus>`: 호출자 쓰기 트랜잭션 안에서만(없으면 `IllegalTransactionStateException`) 회원 행 `FOR SHARE` 뒤 상태. 잠금은 호출자 트랜잭션 끝까지 유지. `lock_timeout`은 `member.admin.lock-timeout`, 성공하면 복원하고 실패하면 원래 예외를 그대로 던진다(잠금 대기 초과는 `CannotAcquireLockException`, 가장 깊은 원인 `PSQLException` SQLState 55P03. 같은 예외 타입에 교착 40P01·직렬화 실패 40001도 올 수 있어 호출자가 SQLState로 구분한다). `MemberQueryApi`와 별개이며 일반 조회에는 잠금이 없다.
 - `MemberSummary(memberId, nickname, role, accountStatus)`: role은 문자열(`AuthenticatedMember.role`과 같은 값, G-D006), accountStatus는 공개 enum `MemberAccountStatus`(PENDING·ACTIVE·DISABLED·WITHDRAWN, 탈퇴 회원은 nickname 고정값 "탈퇴한 회원", [MB-D045](decisions.md#1-확정-결정) ⑧). email·username은 없다.
-- `com.yhs.livestreaming.member.app.api.ClientIpApi`(Spring Bean, 구현은 `in.ClientIpResolver`, [MB-D053](decisions.md#1-확정-결정), chat CH-W14·Issue #180):
+- `com.yhs.livestreaming.member.app.api.ClientIpApi`(Spring Bean, 구현은 `in.ClientIpResolver`, [MB-D053](decisions.md#1-확정-결정), chat CH-W14·Issue #180. member에 둔다: [MB-D054](decisions.md#1-확정-결정)):
   - `rateLimitSubject(String remoteAddress, List<String> forwardedForValues)` → `String`: IP별 제한에서 같은 클라이언트로 세는 단위(IPv4 주소, IPv6 /64). 회원 인증 API의 요청 제한과 같은 판정이다. 개인정보라 로그에 남기지 않는다.
 - 다른 모듈은 이 패키지만 참조한다. `app` 모듈 테스트 `ModuleBoundaryTest`(ArchUnit)가 검사한다([G-D015](../policy.md#3-공통-결정-이력)).
 

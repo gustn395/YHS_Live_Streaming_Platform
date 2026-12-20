@@ -63,7 +63,7 @@ public class PublishSignalService {
     @Transactional(propagation = Propagation.NEVER)
     public PublishSignalResult handle(PublishSignal signal) {
         boolean available = AVAILABLE.equals(signal.event());
-        String connectionId = canonicalUuid(signal.sourceId());
+        String connectionId = ConnectionIds.canonical(signal.sourceId()).map(UUID::toString).orElse(null);
         if (!available && !UNAVAILABLE.equals(signal.event())
                 || !WEBRTC_SOURCE.equals(signal.sourceType())
                 || connectionId == null
@@ -182,7 +182,7 @@ public class PublishSignalService {
             return new StartOutcome(result, false);
         }
         try {
-            boolean outage = StreamStartService.canonicalUuid(session.getConnectionId()).map(media::kick)
+            boolean outage = ConnectionIds.canonical(session.getConnectionId()).map(media::kick)
                     .filter(kicked -> kicked == MediaKickResult.RETRYABLE)
                     .isPresent();
             return new StartOutcome(result, outage);
@@ -204,18 +204,5 @@ public class PublishSignalService {
 
     /** 시작 신호 처리 결과와, 끝난 세션의 연결을 끊다가 미디어 서버 장애를 만났는지(대사의 연속 장애 판단용. Hook 응답에는 쓰지 않는다). */
     record StartOutcome(PublishSignalResult result, boolean kickOutage) {
-    }
-
-    /** 정규 UUID 표기일 때만 소문자로 돌려준다(저장 값과 같은 표기). {@code UUID.fromString}은 짧은 구획도 받으므로 다시 비교한다. */
-    private static String canonicalUuid(String value) {
-        if (value == null) {
-            return null;
-        }
-        try {
-            String canonical = UUID.fromString(value).toString();
-            return canonical.equalsIgnoreCase(value) ? canonical : null;
-        } catch (IllegalArgumentException ex) {
-            return null;
-        }
     }
 }

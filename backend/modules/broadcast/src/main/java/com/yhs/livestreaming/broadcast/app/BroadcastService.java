@@ -5,6 +5,7 @@ import com.yhs.livestreaming.broadcast.domain.Broadcast;
 import com.yhs.livestreaming.broadcast.domain.TransitionOutcome;
 import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
+import com.yhs.livestreaming.global.paging.PageArgs;
 import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
 import com.yhs.livestreaming.member.app.api.MemberStatusLockApi;
@@ -121,7 +122,7 @@ public class BroadcastService {
     /** 내 방송 한 페이지(BC-D025). page·size가 없으면 0·20이다. */
     @Transactional(readOnly = true)
     public Page<Broadcast> findMine(long ownerId, Integer page, Integer size) {
-        PageArgs args = PageArgs.of(page, size);
+        PageArgs args = PageArgs.of(page, size, DEFAULT_SIZE, MAX_SIZE);
         return broadcasts.findActiveByOwner(ownerId, args.page(), args.size());
     }
 
@@ -132,7 +133,7 @@ public class BroadcastService {
     @Transactional(readOnly = true)
     public Page<BroadcastDetail> findPublic(String keyword, Integer page, Integer size) {
         String normalized = normalizeKeyword(keyword);
-        PageArgs args = PageArgs.of(page, size);
+        PageArgs args = PageArgs.of(page, size, DEFAULT_SIZE, MAX_SIZE);
         Page<Broadcast> found = broadcasts.findPublic(normalized, args.page(), args.size());
         if (found.isEmpty()) {
             // 빈 페이지(마지막 페이지 뒤 포함)는 닉네임을 조회하지 않는다. 람다는 실행되지 않고 page·totalElements만 유지된다
@@ -165,21 +166,6 @@ public class BroadcastService {
                     "검색어는 1~" + MAX_KEYWORD_LENGTH + "자이고 제어 문자·보이지 않는 서식 문자를 쓸 수 없습니다.");
         }
         return stripped;
-    }
-
-    /** 페이지 인자(BC-D025·BC-D033): 없으면 0·20, page ≥ 0, size 1~100, page×size ≤ Integer.MAX_VALUE. */
-    private record PageArgs(int page, int size) {
-
-        static PageArgs of(Integer page, Integer size) {
-            int pageNumber = page == null ? 0 : page;
-            int pageSize = size == null ? DEFAULT_SIZE : size;
-            if (pageNumber < 0 || pageSize < 1 || pageSize > MAX_SIZE
-                    || (long) pageNumber * pageSize > Integer.MAX_VALUE) {
-                throw new BusinessException(CommonErrorCode.INVALID_INPUT,
-                        "페이지 번호는 0 이상, 크기는 1~" + MAX_SIZE + "이고 번호×크기는 " + Integer.MAX_VALUE + " 이하여야 합니다.");
-            }
-            return new PageArgs(pageNumber, pageSize);
-        }
     }
 
     /**

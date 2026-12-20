@@ -55,6 +55,10 @@
   `RuntimeException`도 잡는다. 테스트: global `ManageErrorDispatchMatcherTest`(내부 렌더링 허용·표지 없음·위조 표지·다른 대상·관리 밖 URI·비 ERROR
   불허)·`ManageErrorPageFilterTest`(표지 유효 범위·내부 렌더링 통과·재진입), app `ManageErrorDispatchIntegrationTest`(RANDOM_PORT, ERROR 디스패치
   기록 필터로 실제 디스패치 확인).
+- 모듈 공통화(RF-02, Issue #217): `paging.PageArgs`는 broadcast·comment·member(관리자 목록)가 따로 두던 페이지 인자 검증을 합친 것이다.
+  범위 밖 detail은 셋 모두 "페이지 번호는 0 이상, 크기는 1~{max}이고 번호×크기는 2147483647 이하여야 합니다."다(관리자 목록만 문구가
+  바뀌었다). `error.ProblemResponses`는 `GlobalExceptionHandler`와 모듈의 지역 처리기 5곳(broadcast·comment 409, comment 본문 거부,
+  member 새 비밀번호 거부, chat 타입 오류)이 같이 쓴다. 응답 필드·값·순서와 `application/problem+json`은 바꾸기 전과 같다.
 - 테스트: global 단위 테스트(외부 인프라 없음)와 app 통합 테스트. 건수는 [test-spec.md](test-spec.md) 2장이 원본이다. BE-02부터 app 통합 테스트는 Testcontainers PostgreSQL을 쓰므로 Docker가 필요하다(`testsupport.AppIntegrationTest`). 통합 테스트 전용 엔드포인트는 스캔 범위 밖 패키지 `testsupport`에 있다.
 
 ## 3. 공개 API
@@ -65,16 +69,21 @@
 | --- | --- |
 | `error.ErrorCode` | 모듈 오류 코드를 이 인터페이스의 enum으로 정의한다(`status()`, `code()`) |
 | `error.BusinessException` | `throw new BusinessException(errorCode, detail)` → 해당 상태의 ProblemDetail. detail에 민감 정보 금지 |
+| `error.CommonErrorCode` | 모듈이 같이 쓰는 공통 코드(`INVALID_INPUT`·`INTERNAL_ERROR`·`TOO_MANY_REQUESTS` 등, G-D003). 모듈 고유 오류는 모듈 enum으로 둔다 |
+| `error.ProblemResponses` | 모듈의 지역 `@ExceptionHandler`가 오류 응답을 만들 때 쓴다. `of(errorCode, detail)` → 상태·detail·`code`, `invalidInput(errors)` → 400 `COMMON_INVALID_INPUT` + `errors[]`(`field`·`message`). global 처리기와 같은 형식이다(RF-02 F04) |
+| `paging.PageArgs` | `PageArgs.of(page, size, defaultSize, maxSize)` → 검증한 0 기준 페이지 번호·크기. 없으면 0·기본 크기, 범위 밖(번호 < 0, 크기 1~max 밖, 번호×크기 > `Integer.MAX_VALUE`)은 400 `COMMON_INVALID_INPUT`. 기본·최대 크기는 모듈이 정한다(RF-02 F02) |
 | `security.PublicEndpointContributor` / `PublicEndpoint` | 인증 없이 열 경로를 Bean으로 등록한다. 등록하지 않은 경로는 인증 필요 |
 | `auth.AuthenticatedMember` / `@CurrentMember` | 컨트롤러 인자 `@CurrentMember AuthenticatedMember member`. 인증 주체가 없으면 401 |
-| `auth.LoginSessionVerifier` | member가 구현한다. 계약은 인터페이스 Javadoc과 G-D007 |
-| `openapi.OpenApiConfig.PROBLEM_DETAIL_SCHEMA` | API Spec의 오류 응답에서 참조할 스키마 이름 |
+| `auth.LoginSessionVerifier` / `LoginSessionStatus` | member가 구현한다. 결과는 `ACTIVE`만 통과다. 계약은 인터페이스 Javadoc과 G-D007 |
+| `auth.LoginSessionStoreUnavailableException` | member가 인증에 쓰는 Redis 저장소(세션·OTP·요청 제한·OAuth state 등)의 장애를 던지면 503(공개 경로는 G-D018). 메시지는 응답에 쓰지 않는다 |
+| `auth.AccessTokenExpiry` | 인증 결과 details. 검증한 Access Token 만료 시각만 담는다. 값이 없거나 타입이 다르면 쓰는 쪽이 실패로 처리한다(G-D023) |
+| `openapi.OpenApiConfig.PROBLEM_DETAIL_SCHEMA` / `ACCESS_TOKEN_COOKIE_SCHEME` / `CSRF_HEADER_SCHEME` | API Spec의 오류 응답 스키마 이름과 보안 스킴 이름(Access 쿠키, CSRF 헤더) |
 | `security.manage.ManagePaths` | 관리 화면(JSP) 경로 상수 `HOME`(`/manage`)과 `/manage/**` 판정. 관리 화면 Controller의 `@GetMapping` 경로에 쓴다([G-D021](../policy.md#3-공통-결정-이력)) |
 | `security.manage.ManageResult` | PRG 결과 코드 허용 목록. `fromCode(쿼리 값)`이 비어 있지 않을 때만 화면에 결과 문구를 보인다([BC-D035](../broadcast/decisions.md#1-확정-결정)) |
 | `persistence.BaseTimeEntity` | 엔티티가 상속하면 `created_at`·`updated_at`이 자동으로 채워진다. 테이블에 두 컬럼(TIMESTAMPTZ NOT NULL)을 둔다 |
 | `error.TooManyRequestsException` | `throw new TooManyRequestsException(errorCode, detail, retryAfter)` → 429 + `Retry-After` |
 | `auth.AuthCookieNames` | Access Token 쿠키 이름(`__Host-yhs_at`) |
-| `security.jwt.AccessTokenIssuer` | `issue(memberId, role, sessionId, sessionExpiresAt)` → `IssuedAccessToken(value, expiresAt)`. 만료는 15분과 세션 절대 만료 중 이른 쪽 |
+| `security.jwt.AccessTokenIssuer` | `issue(memberId, role, sessionId, sessionExpiresAt)` → `IssuedAccessToken(value, expiresAt)`(`toString()`은 값을 가린다). 만료는 15분과 세션 절대 만료 중 이른 쪽 |
 | `security.jwt.AccessTokenRoles` | `role` Claim 허용 값을 Bean으로 넘긴다(member가 `MemberRole`로 제공) |
 | `security.csrf.CsrfTokenRenewer` | 인증 상태가 바뀐 응답에서 `renew(request, response)`로 새 `XSRF-TOKEN`을 준다 |
 

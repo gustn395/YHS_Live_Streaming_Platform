@@ -202,6 +202,8 @@ class BroadcastMutationTransactionIntegrationTest {
 
         assertThat(failed.getResponse().getStatus()).isEqualTo(409);
         assertThat(failed.getResponse().getContentAsString()).contains("BROADCAST_CHANGE_CONFLICT");
+        assertThat(MediaType.parseMediaType(failed.getResponse().getContentType()))
+                .matches(type -> type.isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)); // RF-02 F04 형식 유지
         assertCommittedWinnerOnly(loser, winner);
     }
 

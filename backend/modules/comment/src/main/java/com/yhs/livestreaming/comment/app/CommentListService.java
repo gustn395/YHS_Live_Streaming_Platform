@@ -3,7 +3,7 @@ package com.yhs.livestreaming.comment.app;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi;
 import com.yhs.livestreaming.comment.domain.Comment;
 import com.yhs.livestreaming.global.error.BusinessException;
-import com.yhs.livestreaming.global.error.CommonErrorCode;
+import com.yhs.livestreaming.global.paging.PageArgs;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
 import com.yhs.livestreaming.member.app.api.MemberSummary;
 import java.util.Map;
@@ -44,7 +44,7 @@ public class CommentListService {
      */
     @Transactional(readOnly = true)
     public Page<CommentDetail> list(long broadcastId, Integer page, Integer size) {
-        PageArgs args = PageArgs.of(page, size);
+        PageArgs args = PageArgs.of(page, size, DEFAULT_SIZE, MAX_SIZE); // 페이지 인자(CM-D014)
         if (broadcasts.findStatus(broadcastId).isEmpty()) {
             throw new BusinessException(CommentErrorCode.BROADCAST_NOT_FOUND, CommentErrorCode.BROADCAST_NOT_FOUND.detail());
         }
@@ -66,21 +66,5 @@ public class CommentListService {
                     + ", authorId=" + comment.getAuthorId() + ", commentId=" + comment.getId());
         }
         return new CommentDetail(comment, nickname);
-    }
-
-    /** 페이지 인자(CM-D014): 없으면 0·20, page ≥ 0, size 1~100, page×size ≤ Integer.MAX_VALUE. */
-    private record PageArgs(int page, int size) {
-
-        static PageArgs of(Integer page, Integer size) {
-            int pageNumber = page == null ? 0 : page;
-            int pageSize = size == null ? DEFAULT_SIZE : size;
-            // int로 곱하면 오버플로한 값이 한도 안으로 보일 수 있어 long으로 바꾼 뒤 곱한다
-            if (pageNumber < 0 || pageSize < 1 || pageSize > MAX_SIZE
-                    || (long) pageNumber * pageSize > Integer.MAX_VALUE) {
-                throw new BusinessException(CommonErrorCode.INVALID_INPUT,
-                        "페이지 번호는 0 이상, 크기는 1~" + MAX_SIZE + "이고 번호×크기는 " + Integer.MAX_VALUE + " 이하여야 합니다.");
-            }
-            return new PageArgs(pageNumber, pageSize);
-        }
     }
 }

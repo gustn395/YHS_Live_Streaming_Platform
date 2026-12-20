@@ -123,7 +123,7 @@ public class StreamStopService {
     }
 
     private boolean kick(String connectionId) {
-        Optional<UUID> id = StreamStartService.canonicalUuid(connectionId);
+        Optional<UUID> id = ConnectionIds.canonical(connectionId);
         if (id.isEmpty()) {
             return false;
         }

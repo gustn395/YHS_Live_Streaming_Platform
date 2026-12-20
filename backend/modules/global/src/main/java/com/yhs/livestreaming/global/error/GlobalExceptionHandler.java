@@ -42,7 +42,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
-    private static final String CODE = "code";
+    private static final String CODE = ProblemResponses.CODE;
     private static final String AUTHENTICATION_REQUIRED = "인증이 필요합니다.";
     private static final String INTERNAL_ERROR_DETAIL = "서버 오류가 발생했습니다.";
 
@@ -157,10 +157,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     private static ProblemDetail invalidInput(List<Map<String, String>> errors) {
-        ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "요청 값이 올바르지 않습니다.");
-        body.setProperty(CODE, CommonErrorCode.INVALID_INPUT.code());
-        body.setProperty("errors", errors);
-        return body;
+        return ProblemResponses.invalidInput(errors).getBody();
     }
 
     private static Map<String, String> fieldError(String field, String message) {
@@ -195,12 +192,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     private static ResponseEntity<ProblemDetail> problem(ErrorCode errorCode, String detail) {
-        return ResponseEntity.status(errorCode.status()).body(problemBody(errorCode, detail));
+        return ProblemResponses.of(errorCode, detail);
     }
 
     private static ProblemDetail problemBody(ErrorCode errorCode, String detail) {
-        ProblemDetail body = ProblemDetail.forStatusAndDetail(errorCode.status(), detail);
-        body.setProperty(CODE, errorCode.code());
-        return body;
+        return ProblemResponses.body(errorCode, detail);
     }
 }
