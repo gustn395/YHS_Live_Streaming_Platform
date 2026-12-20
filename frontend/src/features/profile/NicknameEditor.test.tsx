@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,12 +8,14 @@ import { ApiError } from '../../shared/api/apiError';
 import { createFakeAuthBridge } from '../../test/fakeAuthBridge';
 import { AuthContext, type AuthContextValue } from '../auth/authContext';
 import { MESSAGES as SIGNUP_MESSAGES } from '../signup/signupValidation';
+import { MemberProfileContext, type MemberProfileContextValue } from './memberProfileContext';
 import { MemberProfileProvider } from './MemberProfileProvider';
 import { NicknameEditor } from './NicknameEditor';
 import { PROFILE_TEXT } from './profileText';
 import { useMemberProfile } from './useMemberProfile';
 
-// FE-T056(수정 흐름)·FE-T057(PATCH 오류 분류). 인증 상태는 세대 1, 회원 7로 고정한다.
+// FE-T056(수정 흐름)·FE-T057(PATCH 오류 분류)·FE-T119(예상 memberId 전송·불일치 처리, FE-D200). 인증 상태는 세대 1, 회원 7에서 시작한다.
+// 저장 중 로그아웃 뒤 늦은 성공 응답을 버리는 것은 AppLayout.test.tsx(FE-T059)가 본다.
 
 const ME = '*/api/v1/members/me';
 const PROBLEM = { 'Content-Type': 'application/problem+json' };
@@ -42,6 +44,21 @@ function SharedNickname() {
   return <p data-testid="shared">{profile?.nickname ?? '-'}</p>;
 }
 
+/** 인증된 상태의 인증 Context 값(세대·회원). */
+function authValue(principal: { epoch: number; memberId: number }, reportSessionEnd: AuthContextValue['reportSessionEnd']): AuthContextValue {
+  return {
+    state: { status: 'authenticated', epoch: principal.epoch, principal: { memberId: principal.memberId, role: 'USER' } },
+    retry: () => undefined,
+    completeLogin: () => false,
+    logout: async () => 'busy',
+    completeSignOutAll: () => false,
+    reportSessionEnd,
+  };
+}
+
+/** 늦게 끝나는 응답·Effect가 반영될 시간을 준다. */
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
 function setup(options: { recover?: AuthBridge['recoverSession']; lock?: NonNullable<AuthBridge['runWithAuthLock']> } = {}) {
   const counts = { get: 0, patch: 0, bodies: [] as unknown[] };
   server.use(
@@ -58,23 +75,52 @@ function setup(options: { recover?: AuthBridge['recoverSession']; lock?: NonNull
     }).bridge,
   );
   const reportSessionEnd = vi.fn(() => true);
-  const auth: AuthContextValue = {
-    state: { status: 'authenticated', epoch: 1, principal: { memberId: 7, role: 'USER' } },
-    retry: () => undefined,
-    completeLogin: () => false,
-    logout: async () => 'busy',
-    completeSignOutAll: () => false,
-    reportSessionEnd,
-  };
-  render(
-    <AuthContext value={auth}>
+  const auth = (epoch: number, memberId: number) => authValue({ epoch, memberId }, reportSessionEnd);
+  const ui = (value: AuthContextValue) => (
+    <AuthContext value={value}>
       <MemberProfileProvider client={client}>
         <SharedNickname />
         <NicknameEditor client={client} />
       </MemberProfileProvider>
+    </AuthContext>
+  );
+  const view = render(ui(auth(1, 7)));
+  /** 인증 상태만 바꾼다(다른 탭의 로그인 등으로 세대·회원이 바뀐 경우). */
+  const changeAuth = (epoch: number, memberId: number) => view.rerender(ui(auth(epoch, memberId)));
+  return { counts, reportSessionEnd, changeAuth, user: userEvent.setup() };
+}
+
+/**
+ * 프로필 Context를 고정해 화면 주체(세대 1·회원 7)와 지금 인증 주체가 다른 순간을 만든다.
+ * 실제 화면은 주체가 바뀌면 다시 그려지지만, 그 전에 실행된 제출도 보내지 않아야 한다(FE-T119 (2)).
+ */
+function setupStaleScreen(now: { epoch: number; memberId: number }) {
+  const counts = { patch: 0 };
+  server.use(
+    http.patch(ME, () => {
+      counts.patch += 1;
+      return HttpResponse.json(body('새이름'));
+    }),
+  );
+  const client = createApiClient();
+  client.attachAuthBridge(createFakeAuthBridge().bridge);
+  const reportSessionEnd = vi.fn(() => true);
+  const owner = { epoch: 1, memberId: 7 };
+  const profile: MemberProfileContextValue = {
+    status: 'ready',
+    profile: { ...body('테스터'), accountType: 'LOCAL', accountStatus: 'ACTIVE' },
+    owner,
+    retry: () => undefined,
+    replaceProfile: vi.fn(() => true),
+  };
+  render(
+    <AuthContext value={authValue(now, reportSessionEnd)}>
+      <MemberProfileContext value={profile}>
+        <NicknameEditor client={client} />
+      </MemberProfileContext>
     </AuthContext>,
   );
-  return { counts, reportSessionEnd, user: userEvent.setup() };
+  return { counts, reportSessionEnd, profile, user: userEvent.setup() };
 }
 
 function patchWith(counts: { patch: number; bodies: unknown[] }, respond: () => Response | Promise<Response>) {
@@ -93,6 +139,14 @@ const cancelButton = () => screen.getByRole('button', { name: PROFILE_TEXT.cance
 
 async function startEdit(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: PROFILE_TEXT.edit }));
+}
+
+/** 수정을 열고 새 값을 넣어 저장한다. */
+async function saveNew(user: ReturnType<typeof userEvent.setup>, value = '새이름') {
+  await startEdit(user);
+  await user.clear(input());
+  await user.type(input(), value);
+  await user.click(saveButton());
 }
 
 beforeEach(() => {
@@ -145,7 +199,8 @@ describe('닉네임 수정 흐름(FE-T056)', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByTestId('shared')).toHaveTextContent('새이름');
     expect(counts.patch).toBe(1);
-    expect(counts.bodies).toEqual([{ nickname: '새이름' }]);
+    // 화면 주체의 회원 ID를 싣고, 저장 직전에 /me를 다시 보내지 않는다(FE-T119 (1))
+    expect(counts.bodies).toEqual([{ nickname: '새이름', expectedMemberId: 7 }]);
     expect(counts.get).toBe(1);
   });
 
@@ -162,13 +217,6 @@ describe('닉네임 수정 흐름(FE-T056)', () => {
 });
 
 describe('PATCH 오류(FE-T057)', () => {
-  async function saveNew(user: ReturnType<typeof userEvent.setup>, value = '새이름') {
-    await startEdit(user);
-    await user.clear(input());
-    await user.type(input(), value);
-    await user.click(saveButton());
-  }
-
   it('400 필드 오류는 입력값을 유지하고 칸 옆에 서버 문구를 보인다', async () => {
     const { counts, user } = setup();
     patchWith(counts, () =>
@@ -199,7 +247,10 @@ describe('PATCH 오류(FE-T057)', () => {
     patchWith(counts, () => HttpResponse.json(body('새이름')));
     await user.click(saveButton());
     await waitFor(() => expect(screen.getByTestId('shared')).toHaveTextContent('새이름'));
-    expect(counts.bodies).toEqual([{ nickname: '새이름' }, { nickname: '새이름' }]);
+    expect(counts.bodies).toEqual([
+      { nickname: '새이름', expectedMemberId: 7 },
+      { nickname: '새이름', expectedMemberId: 7 },
+    ]);
   });
 
   it.each([
@@ -281,5 +332,73 @@ describe('PATCH 오류(FE-T057)', () => {
     await saveNew(user);
     await waitFor(() => expect(reportSessionEnd).toHaveBeenCalledWith(1, 'reauthRequired'));
     expect(screen.getByTestId('shared')).toHaveTextContent('테스터');
+    // 옛 Backend의 사후 탐지: 다른 회원의 닉네임이 이미 바뀌었을 수 있어 변경되지 않았다고 안내하지 않는다(FE-T119 (5))
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('예상 memberId 불일치(FE-T119)', () => {
+  const problem = (status: number, code?: string) => () =>
+    HttpResponse.json(code === undefined ? { status } : { status, code }, { status, headers: PROBLEM });
+
+  it.each([
+    ['회원은 같고 세대가 다르면', { epoch: 2, memberId: 7 }],
+    ['세대는 같고 회원이 다르면', { epoch: 1, memberId: 8 }],
+  ])('%s 보내지 않는다 (2)', async (_name, now) => {
+    const { counts, reportSessionEnd, profile, user } = setupStaleScreen(now);
+    await saveNew(user);
+    await settle();
+    expect(counts.patch).toBe(0);
+    expect(reportSessionEnd).not.toHaveBeenCalled();
+    expect(profile.replaceProfile).not.toHaveBeenCalled();
+  });
+
+  it('409 MEMBER_EXPECTED_MEMBER_MISMATCH면 시작 세대로 재인증 필요만 보고하고 안내·추가 요청이 없다 (3)', async () => {
+    const { counts, user, reportSessionEnd } = setup();
+    patchWith(counts, problem(409, 'MEMBER_EXPECTED_MEMBER_MISMATCH'));
+    await saveNew(user);
+    await waitFor(() => expect(reportSessionEnd).toHaveBeenCalledWith(1, 'reauthRequired'));
+    expect(reportSessionEnd).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('shared')).toHaveTextContent('테스터');
+    expect(counts.patch).toBe(1);
+    expect(counts.get).toBe(1);
+  });
+
+  it.each([
+    ['다른 코드의 409', problem(409, 'MEMBER_NICKNAME_CONFLICT')],
+    ['코드 없는 409', problem(409)],
+    ['같은 코드의 400', problem(400, 'MEMBER_EXPECTED_MEMBER_MISMATCH')],
+    ['같은 코드의 403', problem(403, 'MEMBER_EXPECTED_MEMBER_MISMATCH')],
+  ])('%s는 회원 불일치로 처리하지 않고 기존 흐름대로 저장하지 못했다고 안내한다 (4)', async (_name, respond) => {
+    const { counts, user, reportSessionEnd } = setup();
+    patchWith(counts, respond);
+    await saveNew(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent(PROFILE_TEXT.rejected);
+    expect(reportSessionEnd).not.toHaveBeenCalled();
+    expect(input()).toHaveValue('새이름');
+  });
+
+  it('저장 중 세대가 바뀌면 늦게 온 409로 재인증 보고·안내를 하지 않는다', async () => {
+    const { counts, user, reportSessionEnd, changeAuth } = setup();
+    const held = hold();
+    patchWith(counts, async () => {
+      await held.wait;
+      return problem(409, 'MEMBER_EXPECTED_MEMBER_MISMATCH')();
+    });
+    await saveNew(user);
+    // 요청이 대역 서버에 도착해 응답을 기다리는 중에 세대가 바뀐다
+    await waitFor(() => expect(counts.patch).toBe(1));
+    changeAuth(2, 7);
+    // 새 주체의 프로필을 다시 받아 편집기가 다시 그려졌고, 이전 요청은 아직 저장 중이다
+    await waitFor(() => expect(counts.get).toBe(2));
+    expect(await screen.findByRole('button', { name: PROFILE_TEXT.cancel })).toBeDisabled();
+    held.open();
+    // 완료 신호: 응답 처리 경로(catch → finally)가 끝나야 저장 중 상태가 풀려 취소가 다시 켜진다. 그 뒤에 부재를 단언한다.
+    // 전제: setup은 편집기에 key를 주지 않아 세대가 바뀌어도 편집기가 다시 만들어지지 않는다(ownerRef가 null이 아니어야 finally가 저장 중을 푼다)
+    await waitFor(() => expect(cancelButton()).toBeEnabled());
+    expect(counts.patch).toBe(1);
+    expect(reportSessionEnd).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

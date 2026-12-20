@@ -6,6 +6,7 @@ import { createFakeAuthBridge } from '../../test/fakeAuthBridge';
 import { fetchProfile, parseProfileResponse, updateNickname } from './memberProfileApi';
 
 // FE-T060(응답 계약): Backend MemberProfileResponse 8개 필드·열거값·계정 유형별 username(MB-D028, member module.md API 표).
+// FE-T119 (1): 닉네임 수정 본문의 expectedMemberId(FE-D200).
 
 const ME = '*/api/v1/members/me';
 const local = (overrides: Record<string, unknown> = {}) => ({
@@ -78,7 +79,7 @@ describe('fetchProfile·updateNickname', () => {
     expect(calls).toBe(0);
   });
 
-  it('수정은 닉네임만 담은 PATCH를 CSRF 헤더와 함께 보낸다', async () => {
+  it('수정은 닉네임과 예상 memberId를 담은 PATCH를 CSRF 헤더와 함께 보낸다(FE-T119 (1))', async () => {
     let seen: { body: unknown; csrf: string | null } | null = null;
     server.use(
       http.patch(ME, async ({ request }) => {
@@ -93,7 +94,7 @@ describe('fetchProfile·updateNickname', () => {
       type: 'profile',
       profile: local({ nickname: '새이름' }),
     });
-    expect(seen).toEqual({ body: { nickname: '새이름' }, csrf: 't1' });
+    expect(seen).toEqual({ body: { nickname: '새이름', expectedMemberId: 7 }, csrf: 't1' });
     expect(fake.stats.lockRuns).toBe(1); // 인증 쿠키 잠금 안에서 보낸다(FE-D061)
   });
 

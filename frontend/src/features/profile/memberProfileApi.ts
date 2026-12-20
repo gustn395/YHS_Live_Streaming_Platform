@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../shared/api/apiClient';
 import type { ApiFailure } from '../../shared/api/apiError';
+import { MEMBER_EXPECTED_MEMBER_MISMATCH } from '../../shared/api/authErrorCodes';
 
 /** Backend AccountType·AccountStatus 열거값(member MemberProfileResponse). */
 const ACCOUNT_TYPES = ['LOCAL', 'GOOGLE'] as const;
@@ -62,7 +63,7 @@ export const isAccountDisabled = (failure: ApiFailure): boolean =>
   failure.kind === 'http' && failure.status === 403 && failure.problem?.code === MEMBER_ACCOUNT_DISABLED;
 
 interface ProfileRequestOptions {
-  /** 요청을 시작한 인증 주체의 memberId. */
+  /** 요청을 시작한 인증 주체(수정은 화면이 확인한 회원)의 memberId. */
   expectedMemberId: number;
   signal?: AbortSignal;
 }
@@ -78,13 +79,30 @@ export function fetchProfile(client: ApiClient, { expectedMemberId, signal }: Pr
   );
 }
 
-/** 닉네임 수정(`PATCH /api/v1/members/me`). 본문은 닉네임 전체 값이다(FE-D058 (4)). CSRF는 공통 Client가 잠금 안에서 붙인다(FE-D061). */
+/**
+ * 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`: 화면이 확인한 회원과 요청의 인증 주체가 다르다고 서버가 확정해 거부했다(아무것도 바꾸지 않음, FE-D200 (2)).
+ * 상태와 코드가 모두 맞을 때만이다. 다른 409나 다른 상태의 같은 코드는 기존 흐름이다.
+ */
+export const isExpectedMemberMismatch = (failure: ApiFailure): boolean =>
+  failure.kind === 'http' && failure.status === 409 && failure.problem?.code === MEMBER_EXPECTED_MEMBER_MISMATCH;
+
+/**
+ * 닉네임 수정(`PATCH /api/v1/members/me`). 본문은 닉네임 전체 값(FE-D058 (4))과 화면이 확인한 회원 ID(`expectedMemberId`, FE-D200 (1))다.
+ * CSRF는 공통 Client가 잠금 안에서 붙인다(FE-D061). 응답 memberId 비교는 이 필드를 모르는 옛 Backend의 사후 탐지로 남는다(FE-D200 (3)).
+ */
 export function updateNickname(
   client: ApiClient,
   { nickname, expectedMemberId, signal }: ProfileRequestOptions & { nickname: string },
 ): Promise<ProfileResult> {
   return client.request(
-    { method: 'patch', path: '/v1/members/me', authScope: 'session', authCookieLock: true, data: { nickname }, ...(signal === undefined ? {} : { signal }) },
+    {
+      method: 'patch',
+      path: '/v1/members/me',
+      authScope: 'session',
+      authCookieLock: true,
+      data: { nickname, expectedMemberId },
+      ...(signal === undefined ? {} : { signal }),
+    },
     (data, status) => parseProfileResponse(data, status, expectedMemberId),
   );
 }
