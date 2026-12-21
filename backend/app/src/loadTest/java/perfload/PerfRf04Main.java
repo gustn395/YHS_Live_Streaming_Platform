@@ -44,6 +44,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.testcontainers.containers.GenericContainer;
 
@@ -152,9 +154,9 @@ public final class PerfRf04Main {
                     throw new IllegalArgumentException("알 수 없는 인자: " + arg);
                 }
             }
-            if (aggregate == null && !List.of("list", "concurrency", "refresh", "cleanup", "scheduler", "f52", "trgm")
-                    .contains(values.get("suite"))) {
-                throw new IllegalArgumentException("--suite=list|concurrency|refresh|cleanup|scheduler|f52|trgm가 필요하다");
+            if (aggregate == null && !List.of("list", "concurrency", "refresh", "cleanup", "scheduler", "f52", "trgm",
+                    "write").contains(values.get("suite"))) {
+                throw new IllegalArgumentException("--suite=list|concurrency|refresh|cleanup|scheduler|f52|trgm|write가 필요하다");
             }
             PerfServerMain.scenarioOptions(values.get("scenario"));
             List<Integer> levels = Arrays.stream(values.get("levels").split(",")).map(Integer::parseInt).toList();
@@ -204,6 +206,7 @@ public final class PerfRf04Main {
                     case "scheduler" -> schedulerSuite();
                     case "f52" -> f52Suite();
                     case "trgm" -> trgmSuite();
+                    case "write" -> writeSuite();
                     default -> throw new IllegalStateException(options.suite());
                 }
             }
@@ -389,6 +392,7 @@ public final class PerfRf04Main {
         try (Connection db = environment.connect(); Statement sql = db.createStatement()) {
             seedBroadcasts(sql, seedOwners(sql), distribution);
         }
+        dropAdoptedListIndex();
         vacuum("broadcasts");
         long pages = Math.max(1, (publicCount() + PAGE_SIZE - 1) / PAGE_SIZE);
         Map<String, String> cases = new LinkedHashMap<>();
@@ -408,17 +412,46 @@ public final class PerfRf04Main {
         int rounds = warmServer(cases);
         line("- 변형 전 서버 예열: 모든 경우를 " + rounds + "바퀴 요청(기록 안 함). 첫 변형이 JIT 예열 비용을 떠안지 않게 한다.");
         line("");
-        for (String variant : rotate(variantsOf(LIST_CANDIDATES), options.run())) {
+        HeapState clean = heapState("broadcasts");
+        line("- 읽기 측정을 모든 변형에서 끝낸 뒤 쓰기 비용을 따로 잰다. 변형마다 힙 상태가 처음과 같은지 확인한다: " + clean);
+        line("");
+        List<String> order = rotate(variantsOf(LIST_CANDIDATES), options.run());
+        for (String variant : order) {
             applyIndex(LIST_CANDIDATES, variant, "broadcasts");
+            checkIndexes(variant);
+            requireCleanHeap(variant, clean, heapState("broadcasts"));
             measureCases(variant, cases);
             explainCases(variant, cases, "broadcasts");
-            if (!variant.equals("none")) {
-                writeCost(variant, "broadcasts", indexName(variant));
-            }
             dropIndex(LIST_CANDIDATES, variant, "broadcasts");
         }
         if (options.dist().equals("E2")) {
-            trgmEstimate(searches);
+            trgmEstimate(searches, clean);
+        }
+        line("## 쓰기 비용 (읽기 측정 뒤)");
+        line("");
+        for (String variant : order) {
+            if (!variant.equals("none")) {
+                applyIndex(LIST_CANDIDATES, variant, "broadcasts");
+                writeCost(variant, "broadcasts", indexName(variant));
+                dropIndex(LIST_CANDIDATES, variant, "broadcasts");
+            }
+        }
+        if (options.dist().equals("E2")) {
+            trgmWriteCost();
+        }
+    }
+
+    /** ANALYZE로 pg_class의 relpages·relallvisible을 갱신한 뒤 읽는다(VACUUM은 하지 않는다). */
+    private HeapState heapState(String table) throws SQLException {
+        try (Connection db = environment.connect(); Statement sql = db.createStatement()) {
+            sql.execute("ANALYZE " + table);
+            try (ResultSet row = sql.executeQuery("SELECT relpages, relallvisible FROM pg_class WHERE relname = '"
+                    + table + "'")) {
+                if (!row.next()) {
+                    throw new IllegalStateException("pg_class에 테이블이 없다: " + table);
+                }
+                return new HeapState(row.getLong(1), row.getLong(2));
+            }
         }
     }
 
@@ -447,6 +480,28 @@ public final class PerfRf04Main {
 
     private static String indexName(String variant) {
         return "rf04_" + variant;
+    }
+
+    /**
+     * 채택한 공개 목록 인덱스(V20261221_1)를 측정 컨테이너에서만 지운다. 목록 후보·pg_trgm 묶음은 기준 변형 none을 "인덱스 없음"으로 두고 c2를
+     * 후보로 다시 만들어 비교하므로, 마이그레이션이 만든 같은 인덱스가 남으면 none과 c2가 같아진다. 동시 부하 묶음은 운영과 같게 둔다.
+     */
+    private void dropAdoptedListIndex() throws SQLException {
+        execute("DROP INDEX IF EXISTS ix_broadcasts_public_order");
+    }
+
+    private void checkIndexes(String variant) throws SQLException {
+        List<String> names = new ArrayList<>();
+        try (Connection db = environment.connect(); Statement sql = db.createStatement();
+             ResultSet rows = sql.executeQuery("SELECT indexname FROM pg_indexes WHERE tablename = 'broadcasts' "
+                     + "ORDER BY indexname")) {
+            while (rows.next()) {
+                names.add(rows.getString(1));
+            }
+        }
+        requireIndexes(variant, names);
+        line("- 인덱스 구성 " + variant + ": " + String.join(", ", names));
+        line("");
     }
 
     private void applyIndex(Map<String, String> candidates, String variant, String table) throws SQLException {
@@ -613,7 +668,7 @@ public final class PerfRf04Main {
     }
 
     /** RF-U03 판단 자료: pg_trgm GIN 인덱스의 검색 효과·크기·쓰기 비용(측정 컨테이너 안에서만, RF-D022 (6)). */
-    private void trgmEstimate(Map<String, String> searches) throws Exception {
+    private void trgmEstimate(Map<String, String> searches, HeapState clean) throws Exception {
         line("## pg_trgm 추정 (RF-U03 판단 자료, 측정 컨테이너 안에서만)");
         line("");
         for (String variant : rotate(List.of("none", "trgm"), options.run())) {
@@ -621,14 +676,96 @@ public final class PerfRf04Main {
                 execute("CREATE EXTENSION IF NOT EXISTS pg_trgm");
                 execute(TRGM_INDEX);
             }
-            execute("ANALYZE broadcasts");
+            checkIndexes(variant);
+            requireCleanHeap("trgm-" + variant, clean, heapState("broadcasts"));
             measureCases("trgm-" + variant, searches);
             explainCases("trgm-" + variant, searches, "broadcasts");
             if (variant.equals("trgm")) {
-                writeCost("trgm", "broadcasts", "rf04_trgm");
                 execute("DROP INDEX rf04_trgm");
                 execute("DROP EXTENSION pg_trgm");
             }
+        }
+    }
+
+    /** pg_trgm 쓰기 비용. 모든 읽기 측정 뒤에 잰다. */
+    private void trgmWriteCost() throws SQLException {
+        execute("CREATE EXTENSION IF NOT EXISTS pg_trgm");
+        execute(TRGM_INDEX);
+        writeCost("trgm", "broadcasts", "rf04_trgm");
+        execute("DROP INDEX rf04_trgm");
+        execute("DROP EXTENSION pg_trgm");
+    }
+
+    /**
+     * 전이 쓰기 비용(PR #224 리뷰 Q2, E2만): none·c2마다 같은 초기 데이터(시드 + 표식 READY {@value #WRITE_ROWS}행)에서 전이 UPDATE를
+     * 문장마다 한 트랜잭션(커밋 포함)으로 잰다. 바뀐 행 수와 최종 상태를 확인하고, 반복마다 표식 행을 지우고 VACUUM해 같은 상태로 돌린다.
+     * 실행 안의 {@value #WRITE_REPEATS}회는 중앙값 하나로 줄여 한 행만 남긴다. 직접 쓰기 비용만이고 VACUUM 등 이후 유지 비용은 재지 않는다.
+     */
+    private void writeSuite() throws Exception {
+        if (!options.dist().equals("E2")) {
+            throw new IllegalArgumentException("write 묶음은 --dist=E2만 받는다");
+        }
+        try (Connection db = environment.connect(); Statement sql = db.createStatement()) {
+            seedBroadcasts(sql, seedOwners(sql), BroadcastDistribution.of("E2"));
+        }
+        dropAdoptedListIndex();
+        vacuum("broadcasts");
+        line("## 전이 쓰기 비용 (E2, 표식 행 " + WRITE_ROWS + "건, 문장마다 한 트랜잭션, 반복 " + WRITE_REPEATS + "회 중앙값)");
+        line("");
+        line("- 변형 순서(교차): " + rotate(List.of("none", "c2"), options.run()));
+        line("- 직접 쓰기 비용(UPDATE + 커밋)만 잰다. VACUUM 등 이후 유지 비용은 포함하지 않는다.");
+        line("");
+        for (String variant : rotate(List.of("none", "c2"), options.run())) {
+            applyIndex(LIST_CANDIDATES, variant, "broadcasts");
+            checkIndexes(variant);
+            Map<String, List<Double>> times = new LinkedHashMap<>();
+            for (int i = 0; i < WRITE_REPEATS; i++) {
+                execute("INSERT INTO broadcasts (owner_id, title, description, stream_path_id, status, version, created_at, "
+                        + "updated_at) SELECT (SELECT min(id) FROM members), '" + WRITE_MARKER + "' || n, '', "
+                        + "md5('rf04t' || n || random()), 'READY', 0, now(), now() FROM generate_series(1, " + WRITE_ROWS
+                        + ") n");
+                vacuum("broadcasts");
+                for (Transition transition : WRITE_TRANSITIONS) {
+                    if (transition.prepare() != null) {
+                        timedUpdate(transition.prepare());
+                    }
+                    times.computeIfAbsent(transition.metric(), key -> new ArrayList<>())
+                            .add(timedUpdate(transition.statement()));
+                }
+                try (Connection db = environment.connect(); Statement sql = db.createStatement()) {
+                    long ended = single(sql, "SELECT count(*) FROM broadcasts WHERE title LIKE '" + WRITE_MARKER
+                            + "%' AND status = 'ENDED'");
+                    if (ended != WRITE_ROWS) {
+                        throw new IllegalStateException("전이 뒤 ENDED 행 수가 다르다: " + ended);
+                    }
+                    sql.execute("DELETE FROM broadcasts WHERE title LIKE '" + WRITE_MARKER + "%'");
+                }
+                vacuum("broadcasts");
+            }
+            List<String> parts = new ArrayList<>();
+            times.forEach((metric, values) -> {
+                double median = PerfStats.summarize(values).median();
+                parts.add(metric + " " + f(median) + "ms(" + values.stream().map(PerfRf04Main::f).toList() + ")");
+                row(variant, "전이 쓰기", metric, median);
+            });
+            line("- " + variant + ": " + String.join(", ", parts));
+            line("");
+            dropIndex(LIST_CANDIDATES, variant, "broadcasts");
+        }
+    }
+
+    /** 한 트랜잭션으로 실행하고 커밋까지의 시간(ms)을 돌려준다. 바뀐 행이 {@value #WRITE_ROWS}건이 아니면 실패다. */
+    private double timedUpdate(String statement) throws SQLException {
+        try (Connection db = environment.connect(); Statement sql = db.createStatement()) {
+            db.setAutoCommit(false);
+            long start = System.nanoTime();
+            int changed = sql.executeUpdate(statement);
+            db.commit();
+            double elapsed = (System.nanoTime() - start) / 1e6;
+            if (changed != WRITE_ROWS) {
+                throw new IllegalStateException("전이 대상 행 수가 다르다(" + changed + "): " + statement);
+            }
+            return elapsed;
         }
     }
 
@@ -640,6 +777,7 @@ public final class PerfRf04Main {
         try (Connection db = environment.connect(); Statement sql = db.createStatement()) {
             seedBroadcasts(sql, seedOwners(sql), BroadcastDistribution.of("E2"));
         }
+        dropAdoptedListIndex();
         vacuum("broadcasts");
         long total = publicCount();
         Map<String, String> searches = new LinkedHashMap<>();
@@ -669,7 +807,8 @@ public final class PerfRf04Main {
         int rounds = warmServer(searches);
         line("- 변형 전 서버 예열: 모든 경우를 " + rounds + "바퀴 요청(기록 안 함).");
         line("");
-        trgmEstimate(searches);
+        trgmEstimate(searches, heapState("broadcasts"));
+        trgmWriteCost();
     }
 
     // ---- 묶음 B: 동시 부하·HikariCP ----
@@ -702,6 +841,113 @@ public final class PerfRf04Main {
         line("");
     }
 
+    private static final String WRITE_MARKER = "rf04 전이 ";
+    private static final String WRITE_TARGET = "WHERE title LIKE '" + WRITE_MARKER + "%' AND status = ";
+    /** 전이 하나: 지표 이름, 측정할 UPDATE, 측정 전에 시간 밖에서 실행할 준비 문장(없으면 null). */
+    record Transition(String metric, String statement, String prepare) {
+    }
+
+    /**
+     * 전이 쓰기 측정(PR #224 리뷰 Q2): 측정 표식 행만 바꾼다. 상태별 열 제약(ck_broadcasts_status_columns)을 지키고, 공개 목록 부분
+     * 인덱스에 들어가는(READY→LIVE)·키가 바뀌는(LIVE→INTERRUPTED)·빠지는(LIVE→ENDED) 전이를 차례로 잰다. LIVE→ENDED 전에는
+     * INTERRUPTED 행을 LIVE로 되돌린다(시간 밖).
+     */
+    static final List<Transition> WRITE_TRANSITIONS = List.of(
+            new Transition("ready_to_live_ms", "UPDATE broadcasts SET status = 'LIVE', active_stream_session_id = "
+                    + "gen_random_uuid(), started_at = now(), version = version + 1, updated_at = now() " + WRITE_TARGET
+                    + "'READY'", null),
+            new Transition("live_to_interrupted_ms", "UPDATE broadcasts SET status = 'INTERRUPTED', interrupted_at = "
+                    + "now(), reconnect_deadline_at = now() + interval '1 hour', version = version + 1, updated_at = now() "
+                    + WRITE_TARGET + "'LIVE'", null),
+            new Transition("live_to_ended_ms", "UPDATE broadcasts SET status = 'ENDED', ended_at = now(), "
+                    + "version = version + 1, updated_at = now() " + WRITE_TARGET + "'LIVE'",
+                    "UPDATE broadcasts SET status = 'LIVE', reconnect_deadline_at = NULL, version = version + 1, "
+                            + "updated_at = now() " + WRITE_TARGET + "'INTERRUPTED'"));
+
+    static Thread pendingSampler(Callable<Double> read, List<Double> samples, AtomicBoolean sampling,
+                                 AtomicReference<Exception> failure, Duration interval) {
+        return new Thread(() -> {
+            while (sampling.get()) {
+                try {
+                    samples.add(read.call());
+                    Thread.sleep(interval.toMillis());
+                } catch (InterruptedException ex) {
+                    return;
+                } catch (Exception ex) {
+                    failure.set(ex); // 측정 스레드가 join 뒤 requireNoFailure로 확인해 그 단계를 실패로 끝낸다
+                    return;
+                }
+            }
+        }, "rf04-pending-sampler");
+    }
+
+    static void requireNoFailure(String what, AtomicReference<Exception> failure) {
+        if (failure.get() != null) {
+            throw new IllegalStateException(what + "가 실패했다", failure.get());
+        }
+    }
+
+    static Thread monitorReader(BufferedReader input, Consumer<String> sink, AtomicBoolean closing,
+                                AtomicReference<Exception> failure) {
+        return new Thread(() -> {
+            try {
+                for (String line = input.readLine(); line != null; line = input.readLine()) {
+                    sink.accept(line.startsWith("+") ? line.substring(1) : line);
+                }
+                if (!closing.get()) {
+                    failure.set(new IllegalStateException("MONITOR 연결이 측정 중에 끝났다(EOF)"));
+                }
+            } catch (IOException ex) {
+                if (!closing.get()) { // 측정이 끝나 직접 닫은 경우만 정상 종료다
+                    failure.set(ex);
+                }
+            }
+        }, "rf04-redis-monitor");
+    }
+
+    static void requireMonitorAlive(Thread reader, AtomicReference<Exception> failure) {
+        if (failure.get() != null || !reader.isAlive()) {
+            throw new IllegalStateException("MONITOR 수집이 끊겨 Redis 명령 수를 확정할 수 없다", failure.get());
+        }
+    }
+
+    static void requireCleanupCompleted(Map<String, String> result, int expectedLocal) {
+        if (Integer.parseInt(result.get("local")) != expectedLocal || !"true".equals(result.get("completed"))) {
+            throw new IllegalStateException("정리가 끝까지 실행되지 않았다(부분 실행 시간은 표본으로 쓰지 않는다): " + result);
+        }
+    }
+
+    /**
+     * 변형마다 broadcasts의 실제 인덱스가 의도와 같은지 확인한다(Q1 조건). 채택 인덱스(V20261221_1)는 측정 컨테이너에서 지운 상태여야 하고,
+     * 후보 인덱스는 그 변형의 것 하나만 있어야 한다.
+     */
+    static void requireIndexes(String variant, List<String> indexNames) {
+        List<String> candidates = indexNames.stream().filter(name -> name.startsWith("rf04_")).sorted().toList();
+        List<String> expected = variant.equals("none") ? List.of() : List.of(indexName(variant));
+        if (indexNames.contains("ix_broadcasts_public_order") || !candidates.equals(expected)) {
+            throw new IllegalStateException("변형 " + variant + "의 인덱스 구성이 의도와 다르다: " + indexNames);
+        }
+    }
+
+    /** ANALYZE 직후 힙 페이지 수와 all-visible 페이지 수(pg_class). 읽기 측정 사이의 오염을 확인한다(PR #224 리뷰). */
+    record HeapState(long pages, long allVisible) {
+    }
+
+    /**
+     * 읽기 측정은 처음 VACUUM 직후와 같은 힙 상태에서만 한다. 쓰기 비용 측정의 롤백 INSERT가 남긴 dead tuple은 힙을 늘리고
+     * visibility map을 지워 Seq Scan 버퍼와 Index Only Scan의 Heap Fetches를 바꾼다.
+     */
+    static void requireCleanHeap(String variant, HeapState clean, HeapState current) {
+        if (!clean.equals(current)) {
+            throw new IllegalStateException("변형 " + variant + "의 힙 상태가 처음 VACUUM 직후와 다르다(측정 간 오염): "
+                    + clean + " → " + current);
+        }
+    }
+
+    private static String key(String name, int level) {
+        return name + " @" + level;
+    }
+
     private void loadLevel(String name, String path, int level) throws Exception {
         drive(path, level, options.warmSeconds(), null, null);
         LatencyHistogram latency = new LatencyHistogram();
@@ -711,25 +957,16 @@ public final class PerfRf04Main {
         long cpuBefore = environment.postgresCpuMicros();
         List<Double> pending = Collections.synchronizedList(new ArrayList<>());
         AtomicBoolean sampling = new AtomicBoolean(true);
-        Thread sampler = new Thread(() -> {
-            while (sampling.get()) {
-                try {
-                    pending.add(PerfBaselineMain.required(metric("hikaricp.connections.pending"),
-                            "hikaricp.connections.pending", "VALUE"));
-                    Thread.sleep(1_000);
-                } catch (InterruptedException ex) {
-                    return;
-                } catch (Exception ex) {
-                    throw new IllegalStateException(ex);
-                }
-            }
-        }, "rf04-pending-sampler");
+        AtomicReference<Exception> samplerFailure = new AtomicReference<>();
+        Thread sampler = pendingSampler(() -> PerfBaselineMain.required(metric("hikaricp.connections.pending"),
+                "hikaricp.connections.pending", "VALUE"), pending, sampling, samplerFailure, Duration.ofSeconds(1));
         sampler.start();
         long start = System.nanoTime();
         drive(path, level, options.seconds(), latency, errors);
         double elapsed = (System.nanoTime() - start) / 1e9;
         sampling.set(false);
         sampler.join();
+        requireNoFailure("pending 샘플러(" + key(name, level) + ")", samplerFailure);
         double cpu = (environment.postgresCpuMicros() - cpuBefore) / 1e6 / elapsed;
         Map<String, Double> acquire = metric("hikaricp.connections.acquire");
         double count = PerfBaselineMain.required(acquire, "acquire", "COUNT")
@@ -743,7 +980,7 @@ public final class PerfRf04Main {
         double throughput = latency.count() / elapsed;
         double pendingMax = pending.stream().mapToDouble(Double::doubleValue).max().orElse(0);
         double pendingMean = pending.stream().mapToDouble(Double::doubleValue).average().orElse(0);
-        String key = name + " @" + level;
+        String key = key(name, level);
         line("| " + name + " | " + level + " | " + f(throughput) + " | " + latency.count() + " | " + errors.get() + " | "
                 + f(latency.percentileNanos(50) / 1e6) + " | " + f(latency.percentileNanos(95) / 1e6) + " | "
                 + f(latency.percentileNanos(99) / 1e6) + " | " + f(pendingMax) + " · " + f(pendingMean) + " | "
@@ -847,15 +1084,9 @@ public final class PerfRf04Main {
                 throw new IllegalStateException("MONITOR를 시작하지 못했다");
             }
             AtomicReferenceTally current = new AtomicReferenceTally();
-            Thread reader = new Thread(() -> {
-                try {
-                    for (String line = input.readLine(); line != null; line = input.readLine()) {
-                        current.get().add(line.startsWith("+") ? line.substring(1) : line);
-                    }
-                } catch (IOException closed) {
-                    // 측정이 끝나 연결을 닫았다
-                }
-            }, "rf04-redis-monitor");
+            AtomicBoolean closing = new AtomicBoolean();
+            AtomicReference<Exception> readFailure = new AtomicReference<>();
+            Thread reader = monitorReader(input, line -> current.get().add(line), closing, readFailure);
             reader.setDaemon(true);
             reader.start();
             for (int i = 0; i < SQL_SAMPLES; i++) {
@@ -864,6 +1095,7 @@ public final class PerfRf04Main {
                 refresh();
                 Thread.sleep(300);
                 current.set(new RedisMonitor.Tally());
+                requireMonitorAlive(reader, readFailure); // 0이나 부분 집계를 표본으로 남기지 않는다
                 perRequest.add("클라이언트 " + tally.total(RedisMonitor.Origin.CLIENT) + "회 " + tally.byCommand(
                         RedisMonitor.Origin.CLIENT) + ", Lua 내부 " + tally.total(RedisMonitor.Origin.LUA) + "회 "
                         + tally.byCommand(RedisMonitor.Origin.LUA));
@@ -871,6 +1103,8 @@ public final class PerfRf04Main {
                         tally.total(RedisMonitor.Origin.CLIENT));
                 row(options.scenario(), "POST /auth/refresh", "redis_lua_commands", tally.total(RedisMonitor.Origin.LUA));
             }
+            requireMonitorAlive(reader, readFailure); // 마지막 표본 뒤에 끊긴 경우도 실패로 본다
+            closing.set(true);
         }
         line("");
         line("### 요청당 Redis 명령 (MONITOR, 별도 요청 " + SQL_SAMPLES + "개, 응답 시간 통계 제외)");
@@ -958,18 +1192,16 @@ public final class PerfRf04Main {
             seedMembers(distribution, false);
             applyIndex(CLEANUP_CANDIDATES, variant, "members");
             Map<String, String> result = parse(server.command("cleanup"));
+            requireCleanupCompleted(result, distribution.expired()); // 보고서·TSV 어디에도 부분 실행 시간을 남기지 않는다
             line("| " + variant + " | " + result.get("elapsedMs") + " | " + result.get("local") + " | "
                     + result.get("completed") + " |");
             row(variant, "정리 1회", "elapsed_ms", Double.parseDouble(result.get("elapsedMs")));
-            if (Integer.parseInt(result.get("local")) != distribution.expired()) {
-                throw new IllegalStateException("정리 대상 수가 다르다: " + result);
-            }
             // 실행 계획: 같은 데이터를 다시 넣고 auto_explain을 켠 채 한 번 더 정리한다(시간 측정과 분리)
             seedMembers(distribution, false);
             execute("ANALYZE members");
             int mark = plans("members").size();
             capture(() -> {
-                server.command("cleanup");
+                requireCleanupCompleted(parse(server.command("cleanup")), distribution.expired());
                 Thread.sleep(LOG_SETTLE.toMillis());
                 return null;
             });

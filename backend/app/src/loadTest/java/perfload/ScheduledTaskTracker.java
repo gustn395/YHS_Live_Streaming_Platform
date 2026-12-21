@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import org.springframework.scheduling.config.IntervalTask;
@@ -73,16 +74,19 @@ final class ScheduledTaskTracker {
     /** {@code 작업=주기ms|실행ms,…|지연ms,…;…}. 값은 소수 첫째 자리까지. */
     synchronized String describe() {
         List<String> parts = new ArrayList<>();
-        tracks.forEach((name, track) -> parts.add(name + "=" + track.interval + "|" + join(track.executions) + "|"
-                + join(track.lags)));
+        tracks.forEach((name, track) -> parts.add(describe(name, track)));
         return parts.isEmpty() ? "none" : String.join(";", parts);
     }
 
-    private static String join(List<Double> values) {
-        return String.join(",", values.stream().map(value -> "%.1f".formatted(value)).toList());
+    static String describe(String name, Track track) {
+        return name + "=" + track.interval + "|" + join(track.executions) + "|" + join(track.lags);
     }
 
-    private static final class Track {
+    private static String join(List<Double> values) {
+        return String.join(",", values.stream().map(value -> String.format(Locale.ROOT, "%.1f", value)).toList());
+    }
+
+    static final class Track {
 
         private final long interval;
         private final List<Double> executions = new ArrayList<>();
@@ -95,16 +99,18 @@ final class ScheduledTaskTracker {
             this.interval = interval;
         }
 
+        List<Double> lags() {
+            return List.copyOf(lags);
+        }
+
         void observe(TaskExecutionOutcome outcome, Instant now) {
             Instant time = outcome.executionTime();
             if (time == null) {
                 return;
             }
             if (!time.equals(started)) {
-                if (running) { // 끝을 보지 못하고 다음 실행이 시작됐다(폴링 사이에 끝남)
-                    lastEnd = time;
-                }
-                if (lastEnd != null && interval >= 0) {
+                boolean endUnseen = running; // 끝을 보지 못하고 다음 실행이 시작됐다: 지난 끝 시각을 몰라 이번 지연은 만들지 않는다
+                if (!endUnseen && lastEnd != null && interval >= 0) {
                     lags.add(Duration.between(lastEnd.plusMillis(interval), time).toNanos() / 1e6);
                 }
                 started = time;
