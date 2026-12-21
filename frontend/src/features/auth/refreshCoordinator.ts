@@ -1,14 +1,12 @@
 import type { ApiClient } from '../../shared/api/apiClient';
 import { isApiError, type ApiFailure } from '../../shared/api/apiError';
-import { isCsrfInvalid, isUnauthenticated } from '../../shared/api/authErrorCodes';
+import { COMMON_RATE_LIMIT_UNAVAILABLE, isCsrfInvalid, isUnauthenticated, MEMBER_ACCOUNT_DISABLED } from '../../shared/api/authErrorCodes';
 import { ApiRequestError } from '../../shared/api/requestOptions';
 import type { AuthLock, HeldLock } from './authLock';
 import type { AuthMarkers } from './authMarkers';
 import { fetchMe, refreshSession, type AuthPrincipal } from './memberAuthApi';
 
-const MEMBER_ACCOUNT_DISABLED = 'MEMBER_ACCOUNT_DISABLED';
 const AUTH_REFRESH_INVALID = 'AUTH_REFRESH_INVALID';
-const COMMON_RATE_LIMIT_UNAVAILABLE = 'COMMON_RATE_LIMIT_UNAVAILABLE';
 
 /** 인증 확인 절차의 결과. 상태 전이는 호출자(AuthProvider)가 세대를 확인한 뒤 한다. */
 export type CheckResult =

@@ -6,6 +6,7 @@ import { NicknameEditor } from '../../features/profile/NicknameEditor';
 import { PROFILE_TEXT } from '../../features/profile/profileText';
 import { useMemberProfile } from '../../features/profile/useMemberProfile';
 import { WITHDRAWAL_TEXT } from '../../features/withdrawal/withdrawalText';
+import { RetryableError } from '../../shared/ui/RetryableError';
 import { apiClient } from '../apiClient';
 import styles from './MyInfoPage.module.css';
 import { myInfoNoticeOf } from './myInfoFlowState';
@@ -32,12 +33,7 @@ export function MyInfoPage() {
       <h1>{PROFILE_TEXT.title}</h1>
       {notice !== null && <p role="status">{PASSWORD_TEXT.changeDone}</p>}
       {status === 'error' && (
-        <div role="alert">
-          <p>{PROFILE_TEXT.loadFailed}</p>
-          <button type="button" onClick={retry}>
-            {PROFILE_TEXT.retry}
-          </button>
-        </div>
+        <RetryableError message={PROFILE_TEXT.loadFailed} retryLabel={PROFILE_TEXT.retry} onRetry={retry} />
       )}
       {status === 'loading' && <p role="status">{PROFILE_TEXT.loading}</p>}
       {profile !== null && owner !== null && (

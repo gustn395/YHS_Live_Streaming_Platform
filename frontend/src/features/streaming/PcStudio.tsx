@@ -1,9 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import type { BroadcastDetail } from '../broadcast/broadcastApi';
+import { BROADCAST_DETAIL_TEXT, type BroadcastDetail, STATUS_BADGE } from '../broadcast';
 import type { EndingState } from './broadcastEnding';
-import { STATUS_BADGE } from '../broadcast/broadcastDisplay';
-import { BROADCAST_DETAIL_TEXT } from '../broadcast/broadcastText';
 import { createStudioSession, type StudioSessionState } from './studioSession';
 import styles from './PcStudio.module.css';
 import { isPublishing } from './publisher';

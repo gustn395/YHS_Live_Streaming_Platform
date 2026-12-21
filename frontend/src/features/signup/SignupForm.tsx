@@ -4,7 +4,7 @@ import { isApiError, type ApiFailure } from '../../shared/api/apiError';
 import { presentApiFailure } from '../../shared/api/errorPresentation';
 import { deadlineAfter, remainingUntil, waitUntil } from '../../shared/time/deadline';
 import { submitSignup, type SignupResult } from './signupApi';
-import styles from './SignupForm.module.css';
+import styles from '../../shared/ui/MemberForm.module.css';
 import {
   javaStrip,
   normalizeUsername,

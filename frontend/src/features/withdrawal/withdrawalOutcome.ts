@@ -1,8 +1,7 @@
 import { isApiError } from '../../shared/api/apiError';
-import { isSessionStoreUnavailable, MEMBER_EXPECTED_MEMBER_MISMATCH } from '../../shared/api/authErrorCodes';
+import { isSessionStoreUnavailable, MEMBER_ACCOUNT_DISABLED, MEMBER_EXPECTED_MEMBER_MISMATCH } from '../../shared/api/authErrorCodes';
 import { classifyFormFailure } from '../../shared/api/formFailure';
 import { ApiRequestError } from '../../shared/api/requestOptions';
-import { MEMBER_ACCOUNT_DISABLED } from '../profile/memberProfileApi';
 import type { WITHDRAWAL_TEXT } from './withdrawalText';
 
 type MessageKey = {

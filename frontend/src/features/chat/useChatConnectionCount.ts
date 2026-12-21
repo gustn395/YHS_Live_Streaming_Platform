@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { isBroadcastNotFound } from '../broadcast/broadcastApi';
+import { isBroadcastNotFound } from '../broadcast';
 import { fetchChatConnectionCount } from './chatApi';
 
 /** 접속자 수 조회 간격(FE-D171 (1)). 앞 요청이 끝난 뒤부터 센다. */

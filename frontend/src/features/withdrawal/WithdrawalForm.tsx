@@ -4,12 +4,9 @@ import { deadlineAfter, remainingUntil, retryMinutes, waitUntil } from '../../sh
 import styles from '../../shared/ui/AuthForm.module.css';
 import { FormBanner } from '../../shared/ui/FormBanner';
 import { errorBanner, statusBanner, useBanner } from '../../shared/ui/formFeedback';
-import type { AuthState } from '../auth/authState';
-import { principalMemberId } from '../auth/memberAuthApi';
-import { useAuth } from '../auth/useAuth';
-import { PasswordField } from '../password/PasswordField';
-import type { ProfileOwner } from '../profile/memberProfileContext';
-import { validateCurrentPassword } from '../password/passwordValidation';
+import { type AuthState, principalMemberId, useAuth } from '../auth';
+import { PasswordField, validateCurrentPassword } from '../password';
+import type { ProfileOwner } from '../profile';
 import { issueWithdrawalOtp, withdraw, type WithdrawalProof } from './withdrawalApi';
 import { classifyIssueFailure, classifyWithdrawFailure, type IssueFailure, type WithdrawFailure } from './withdrawalOutcome';
 import { WITHDRAWAL_TEXT } from './withdrawalText';

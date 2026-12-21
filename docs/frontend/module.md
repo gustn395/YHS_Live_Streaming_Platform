@@ -13,14 +13,18 @@ frontend/
   src/features/auth/           인증 상태·Provider·가드·세대 관리·어댑터
   src/features/profile/        회원 프로필 공유 Context·내 정보 API·닉네임 수정(FE-07)
   src/features/password/       비밀번호 재설정 요청·확정·변경 폼, API·실패 분류·검증·재설정 토큰 읽기(FE-08)
-  src/shared/api/              API Client, 오류 정규화, 요청 옵션·URL 검증
+  src/shared/api/              API Client, 오류 정규화, 요청 옵션·URL 검증, 응답 검증 helper·공통 오류 코드, REST 계약 타입(generated/, RF-D020)
   src/test/                    테스트 전용(setup, MSW server, 가안 어댑터, lint 규칙 테스트)
-  scripts/                     빌드 검사(모듈 그래프·dist 표지)
+  scripts/                     빌드 검사(모듈 그래프·dist 표지), OpenAPI 생성 타입 만들기·비교(api:generate)
 ```
 
 - 의존 방향은 `app → features → shared`만 허용한다. `axios`는 `src/shared/api`에서만, `src/test`·`msw`는 테스트에서만 import한다.
   ESLint `no-restricted-imports`(상대 경로·Alias 포함)로 막고, 운영 빌드 모듈 그래프 검사가 동적 import까지 막는다.
 - `shared/api`는 `AuthBridge` 인터페이스만 알고, `features/auth`가 구현을 붙인다(순환 의존 없음).
+- feature 사이에는 공개 진입점(`index.ts`)으로만 import하고 순환을 만들지 않는다([FE-D201](decisions.md#1-확정-결정)). ESLint 규칙과
+  `src/test/featureCycles.test.ts`가 막는다.
+- REST 요청 본문과 Parser가 검증한 응답 모델은 `shared/api/contract`의 `ApiSchema`(OpenAPI 생성 타입)로 계약과 맞춘다. 응답 런타임 검증은
+  feature Parser가 하고, STOMP 공유 모델(`ChatMessage`)은 손으로 쓴 타입이다([RF-D020](../refactoring/decisions.md#1-확정-결정), [docs/api](../api/README.md)).
 - 저장소 루트 `.gitignore`가 `build/`를 제외하므로 빌드 검사 코드는 `frontend/scripts/`에 둔다.
 
 | 구성 요소 | 설계 요지 | 근거 |

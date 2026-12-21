@@ -106,6 +106,38 @@ RF-03(#219, 브랜치 `feature/219-refactoring-member-broadcast-integrity`, 기�
 
 RF-10 쪽 확인(2026-12-20, GitHub Actions 공개 API 조회): RF-10 브랜치의 E2E CI는 pull_request 실행(569675a·af15dbb, `@slow` 제외 범위)만 성공했고 workflow_dispatch 실행은 없다. E2E-09는 `@slow`라 그 실행에 들어가지 않는다. 50fc38f의 main push E2E CI(FULL, run 50636672468)는 뒤에 성공으로 끝났다(사용자 직접 확인, 공개 API로 `Run Playwright (FULL)`·`Verify E2E result (count·scope)` 성공 조회). E2E-09는 그 커밋의 FULL 필수 목록에 있고 결과 검증 스크립트(`.github/ci/e2e_report.py`)가 필수 누락·건너뜀·실패를 실패로 판정하므로 실행·통과로 본다. 작업 로그 원문은 관리자 권한이 필요해 보지 못했다. Merge 뒤 검증이라는 한계와 예외 수용은 PROGRESS RF-W10 행에 적었다. 새 FE와 RF-03 Backend의 통합은 이 브랜치 Push 뒤 `e2e-ci` workflow_dispatch FULL로 확인한다(미실행). RF-05(#221)는 main에 없고 main에 OpenAPI 스냅샷·생성 타입이 없으므로 이 브랜치에서 갱신하지 않는다([RF-D019](decisions.md#1-확정-결정) (3)).
 
+RF-05(#221, Worktree `-rf05`, 브랜치 `feature/221-refactoring-fe-common-openapi`, 기준 `origin/main` cccaf46). TDD 순서대로 적는다.
+시각은 KST이고, 23:00 이전 행은 시각을 따로 남기지 않았다. Commit 직전 `:app:build`는 아래에 따로 적는다.
+
+| 시각 | 명령 | 결과 | 비고 |
+| --- | --- | --- | --- |
+| 2026-12-20(23:00 이전) | `npx vitest run` 대상 테스트(`responseGuards`·`requestOptions`·`authErrorCodes`·`RetryableError`) | RED(모듈·함수 없음, 값 undefined) → 구현 뒤 통과 | 1단계 |
+| 2026-12-20(23:00 이전) | `npx vitest run` 전체(1단계 뒤) | 성공. 115 파일, 2,411건 | 1단계 회귀 |
+| 2026-12-20(23:00 이전) | `eslintBoundaries`(위반 7건 추가)·`featureCycles` | RED(위반 7건 통과, 순환 검사 골격 2건 실패) → 통과(38건, 3건) | 2단계, FE-D201 |
+| 2026-12-20(23:00 이전) | `:app:test --tests "*OpenApiSnapshotTest"` | RED(스냅샷 없음) → `:app:openApiSnapshot` 두 번 결과 바이트 동일 → 통과, 다시 실행하면 UP-TO-DATE. 스냅샷 제목만 바꾸면 다시 실행돼 첫 차이 줄과 함께 실패하고 파일은 바뀌지 않음 → 되돌리면 통과 | 3단계, RF-D020 |
+| 2026-12-20(23:00 이전) | `npm install --save-dev --save-exact openapi-typescript@7.13.0`(overrides 적용), `npm ci`(플래그 없음), `npm ls --all`, `npm audit` | 성공. lockfile 기존 패키지 버전 변경 0, 추가 25. audit 10건(moderate 9, critical 1)으로 전과 같음. critical은 `cross-spawn` 7.0.6(eslint 개발 의존성, 번들 미포함) | FE-D202 |
+| 2026-12-20(23:00 이전) | `npx vitest run scripts/generateApiTypes.test.ts` | RED(생성 파일 없음) → `npm run api:generate` 뒤 4건 통과. 두 번 생성 결과 바이트 동일. 생성 파일을 바꾸면 실패하고 검사는 파일을 바꾸지 않음 | 3단계 |
+| 2026-12-20 23:00 | `:app:test --tests "*OpenApiEnabledIntegrationTest" --tests "*BroadcastOpenApiIntegrationTest" --tests "*BroadcastApiIntegrationTest.anonymousCanReadDetail"` | RED 2건: 응답 스키마 required 누락(22개 record 전부), `BroadcastResponse.required` 없음. 실제 응답 null 키 검사는 통과(기존 동작) | RF-D021 |
+| 2026-12-20(23:05경) | 응답 record 22개 어노테이션 뒤 `:app:openApiSnapshot`, `:app:test --tests "*OpenApi*" --tests "*BroadcastApiIntegrationTest"` | 1건 실패: `OpenApiSnapshotTest`가 다른 OpenAPI 테스트와 같은 JVM에서 돌면 키 순서가 달라짐(단독 실행은 통과) | 의도하지 않은 실패, S4 |
+| 2026-12-20(23:10경) | `:app:test --tests "*OpenApiSnapshotTest" --tests "*MemberOpenApiIntegrationTest"` | 재현(키 순서만 다름). 원인: springdoc 3.1.1이 swagger-core JVM 공용 매퍼를 써서 출력 정렬 설정이 문맥끼리 섞임. 테스트 쪽 키 정렬 정규화 회귀 테스트 RED(컴파일 실패) → 구현 | S4 |
+| 2026-12-20 23:12~23:16 | `:app:openApiSnapshot` → 위 두 클래스 → `:app:test --tests "*OpenApi*" --tests "*BroadcastApiIntegrationTest"` → `:app:openApiSnapshot` 다시 | 성공. 11개 클래스 65건 통과(실패 0). 두 번 만든 스냅샷 바이트 동일 | |
+| 2026-12-20(23:17경) | `npx tsc -b --noEmit`(응답 모델 적합성 테스트 `src/test/restContract.test.ts`) | RED(`shared/api/contract` 없음) → 통과. 보정 전 생성 타입으로 바꾸면 12건 오류(필드가 선택으로 나와 같지 않음) → 되돌리면 0건 | 4단계 |
+| 2026-12-20(23:19경) | `npx eslint .`, `npx vitest run` 전체 | 성공. 118 파일, 2,434건 | 4단계 뒤 |
+| 2026-12-20 23:20~23:23 | `npm run build` 3회(명령 전체 시간은 2회 측정), `npm test` 1회(Node v24.19.0, 측정 시간) | 빌드 성공. 명령 전체 12.0~13.0초(기준선 10.4초), Vite 번들 386ms. JS 595.82kB(gzip 186.06kB, 기준선 597.09kB), CSS 14.73kB, `dist` 601KB. 테스트 118 파일 2,434건, Vitest Duration 70.6초(기준선 68.0초, 112 파일) | 2.3절 기준선과 비교. 빌드 시간 차이는 아래 23:40 행에서 같은 PC·같은 시각 비교로 확인했다 |
+| 2026-12-20 23:40~23:45 | `npm run build`를 HEAD(cccaf46) 사본과 RF-05 작업본에서 번갈아 3회씩(같은 `node_modules`, Node v24.19.0) | HEAD 17.2·14.9·13.9초(Vite 331·728·356ms), RF-05 16.1·15.0·13.9초(Vite 419·375·333ms). 평균 HEAD 15.3초, RF-05 15.0초로 차이 없음 | 기준선(10.4초)보다 길어진 것은 측정 시각의 PC 부하(다른 세션의 Testcontainers 실행) 때문이고 RF-05 변경 때문이 아니다. 생성 타입 파일 단독 타입 검사는 0.04초다 |
+| 2026-12-20 23:45 | 명세 정합 대조(RF-D009 (3)) | required: 응답 record 22개 전부 누락 → RF-D021로 보정. nullable: 방송 상세·내 방송·공개 목록의 상태별 시각·설명 13개 필드 누락 → 보정(이미 표시된 6개는 그대로). Enum: 생성 타입과 FE 모델의 열거값이 같다(`restContract.test.ts` 동일·대입 검사). FE가 좁힌 것은 공개 목록 상태(LIVE·INTERRUPTED), 종료 응답(ENDED), 가입 응답(PENDING), 프로필 계정 상태(WITHDRAWN 제외)이고, 프로필 role만 FE가 넓다(string, 기존 Parser 동작 유지). 오류 응답: 공통 `ProblemDetail` 스키마와 엔드포인트별 오류 응답 참조는 기존 모듈 OpenAPI 테스트가 보고, FE 오류 처리는 생성 타입을 쓰지 않는다(`ApiFailure` 정규화 유지). API 동작·계약 변경 필요 항목 없음 | 4단계 |
+| 2026-12-20 23:45 | 타입 이전 작업량(RF-D009 (7)) | 생성 타입 별칭 7개(방송 상세, 댓글·댓글 페이지, 송출 준비·재생·상태, 시청자 수), 대입 검사 5개 + 프로필 1개, 요청 본문 `satisfies` 12곳(API 파일 7개). 손으로 쓴 타입으로 남긴 것: `ChatMessage`·`ChatHistoryPage`(STOMP 공유, RF-F42), 시각을 epoch ms로 바꾸는 `OtpRequired`·`WithdrawalOtpIssued`, 좁힌 모델 6개. BE는 응답 record 22개 어노테이션 | |
+| 2026-12-21 00:11~00:16 | RF-03(#223)·RF-10(#222) Merge 뒤 main(28233a7) 반영: 작업 트리 백업 → 태그 stash → `git merge --ff-only origin/main` → `git stash apply --index` | 충돌 5개(PROGRESS·decisions·regression-log는 양쪽 내용 유지, `memberProfileApi.ts`는 RF-10 본문 `{ nickname, expectedMemberId }` + `satisfies`·`withSignal`, `NicknameEditor.tsx`는 RF-10 import를 공개 진입점 경로로) | RF-D020 (6) |
+| 2026-12-21 00:17 | `:app:openApiSnapshot`, `npm run api:generate`, `npx tsc -b --noEmit`, `npx eslint .` | 성공. 스냅샷에 `NicknameUpdateRequest`·`BroadcastCreateRequest`의 `expectedMemberId`(required)가 들어감. 닉네임 요청 본문 `satisfies` 통과(임시 확장 타입·`satisfies` 제거 없음) | RF-D019 (3) |
+| 2026-12-21 00:18~00:20 | `npx vitest run`, `npm run build` | 성공. 118 파일, 2,442건(RF-10 테스트 포함). 빌드 성공 | |
+| 2026-12-21 00:20~00:27 | `:app:test --tests "*OpenApi*" --tests "*Broadcast*" --tests "*Nickname*" --tests "*ModuleBoundaryTest"` | 성공. 48개 클래스 376건, 실패·오류 0(RF-03 예상 memberId 검증 테스트 포함) | |
+| 2026-12-21 00:40 | (red) `:app:compileTestJava --rerun`, `:app:dependencies --configuration testCompileClasspath` | 경고 `unknown enum constant RequiredMode.REQUIRED` 24건(이유 `class file for io.swagger.v3.oas.annotations.media.Schema$RequiredMode not found`). testCompileClasspath에 swagger·springdoc 0건. `:app:compileJava`는 0건(앞 측정) | RF-D021 (7) |
+| 2026-12-21 00:42 | app `testCompileOnly(libs.springdoc.openapi.starter.webmvc.ui)` 추가 뒤 `:app:compileTestJava --rerun` | 성공, 경고 0건(enum 경고 0, 전체 warning 0). testCompileClasspath에 `swagger-annotations-jakarta:2.2.55`(springdoc 3.1.1 전이) | 경고 억제 옵션 없음 |
+| 2026-12-21 00:44 | 추가 전후 `:app:dependencies` 비교(`runtimeClasspath`, `testRuntimeClasspath`, `compileClasspath`) | 세 구성 출력이 바이트 단위로 같음. 모듈 `build.gradle.kts`·`libs.versions.toml` diff 0 | 운영·런타임·공개 범위 무변경 |
+| 2026-12-21 00:50~00:58 | S5 재검증(S6 반영·main 반영·의존성 추가 뒤): `npm run lint`, `npm run typecheck`, `npm run api:generate`(전후 sha256), `npx vitest run`, `npm run build` | 성공. lint·typecheck rc 0, 생성 파일 해시 같음(02236b43…), 118 파일 2,442건 통과, build rc 0 | |
+| 2026-12-21 00:46~01:05 | Commit 직전 `:app:build` | 성공(18분 46초). app 테스트 112개 클래스 1,236건, 실패·오류·건너뜀 0. `unknown enum constant` 경고 0 | |
+| (Merge 전 기록) | 최종 FE E2E: `e2e-ci` workflow_dispatch FULL(최종 커밋 기준, 사용자 실행) | **미실행**. ⑤ Push 뒤 실행하고, 결과·실행 ID·대상 커밋 해시를 Merge 전에 이 행에 적는다 | FE-D044 (3). RF-10의 Merge 전 FULL 기록 누락을 반복하지 않는다 |
+
 RF-04(#224, 브랜치 `feature/224-refactoring-be-performance`, 기준 `origin/main` 28233a7). 시각은 KST, 시각이 없는 행은 행 순서가 실행 순서다.
 측정 결과와 판정은 5장이다. 측정 보고서·집계 원본은 `backend/app/build/perf/`(Git 밖)에 있다. 측정 소스 digest는 HEAD와 backend 아래
 바뀐 파일(측정 도구 포함)의 blob 해시로 만든 SHA-256 앞 16자리이고, 보고서마다 파일별 해시가 함께 있다.

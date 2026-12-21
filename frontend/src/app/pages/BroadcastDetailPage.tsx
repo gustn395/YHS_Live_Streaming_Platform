@@ -1,3 +1,4 @@
+import { RetryableError } from '../../shared/ui/RetryableError';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { BroadcastDetailBody } from '../../features/broadcast/BroadcastDetailBody';
 import { BROADCAST_DETAIL_TEXT } from '../../features/broadcast/broadcastText';
@@ -60,12 +61,13 @@ function DetailSection({ id }: { id: number }) {
       <p role="status">{statusText}</p>
       {view.kind === 'notFound' && <p role="alert">{BROADCAST_DETAIL_TEXT.notFound}</p>}
       {view.kind === 'error' && (
-        <div role="alert">
-          <p>{BROADCAST_DETAIL_TEXT.loadError}</p>
-          <RequestButton busy={busy} onClick={refresh}>
-            {BROADCAST_DETAIL_TEXT.retry}
-          </RequestButton>
-        </div>
+        <RetryableError
+          message={BROADCAST_DETAIL_TEXT.loadError}
+          retryLabel={BROADCAST_DETAIL_TEXT.retry}
+          onRetry={refresh}
+          className={formStyles.secondary}
+          busy={busy}
+        />
       )}
       {view.kind === 'loaded' && (
         <article>
@@ -76,12 +78,13 @@ function DetailSection({ id }: { id: number }) {
             </RequestButton>
           </div>
           {view.stale && (
-            <div role="alert">
-              <p>{BROADCAST_DETAIL_TEXT.staleWarning}</p>
-              <RequestButton busy={busy} onClick={refresh}>
-                {BROADCAST_DETAIL_TEXT.retry}
-              </RequestButton>
-            </div>
+            <RetryableError
+              message={BROADCAST_DETAIL_TEXT.staleWarning}
+              retryLabel={BROADCAST_DETAIL_TEXT.retry}
+              onRetry={refresh}
+              className={formStyles.secondary}
+              busy={busy}
+            />
           )}
           <WatchPlayer client={apiClient} broadcastId={id} status={view.broadcast.status} checking={checking} onConnectionLost={checkStatus} />
           {/* 시청자 수는 상세 갱신과 따로 조회한다. stale이어도 마지막 상태가 LIVE·INTERRUPTED면 계속한다(FE-D134 (4)) */}

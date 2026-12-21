@@ -1,9 +1,8 @@
 import { useId, useRef, type KeyboardEvent } from 'react';
 import { Link } from 'react-router';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { principalMemberId } from '../auth/memberAuthApi';
-import { useAuth } from '../auth/useAuth';
-import type { BroadcastStatus } from '../broadcast/broadcastApi';
+import { principalMemberId, useAuth } from '../auth';
+import type { BroadcastStatus } from '../broadcast';
 import styles from './ChatPanel.module.css';
 import { CHAT_CONTENT_MAX } from './chatSend';
 import { CHAT_TEXT } from './chatText';

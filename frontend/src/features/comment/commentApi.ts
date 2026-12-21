@@ -1,35 +1,16 @@
+import { instantText as instant, isPositiveId, parsePageEnvelope } from '../../shared/api/responseGuards';
+import { withSignal } from '../../shared/api/requestOptions';
 import type { ApiClient } from '../../shared/api/apiClient';
-import { parseIsoInstant } from '../../shared/time/isoInstant';
+import type { ApiSchema } from '../../shared/api/contract';
 
 /** 댓글(CommentResponse, CM-D012). 본문은 HTML로 해석하지 않는 일반 텍스트다. 시각은 ISO-8601 문자열 그대로 둔다. */
-export interface Comment {
-  id: number;
-  broadcastId: number;
-  authorId: number;
-  authorNickname: string;
-  content: string;
-  createdAt: string;
-  updatedAt: string;
-}
+export type Comment = ApiSchema<'CommentResponse'>;
 
 /** 공개 목록 한 페이지(CommentPageResponse, CM-D014). page는 API 기준 0부터다. */
-export interface CommentPage {
-  items: Comment[];
-  page: number;
-  size: number;
-  totalElements: number;
-  totalPages: number;
-}
+export type CommentPage = ApiSchema<'CommentPageResponse'>;
 
 const MAX_PAGE_SIZE = 100;
 
-const isPositiveId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
-/** 시각은 Backend Instant 형식만 받는다(FE-D043). 표시용으로 원문 문자열을 그대로 돌려준다. */
-function instant(value: unknown, name: string): string {
-  parseIsoInstant(value, name);
-  return value as string;
-}
 
 function parseComment(data: unknown, expectedBroadcastId: number): Comment {
   if (typeof data !== 'object' || data === null) throw new Error('댓글 항목 형식 오류');
@@ -54,13 +35,8 @@ function parseComment(data: unknown, expectedBroadcastId: number): Comment {
  */
 export function parseCommentPage(data: unknown, status: number, broadcastId: number, expectedPage: number): CommentPage {
   if (status !== 200) throw new Error('댓글 목록 응답 상태 오류');
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('댓글 목록 응답 형식 오류');
-  const { items, page, size, totalElements, totalPages } = data as Record<string, unknown>;
-  if (!Array.isArray(items)) throw new Error('items 형식 오류');
-  if (page !== expectedPage) throw new Error('page 불일치');
-  if (!isCount(size) || size < 1 || size > MAX_PAGE_SIZE || items.length > size) throw new Error('size 형식 오류');
-  if (!isCount(totalElements) || totalPages !== Math.ceil(totalElements / size)) throw new Error('전체 수 형식 오류');
-  return { items: items.map((item) => parseComment(item, broadcastId)), page: expectedPage, size, totalElements, totalPages };
+  const { items, ...page } = parsePageEnvelope(data, expectedPage, MAX_PAGE_SIZE, '댓글 목록');
+  return { items: items.map((item) => parseComment(item, broadcastId)), ...page };
 }
 
 /** 공개 댓글 목록 조회(CM-D014). page는 화면 기준 1부터다. 공개 API라 `none` 범위이고 페이지 크기는 보내지 않는다(기본 20). */
@@ -72,7 +48,7 @@ export function fetchComments(client: ApiClient, broadcastId: number, page: numb
       path: `/v1/broadcasts/${broadcastId}/comments`,
       authScope: 'none',
       params: { page: apiPage },
-      ...(signal === undefined ? {} : { signal }),
+      ...withSignal(signal),
     },
     (data, status) => parseCommentPage(data, status, broadcastId, apiPage),
   );
@@ -92,14 +68,14 @@ function parseSaved(data: unknown, status: number, expected: { status: number; b
  */
 export function createComment(client: ApiClient, broadcastId: number, expectedMemberId: number, content: string): Promise<Comment> {
   return client.request(
-    { method: 'post', path: `/v1/broadcasts/${broadcastId}/comments`, authScope: 'session', data: { content, expectedMemberId } },
+    { method: 'post', path: `/v1/broadcasts/${broadcastId}/comments`, authScope: 'session', data: { content, expectedMemberId } satisfies ApiSchema<'CommentCreateRequest'> },
     (data, status) => parseSaved(data, status, { status: 201, broadcastId }),
   );
 }
 
 /** 댓글 수정(CM-D017). 본문이 같아도 200이다. */
 export function updateComment(client: ApiClient, broadcastId: number, id: number, content: string): Promise<Comment> {
-  return client.request({ method: 'patch', path: `/v1/broadcasts/${broadcastId}/comments/${id}`, authScope: 'session', data: { content } }, (data, status) =>
+  return client.request({ method: 'patch', path: `/v1/broadcasts/${broadcastId}/comments/${id}`, authScope: 'session', data: { content } satisfies ApiSchema<'CommentUpdateRequest'> }, (data, status) =>
     parseSaved(data, status, { status: 200, broadcastId, id }),
   );
 }

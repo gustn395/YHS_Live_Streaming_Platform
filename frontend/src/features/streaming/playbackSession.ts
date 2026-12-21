@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../shared/api/apiClient';
-import type { BroadcastStatus } from '../broadcast/broadcastApi';
+import type { BroadcastStatus } from '../broadcast';
 import { startPlayback, type PlaybackConnection } from './mediaConnection';
 import { fetchStreamPlayback } from './streamingApi';
 

@@ -30,6 +30,8 @@ frontend(React SPA) 전용 규칙만 둔다. 공통 규칙은 [루트 AGENTS.md]
 - `axios`는 공통 API Client 안에서만 import하고, 원본 Axios 인스턴스를 밖에 노출하지 않는다. 요청은 공통 Client를 거친다
   ([FE-D007](../docs/frontend/decisions.md#1-확정-결정), [FE-D013](../docs/frontend/decisions.md#1-확정-결정)).
   WHIP·WHEP 미디어 요청만 `features/streaming`의 전용 `fetch`를 쓴다([FE-D110](../docs/frontend/streaming/decisions.md#1-확정-결정), [FE-D111](../docs/frontend/streaming/decisions.md#1-확정-결정)).
+- 다른 feature의 코드는 그 feature의 공개 진입점(`index.ts`)으로만 import하고, feature 사이 순환 의존을 만들지 않는다
+  ([FE-D201](../docs/frontend/decisions.md#1-확정-결정)).
 - 모든 요청에 인증 영향 범위를 지정한다. 기본값을 두지 않는다([FE-D010](../docs/frontend/decisions.md#1-확정-결정)).
 - 운영 코드는 `src/test`를 직접·간접으로 import하지 않는다. 가안 Mock은 테스트에서만 쓰고, 환경변수로 켜는 경로를 두지 않는다
   ([FE-D005](../docs/frontend/decisions.md#1-확정-결정)).

@@ -11,6 +11,7 @@
     "build": "tsc -b && vite build && node scripts/checkDist.ts",
     "lint": "eslint .",
     "typecheck": "tsc -b --noEmit",
+    "api:generate": "node scripts/generateApiTypes.ts",
     "test": "vitest run",
     "e2e": "playwright test",
     "e2e:smoke": "playwright test --grep @smoke",
@@ -41,9 +42,15 @@
     "globals": "17.14.0",
     "jsdom": "31.0.0",
     "msw": "3.0.5",
+    "openapi-typescript": "7.13.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.2",
     "vite": "8.3.8",
     "vitest": "5.1.0"
+  },
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "$typescript"
+    }
   }
 }

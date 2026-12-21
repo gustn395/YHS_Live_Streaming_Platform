@@ -126,6 +126,21 @@ test-spec과 [regression-log.md](regression-log.md) 1장이다.
 | RF-F44 | RF-06 이전 대상: 방송 목록(페이지 안 조회 로직), 방송 상세 polling hook, 댓글 목록, 댓글 쓰기 | `FE/app/pages/BroadcastListPage.tsx`, `FE/features/broadcast/useBroadcastDetail.ts`, `FE/features/comment/useCommentList.ts`, `useCommentWrites.ts` | 개선 | [FE-D198](../frontend/decisions.md#1-확정-결정) 대상. 상세 hook의 조율 규칙(실패 뒤 자동 조회 중단, 재연결 마감 대기, 숨김 탭 polling 유지 등)은 Query 기본 동작만으로 표현하기 어렵다. QueryClient 기본값에서 `retry`·`refetchOnWindowFocus`·`refetchOnReconnect`를 끄는지 RF-U02에서 함께 정한다. 기준선 요청 수는 regression-log | 확인(설계 방향은 추정) |
 | RF-F45 | 늦은 응답 폐기(인증 세대 비교, abort + identity 비교), 쓰기 요청은 signal을 넘기지 않음 | `FE/shared/api/apiClient.ts`, `FE/features/comment/useCommentWrites.ts` | 유지 | RF-W06 회귀 대상 | 확인 |
 
+**RF-05 처리 결과**(Issue #221, 2026-12-20). 실행 결과는 [regression-log.md](regression-log.md) 1장이다. RF-F44·RF-F45는 RF-W06 범위다.
+
+| ID | 유형 | 처리 |
+| --- | --- | --- |
+| RF-F34 | 공통화 | `shared/api/responseGuards`(`isPositiveId`·`isCount`·`instantText`·`parsePageEnvelope`)로 합쳤다. 허용·거부 조건과 오류 문구는 바꾸기 전과 같고, 상태 검사는 각 feature에 남긴다. 페이지 봉투의 요청 페이지 비교는 응답 모양 검사라 shared에 두고, 예상 ID·상태 판단은 모듈에 둔다 |
+| RF-F35 | 공통화 | `MEMBER_ACCOUNT_DISABLED`·`COMMON_RATE_LIMIT_UNAVAILABLE`을 `shared/api/authErrorCodes`에 두고 문자열을 상수로 바꿨다. 한 feature만 쓰는 코드(`COMMON_INVALID_INPUT`)와 문구 표의 키는 그대로 둔다. `MEMBER_ACCOUNT_DISABLED`는 member 업무 코드지만 FE에 member 소유 feature가 하나로 정해져 있지 않고 6개 feature가 인증 흐름에서 쓰므로 인증 코드로 본다. 판정식은 입력 모양(`ApiFailure`·폼 실패 분류)이 달라 각 feature에 둔다 |
+| RF-F36 | 공통화 | `shared/ui/RetryableError`(role=alert, busy 중 재시도 무시, 포커스 대상 ref)로 목록·댓글·상세·스튜디오·인증 확인·내 정보·비밀번호 변경·탈퇴 화면을 바꿨다 |
+| RF-F37 | 유지 | 분류 때 판단 그대로 |
+| RF-F38 | 경계 강화 | [FE-D201](../frontend/decisions.md#1-확정-결정): feature 공개 진입점(`index.ts`) 6개, 진입점 위반·우회(상대 경로·`features/` 경로)는 ESLint 규칙과 그 규칙 테스트, 순환(간접 포함)은 import 그래프 테스트(`featureCycles.test.ts`)가 잡는다. ESLint에는 순환 규칙을 두지 않는다(플러그인 추가 없이 테스트로 검증). signup CSS는 `shared/ui/MemberForm.module.css`로 옮겼다 |
+| RF-F39 | 유지 | broadcast 공개 진입점으로만 쓴다 |
+| RF-F40 | 유지 | 분류 때 판단 그대로 |
+| RF-F41 | 개선 | OpenAPI 스냅샷([RF-D020](decisions.md#1-확정-결정))과 생성 타입. 계약과 같은 응답 모델은 생성 타입 별칭, 좁힌 모델은 대입 가능 검사, 요청 본문 12곳은 `satisfies`. Parser는 그대로다. 대조 중 응답 스키마의 required·nullable 누락을 찾아 BE 어노테이션으로 보정했다([RF-D021](decisions.md#1-확정-결정)) |
+| RF-F42 | 유지 | `ChatMessage`·`ChatHistoryPage`는 손으로 쓴 타입으로 두고 REST 계약과 같은지만 타입 검사로 본다 |
+| RF-F43 | 공통화 | `shared/api/requestOptions.withSignal`로 12개 API 파일을 바꿨다 |
+
 ### 2.5 RF-07 Streaming
 
 | ID | 항목 | 근거 | 분류 | 완료 기준·판단 지표·유지 근거 | 확인 수준 |
