@@ -4,6 +4,11 @@ FE streaming 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 
 ## 1. 실행 기록
 
+### 2026-12-22 Refactoring RF-07(Issue #229) 스튜디오 자원 정리·StudioPage 판정·실미디어 E2E — 기준 668817f·1a6d093 + 작업 트리(커밋 전)
+
+실행 기록의 원본은 [refactoring regression-log](../../refactoring/regression-log.md) 1장 RF-07 표와 6.6절이다. 대상: FE-T093·FE-T096 (7) 리스너 해제·재사용 테스트,
+RF-06 반영 뒤 전체 Vitest·StudioPage 단독 반복(간헐 실패 판정), `npm run e2e:media`·`npm run e2e`.
+
 ### 2026-12-15 CH-FE-07(Issue #162) StudioPage 테스트 예방적 수정·날짜 의존 결함 수정 — 기준 d4d0444 + 작업 트리(커밋 전), 제품 코드 무변경
 
 종료 정리 간헐 실패의 **원인은 미확정**이고, 아래 종료 정리 수정은 예방적 수정이다([FE-D154](decisions.md#1-확정-결정) (5)). effect를 늦춘 실험은 테스트의 취약성과 수정 효과를 확인한 것이며 원인 확정 근거가 아니다.

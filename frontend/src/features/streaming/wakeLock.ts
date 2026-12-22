@@ -12,6 +12,8 @@ export interface ScreenWakeLock {
 export function createScreenWakeLock(onUnavailable: (unavailable: boolean) => void): ScreenWakeLock {
   let started = false;
   let held: WakeLockSentinel | null = null;
+  /** held lock의 release 리스너를 뗀다. 그 lock을 놓을 때(멈춤·다시 얻음) 부른다(RF-F46). */
+  let unwatch = () => {};
   /** 마지막 요청만 반영한다. 멈춰도 올려서 늦게 온 응답을 버린다. */
   let latest = 0;
 
@@ -28,11 +30,18 @@ export function createScreenWakeLock(onUnavailable: (unavailable: boolean) => vo
         free(lock);
         return;
       }
+      unwatch();
       held = lock;
       // 화면이 보이는데 풀렸으면(배터리 부족 등) 알린다. 가려져서 풀린 것은 다시 보일 때 얻는다.
-      lock.addEventListener('release', () => {
-        if (held === lock && document.visibilityState === 'visible') onUnavailable(true);
-      });
+      const scope = new AbortController();
+      lock.addEventListener(
+        'release',
+        () => {
+          if (held === lock && document.visibilityState === 'visible') onUnavailable(true);
+        },
+        { signal: scope.signal },
+      );
+      unwatch = () => scope.abort();
       onUnavailable(false);
     } catch {
       if (mine === latest) onUnavailable(true);
@@ -57,6 +66,8 @@ export function createScreenWakeLock(onUnavailable: (unavailable: boolean) => vo
       document.removeEventListener('visibilitychange', onVisibilityChange);
       const lock = held;
       held = null;
+      unwatch();
+      unwatch = () => {};
       if (lock !== null) free(lock);
       onUnavailable(false);
     },

@@ -1,4 +1,4 @@
-import { captureFailureOf, requireMediaDevices, stopStream, type CaptureFailure } from './capture';
+import { captureFailureOf, listenTracks, requireMediaDevices, stopStream, type CaptureFailure } from './capture';
 
 export interface MicrophoneDevice {
   deviceId: string;
@@ -31,6 +31,8 @@ async function listMicrophones(): Promise<MicrophoneDevice[]> {
 /** 마이크 하나의 획득·변경·정리. attach는 쓸 트랙이 바뀔 때마다 부른다(없으면 null). */
 export function createMicrophone(attach: (track: MediaStreamTrack | null) => void, onChange: (change: Partial<MicrophoneState>) => void): Microphone {
   let current: MediaStream | null = null;
+  /** 지금 마이크 트랙의 리스너를 뗀다. 그 마이크를 놓을 때(교체·정리·빠짐) 부른다(RF-F46). */
+  let unwatch = () => {};
   /** 마지막 요청만 반영한다. 정리해도 올려서 늦게 온 응답을 버린다. */
   let latest = 0;
 
@@ -50,14 +52,16 @@ export function createMicrophone(attach: (track: MediaStreamTrack | null) => voi
         if (track === undefined) throw new Error('마이크 트랙 없음');
         attach(track);
         const opened = stream;
-        track.addEventListener('ended', () => {
+        unwatch();
+        stopStream(current);
+        current = opened;
+        unwatch = listenTracks([track], ['ended'], () => {
           if (current !== opened) return;
+          unwatch();
           current = null;
           attach(null);
           onChange({ microphone: null, microphoneFailure: 'lost' });
         });
-        stopStream(current);
-        current = opened;
         onChange({ microphone: { deviceId: track.getSettings().deviceId ?? '' }, microphonePending: false, microphoneFailure: null });
       } catch (error) {
         stopStream(stream);
@@ -70,6 +74,8 @@ export function createMicrophone(attach: (track: MediaStreamTrack | null) => voi
     },
     release() {
       latest += 1;
+      unwatch();
+      unwatch = () => {};
       stopStream(current);
       current = null;
       onChange(NO_MICROPHONE);

@@ -141,3 +141,15 @@ tasks.register<JavaExec>("perfRf04") {
     doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
     outputs.upToDateWhen { false }
 }
+
+// RF-07 BE 측정(RF-D026 (4)~(6)). stop: 종료 응답(MediaMTX 대역), session: 송출 세션 조회·Hook·인덱스 후보. 반복은 --run만 바꿔 다시 실행한다.
+// 예: ./gradlew :app:perfRf07 --args="--suite=stop --run=1", --args="--suite=session --dist=D1 --run=1"
+tasks.register<JavaExec>("perfRf07") {
+    group = "verification"
+    description = "RF-07 BE 측정(수동 실행 전용, Docker 필요)"
+    classpath = loadTestClasspath
+    mainClass = "perfload.PerfRf07Main"
+    workingDir = projectDir
+    doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
+    outputs.upToDateWhen { false }
+}

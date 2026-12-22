@@ -73,6 +73,7 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 | ST-T059 | 실제 클라이언트 IP 보존 | 호스트 Caddy 경유에서 PC와 Android 실기기의 IP 요청 제한 키가 서로 다르다(Caddy 접근 로그·Redis 키, 실측 근거). 호스트 Caddy를 실제로 거친 위조 `X-Forwarded-For` 요청이 제한 키를 바꾸지 못한다. 같은 IPv6 /64를 쓰는 기기는 같은 키를 쓰며 이것은 정상이다(IPv6 경로가 있을 때, 없으면 미검증으로 적음). 설정 근거(같은 PC)와 실측 근거(다른 기기)를 나눠 regression-log에 적는다 | 5.2·STR-18(선결) | ST-D056, ST-D055, MB-D050~MB-D052 | MB-W23(member, #140) |
 | ST-T060 | 실측 환경 신뢰 경계·환경 분리 | Spring은 `127.0.0.1` 바인딩에서 Caddy·MediaMTX Hook 요청을 받고, LAN 기기에서 Spring 포트로 직접 연결되지 않는다. member 신뢰 대역은 루프백만이다. 실행·종료가 기존 Docker 구성(`yhs-streaming`·`yhs-streaming-device`)과 병렬 작업 환경의 컨테이너·네트워크·포트에 영향을 주지 않는다 | 5.4(선결) | ST-D056 | MB-W23(member, #140) |
 | ST-T061 | 연결 ID 정규화 공통 판정 | 발행 인가·발행 신호·시작·종료·대사가 같은 판정을 쓴다. 8-4-4-4-12 hex(대소문자 무관)만 받고 소문자 표기로 정규화한다. null·빈 값·공백 포함·중괄호·하이픈 없음·짧은 구획·앞자리 0이 붙은 긴 구획·hex 아닌 문자는 거부한다. 합치기 전 세 함수와 허용·거부 조건과 결과가 같다 | - | RF-02 F14 | RF-W02(refactoring, #217) |
+| ST-T062 | 연결 식별자 조회 인덱스 | 마이그레이션 뒤 `ix_stream_sessions_connection_id`가 `stream_sessions`의 `connection_id` 단일 열 일반 B-tree(UNIQUE 아님, 유효)이고, `connection_id`를 앞 열로 쓰는 인덱스는 이것 하나다. 대표 분포(CLOSED 2만·ACTIVE 200·CONNECTING 20·PREPARING 50)·ANALYZE 뒤 Repository가 만든 `findByConnectionId` SQL을 한 연결에서 반복 실행했을 때, 실제로 선택된 계획(`pg_prepared_statements`의 generic·custom 횟수로 판정)이 이 인덱스를 쓰고 `stream_sessions` Seq Scan이 없다(있는 연결·없는 연결). 인덱스 강제 설정·계획 전체 고정 없음. 세션 조회 결과·상태 동작은 기존 ST-T 그대로([ST-D058](decisions.md#1-확정-결정), 근거 [RF-D028](../refactoring/decisions.md#1-확정-결정) (2)) | - | RF-07 F49 | RF-W07(refactoring, #229) |
 
 ## 2. 집계
 
@@ -80,7 +81,7 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 
 | 구분 | 수 |
 | --- | --- |
-| ST-T 전체 | 61 (BE 합격 기준 57, FE 추적 4). ST-T061은 Refactoring RF-W02(Issue #217)에서 추가 |
+| ST-T 전체 | 62 (BE 합격 기준 58, FE 추적 4). ST-T061은 Refactoring RF-W02(Issue #217), ST-T062는 RF-W07(Issue #229)에서 추가 |
 | 원문 기능 요구사항 S-01~S-12 | 12/12 추적 |
 | 원문 테스트 명세 STR-01~STR-20 | 20/20 추적 |
 | 넘겨받은 BRD-08~BRD-15·POC-10 | 9/9 추적 |
