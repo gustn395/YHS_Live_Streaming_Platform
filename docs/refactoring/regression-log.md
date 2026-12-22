@@ -228,6 +228,63 @@ RF-06 FE 요청 횟수 전후 비교(19:31~19:47 측정 서버, 조건은 [2.2�
 | 공개 방송 목록 → 상세 → 목록 → 10초 (RF-06 추가) | 13 | 13 | 다시 들어온 목록 응답 전 표시: 기준 아니오, RF-06 예(받아 둔 목록을 busy로 보이고 1회 다시 조회). 목록 조회 2 |
 | 로그인 상태 댓글 작성 → 수정 → 삭제 → 10초 | 20 | 20 | 댓글 조회 3(작성·삭제 뒤 재조회, 수정 뒤 재조회 없음). RF-06 1회 21은 위 실행 기록 |
 
+RF-07(#229, 브랜치 `feature/229-refactoring-streaming-resource`, 기준 `origin/main` 668817f, 20:2x부터 1a6d093 반영). 작업 트리(커밋 전) 기준, 시각은
+KST. 측정 수치·계산 방법은 [6장](#6-rf-07-측정-rf-d028), 판정은 [RF-D028](decisions.md#1-확정-결정)이다.
+
+| 시각 | 명령 | 결과 | 비고 |
+| --- | --- | --- | --- |
+| 2026-12-22 14:49~14:50 | RED: `npx vitest run src/features/streaming/studioSession.test.ts`(리스너 해제·재사용 테스트 추가) → 구현 뒤 같은 명령 | RED 3건 실패(기대한 이유: 정리 뒤 리스너가 남음) → 46건 통과 | RF-F46·F47 PC 세션 |
+| 14:51 | RED: `cameraStudioSession.test.ts`·`wakeLock.test.ts` 추가 테스트 → 구현 뒤 `npx vitest run src/features/streaming` | RED 5건 실패 → 13파일 316건 통과 | 카메라·Wake Lock |
+| 14:52~14:53 | `studioStrictMode.test.tsx` 실행, 변이 검사(제품 코드를 임시로 바꿔 테스트가 실패하는지 확인) → 원복 뒤 `npx vitest run src/features/streaming`, `npx tsc -b --noEmit`, eslint | 첫 실행 2건 실패(테스트에 라우터 래퍼 누락, 테스트 쪽 수정) → 2건 통과. 변이 때 2건 실패(검출 확인) → 원복 뒤 14파일 318건 통과, tsc·lint 0 | 변이 흔적 grep 0건 |
+| 15:00~15:08 | `./gradlew :app:test --tests "perfload.MediaMtxDoubleTest" --tests "perfload.PerfRf07SupportTest" …`(측정 도구 보조 테스트 RED → 구현) | RED 확인 뒤 컴파일 오류(`Thread.sleep` 인자)·대역 교착 위험을 고쳐 통과 | 측정 도구는 `loadTest` 소스셋 |
+| 15:08~15:19 | `./gradlew :app:perfRf07 --args="--suite=stop --run=1 --quick"` 2회, `--suite=session --dist=D1 --run=1 --quick` | 예비 실행(표본 축소). 판정에 쓰지 않음 | 보고서 머리에 "예비 실행" |
+| 15:14~15:1x | F48 본 측정 3회 루프 | **계획 이탈로 중단.** ④ 계획은 5회·셀당 예열 5건+측정 20건(시간 초과 사례 예열 1건+측정 5건)인데 반복 수와 표본 수가 달랐다. 1회차 중간에 멈췄고 보고서는 남지 않았다. 결과는 쓰지 않음 | 측정 도구를 계획 조건에 맞춘 뒤 처음부터 5회 |
+| 15:25~16:39 | `for r in 1..5: ./gradlew :app:perfRf07 --args="--suite=stop --run=$r"` | 5회 모두 종료 코드 0. 측정 소스 요약 3dedaa45eb7588df | 6.2절 |
+| 16:49~17:46 | `PerfServerRepositoryTest` RED → 구현, D2 예비 실행 2회(`--quick`, 16:50 측정 소스 b9cd39b6584e5ed3, 17:43 be11c3ddf0aa4f17) | RED 1건 실패 → 통과. 예비 실행은 판정에 쓰지 않음 | |
+| 17:46~18:35 | F49 순환 측정 D1·D2 각 5회(`--suite=session --dist=D1|D2 --run=1..5`) | 10회 모두 종료 코드 0. 측정 소스 요약 be11c3ddf0aa4f17 | 6.3절 |
+| 18:45~18:48 | ABBA·S1 지원 테스트 RED → 구현, S1 예비 실행 2회 | 통과, 예비 실행은 판정에 쓰지 않음 | |
+| 18:50~19:29 | D2 none·conn 순서 통제 5회(`--pair=conn`) | 5회 종료 코드 0. 측정 소스 요약 827a0f864fc5aff8 | 6.4절 |
+| 19:29~19:43 | S1 none·conn 순서 통제 5회 | 5회 종료 코드 0. 같은 측정 소스 | 6.4절 |
+| 20:03~20:04 | RED: `./gradlew :modules:streaming:test --tests "*StreamSessionConnectionIdIndexTest"`(마이그레이션 없이) → `V20261222_1` 추가 뒤 인덱스·스키마·저장소 테스트 | RED 4건 실패(인덱스 없음, Seq Scan) → 통과 | ST-T062 |
+| 20:05~20:12 | 측정 도구 연결 인덱스 확인·`--adopted` 테스트 | 연결 인덱스 확인은 **컴파일 RED만** 확인(동작 RED 없음). `--adopted`는 컴파일 RED → 빈 구현 뒤 동작 RED 3건(`알 수 없는 인자: --adopted`, 채택 인덱스 불일치 미검출, 정의 미확인) → 구현 뒤 `perfload.*` 전부 통과 | |
+| 20:13~20:16 | S1 `--quick`(도구 재현성), D2 `--adopted` 1회 | S1: none 구간 연결 인덱스 없음, conn 구간 `rf07_conn`만. D2 adopted: 정의 일치, 연결 조회 3종 Index Scan. 측정 소스 요약 c1ba9b0c5f7c1f13 | 6.5절. 표본 아님 |
+| 20:1x | main 반영(1a6d093, RF-06) | stash `rf07-229-main-sync-20261222`(3e7ea1e6…) apply, 충돌 `PROGRESS.md`·`decisions.md` 행 병합(양쪽 보존 확인). 대조: 같음 12, 줄바꿈만 다름 9, `studioSession.test.ts` 1건 다름 | 아래 해시 불일치 설명 |
+| 20:22~20:24 | `npm ci`, `npx tsc -b --noEmit`, `npx eslint src/features/streaming src/test`, `npm test` | exit 0, 125파일 2,512건 통과 | RF-06 의존성 반영 |
+| 20:24~20:29 | StudioPage 단독 10회(`npx vitest run <StudioPage 테스트>`) | 10회 모두 88건 통과 | [RF-D026](decisions.md#1-확정-결정) (2) 판정 아래 |
+| 20:30 | `./gradlew :modules:streaming:test` | 25클래스 653건 통과 | |
+| 20:37 | e2e-media·일반 E2E 실행 스크립트 1차 | MediaMTX 스택 기동 실패(호스트 포트 9997이 Windows 예약 범위 9970-10069). 테스트 미실행, 횟수에 넣지 않음 | |
+| 20:41~20:43 | `npm run e2e:media`(Control API 호스트 포트만 `127.0.0.1:18997`로 바꾼 compose override, 대사 꺼짐) | **통과**(59.5초) | 6.6절 |
+| 20:44~20:50 | `npm run e2e`(빌드·preview) | **실패: 18건 통과, 5건 실패**(E2E-06·07·08·14·15 `테스트 계정 가입 실패: 429`) | 원인: 실행 스크립트에 test-spec·e2e-ci의 E2E 전용 `MEMBER_LIMITS_SIGNUP_MAX=100` 누락. 가입 누적 20(e2e-media 1 포함)에서 21번째부터 거부. 제품 코드 회귀 근거 아님. 통과 표본으로 세지 않음 |
+| 20:57~21:03 | 같은 명령(가입 제한 값을 이 Backend 프로세스에만 넣음, 다른 필수 조건은 test-spec·e2e-ci 대조로 누락 없음 확인) | **23건 통과**(5.7분), Backend 경고·ERROR 0 | Redis는 비우지 않음 |
+| 21:04 | `./gradlew :app:test --tests "com.yhs.livestreaming.streaming.*"` | 12클래스 227건 통과 | RF-F50 회귀 |
+| 21:2x | `npx vitest run src/features/streaming src/app/pages/StudioPage.test.tsx`, `npx tsc -b --noEmit`, `npx eslint src/features/streaming src/test`, `git diff --check` | 15파일 406건 통과, 나머지 0 | 문서 반영 뒤 S5(FE 부분) |
+| 21:3x | main 반영 2: 74a1bd8(RF-11 #231) 빨리 감기, 작업 트리는 stash `rf07-229-main-sync-2-20261222`로 보존 뒤 apply | 충돌은 refactoring decisions 변경 이력 1곳(행 병합). 충돌 없는 30파일은 백업과 SHA-256 일치, `package.json`·`package-lock.json`은 main과 동일 | RF-11은 BE·운영 코드 변경 없음 → E2E·성능·StudioPage 반복 재실행 안 함 |
+| 21:42~21:43 | `./gradlew :modules:streaming:test --tests '*StreamSessionConnectionIdIndexTest' :app:test --tests 'perfload.PerfRf07SupportTest'` | 4건·21건 통과(S6 보완: 대사 배치 크기·첫 커서를 운영 private 상수와 리플렉션으로 대조하는 테스트 추가) | |
+| 21:43 | 변이 확인: `PerfServerMain.RECONCILE_BATCH`를 99로 바꾸고 새 테스트만 실행, 원복 | 1건 실패(`expected: 100 but was: 99`) → 원복(백업과 SHA-256 일치) | 새 테스트가 운영 값과의 어긋남을 잡음 |
+| 21:44~22:02 | `./gradlew :app:build` | 성공. app 테스트 125클래스 1,314건 통과(perfload 포함), 실패·건너뜀 0 | streaming 모듈 테스트는 이 태스크 범위 밖이라 위 20:30 모듈 653건과 21:42 인덱스 테스트 실행으로 대신(그 뒤 streaming 모듈 운영 코드 변경 없음) |
+| 22:03~22:06 | `npm ci` 뒤 `npm run lint`·`npm run typecheck`·`npm test`·`npm run build`(RF-11 반영, eslint 10.16.0·typescript-eslint 8.75.0) | 모두 exit 0, Vitest 125파일 2,512건 통과, build 성공(기존 chunk 크기 경고) | Commit 전 FE 확인 |
+
+**StudioPage 간헐 실패 판정**([RF-D026](decisions.md#1-확정-결정) (2)): RF-06 반영 상태에서 StudioPage 단독 10회와 전체 Vitest 1회(앞 표)에서
+재현하지 못했다. 이 실행 범위에서 미재현일 뿐 해결됐다고 단정하지 않는다. 이력 구분: 최초 실패는 2026-12-13 ST-FE-05(Issue #126) CodeRabbit 반영 중
+로컬 전체 실행·단독 실행이다. 이후 실패 3건은 2026-12-14 CH-FE-01 로컬, 2026-12-15 00:51 main CI(4bad567 push, run 49327194214), 2026-12-15 CH-FE-02
+로컬(기준 4bad567, PR #160 d4d0444 Merge 15:10)로 모두 #166 Merge(33841d3, 2026-12-15 18:59) 전이다. #162(CH-FE-07)는 원인 확정·안정화를 목표로 한 Issue이고, 재현·진단 뒤 원인을 확정하지 못했다. #166은 그 PR로 제품 코드를
+바꾸지 않은 테스트 예방적 수정이다(FE streaming PROGRESS FE-W25, [FE streaming regression-log](../frontend/streaming/regression-log.md) CH-FE-07 절).
+#166 뒤 RF-07 시작까지 문서에 남은 재발 기록은 없다. CI 실행 이력(2026-12-22 21:3x~22:0x, GitHub Actions 공개 API 읽기 조회): #166 Merge 뒤(2026-12-15 18:59:08 KST
+이후) Frontend CI 실행 99건(main push 33, PR 66)이 모두 success이고 재시도(run_attempt>1)는 0건이다. 실행 성공과 StudioPage 테스트 실행은 다르다: Frontend CI는
+변경 감지 결과에 따라 `frontend-build` job을 건너뛸 수 있다. job 단위로 확인한 것은 main push 33건뿐이고, 33건 모두 `frontend-build`의 Test 단계(`npm test` =
+`vitest run`, `src/**/*.test.{ts,tsx}` 포함이라 StudioPage.test.tsx도 포함)가 success였다. PR 66건은 job 단위로 확인하지 않아 StudioPage 테스트 실행 여부를 모른다(API
+조회 한도). 로컬 실행의 실패는 기록된 것만 안다.
+재검토 조건: StudioPage 테스트가 CI나 로컬에서 다시 실패할 때 [FE-D154](../frontend/streaming/decisions.md#1-확정-결정)로 원인 확정을 시도한다.
+
+**`studioSession.test.ts` 해시 불일치**(main 반영 전후 대조): 확인한 사실은 원본 작업 파일 해시와 반영 뒤 해시가 달랐고, 줄바꿈을 맞추면
+stash 객체의 내용과 같으며 main 대비 변경이 +105/−0으로 그대로라는 것이다. 원인 추정(미확인, 원본 파일은 덮여 확인 불가): 원본 작업
+파일에 CRLF와 LF가 섞여 있었다.
+
+**RF-F50 회귀 근거**: WHIP/WHEP 연결 닫기 멱등(`mediaConnection.test.ts` "여러 번 닫아도 한 번만 정리", FE 전체 Vitest에 포함), 대사 보정
+(`StreamReconciliationCycleIntegrationTest`·`StreamingReconciliationIntegrationTest`, 모듈 `StreamReconciliationServiceTest`), 시청자 수 캐시(`ViewerCountCacheTest`·`ViewerCountServiceTest`, `StreamingViewerCountApiIntegrationTest`),
+Hook↔방송 상태 보상(`MediaMtxSignalEndpointIntegrationTest`의 시작 쪽 보상 실패 사례 포함, `StreamReconciliationCycleIntegrationTest`,
+`StreamingCompositeRaceIntegrationTest`), 멱등 종료(`StreamingStopApiIntegrationTest`, `StreamStopConcurrencyIntegrationTest`)가 모두 통과했다.
+
 ## 2. 기준선
 
 ### 2.1 BE 주요 경로
@@ -494,3 +551,122 @@ c2 4, c1 1):
 
 pg_trgm 묶음(c2 없는 상태)의 인덱스 없음 값은 trgm을 먼저 잰 2·4회차가 오염 대상이며, 이를 빼도(n=3) 검색어별 p50·p95 중앙값이 0.6ms 안에서만
 바뀐다. E2 목록 묶음 안의 pg_trgm 추정은 5회 모두 오염 대상이지만 판단 근거로 쓰지 않았다([RF-D025](decisions.md#1-확정-결정) (8)은 별도 묶음 자료).
+
+## 6. RF-07 측정 (RF-D028)
+
+판정과 그 근거·한계의 원본은 [RF-D028](decisions.md#1-확정-결정)이다. 이 장은 실행 조건·수치·계산 방법만 둔다. 실행 기록은 1장 RF-07 표.
+
+### 6.1 측정 조건과 원자료
+
+- 기준 커밋 668817f + 작업 트리(측정 도구 `backend/app/src/loadTest/java/perfload/PerfRf07Main.java`·`MediaMtxDouble.java`, 서버 시나리오
+  `PerfServerMain` rf07-media). 측정 소스 요약: F48 3dedaa45eb7588df, F49 순환 be11c3ddf0aa4f17, F49 순서 통제 827a0f864fc5aff8, 제한 검증
+  c1ba9b0c5f7c1f13. 실행: `./gradlew :app:perfRf07 --args="--suite=stop|session …"`.
+- 환경: 한 PC(논리 CPU 12)에서 측정 서버(JDK 17, 힙 1g)·PostgreSQL 17(Testcontainers `postgres:17-alpine`, `shared_buffers` 128MB)·Redis·측정
+  도구를 함께 돌렸다. 운영 배포와 다르다. 서버 백그라운드 작업(대사·자동 종료·정리)은 껐다.
+- MediaMTX는 측정 도구 안 HTTP 대역이다(지연 1,500ms, 시간 초과 사례 응답 보류 3,000ms, 서버 읽기 제한 2,000ms·연결 제한 1,000ms 운영
+  기본값). **대역 수치는 실제 MediaMTX 수치가 아니다.** 대역의 응답별 분류(200 끊김, JSON 404 세션 없음=끊김, 그 밖의 404·5xx 재시도 대상
+  등)는 `MediaMtxDoubleTest`가 실제 Client 구현의 분류와 맞는지 확인한다.
+- 원자료: `backend/app/build/perf/rf07-stop-run{1..5}-*`, `rf07-session-{D1,D2,S1}-run{1..5}-*`, `rf07-session-D2-adopted-run1-*`의 `.md`(보고서)·
+  `.tsv`(지표 행: 묶음·사례·지표·값)다. 빌드 폴더라 보존되지 않는다. 같은 측정 소스와 명령으로 다시 만들 수 있고, 아래 계산 방법으로 다시
+  집계한다. 보고서에는 상수를 지운 SQL과 지표만 남기고, 송출 자격증명·토큰은 쓰지 않았다(grep 0건).
+
+### 6.2 RF-F48 종료 응답 시간(대역, 본 측정 5회)
+
+사례마다 회차당 표본 20건(예열 5건 별도), 시간 초과가 든 4사례는 5건(예열 1건). 짝수 회차는 사례 순서를 뒤집었다. kick 대상 = 재연결 수 + 1,
+호출 수는 재시도를 더한 수이고 요청마다 예상과 같은지 확인했다(다르면 실패). 값은 회차별 값의 범위(최소~최대)다.
+
+| 사례 | 재연결 | kick 대상 | 요청당 호출 | mediaStopped | p50 ms | p95 ms | 최대 ms | 남은 STOPPING |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| normal-r0 | 0 | 1 | 1 | true | 14.0~23.5 | 15.3~27.2 | 31.4 | 0 |
+| normal-r1 | 1 | 2 | 2 | true | 15.9~24.7 | 18.0~35.6 | 35.8 | 0 |
+| normal-r3 | 3 | 4 | 4 | true | 17.2~27.7 | 18.0~33.4 | 34.3 | 0 |
+| normal-r5 | 5 | 6 | 6 | true | 19.3~25.5 | 21.9~36.8 | 49.1 | 0 |
+| retry-r1 | 1 | 2 | 4 | true | 18.4~22.8 | 21.5~25.1 | 26.8 | 0 |
+| delay-r0 | 0 | 1 | 1 | true | 1,527.9~1,537.6 | 1,532.9~1,550.7 | 1,552.5 | 0 |
+| delay-r3 | 3 | 4 | 4 | true | 6,054.4~6,066.5 | 6,067.4~6,100.7 | 6,112.4 | 0 |
+| delay-r5 | 5 | 6 | 6 | true | 9,077.2~9,084.3 | 9,086.1~9,101.5 | 9,106.4 | 0 |
+| fail-first-r3 | 3 | 4 | 1 | false | 12.6~33.6 | 13.9~49.0 | 51.2 | 1 |
+| fail-last-r3 | 3 | 4 | 4 | false | 17.8~48.4 | 20.4~69.1 | 75.6 | 0 |
+| timeout-first-r0 (n=5) | 0 | 1 | 2 | false | 4,033.4~4,063.4 | 4,035.4~4,076.9 | 4,079.2 | 1 |
+| timeout-last-r3 (n=5) | 3 | 4 | 5 | false | 4,031.0~4,064.8 | 4,043.5~4,078.5 | 4,081.5 | 0 |
+| delay-timeout-last-r3 (n=5) | 3 | 4 | 5 | false | 8,557.0~8,584.8 | 8,558.4~8,593.0 | 8,593.8 | 0 |
+| delay-timeout-last-r5 (n=5) | 5 | 6 | 7 | false | 11,574.5~11,594.0 | 11,596.9~11,611.0 | 11,614.7 | 0 |
+| delay-retry-last-r5 | 5 | 6 | 7 | true | 7,566.0~7,586.5 | 7,577.8~7,599.0 | 7,621.1 | 0 |
+
+- 시간 초과 사례 개별 값(5회 합계 25건씩): timeout-first-r0 4,023.3~4,079.2ms, timeout-last-r3 4,022.8~4,081.5ms. 소표본이라 분위수를
+  일반화하지 않는다. 모든 방송은 사례 뒤 ENDED였다. 남은 STOPPING 1은 첫 대상에서 멈춘 사례의 방송당 값이다(대사가 정리하는 것이 코드상 기대 동작).
+- kick 동안 DB 점유(방송 10건 × 대상 2, 지연마다 3회 표본): 5회 모두 kick 대기 중 표본 60건에서 트랜잭션 안 앱 연결 0, 앱 연결이 잡은 잠금 0,
+  Hikari 사용 중 0. 기준 구간(요청 없음) 20건도 0. 양성 대조(다른 연결의 열린 트랜잭션·행 잠금)는 셌다. 측정 도구 연결은 뺐다. Hikari
+  pending은 기록하지 않았다.
+- FE 10초 정합성(사례마다 방송 1건, 5회): timeout-last-r3·delay-timeout-last-r3은 FE가 약 4.04초·8.55초에 200 `mediaStopped=false`를 받았다.
+  delay-timeout-last-r5는 FE가 10.00~10.02초에 시간 초과(결과 불명)였고, 서버는 끊은 시점까지 7번째 호출을 이미 시작해 마지막 호출 시작이
+  약 9.58초였다. 세 사례 모두 서버 방송 ENDED, 세션 모두 CLOSED, 상태 재조회 200 ENDED, 같은 방송 종료 재요청 200 `mediaStopped=true`
+  (재요청 호출 4·4·6 = 대상 수). 재요청 응답은 대역이 앞서 끊긴 대상에 세션 없음(404), 실패한 대상에 끊김(200)을 돌려주도록 둔 가정 아래의 값이다.
+- 계획 셀 생략: ④에서 승인한 16셀 중 delay-r1, fail-r0·r1·r5, timeout-r1·r5는 재지 않았다(대표 사례로 대신, 사용자 지시로 추가 측정 없음).
+
+### 6.3 RF-F49 순환 측정(D1·D2 각 5회, 후보 선정용)
+
+한 실행 안에서 변형 none·conn(`connection_id`)·bcast(`broadcast_id, created_at DESC`)·connected(부분 id)를 차례로 만들고 지우며 쟀다.
+분포: D1 ACTIVE 200·CLOSED 35,749·CONNECTING 20·FAILED 1,050·PREPARING 50, D2 ACTIVE 1,000·CLOSED 176,949·CONNECTING 100·FAILED 5,050·PREPARING 250
+(D2 종료 방송 10만 건). 값은 회차 5개의 중앙값[범위], 변화율은 회차 안에서 none 대비.
+
+| 지표 | D1 none | D1 conn | D2 none | D2 conn |
+| --- | --- | --- | --- | --- |
+| 대사 연결 조회 누적(conn-cycle) p50 ms | 949.9 | 97.4 (−90%) | 14,648.3 | 425.5 (−97%) |
+| Hook hit p50 ms | 9.43 | 4.50 (−57%) | 18.44 | 3.34 (−82%) |
+| Hook miss p50 ms | 7.20 | 2.26 (−69%) | 15.97 | 2.25 (−86%) |
+| 연결 조회 hit(ACTIVE) 버퍼 | 1,002 | 4 | 4,955 | 4 |
+
+bcast는 방송별 조회(종료 때 1회)만 줄였고 connected는 연결 조회·정렬에 효과가 없었다(RF-D028 (3)). 순서가 고정이라 위치 효과를 통제하지 못해
+채택 판단은 6.4절로 했다. 인덱스 크기(VACUUM FULL 상태): conn D1 2,104KiB, D2 10,328KiB.
+
+### 6.4 RF-F49 순서 통제 측정(D2·S1, none·conn, 각 5회)
+
+- 순서: 홀수 회차 ABBA(none@1·conn@2·conn@3·none@4), 짝수 회차 BAAB. 측정 전 버리는 예열 1바퀴. 변형마다 ANALYZE, 읽기 측정 뒤 쓰기
+  측정(2,000행, 단계마다 한 트랜잭션, 3회, 반복마다 정리·VACUUM). S1 분포: ACTIVE 20·CLOSED 3,030·CONNECTING 5·PREPARING 10(계 3,065. 요청한
+  3,035보다 30건 많은 것은 LIVE 방송의 이전 CLOSED 세션이다, `PerfRf07Main` 시드 규칙).
+- **방법 A(기본 집계)**: 위치 4개 모두 사용. 회차 r의 변형 v 대표값 = 그 회차에서 v가 놓인 두 위치 값의 평균. 회차별 변화율 =
+  conn 대표값 ÷ none 대표값 − 1(같은 회차 안의 짝 비교). 5개 회차 변화율의 중앙값[최소~최대].
+- **방법 B(사후 보정, 보조 분석)**: 결과를 본 뒤 위치 4의 쓰기 편차 때문에 정했다. 위치 4를 뺀다. ABBA 회차 변화율 = conn@2·conn@3 평균 ÷
+  none@1 − 1, BAAB 회차 변화율 = conn@1 ÷ none@2·none@3 평균 − 1(둘 다 같은 회차 안의 짝 비교). 순서 균형 = (ABBA 회차 평균 + BAAB 회차 평균) ÷ 2.
+  "방법 B 중앙"은 5개 회차 변화율의 중앙값이다.
+
+| 지표(D2) | none 중앙 | conn 중앙 | 방법 A 변화율 중앙[범위] | 방법 B 순서 균형 |
+| --- | --- | --- | --- | --- |
+| conn-cycle p50 ms | 14,386.2 | 423.5 | −97.0% [−97.1~−96.7] | −96.7% |
+| Hook hit p50 ms | 17.50 | 3.83 | −78.5% [−78.8~−75.3] | −73.6% |
+| Hook miss p50 ms | 15.75 | 2.32 | −85.1% [−86.0~−84.3] | −82.4% |
+| connected-later p95 ms(대상 밖) | 2.45 | 2.44 | +9.5% [−24.1~+30.8] | +15.3%(중앙 +19.4%) |
+| connected-pass p95 ms(대상 밖) | 24.38 | 26.18 | +5.3% [−28.3~+56.9] | +18.1% |
+| 쓰기 INSERT ms | 93.2 | 90.6 | −5.9% [−15.4~+53.0] | +14.6% |
+| 쓰기 CONNECTING→ACTIVE ms | 70.9 | 55.9 | −23.1% [−24.3~+77.6] | +17.4% |
+| 쓰기 ACTIVE→CLOSED ms | 94.9 | 117.9 | +28.3% [−14.5~+43.9] | +9.8% |
+
+- D2 대상 밖 조회(connected-·expired-·broadcast-)의 실행 계획·버퍼는 none·conn이 같았다(connected 43, broadcast 4,955).
+- S1(방법 A): conn-cycle p50 19.1→11.5ms(−38.8% [−40.5~−9.1]), Hook hit p50 4.69→4.27ms(−12.3%), miss 2.95→2.50ms(−15.2%). 쓰기 INSERT
+  +21.1% [−45.7~+48.1], CONNECTING→ACTIVE +1.1% [−57.3~+20.1], ACTIVE→CLOSED +11.1% [−47.1~+40.1]로 회차별 부호가 섞이고 한 회차가
+  크게 벗어나 판정하지 않았다. 방법 B 순서 균형 쓰기 +10.5%·−6.3%·+2.4%.
+- 위치 효과(방법 A 원자료): D2에서 위치 4의 쓰기가 변형과 관계없이 달랐다(ACTIVE→CLOSED 약 −50%, CONNECTING→ACTIVE 약 +90%, INSERT 약 +70%,
+  위치 1 대비). S1에는 같은 편차가 없었다. 위치 1의 읽기가 느린 경향도 있었다(BAAB 회차의 conn은 위치 4가 위치 1보다 Hook·연결 조회 p50이 25~54% 빨랐다).
+  원인은 분석하지 않았다(범위 밖).
+- 다음 대사 시작 간격 추정: 고정 지연 10초 + conn-cycle p50 중앙값 → none 약 24.4초, conn 약 10.4초. 추정이며 보장된 하한이 아니다.
+
+### 6.5 제한 검증(실제 Flyway 상태, 표본 아님)
+
+- S1 `--quick`(도구 재현성): none 구간에서 `connection_id` 앞 열 인덱스 없음, conn 구간에서 `rf07_conn`만 있음. 측정 도구가 시드 뒤 채택
+  인덱스를 지우므로 none 변형에 남지 않는다.
+- D2 `--adopted` 1회: Flyway가 만든 `ix_stream_sessions_connection_id`를 바꾸지 않고 정의를 확인했다(일치). 연결 조회 3종(hit ACTIVE·hit
+  CLOSED·miss) 모두 이 인덱스로 Index Scan, 버퍼 4·4·3. conn-cycle p50 607ms, Hook hit p50 6.17ms·miss 3.71ms, hit ACTIVE 0.86ms. 6.4절 5회
+  범위보다 높지만 같은 "예열 직후 첫 구간"인 BAAB conn@1(conn-cycle 542~550ms, Hook hit 5.56~5.76ms)과 비슷하다(n=1).
+- 인덱스 크기: 실제 Flyway 적용 상태(행을 넣으며 채워짐) D2 13,352KiB. VACUUM FULL 비교 환경 10,328KiB와 물리 상태가 다르다. 실행 중 캐시
+  read 0. 보고서의 자격증명·토큰 노출 0건, 예외 0건.
+
+### 6.6 실제 MediaMTX 확인(e2e-media 1회)
+
+- 조건: RF-06 반영(1a6d093) 작업 트리, 대사 꺼짐(`STREAMING_RECONCILIATION_ENABLED=false`, test-spec 조건). 이 PC는 호스트 포트 9997이
+  Windows 예약 범위라, 저장소 밖 compose override로 Control API 호스트 포트만 `127.0.0.1:18997`로 바꿨다(미디어 8189/udp·8443/tcp·바인딩
+  주소는 그대로. `docker port`로 127.0.0.1만 공개, Caddy 경유 `/v3/paths/list` 404 확인).
+- 결과: M-1~M-4 통과. MediaMTX 경로·WebRTC 세션(publish·read)이 실행 전, 직후, 35초 뒤 모두 0. 재연결(M-3) 뒤 시청 쪽이 새 PeerConnection으로
+  영상·음성을 받았다. 이전·새 송출 연결이 잠깐 함께 있었는지는 이 E2E 범위 밖이다.
+- F48 종료 확인: 실제 MediaMTX의 종료 응답 시간과 `mediaStopped` 값은 **미측정**(기존 E2E·로그에 남지 않음). 간접 근거는 Backend 경고
+  "송출 연결 종료를 확인하지 못함" 0건과 종료 뒤 MediaMTX 경로·세션 0이다. 간접 근거는 측정값이 아니다.

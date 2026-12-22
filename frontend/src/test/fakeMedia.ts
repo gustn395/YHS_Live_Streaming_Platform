@@ -1,7 +1,36 @@
 import { vi } from 'vitest';
 
+/**
+ * 지금 붙어 있는 리스너 수를 세는 EventTarget(RF-F46). removeEventListener와 signal 해제를 반영한다. 세는 것만 하고
+ * 이벤트 전달은 EventTarget에 맡긴다. 실제 자원 해제(트랙 stop, Wake Lock release)와는 따로 본다.
+ */
+class ListenerCountingTarget extends EventTarget {
+  private readonly attached = new Map<string, Set<EventListenerOrEventListenerObject>>();
+
+  override addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
+    super.addEventListener(type, listener, options);
+    const signal = typeof options === 'object' ? options.signal : undefined;
+    if (listener === null || signal?.aborted === true) return;
+    const listeners = this.attached.get(type) ?? new Set();
+    listeners.add(listener);
+    this.attached.set(type, listeners);
+    signal?.addEventListener('abort', () => listeners.delete(listener), { once: true });
+  }
+
+  override removeEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) {
+    super.removeEventListener(type, listener, options);
+    if (listener !== null) this.attached.get(type)?.delete(listener);
+  }
+
+  /** type을 주면 그 이벤트의, 없으면 모든 이벤트의 리스너 수. */
+  listenerCount(type?: string): number {
+    if (type !== undefined) return this.attached.get(type)?.size ?? 0;
+    return [...this.attached.values()].reduce((sum, listeners) => sum + listeners.size, 0);
+  }
+}
+
 /** jsdom에 없는 미디어 API의 가짜. 트랙의 시작·종료와 오디오 연결 관계만 흉내 낸다. */
-export class FakeTrack extends EventTarget {
+export class FakeTrack extends ListenerCountingTarget {
   readyState: 'live' | 'ended' = 'live';
   readonly kind: 'audio' | 'video';
   readonly deviceId: string;
@@ -113,7 +142,7 @@ export const micStream = (deviceId = 'mic-1') => new FakeMediaStream([new FakeTr
 export const cameraStream = (facing: 'user' | 'environment' = 'user') => new FakeMediaStream([new FakeTrack('video', `cam-${facing}`, facing)]);
 
 /** 가짜 Wake Lock. 브라우저가 스스로 푸는 것은 releaseByBrowser로 흉내 낸다. */
-export class FakeWakeLock extends EventTarget {
+export class FakeWakeLock extends ListenerCountingTarget {
   released = false;
   release = vi.fn(() => {
     this.releaseByBrowser();

@@ -475,3 +475,125 @@ describe('재연결', () => {
     expect(ended(stream)).toBe(false);
   });
 });
+
+// RF-F46·RF-F47(RF-D026 (3)): 리스너 해제와 정리 뒤 재사용 계약. 리스너 제거(listenerCount)와 실제 자원 해제(readyState·release)를 따로 본다.
+describe('리스너 해제와 재사용', () => {
+  async function withMicrophone() {
+    const app = await publishing();
+    const mic = micStream('mic-1');
+    media.mediaDevices.getUserMedia.mockResolvedValueOnce(mic);
+    await app.studio.openMicrophone();
+    await flush();
+    return { ...app, mic };
+  }
+  const micTrack = (stream: FakeMediaStream) => stream.getAudioTracks()[0] as FakeTrack;
+
+  it('정리하면 카메라·마이크 트랙과 Wake Lock의 리스너를 떼고 자원도 푼다', async () => {
+    const lock = new FakeWakeLock();
+    wake.request.mockResolvedValueOnce(lock);
+    const { studio, stream, mic } = await withMicrophone();
+    expect(video(stream).listenerCount()).toBe(3);
+    expect(micTrack(mic).listenerCount('ended')).toBe(1);
+    expect(lock.listenerCount('release')).toBe(1);
+    studio.release();
+    expect(video(stream).listenerCount()).toBe(0);
+    expect(micTrack(mic).listenerCount()).toBe(0);
+    expect(lock.listenerCount()).toBe(0);
+    expect(ended(stream) && ended(mic)).toBe(true);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('카메라를 바꾸면 옛 카메라 리스너만 떼고 새 카메라와 마이크의 리스너는 남긴다', async () => {
+    const { studio, stream: old, mic } = await withMicrophone();
+    const rear = cameraStream('environment');
+    cameras.push(gives(rear));
+    await studio.switchCamera();
+    expect(video(old).listenerCount()).toBe(0);
+    expect(ended(old)).toBe(true);
+    expect(video(rear).listenerCount()).toBe(3);
+    expect(micTrack(mic).listenerCount('ended')).toBe(1);
+    video(rear).setMuted(true);
+    expect(studio.getState().camera).toMatchObject({ stream: rear, status: 'muted' });
+  });
+
+  it('끝난 카메라를 다시 켜면 끝난 카메라의 리스너를 뗀다', async () => {
+    const { studio, stream: old } = await publishing();
+    video(old).endByUser();
+    const again = cameraStream();
+    cameras.push(gives(again));
+    await studio.openCamera();
+    expect(video(old).listenerCount()).toBe(0);
+    expect(video(again).listenerCount()).toBe(3);
+  });
+
+  it('만들기만 한 세션은 카메라·마이크·AudioContext·Wake Lock·송출 요청을 얻지 않는다(StrictMode에서 버려지는 객체)', () => {
+    const studio = create();
+    expect(media.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(FakeAudioContext.all).toHaveLength(0);
+    expect(wake.request).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    studio.release();
+    expect(FakeAudioContext.all).toHaveLength(0);
+    expect(wake.request).not.toHaveBeenCalled();
+  });
+
+  it('정리를 여러 번 불러도 자원을 한 번만 풀고 상태가 같다', async () => {
+    const lock = new FakeWakeLock();
+    wake.request.mockResolvedValueOnce(lock);
+    const { studio } = await withMicrophone();
+    const used = context();
+    studio.release();
+    const after = studio.getState();
+    studio.release();
+    expect(used.close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+    expect(studio.getState()).toEqual(after);
+  });
+
+  it('정리 뒤 늦게 얻은 Wake Lock은 리스너 없이 바로 푼다', async () => {
+    const late = deferred<FakeWakeLock>();
+    wake.request.mockReturnValueOnce(late.promise);
+    const { studio } = await publishing();
+    studio.release();
+    const lock = new FakeWakeLock();
+    late.resolve(lock);
+    await flush();
+    expect(lock.listenerCount()).toBe(0);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+    expect(studio.getState().wakeLockUnavailable).toBe(false);
+  });
+
+  it('정리 뒤 다시 쓴 세션에 옛 카메라·마이크·Wake Lock 이벤트가 영향을 주지 않는다', async () => {
+    const oldLock = new FakeWakeLock();
+    wake.request.mockResolvedValueOnce(oldLock);
+    const { studio, stream: oldCamera, mic: oldMic } = await withMicrophone();
+    studio.release();
+
+    const newCamera = cameraStream();
+    cameras.push(gives(newCamera));
+    await studio.openCamera();
+    const newMic = micStream('mic-2');
+    media.mediaDevices.getUserMedia.mockResolvedValueOnce(newMic);
+    await studio.openMicrophone('mic-2');
+    studio.start();
+    await flush();
+    emit({ kind: 'connected' });
+    await flush();
+
+    video(oldCamera).setMuted(true);
+    video(oldCamera).endByUser();
+    micTrack(oldMic).endByUser();
+    oldLock.releaseByBrowser();
+
+    expect(studio.getState()).toMatchObject({
+      camera: { stream: newCamera, status: 'live' },
+      microphone: { deviceId: 'mic-2' },
+      microphoneFailure: null,
+      wakeLockUnavailable: false,
+      publish: { kind: 'connected' },
+    });
+  });
+});
+

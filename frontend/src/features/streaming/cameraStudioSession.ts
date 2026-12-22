@@ -1,7 +1,7 @@
 import type { ApiClient } from '../../shared/api/apiClient';
 import { createAudioMixer, type AudioMixer } from './audioMixer';
 import { captureCamera, facingOf, type CameraFacing } from './camera';
-import { captureFailureOf, stopStream, type CaptureFailure } from './capture';
+import { captureFailureOf, listenTracks, stopStream, type CaptureFailure } from './capture';
 import { createMicrophone, NO_MICROPHONE, type MicrophoneState } from './microphone';
 import { createPublisher, isPublishing, type PublishState } from './publisher';
 import { createScreenWakeLock } from './wakeLock';
@@ -56,6 +56,8 @@ export function createCameraStudioSession({ client, broadcastId }: { client: Api
   let mixer: AudioMixer | null = null;
   /** 중단을 지켜보는 카메라. 직접 끄기 전에 비워 OS가 멈춘 것과 구분한다(FE-D122 (3)). */
   let watched: MediaStream | null = null;
+  /** watched 카메라 트랙의 리스너를 뗀다. 그 카메라를 놓을 때(전환·다시 켬·정리) 부른다(RF-F46). */
+  let unwatchCamera = () => {};
   /** 송출 교체를 기다리는 새 카메라. 교체가 끝나지 않아도 정리할 수 있게 둔다. */
   let replacing: MediaStream | null = null;
   /** 정리할 때마다 올린다. 정리 전에 연 카메라의 늦은 결과를 버린다. */
@@ -115,9 +117,10 @@ export function createCameraStudioSession({ client, broadcastId }: { client: Api
         stopStream(stream);
         return;
       }
+      unwatchCamera();
       watched = stream;
       update({ camera: { stream, facing: facingOf(track, facing), status: statusOf(track) } });
-      for (const type of ['mute', 'unmute', 'ended']) track.addEventListener(type, () => syncStatus(stream));
+      unwatchCamera = listenTracks([track], ['mute', 'unmute', 'ended'], () => syncStatus(stream));
     } catch (error) {
       stopStream(stream);
       throw error;
@@ -166,6 +169,7 @@ export function createCameraStudioSession({ client, broadcastId }: { client: Api
       update({ cameraPending: true, cameraFailure });
       // 카메라 두 대를 동시에 열지 못하는 기기가 많아 먼저 끈다(FE-D120).
       watched = null;
+      unwatchCamera();
       stopStream(camera.stream);
       try {
         await adopt({ facingMode: { exact: facing } }, facing);
@@ -194,6 +198,8 @@ export function createCameraStudioSession({ client, broadcastId }: { client: Api
     release() {
       generation += 1;
       watched = null;
+      unwatchCamera();
+      unwatchCamera = () => {};
       publisher.stop();
       wakeLock.stop();
       stopStream(replacing);

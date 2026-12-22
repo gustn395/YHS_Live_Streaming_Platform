@@ -171,4 +171,50 @@ describe('화면 꺼짐 방지', () => {
     await flush();
     expect(fake.request).toHaveBeenCalledTimes(1);
   });
+
+  // RF-F46: lock마다 붙인 release 리스너는 그 lock을 놓을 때 뗀다. 리스너 제거와 lock 해제(release 호출)를 따로 본다.
+  it('멈추면 잡고 있던 lock의 리스너를 떼고 lock도 푼다', async () => {
+    const lock = new FakeWakeLock();
+    next(lock);
+    const wakeLock = createScreenWakeLock(onUnavailable);
+    wakeLock.start();
+    await flush();
+    expect(lock.listenerCount('release')).toBe(1);
+    wakeLock.stop();
+    expect(lock.listenerCount()).toBe(0);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('브라우저가 푼 lock 대신 새로 얻으면 옛 lock의 리스너만 떼고 새 lock 리스너는 남긴다', async () => {
+    const first = new FakeWakeLock();
+    const second = new FakeWakeLock();
+    next(first);
+    next(second);
+    const wakeLock = createScreenWakeLock(onUnavailable);
+    wakeLock.start();
+    await flush();
+    setVisibility('hidden');
+    first.releaseByBrowser();
+    setVisibility('visible');
+    await flush();
+    expect(first.listenerCount()).toBe(0);
+    expect(second.listenerCount('release')).toBe(1);
+    // 남은 리스너는 여전히 동작한다
+    second.releaseByBrowser();
+    expect(onUnavailable).toHaveBeenLastCalledWith(true);
+    wakeLock.stop();
+  });
+
+  it('멈춘 뒤 늦게 얻은 lock은 리스너를 붙이지 않고 바로 푼다', async () => {
+    const late = deferred<FakeWakeLock>();
+    fake.request.mockReturnValueOnce(late.promise);
+    const wakeLock = createScreenWakeLock(onUnavailable);
+    wakeLock.start();
+    wakeLock.stop();
+    const lock = new FakeWakeLock();
+    late.resolve(lock);
+    await flush();
+    expect(lock.listenerCount()).toBe(0);
+    expect(lock.release).toHaveBeenCalledTimes(1);
+  });
 });

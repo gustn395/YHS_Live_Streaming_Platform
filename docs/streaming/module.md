@@ -228,6 +228,9 @@ stateDiagram-v2
   제약: `uk_stream_sessions_credential_hash`, 해시 형식 CHECK(`^[0-9a-f]{64}$`), 상태 CHECK, 상태별 불변식 CHECK(PREPARING: 연결·시작·종료 없음 / CONNECTING: 연결만 /
   ACTIVE·STOPPING: 연결·시작, 종료 없음 / CLOSED: 종료, 시작했으면 연결 있음 / FAILED: 종료, 시작 없음), 시각 순서 CHECK, 부분 UNIQUE
   `ux_stream_sessions_valid_broadcast`(broadcast_id, 유효 4상태).
+  `V20261222_1__streaming_stream_sessions_connection_id_index.sql`(RF-07, Issue #229) — 연결 식별자 조회 인덱스 `ix_stream_sessions_connection_id`
+  (`connection_id`, 일반 B-tree, [ST-D058](decisions.md#1-확정-결정)). Hook과 대사가 쓰는 `StreamSessionJpaRepository.findByConnectionId`용이다. 실제로 선택되는 계획이
+  이 인덱스를 쓰는지는 `StreamSessionConnectionIdIndexTest`(ST-T062)가 확인한다(근거 수치·배포 전제 [RF-D028](../refactoring/decisions.md#1-확정-결정) (2)).
 - 대사 포트 구현(ST-W08). 판정 규칙은 [ST-D015](decisions.md#1-확정-결정), Timeout은 [ST-D016](decisions.md#1-확정-결정), 등록 방식은 [ST-D017](decisions.md#1-확정-결정)이다:
   - `app/StreamActivityLookup`(`ActiveStreamLookup` 구현, 조건 없이 `@Component`): `findById`로 세션을 먼저 읽고(Repository 호출의 조회 트랜잭션만, 바깥 트랜잭션 없음)
     상태별로 판정한다. 연결 식별자는 정규 UUID 표기인지 검사하고, MediaMTX 조회는 포트 `app/MediaSessionReader`(결과 `PublishSessionState`)로 한다.
@@ -259,7 +262,7 @@ broadcast 공개 계약(`broadcast.app.api`의 `ActiveStreamLookup`·`ActiveStre
 
 - 테이블 `stream_sessions`(ST-W07): 원문 3장 10열에 자격증명 해시 열과 낙관적 잠금 version 열을 더한다. 자격증명은 SHA-256 해시만 UNIQUE로 저장하고 원문은 저장하지 않는다
   ([ST-D014](decisions.md#1-확정-결정)). 상태 값은 6상태이고, `broadcast_id` 부분 UNIQUE 인덱스(유효 세션 4상태)로 방송당 유효 세션 하나를 지킨다
-  ([ST-D012](decisions.md#1-확정-결정)). 열·제약의 실제 정의는 2장 As-Is와 마이그레이션 파일이다.
+  ([ST-D012](decisions.md#1-확정-결정)). 연결 식별자 조회용 일반 인덱스를 둔다([ST-D058](decisions.md#1-확정-결정)). 열·제약의 실제 정의는 2장 As-Is와 마이그레이션 파일이다.
 - 확정: 세션 ID는 UUID(broadcast 계약의 `streamSessionId`와 같은 값), `broadcast_id`·`publisher_id`는 다른 모듈 데이터를 가리키는 논리 참조이며 FK·JPA 연관을 두지
   않는다(원문 3장, [BC-D007](../broadcast/decisions.md#1-확정-결정)). 시간은 TIMESTAMPTZ·`Instant`(원문 11.2). 사용한 세션 기록은 broadcast의 `broadcast_stream_sessions`가
   따로 가지며([BC-D059](../broadcast/decisions.md#1-확정-결정)) streaming 테이블이 대신하지 않는다.

@@ -22,6 +22,16 @@ export function requireMediaDevices(method: 'getDisplayMedia' | 'getUserMedia'):
   return devices;
 }
 
+/**
+ * 트랙 이벤트 리스너를 붙이고, 그것만 떼는 함수를 돌려준다(RF-F46). 붙인 쪽이 그 트랙을 놓을 때(교체·정리·끝남) 부른다.
+ * 리스너만 떼고 트랙은 멈추지 않는다. 멈추는 것은 {@link stopStream}이다.
+ */
+export function listenTracks(tracks: readonly MediaStreamTrack[], types: readonly string[], listener: () => void): () => void {
+  const scope = new AbortController();
+  for (const track of tracks) for (const type of types) track.addEventListener(type, listener, { signal: scope.signal });
+  return () => scope.abort();
+}
+
 export function stopStream(stream: MediaStream | null): void {
   stream?.getTracks().forEach((track) => track.stop());
 }

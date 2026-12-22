@@ -103,10 +103,13 @@ class PerfRf04SupportTest {
         Set<String> allowed = Set.of("broadcast.auto-end.enabled", "broadcast.reconciliation.enabled",
                 "streaming.reconciliation.enabled", "chat.presence.enabled", "chat.retention.cleanup.enabled",
                 "member.cleanup.enabled", "member.cleanup.interval", "spring.datasource.hikari.maximum-pool-size",
-                "spring.task.scheduling.pool.size");
+                "spring.task.scheduling.pool.size", "streaming.mediamtx.api-base-url");
         for (String scenario : PerfServerMain.SCENARIOS) {
             for (String option : PerfServerMain.scenarioOptions(scenario)) {
                 assertThat(option.substring(2, option.indexOf('='))).as(scenario).isIn(allowed);
+                if (option.startsWith("--streaming.mediamtx.api-base-url=")) { // RF-07 대역은 루프백만(RF-D025 (1))
+                    assertThat(option).as(scenario).startsWith("--streaming.mediamtx.api-base-url=http://127.0.0.1:");
+                }
             }
         }
     }
