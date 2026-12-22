@@ -55,6 +55,12 @@ final class PerfServer implements AutoCloseable {
     private volatile IOException logFailure;
 
     PerfServer(Map<String, String> variables, String heap, Path log) throws IOException {
+        this(variables, heap, log, "baseline");
+    }
+
+    /** {@code scenario}: {@link PerfServerMain#SCENARIOS} 중 하나(RF-04 서버 고정 시나리오). 값은 서버 쪽 상수로만 정한다. */
+    PerfServer(Map<String, String> variables, String heap, Path log, String scenario) throws IOException {
+        PerfServerMain.scenarioOptions(scenario); // 띄우기 전에 이름을 확인한다
         this.log = log;
         Files.createDirectories(log.toAbsolutePath().getParent());
         String classpath = System.getProperty(CLASSPATH_PROPERTY);
@@ -72,6 +78,7 @@ final class PerfServer implements AutoCloseable {
                     "-Xms" + heap, "-Xmx" + heap, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
                     "@" + arguments, PerfServerMain.class.getName()));
             command.addAll(pinnedArguments(variables));
+            command.add(PerfServerMain.SCENARIO_ARGUMENT + scenario);
             ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).directory(workDir.toFile());
             Map<String, String> environment = childEnvironment(System.getenv(), variables);
             builder.environment().clear();

@@ -11,9 +11,11 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.testcontainers.containers.Container.ExecResult;
 import org.testcontainers.containers.GenericContainer;
@@ -29,6 +31,14 @@ public final class LoadEnvironment implements AutoCloseable {
     static final String REDIS_MARKER = "chatload:environment";
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    /**
+     * auto_explain을 올린 PostgreSQL 실행 명령. fsync=off는 Testcontainers 기본값을 그대로 둔다. log_min_duration은 여기 두지
+     * 않는다: 명령줄 값은 ALTER SYSTEM보다 우선해 {@link #planLogging(boolean)}이 듣지 않는다(기본값 -1 = 꺼짐).
+     */
+    static final List<String> PLAN_LOGGING_COMMAND = List.of("postgres", "-c", "fsync=off",
+            "-c", "shared_preload_libraries=auto_explain", "-c", "auto_explain.log_analyze=on", "-c", "auto_explain.log_buffers=on", "-c", "auto_explain.log_timing=on",
+            "-c", "auto_explain.log_format=json", "-c", "auto_explain.log_parameter_max_length=0",
+            "-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0");
 
     private final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine")
             .withDatabaseName("chatload").withUsername("chatload").withPassword(hex());
@@ -44,6 +54,17 @@ public final class LoadEnvironment implements AutoCloseable {
     private final Map<String, String> secrets = new LinkedHashMap<>();
 
     public LoadEnvironment() {
+        this(false);
+    }
+
+    /**
+     * {@code planLogging}이 참이면 PostgreSQL에 auto_explain을 올려 둔다(RF-04 ④ 설계 DQ3). 처음에는 꺼진 상태(log_min_duration -1)라
+     * 계측 비용이 없고 {@link #planLogging(boolean)}으로 켜고 끈다. 바인딩 값은 계획·오류 로그 어디에도 남기지 않는다.
+     */
+    public LoadEnvironment(boolean planLogging) {
+        if (planLogging) {
+            postgres.withCommand(PLAN_LOGGING_COMMAND.toArray(String[]::new));
+        }
         try {
             postgres.start();
             redis.start();
@@ -150,6 +171,49 @@ public final class LoadEnvironment implements AutoCloseable {
         full[1] = "-e";
         System.arraycopy(command, 0, full, 2, command.length);
         return exec(redis, full);
+    }
+
+    /**
+     * auto_explain을 켜고 끈다(서버 설정 다시 읽기). {@code pg_reload_conf()}는 신호만 보내고 돌아오므로, 새 연결에서 새 값이 보일 때까지
+     * 기다린다. 서버는 설정을 다시 읽은 뒤 기존 연결에 신호를 보내고 나서 새 연결을 받으므로, 그때부터 열려 있는 연결도 다음 문장부터
+     * 새 값을 따른다. 호출자는 요청을 보내 계획 로그가 생기는지로 한 번 더 확인한다.
+     */
+    public void planLogging(boolean enabled) {
+        String value = enabled ? "0" : "-1";
+        try (Connection db = connect(); Statement sql = db.createStatement()) {
+            sql.execute("ALTER SYSTEM SET auto_explain.log_min_duration = " + value);
+            sql.execute("SELECT pg_reload_conf()");
+        } catch (SQLException ex) {
+            throw new IllegalStateException(ex);
+        }
+        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (!value.equals(minDuration())) {
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("auto_explain 설정이 5초 안에 반영되지 않았다: " + value);
+            }
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(ex);
+            }
+        }
+    }
+
+    private String minDuration() {
+        try (Connection db = connect(); Statement sql = db.createStatement();
+                ResultSet row = sql.executeQuery("SELECT setting FROM pg_settings "
+                        + "WHERE name = 'auto_explain.log_min_duration'")) {
+            row.next();
+            return row.getString(1);
+        } catch (SQLException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    /** PostgreSQL 컨테이너 로그 전체. 원문은 파일로 남기지 않고 호출자가 요약만 쓴다. */
+    public String postgresLog() {
+        return postgres.getLogs();
     }
 
     /** 컨테이너가 지금까지 쓴 CPU 시간(마이크로초). 앞뒤 차이로 본다. */

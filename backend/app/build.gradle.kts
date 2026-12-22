@@ -129,3 +129,15 @@ tasks.register<JavaExec>("perfBaseline") {
     doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
     outputs.upToDateWhen { false }
 }
+
+// RF-04 BE 성능·리소스 측정(RF-D022). 묶음마다 한 번 실행, 반복은 --run만 바꿔 다시 실행한다.
+// 예: ./gradlew :app:perfRf04 --args="--suite=list --dist=E2 --run=1", 집계: --args="--aggregate=build/perf"
+tasks.register<JavaExec>("perfRf04") {
+    group = "verification"
+    description = "RF-04 BE 성능·리소스 측정(수동 실행 전용, Docker 필요)"
+    classpath = loadTestClasspath
+    mainClass = "perfload.PerfRf04Main"
+    workingDir = projectDir
+    doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
+    outputs.upToDateWhen { false }
+}
