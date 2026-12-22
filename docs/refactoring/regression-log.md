@@ -138,6 +138,45 @@ RF-05(#221, Worktree `-rf05`, 브랜치 `feature/221-refactoring-fe-common-opena
 | 2026-12-21 00:46~01:05 | Commit 직전 `:app:build` | 성공(18분 46초). app 테스트 112개 클래스 1,236건, 실패·오류·건너뜀 0. `unknown enum constant` 경고 0 | |
 | (Merge 전 기록) | 최종 FE E2E: `e2e-ci` workflow_dispatch FULL(최종 커밋 기준, 사용자 실행) | **미실행**. ⑤ Push 뒤 실행하고, 결과·실행 ID·대상 커밋 해시를 Merge 전에 이 행에 적는다 | FE-D044 (3). RF-10의 Merge 전 FULL 기록 누락을 반복하지 않는다 |
 
+RF-04(#224, 브랜치 `feature/224-refactoring-be-performance`, 기준 `origin/main` 28233a7). 시각은 KST, 시각이 없는 행은 행 순서가 실행 순서다.
+측정 결과와 판정은 5장이다. 측정 보고서·집계 원본은 `backend/app/build/perf/`(Git 밖)에 있다. 측정 소스 digest는 HEAD와 backend 아래
+바뀐 파일(측정 도구 포함)의 blob 해시로 만든 SHA-256 앞 16자리이고, 보고서마다 파일별 해시가 함께 있다.
+
+| 시각 | 명령 | 결과 | 비고 |
+| --- | --- | --- | --- |
+| 2026-12-21 | `./gradlew :app:test --tests "perfload.*" --tests "chatload.*"`(PerfStats·PlanLog·RedisMonitor·PerfRf04Main 인자 테스트 추가 뒤) | RED 확인 뒤 구현, 통과 | 측정 도구 확장. `ScheduledTaskTracker`·`LoadEnvironment` auto_explain·`PerfServerMain` 변경(cleanup·sched·main)은 테스트보다 먼저 구현했다(TDD 위반, 뒤에 테스트로 누락 검증) |
+| 2026-12-21 | `./gradlew :app:test --tests "chatload.LoadEnvironmentPlanLoggingTest"` | 실패(의도하지 않은 실패): 설정 다시 읽기 직후 이미 열린 연결에서 `auto_explain.log_min_duration`이 -1. 20회 중 5번째에서 재현 | 원인 두 가지: 명령줄 `-c auto_explain.log_min_duration`이 `ALTER SYSTEM`보다 우선, `pg_reload_conf()` 반영 시점 경합. 명령줄 값을 빼고 새 연결에서 값이 보일 때까지 기다리도록 고친 뒤 연결 재사용 없이 3회 × 50회 통과. 바인딩 값 설정 누락 변이로 테스트가 실패하는 것을 확인하고 되돌림(해시 일치) |
+| 2026-12-21 06:51 | `./gradlew :app:test --tests "perfload.*" --tests "chatload.*" --rerun` | 성공. 183건(chatload 120, perfload 63) | |
+| 2026-12-21 | `./gradlew :app:test --tests "perfload.PlanCaptureTest"` | RED 6건 → 구현 뒤 통과 | R2 Q1 조건(계획 수집 중 허용 묶음만, 인증 요청 차단, 보고서 상수 제거) |
+| 2026-12-21 06:56~07:07 | `./gradlew :app:perfRf04 --args="… --quick"`(list E1·cleanup M1·f52·refresh·concurrency E1·scheduler-1) | 성공. 결과는 쓰지 않는다(`build/perf/rf04-preliminary/`로 옮김) | 예비 실행. 찾은 결함: 메일 대상 미설정, git 출력 첫 경로 잘림, 첫 변형 JIT 불리(변형 전 서버 예열 추가), 긴 문장 정규식 StackOverflow. 고친 것마다 테스트 추가 |
+| 2026-12-21 07:10:42~08:42:14 | `./gradlew :app:perfRf04`(list E1·E2, cleanup M1~M3, f52, refresh, concurrency E2, scheduler-1·2) × 5회 | 성공. 50개 모두 exit 0. 집계 `rf04-aggregate-20261221-084228.md`, digest 976ad8855bc27fa4 | 본 측정. 첫 시도(07:09)는 PowerShell 5.1 BOM 문제로 측정 전에 실패. 측정 중 backend 소스 수정·테스트·빌드 없음 |
+| 2026-12-21 10:00~12:26 | `./gradlew :app:perfRf04 --args="--suite=concurrency --dist=E2 …"`(baseline·pool-5·pool-20·pool-40) × 5회, 회차마다 순서 회전 | 성공. 20개 exit 0. 집계 `rf04-pool/rf04-aggregate-20261221-122654.md`, digest 976ad8855bc27fa4 | 본 측정 baseline과 섞지 않고 따로 집계 |
+| 2026-12-21 | `./gradlew :app:test --tests "perfload.PerfRf04SupportTest" --tests "perfload.PlanCaptureTest"`(`--suite=trgm` 추가) | RED 3건 → 구현 뒤 통과 | R3 Q2 추가 측정 묶음 |
+| 2026-12-21 12:30~12:40 | `./gradlew :app:perfRf04 --args="--suite=trgm --dist=E2 …"` × 5회 | 성공. 5개 exit 0. 집계 `rf04-trgm/rf04-aggregate-20261221-124243.md`, digest fdc86786df38bf8f | c2 마이그레이션을 만들기 전(c2 없는 상태). 예비 실행 1회(53초)는 `rf04-quick/`로 옮김 |
+| 2026-12-21 | `./gradlew :modules:broadcast:test --tests "*BroadcastPublicListOrderIndexTest"` | RED 2건(첫 페이지는 custom 계획, 중간 페이지는 generic 계획이 선택됐고 둘 다 Sort가 있음) → 마이그레이션 `V20261221_1` 뒤 통과(두 페이지 custom·generic 모두 `Index Scan using ix_broadcasts_public_order`, Sort 없음) | BC-T081 |
+| 2026-12-21 | `./gradlew :modules:broadcast:test` | 성공. 263건 | |
+| 2026-12-21 | `./gradlew :app:test --tests "*SharedTaskSchedulerIntegrationTest"` | RED 1건("긴 작업이 끝나기 전에 다른 작업이 실행돼야 한다") → `spring.task.scheduling.pool.size: 2` 뒤 2건 통과 | GL-T029. 같은 fixed-delay 작업이 겹치지 않는다는 테스트는 기존 동작을 지키는 테스트라 처음부터 통과(RED 없음) |
+| 2026-12-21 | `./gradlew :app:test --tests "*SharedTaskSchedulerIntegrationTest" --tests "*BroadcastMaintenanceIsolationIntegrationTest" --tests "*ChatPresenceOutageIntegrationTest" --tests "*ChatRetentionCleanupIsolationIntegrationTest"` | 성공. 2 + 1 + 2 + 1건 | 공용·전용 스케줄러를 쓰는 기존 통합 테스트 회귀 |
+| 2026-12-21 | `./gradlew :app:test --tests "perfload.*" --tests "chatload.LoadEnvironmentPlanLoggingTest"` | 성공(exit 0) | |
+| 2026-12-21 12:50 | `./gradlew :app:perfRf04 --args="--suite=concurrency --dist=E2 …"`(c2 적용 상태, 기본 Pool 10) × 1회 | 성공(exit 0). 보고서 `rf04-c2-concurrency/`, digest ac189d24420220fd | n=1 참고값([RF-D025](decisions.md#1-확정-결정) (5) 조건: 별도 장시간 Pool 재측정 없음) |
+| 2026-12-21 13:12~13:15 | `./gradlew :modules:broadcast:test :modules:global:test :app:test --tests …`(스케줄러·격리 통합 테스트, `perfload.*`, 계획 로깅, `BroadcastPublicListApi*`, `ModuleBoundary*`) | 성공(exit 0). app 19개 클래스 108건 실행, 실패 0. broadcast·global은 앞 결과 재사용(UP-TO-DATE) | 완료 판단 전 검증. 다른 작업(RF-06)의 측정과 시간이 겹쳤다 |
+| 2026-12-21 19:52~19:54 | `./gradlew :modules:broadcast:test --tests "*BroadcastPublicListOrderIndexTest" :app:compileLoadTestJava :app:test --tests "perfload.*" --tests "*SharedTaskSchedulerIntegrationTest" --tests "*LoadEnvironmentPlanLoggingTest"` | 성공(exit 0). broadcast 2건, app 14개 클래스 71건, 실패·오류 0 | 자체 리뷰 수정(주석·import·마이그레이션 주석) 뒤 재검증 |
+| 2026-12-21 19:54~20:11 | `./gradlew :app:build` (Commit 직전) | 성공(BUILD SUCCESSFUL 17분 44초). app 테스트 120개 클래스 1,271건, 실패·오류 0. 남은 컨테이너 0 | clean·전체 build 미실행(메모리 빌드 정책) |
+| 2026-12-21 20:17~20:37 | `./gradlew :app:build` (main 병합 커밋 6c74a07 뒤, Push 전) | 성공(BUILD SUCCESSFUL 20분 36초). app 테스트 121개 클래스 1,275건, 실패·오류 0. 남은 컨테이너 0 | RF-05(#225) 병합 반영 확인 |
+| 2026-12-21(21:02~21:07 사이) | `./gradlew :app:test --tests "perfload.PerfRf04AggregateTest" --tests "perfload.ScheduledTaskTrackerTest"`(Bot 리뷰 대응 테스트 추가 뒤) | RED 4건: 같은 실행 반복 기록이 표본 4개로 셈(기대 2), 기준 중앙값 0일 때 비교 행 범위 겹침이 "-", 끝을 못 본 실행의 지연 -5000ms 생성, 독일 로캘에서 `1500,0` | PR #224 CodeRabbit 지적 |
+| 2026-12-21(21:02~21:07 사이) | `./gradlew :app:compileLoadTestJava :app:test --tests "perfload.*"` | 성공(exit 0). perfload 72건, 실패 0 | 집계 실행별 요약·겹침 표시, 추적기 지연 건너뛰기·`Locale.ROOT`, 샘플러·MONITOR 실패 전달, 정리 완료 확인, 목록·pg_trgm 묶음의 채택 인덱스 제외(샘플러·MONITOR·정리·인덱스 변경은 단위 테스트 없이 컴파일로만 확인) |
+| 2026-12-21 21:07 | `./gradlew :app:perfRf04 --args="--aggregate=…"`(본 측정·Pool·pg_trgm 원자료 재집계, 새 측정 없음) | 성공. 중앙값·사분위·범위·증감률 변화 없음. 바뀐 것은 기준 중앙값 0인 비교 행의 겹침 칸("-" → "겹침"), Refresh Redis 명령 n(25 → 5, 값 5·10 그대로), `-0.00` → `0.00` 표기뿐 | 판정 영향 없음 |
+| 2026-12-21(21:07~21:14 사이) | `./gradlew :app:test --tests "perfload.PerfRf04FailurePathTest"`(실패 경로·인덱스 구성·전이 쓰기 인자 테스트 추가 뒤) | RED 6건: 샘플러 실패 미보관, MONITOR EOF·IOException 미전달, 정리 미완료(completed=false) 통과, 인덱스 구성 불일치 통과, `--suite=write` 거부 → 구현 뒤 `:app:compileLoadTestJava :app:test --tests "perfload.*"` 성공, perfload 80건, 실패 0 | PR #224 리뷰 대응. 기존 원자료에서 실패 징후는 없었지만(샘플러·MONITOR·정리) 기존 코드에서 실패 가능성이 없었다는 뜻은 아니다 |
+| 2026-12-21 21:14~21:24 | `./gradlew :app:perfRf04 --args="--suite=list --dist=B0 --run=N"` × 5회, `--suite=write --dist=E2` × 5회 | 성공. 10개 exit 0. 집계 `rf04-b0/rf04-aggregate-20261221-212410.md`(**대체됨**, 아래 결함), `rf04-write/rf04-aggregate-20261221-212415.md`, digest cafcd99f8a8aa4a7 | 승인 추가 측정(Q1·Q2). B0 목록은 측정 도구 결함(쓰기 비용 측정의 롤백 INSERT가 뒤 변형을 오염, none을 마지막에 잰 2·4회차 버퍼 21 → 414)이 드러나 21:34 재측정으로 대체했다. 전이 쓰기 묶음은 다른 변형의 롤백 INSERT가 없고 반복마다 표식 행을 지운 뒤 VACUUM한다. 다만 반복 사이 힙 상태가 같은지는 확인하지 않았다(측정 도구 결함 수정 전 코드로 실행) |
+| 2026-12-21(21:24~21:34 사이) | `./gradlew :app:test --tests "perfload.PerfRf04FailurePathTest"`(힙 상태 확인 테스트 추가 뒤) | RED 1건 → 읽기·쓰기 측정 분리와 힙 상태 확인 구현 뒤 `:app:compileLoadTestJava :app:test --tests "perfload.*"` 성공, perfload 81건, 실패 0 | 결함 수정은 VACUUM 추가가 아니라 측정 순서 분리 |
+| 2026-12-21 21:34~21:49 | `./gradlew :app:perfRf04 --args="--suite=list --dist=B0\|E1 --run=N"` × 각 5회(재측정) | 성공. 10개 exit 0. 모든 변형의 힙 상태가 처음 VACUUM 직후와 같았다(B0 21/21, E1 1,106/1,106페이지). 집계 `rf04-rerun-B0/rf04-aggregate-20261221-214904.md`, `rf04-rerun-E1/rf04-aggregate-20261221-214910.md`, digest 74dbfd751a17a53f | 승인 재측정(B0·E1 목록만). B0 none 414 버퍼와 E1 COUNT 순서별 편차가 없어졌다 |
+| 2026-12-21 21:53~21:55 | `./gradlew :modules:broadcast:test --tests "*BroadcastPublicListOrderIndexTest" :app:compileLoadTestJava :app:test --tests "perfload.*" --tests "*SharedTaskSchedulerIntegrationTest" --tests "*LoadEnvironmentPlanLoggingTest" --rerun` | 성공(exit 0). broadcast 2건, app 15개 클래스 84건, 실패 0 | Bot 리뷰 대응 S5 |
+| 2026-12-21(21:55~21:59 사이) | `./gradlew :app:compileLoadTestJava :app:test --tests "perfload.*"`(S6 지적 반영 뒤: 정리 확인을 보고서 출력 앞으로, 반복 뒤 MONITOR 재확인, pg_trgm 변형 인덱스 구성 확인, 전이 목록 불변 record 목록, Javadoc 위치) | 성공(exit 0). perfload 81건, 실패 0 | 이 반영은 측정 뒤의 도구 변경이며 측정 조건(순서·ANALYZE·SQL)은 바꾸지 않았다. 반영 뒤 측정은 하지 않았다 |
+| 2026-12-21 21:59~22:00 | 21:53 행과 같은 명령 | 성공(exit 0). broadcast 2건, app 15개 클래스 84건, 실패 0 | S6 반영 뒤 S5 |
+| 2026-12-21 22:00~22:18 | `./gradlew :app:build` (Commit 직전) | 성공(BUILD SUCCESSFUL 17분 45초). app 테스트 122개 클래스 1,288건, 실패·오류 0. 남은 컨테이너 0 | clean·전체 build 미실행(메모리 빌드 정책) |
+
+각 측정·테스트가 끝난 뒤 남은 컨테이너는 0이었다(Testcontainers Ryuk가 스스로 끝남).
+
 ## 2. 기준선
 
 ### 2.1 BE 주요 경로
@@ -280,3 +319,127 @@ PR 번호로 확인했다. 병합 뒤 main CI 결과는 이번에 확인하지 �
 | donation DN-W00 | PR #214 ff19ecc | 충족(문서 작업) | 완료(PR #214) |
 | streaming ST-W18 | PR #137 692723d | 미충족: 외부망 ST-T057 판정이 남았다(#134 열림) | 진행 중 유지, 남은 조건을 상태 칸·2장 차단 요소에 적음 |
 | streaming ST-FE-07, FE streaming FE-W22 | PR #147 3a19276 | 미충족: FE-T100(LAN 송출 측 실제 Wi-Fi 단절)·FE-T103(기기 쪽 ICE 후보 쌍) 미검증 | 진행 중 유지, 남은 조건을 상태 칸·2장 차단 요소에 적음 |
+
+## 5. RF-04 성능 측정 종합 비교 (RF-D022 (9))
+
+판정과 그 근거·한계의 원본은 [RF-D025](decisions.md#1-확정-결정)다. 이 장은 실행 조건과 수치만 둔다. 실행 기록은 1장 RF-04 표.
+
+### 5.1 측정 조건
+
+- 기준 커밋 28233a7 + 작업 트리(측정 도구·후보 변경). 측정 소스 digest: 본 측정·Pool 976ad8855bc27fa4, pg_trgm 추가 fdc86786df38bf8f,
+  c2 적용 뒤 동시 부하 ac189d24420220fd(c2 마이그레이션 포함), 전이 쓰기 cafcd99f8a8aa4a7, B0·E1 재측정 74dbfd751a17a53f(측정 도구 수정 포함).
+- 환경: 한 PC(12코어)에서 앱(`perf` 프로파일, 측정 서버)·PostgreSQL 17(Testcontainers `postgres:17-alpine`)·Redis·부하 발생기를 함께 돌렸다.
+  운영 배포와 다르다.
+- 데이터: 방송 E1(5만, LIVE 1,000·INTERRUPTED 100·READY 1,000, 공개 1,100), E2(5만, LIVE 10,000·INTERRUPTED 1,000·READY 1,000, 공개
+  11,000), B0(1,000, LIVE 900·INTERRUPTED 50·READY 0, 공개 950, RF-01 기준선 규모). 논리 삭제 5%는 READY·ENDED에만. 소유자 100명, 페이지 크기 20. 대기 회원 M1(1만·만료 20%), M2(5만·2%), M3(5만·20%).
+- 반복: 조건마다 독립 실행 5회(c2 뒤 동시 부하만 1회), 중앙값·사분위 범위·최소~최대. 인덱스 후보는 같은 실행 안에서 만들고 지우며 교차하고
+  홀수·짝수 회차에서 순서를 뒤집는다. 변형마다 서버를 예열한다. B0·E1 재측정부터는 모든 변형의 읽기 측정을 끝낸 뒤 쓰기 비용을 재고, 변형마다 힙 상태(relpages·relallvisible)가 처음과 같은지 확인한다(5.6절). 범위 겹침은 보조 지표이고 통계적 유의성을 뜻하지 않는다.
+- 실행 계획: 측정용 Postgres의 auto_explain(analyze·buffers)을 계획 수집 구간에서만 켰고, API 응답 시간 구간과 나눴다. 보고서에는 상수를 지운
+  문장과 지표만 남겼다([RF-D025](decisions.md#1-확정-결정) (1)).
+- 단축·확대 조건: 대기 회원 정리 주기를 측정에서 10초로 줄였고(운영 1시간), 데이터는 운영 예상보다 크다.
+
+### 5.2 종합 비교표
+
+증감률은 개선 전 중앙값 대비(음수가 감소)다. 범위는 5회 최소~최대가 겹치는지다.
+
+| 최적화 대상 | 주요 지표(E2 중심) | 개선 전 | 개선 후 | 증감률 | 범위 | 최종 판정 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 공개 목록 정렬(RF-F24) — c2 인덱스 | 목록 API p50 첫·중간·깊은 | 13.3·14.4·14.2ms | 5.4·6.7·7.8ms | -59·-53·-45% | 겹침(2회차 c2 한 번이 15~19ms) | 채택 |
+| | 목록 API p95 첫·중간·깊은 | 15.7·20.3·17.2ms | 7.2·10.0·11.7ms | -54·-51·-32% | 겹침(같은 회차) | |
+| | 목록 쿼리 실행 첫·중간·깊은 | 6.39·10.06·8.58ms | 0.06·1.59·3.12ms | -99·-84·-64% | 안 겹침 | |
+| | 목록 쿼리 버퍼 첫·중간·깊은 | 286·286·286 | 3·146·293 | -99·-49·+2% | | |
+| | 일반 목록 COUNT 실행 첫·중간·깊은 | 1.99·2.41·1.98ms | 1.53·1.42·1.55ms | -23·-41·-22% | 겹침 | |
+| | E1 목록 API p50 첫·중간·깊은(재측정) | 7.1·6.4·5.9ms | 4.7·4.4·4.6ms | -34·-31·-22% | 겹침 | |
+| | B0 목록 API p50 첫·중간·깊은 | 7.0·6.4·5.1ms | 4.5·4.5·3.4ms | -36·-30·-33% | 겹침 | |
+| | B0 목록 API p95 첫·중간·깊은 | 8.3·7.8·6.3ms | 6.2·5.7·4.3ms | -25·-27·-32% | 겹침 | |
+| | B0 목록 쿼리 실행·버퍼 깊은 페이지 | 0.82ms·21 | 0.31ms·26 | -62·+24% | 안 겹침 | 버퍼는 접근 횟수(RF-D025 (3)) |
+| | 오류·연결 획득 시간 초과(모든 묶음) | 0건 | 0건 | | | |
+| | E1 일반 목록 COUNT 첫·중간·깊은(재측정) | 0.27·0.22·0.24ms | 0.18·0.24·0.19ms | -33·+9·-22% | 겹침 | |
+| | B0 일반 목록 COUNT 첫 페이지 | 0.219ms | 0.243ms | +10.96%(절대 +0.024ms, 같은 회차 차이 중앙값 +0.008ms) | 겹침 | 이 경우에 한한 예외 수용(RF-D025 (3)) |
+| | 검색 API p50 결과 없음·희귀·게임 | 10.0·10.3·17.7ms | 9.6·9.9·10.7ms | -4·-4·-40% | 겹침 | |
+| | 검색 "게임" 목록 쿼리·COUNT 실행 | 7.04·5.76ms | 0.17·6.28ms | -98·+9% | 안 겹침·겹침 | |
+| | 인덱스 크기·쓰기(READY 2,000행 INSERT, 부분 인덱스 밖) | — | 456KiB·26.46 → 28.15ms | +6% | | 쓰기 측정은 c2 유지 비용이 아님 |
+| | 전이 쓰기 READY→LIVE·LIVE→INTERRUPTED·LIVE→ENDED(E2, 2,000행) | 43.07·45.98·44.66ms | 47.96·49.70·43.42ms | +11.4·+8.1·-2.8% | 모두 겹침 | 직접 쓰기 비용만, 수용(RF-D025 (3)) |
+| 공개 목록 COUNT·OFFSET(RF-F25) | 위 COUNT·깊은 페이지 | 위와 같음 | 위와 같음 | | | 유지(계약 [RF-D022](decisions.md#1-확정-결정) (5)), 비용은 c2로 줄었다 |
+| 목록 인덱스 후보 c1 | 목록 API·쿼리 | | | -2~-12% | | 기각 |
+| 제목 검색 pg_trgm(RF-F26, RF-U03) | 5.3절 | | | | | 지금 도입하지 않음 |
+| Hikari Pool(RF-F27) | 동시 부하 처리량·연결 대기·DB CPU | 5.4절 | | | | 기본값 10 유지 |
+| 공용 스케줄러(RF-F28) — 스레드 2개 | 방송 자동 종료 예정 대비 시작 지연 최댓값(M3) | 1,391ms(1,244~1,488) | 7.2ms(0.3~12.8) | -99% | 안 겹침 | 채택 |
+| | 대기 회원 정리 실행 최댓값 | 2,099ms | 2,237ms | +7% | 겹침 | |
+| Refresh Redis 왕복(RF-F29) | Refresh p50·p95, 클라이언트 명령·Lua 내부 명령 | 14.7·18.5ms, 5·10회 | — | 왕복 1회 줄이면 2% 이하(추정) | | 기각(코드 변경 없음) |
+| 대기 회원 정리 인덱스 m1(RF-F31) | 정리 1회 실행 시간 M1·M2·M3 | 418·268·1,862ms | 399·225·1,928ms | -5·-16·+4% | 모두 겹침 | 기각 |
+| | 인덱스 크기·쓰기(2,000행) M3 | — | 968KiB·22.68 → 25.42ms | +12% | | |
+| 인증 세션 확인(RF-F30)·목록 닉네임 IN(RF-F33) | 운영 코드 변경 여부, 요청당 세션 확인·SQL | 1회, 3문장(RF-01 기준선) | 운영 코드 변경 없음, Refresh 측정의 인증 필터 HMGET 1회 | — | | 유지(근거 그대로) |
+| 관리자 접두 검색(RF-F32) | 재측정 필요 변경 여부 | — | — | — | | 유지([MB-D043](../member/decisions.md#1-확정-결정) ②, 변경 없음 확인) |
+| 방송 상태 확인 projection(RF-F52) | GET /chats 최신·/comments 첫 페이지 p50·p95, 방송 조회 열 수 | 9.2·13.0ms, 8.9·14.2ms, 15열 | — | — | | 측정만. 구현 판단은 RF-W08 |
+
+### 5.3 pg_trgm 추가 측정 (E2, c2 없는 상태, 5회)
+
+공개 11,000건 중 일치 건수와 API p50/p95(ms), 인덱스 없음 → pg_trgm GIN. 첫 페이지 결과가 20건보다 적으면 COUNT를 생략한다(Spring Data).
+
+| 검색어 | 일치 | p50 | p95 | 비고 |
+| --- | --- | --- | --- | --- |
+| 없는검색어 | 0 | 10.5 → 3.3 | 12.5 → 5.4 | |
+| 희귀(2자) | 11 | 10.8 → 10.9 | 14.3 → 12.7 | 계획 그대로(버퍼 286) |
+| 게임(2자) | 1,100 | 17.8 → 18.2 | 23.2 → 22.7 | 계획 그대로 |
+| 희귀 게임(공백 포함) | 11 | 10.6 → 4.4 | 13.1 → 5.4 | 목록 쿼리 -96% |
+| 0 게임(공백 포함) | 1,089 | 17.7 → 15.4 | 22.9 → 19.1 | 쿼리 -21%, 버퍼 286 → 1,106 |
+| 123(숫자 3자) | 21 | 17.1 → 5.2 | 22.0 → 6.7 | 목록·COUNT 쿼리 -95% |
+| 100(숫자 3자) | 122 | 16.6 → 4.9 | 21.3 → 5.8 | 목록·COUNT 쿼리 -95% |
+
+- 인덱스 2,352KiB. 쓰기(2,000행 일괄 INSERT 3회 중앙값의 5회 중앙값): 본 측정 27.93 → 33.92ms(+21%, 범위 25.83~77.74 / 32.91~106.49),
+  추가 측정 25.17 → 35.04ms(+39%). 같은 코드·데이터 규모이고, 본 측정은 c1·c2 교차 뒤 같은 테이블, 추가 측정은 새 시드라 실행 묶음이 다르다.
+- 한계: 시드의 한글 단어가 모두 2글자라 공백 없는 한글 3글자 이상과 공백 없는 3글자 이상의 높은 일치율 사례가 없다. c2와 함께 둔 조합은
+  재지 않았다.
+
+### 5.4 동시 부하 (E2, 목록 첫 페이지·검색 "게임", 5회 중앙값)
+
+| 변형 | 목록 처리량 @10·@20·@40(/s) | 목록 p95 @40 | 목록 pending·획득 평균 @20 / @40 | DB CPU 목록 @40 | 검색 p95 @20·@40 |
+| --- | --- | --- | --- | --- | --- |
+| Pool 10(기준) | 472·479·481 | 103.4ms | 10·19.8ms / 30·61.3ms | 7.8코어 | 84.9·165.8ms |
+| Pool 5 | 369·368·372(-22~-23%) | 136.8ms | 15·39.9ms / 35·93.1ms | 4.2코어 | 110.9·215.7ms |
+| Pool 20 | 481·511·509(+2~+7%, 겹침) | 106.6ms | 0·0 / 20·38.1ms | 9.4코어 | 109.2·193.8ms |
+| Pool 40 | 476·506·513(+1~+7%) | 123.3ms(+19%) | 0·0 / 0·0 | 9.9코어 | 108.5·216.3ms |
+| c2 적용 뒤 Pool 10(n=1) | 1,100·1,022·1,328 | 41.7ms | 10·8.3ms / 30·21.5ms | 4.5코어 | 53.0·96.3ms |
+
+Pool 변형(위 4행)은 c2 적용 전이다. c2 적용 뒤 행은 1회 실행이라 참고값이다.
+
+### 5.5 B0·전이 쓰기 측정 조건 (PR #224 리뷰 대응)
+
+- B0 목록: none·c1·c2 교차, 5회. 변형마다 `pg_indexes`로 broadcasts 인덱스 구성을 확인했다(none은 후보·채택 인덱스 없음, c1·c2는 자기 후보만).
+- 전이 쓰기: E2, none 대 c2(채택 인덱스는 먼저 지움). 반복마다 같은 시드에 표식 READY 2,000행을 넣고 READY→LIVE, LIVE→INTERRUPTED,
+  (INTERRUPTED→LIVE 복귀는 시간 밖) LIVE→ENDED를 문장마다 한 트랜잭션(커밋 포함)으로 잰다. 바뀐 행 수가 2,000이 아니거나 최종 ENDED가 2,000이
+  아니면 실패한다. 반복 뒤 표식 행을 지우고 VACUUM한다(반복 사이 힙 상태 동일성은 확인하지 않았다). 표식 행의 id·stream_path_id는 반복마다 다르다.
+  잰 시간에는 인덱스 갱신뿐 아니라 대상 행을 찾는 비용(title에 인덱스 없음, none·c2의 탐색 계획이 같은지 미확인)과 커밋이 함께 들어 있다. 실행 안
+  3회는 중앙값 하나로 줄여 실행당 표본 1개, 5회.
+
+### 5.6 측정 도구 결함과 수정 이력 (PR #224 리뷰 대응)
+
+결함: 목록·pg_trgm 묶음이 후보 변형마다 쓰기 비용을 2,000행 롤백 INSERT(6회)로 잰 뒤 VACUUM 없이 다음 변형을 측정했다. 롤백한 행도 dead
+tuple로 힙에 남고 visibility map을 지워, 뒤에 잰 변형의 Seq Scan 버퍼와 COUNT(Index Only Scan)의 버퍼·시간이 바뀌었다. 대기 회원 묶음은
+변형마다 다시 시드하고 VACUUM해 영향이 없다. 수정: 모든 읽기 측정을 끝낸 뒤 쓰기 비용을 재고, 변형마다 힙 상태를 확인해 다르면 멈춘다.
+
+대체된 수치(5.2절에서 바꾼 값):
+
+| 항목 | 이전 기록(측정 시각) | 현재 기록 | 이유 |
+| --- | --- | --- | --- |
+| E1 목록 API p50 첫·중간·깊은 | 7.4·6.8·6.2 → 4.9·5.0·4.3ms, -34·-26·-31%(07:10~08:42) | 7.1·6.4·5.9 → 4.7·4.4·4.6ms, -34·-31·-22% | 재측정 |
+| E1 일반 목록 COUNT 첫·중간·깊은 | 0.23·0.27·0.33 → 0.27·0.29·0.24ms, +16·+9·-28%(07:10~08:42) | 0.27·0.22·0.24 → 0.18·0.24·0.19ms, -33·+9·-22% | c2를 다른 후보 뒤에 잰 2·3·4회차가 오염(c2 COUNT 버퍼 8 → 28, 실행 0.16 → 0.27~0.31ms) |
+| B0 목록(첫 측정) | none 2·4회차 버퍼 414, c1 일부 218(21:14~21:24) | 5회 모두 21 | 재측정(첫 측정 B0 목록 수치는 쓰지 않는다) |
+
+E2 기존 결과(재측정 없음): 오염된 회차는 none을 마지막에 잰 2·4회차, c2를 마지막에 잰 5회차, c1을 c2 뒤에 잰 1~4회차다. 큰 테이블에서 none의
+목록 쿼리는 힙 전체를 읽지 않아 버퍼가 그대로였고(286), c2 COUNT 버퍼만 5회차에 57 → 102로 바뀌었다. 오염 없는 회차만의 중앙값(유효 표본 none 3,
+c2 4, c1 1):
+
+| 지표 | none 전체 → 오염 없음 | c2 전체 → 오염 없음 | 오염 없음 기준 증감 |
+| --- | --- | --- | --- |
+| 목록 API p50 첫·중간·깊은 | 13.3·14.4·14.2 → 13.6·15.1·14.2ms | 5.4·6.7·7.8 → 6.25·7.15·8.15ms | -54·-53·-43% |
+| 목록 쿼리 실행 첫·중간·깊은 | 6.39·10.06·8.58 → 같음 | 0.057·1.587·3.124 → 0.045·1.547·3.100ms | -99·-85·-64% |
+| 일반 목록 COUNT 첫·중간·깊은 | 1.991·2.405·1.981 → 1.991·2.005·1.981ms | 1.531·1.421·1.553 → 1.477·1.409·1.524ms | -26·-30·-23% |
+
+쓰기 비용 수치(c2 READY 2,000행 INSERT 26.46 → 28.15ms, pg_trgm 27.93 → 33.92ms·25.17 → 35.04ms)는 앞선 롤백 INSERT가 남은 힙에서
+쟀고, 이 둘과 m1(변형마다 다시 시드해 다른 변형의 영향은 없음)은 "인덱스 있음 → 없음" 순서가 고정돼 있어 그 영향을 받았을 수 있다. 재측정하지 않았고, 이 수치는 판단(c2 쓰기 측정은 유지 비용이 아님, pg_trgm
+미도입, m1 기각)을 바꾸는 근거로 쓰지 않았다. 수정 뒤 도구도 쓰기 비용 측정끼리의 순서는 그대로다.
+
+pg_trgm 묶음(c2 없는 상태)의 인덱스 없음 값은 trgm을 먼저 잰 2·4회차가 오염 대상이며, 이를 빼도(n=3) 검색어별 p50·p95 중앙값이 0.6ms 안에서만
+바뀐다. E2 목록 묶음 안의 pg_trgm 추정은 5회 모두 오염 대상이지만 판단 근거로 쓰지 않았다([RF-D025](decisions.md#1-확정-결정) (8)은 별도 묶음 자료).

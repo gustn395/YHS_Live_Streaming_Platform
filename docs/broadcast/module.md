@@ -70,6 +70,10 @@
 - 스키마: `db/migration/V20261201_1__broadcast_create_broadcasts.sql` — 15열, CHECK 5개([BC-D022](decisions.md#1-확정-결정)), UNIQUE `stream_path_id`,
   부분 인덱스 3개([BC-D023](decisions.md#1-확정-결정)). FK 없음. `V20261205_1__broadcast_stream_sessions.sql`(BC-W09) — `broadcast_stream_sessions`
   (broadcast_id FK → broadcasts, stream_session_id UUID, used_at TIMESTAMPTZ, 기본 키 (broadcast_id, stream_session_id)), 시작된 방송의 현재 세션 backfill([BC-D059](decisions.md#1-확정-결정)).
+  `V20261221_1__broadcast_public_list_order_index.sql`(RF-04, Issue #224) — 공개 목록 정렬 인덱스 `ix_broadcasts_public_order`
+  (`CASE status LIVE→0 ELSE 1`, `started_at DESC`, `id DESC`, 조건 `deleted_at IS NULL AND status IN ('LIVE','INTERRUPTED')`). 공개 목록 JPQL의
+  `PUBLIC_WHERE`·`PUBLIC_ORDER`와 같은 식이라 정렬 없이 앞에서부터 읽는다. 두 상수를 바꾸면 인덱스도 함께 바꾼다. 실제로 선택되는 계획에
+  Sort가 없는지는 `BroadcastPublicListOrderIndexTest`가 확인한다([RF-D025](../refactoring/decisions.md#1-확정-결정) (3)).
 - in: `ApiV1BroadcastController`·`ApiV1BroadcastSpec`(3장), DTO `BroadcastCreateRequest`·`BroadcastUpdateRequest`(strip·정규식 검증, ownerId 없음 [BC-D024](decisions.md#1-확정-결정)),
   `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`·`PublicBroadcastResponse`·`PublicBroadcastPageResponse`,
   `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
@@ -194,7 +198,8 @@ To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broa
 
 To-Be는 [source-plan.md](source-plan.md) 3장 `broadcasts` 표(15열)와 권장 인덱스 3개다. 바뀐 점: `stream_key`는 비밀이 아닌 송출 경로
 식별자이고([BC-D006](decisions.md#1-확정-결정)) 이름·형식은 `stream_path_id`다([BC-D018](decisions.md#1-확정-결정)). 상태별 DB 제약은 [BC-D022](decisions.md#1-확정-결정), 인덱스는 부분
-인덱스 3개다([BC-D023](decisions.md#1-확정-결정)). `owner_id`·`active_stream_session_id`는
+인덱스 3개다([BC-D023](decisions.md#1-확정-결정)). 그 뒤 성능 근거로 더한 인덱스는 2장 스키마 항목에 적는다(공개 목록 정렬 인덱스는
+[RF-D025](../refactoring/decisions.md#1-확정-결정)). `owner_id`·`active_stream_session_id`는
 다른 모듈 데이터를 가리키는 논리 참조이며 FK·JPA 연관을 두지 않는다. 테이블은 BC-W01에서 만들었다(2장).
 
 사용한 세션 기록(BC-W09): 방송 ID·세션 ID, (방송 ID, 세션 ID) UNIQUE, `broadcasts` FK(같은 모듈). 기록 시점·원자성·backfill은 [BC-D059](decisions.md#1-확정-결정).

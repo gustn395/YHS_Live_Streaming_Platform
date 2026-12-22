@@ -1,6 +1,8 @@
 package perfload;
 
 import com.yhs.livestreaming.LiveStreamingApplication;
+import com.yhs.livestreaming.member.app.cleanup.CleanupResult;
+import com.yhs.livestreaming.member.app.cleanup.PendingMemberCleanupService;
 import com.yhs.livestreaming.member.app.password.PasswordHasher;
 import jakarta.persistence.EntityManagerFactory;
 import java.io.BufferedReader;
@@ -14,6 +16,7 @@ import org.hibernate.stat.Statistics;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 
 /**
  * 성능 기준선용 서버(RF-D011·RF-D012). 실제 애플리케이션을 perf 프로파일로 별도 프로세스에 띄우고 표준 입력 명령에 답한다. 운영 코드·인가
@@ -46,13 +49,53 @@ public final class PerfServerMain {
             "--server.port=0", "--management.server.address=127.0.0.1",
             "--management.endpoints.web.exposure.include=health,metrics");
 
+    /** 서버 고정 시나리오 이름을 넘기는 인자. Spring에는 넘기지 않는다. */
+    static final String SCENARIO_ARGUMENT = "--perfload.scenario=";
+    /**
+     * RF-04 서버 고정 시나리오(④ 설계 DQ1). 측정 도구는 이름만 넘기고 값은 여기 상수로만 정한다. {@code --server-env} 허용 목록
+     * (RF-D017 (3))은 넓히지 않는다. 주기 작업 설정을 덮어쓰는 시나리오는 {@link #SCHEDULERS_OFF}를 대신하는 전체 목록을 쓴다(명령줄에
+     * 같은 키가 두 번 오면 Spring이 값을 이어 붙인다).
+     */
+    static final List<String> SCENARIOS = List.of("baseline", "pool-5", "pool-20", "pool-40", "scheduler-1",
+            "scheduler-2");
+    /** scheduler 시나리오의 대기 회원 정리 주기. 운영 기본값(1시간)보다 짧게 줄인 측정 조건이다(④ 설계 추가 조건 3). */
+    static final String SCHEDULER_CLEANUP_INTERVAL = "PT10S";
+
     private PerfServerMain() {
     }
 
+    static List<String> scenarioOptions(String scenario) {
+        if (!SCENARIOS.contains(scenario)) {
+            throw new IllegalArgumentException("알 수 없는 서버 시나리오: " + scenario + " (허용: " + SCENARIOS + ")");
+        }
+        if (scenario.startsWith("pool-")) {
+            List<String> options = new ArrayList<>(SCHEDULERS_OFF);
+            options.add("--spring.datasource.hikari.maximum-pool-size=" + scenario.substring("pool-".length()));
+            return List.copyOf(options);
+        }
+        if (scenario.startsWith("scheduler-")) {
+            // 공용 스케줄러(taskScheduler)를 쓰는 세 작업만 켠다. 대사는 MediaMTX가 없어 끈다
+            return List.of("--broadcast.auto-end.enabled=true", "--broadcast.reconciliation.enabled=false",
+                    "--streaming.reconciliation.enabled=false", "--chat.presence.enabled=true",
+                    "--chat.retention.cleanup.enabled=false", "--member.cleanup.enabled=true",
+                    "--member.cleanup.interval=" + SCHEDULER_CLEANUP_INTERVAL,
+                    "--spring.task.scheduling.pool.size=" + scenario.substring("scheduler-".length()));
+        }
+        return SCHEDULERS_OFF;
+    }
+
     public static void main(String[] args) throws Exception {
-        List<String> options = new ArrayList<>(Arrays.asList(args));
+        List<String> options = new ArrayList<>();
+        String scenario = "baseline";
+        for (String arg : Arrays.asList(args)) {
+            if (arg.startsWith(SCENARIO_ARGUMENT)) {
+                scenario = arg.substring(SCENARIO_ARGUMENT.length());
+            } else {
+                options.add(arg);
+            }
+        }
         options.addAll(PINNED);
-        options.addAll(SCHEDULERS_OFF);
+        options.addAll(scenarioOptions(scenario));
         ConfigurableApplicationContext context = new SpringApplication(LiveStreamingApplication.class)
                 .run(options.toArray(String[]::new));
 
@@ -60,6 +103,10 @@ public final class PerfServerMain {
         PasswordHasher hasher = context.getBean(PasswordHasher.class);
         int port = ((WebServerApplicationContext) context).getWebServer().getPort();
         String managementPort = context.getEnvironment().getRequiredProperty("local.management.port");
+        ScheduledTaskTracker tracker = new ScheduledTaskTracker(context.getBeansOfType(ScheduledTaskHolder.class).values());
+        if (scenario.startsWith("scheduler-")) {
+            tracker.start();
+        }
         reply("ready " + port + " " + managementPort + " " + statistics.isStatisticsEnabled());
 
         BufferedReader commands = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -76,6 +123,15 @@ public final class PerfServerMain {
                         + statistics.getQueryExecutionCount() + " entityLoads=" + statistics.getEntityLoadCount()
                         + " entityFetches=" + statistics.getEntityFetchCount() + " collectionFetches="
                         + statistics.getCollectionFetchCount());
+                // 대기 회원 정리를 한 번 끝까지 실행한다(RF-04 F31). 운영 정리 서비스를 그대로 부른다
+                case "cleanup" -> {
+                    long start = System.nanoTime();
+                    CleanupResult result = context.getBean(PendingMemberCleanupService.class).cleanupExpired();
+                    reply("elapsedMs=" + (System.nanoTime() - start) / 1_000_000.0 + " local=" + result.localDeleted()
+                            + " google=" + result.googleDeleted() + " completed=" + result.completed());
+                }
+                // 공용 스케줄러 작업의 실행 시간과 시작 지연(RF-04 F28·F57). scheduler 시나리오에서만 모은다
+                case "sched" -> reply(tracker.describe());
                 default -> reply("unknown");
             }
         }

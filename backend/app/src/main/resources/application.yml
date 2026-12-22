@@ -38,6 +38,12 @@ spring:
       "[mail.smtp.connectiontimeout]": ${MEMBER_SMTP_CONNECT_TIMEOUT_MS:3000}
       "[mail.smtp.timeout]": ${MEMBER_SMTP_READ_TIMEOUT_MS:5000}
       "[mail.smtp.writetimeout]": ${MEMBER_SMTP_WRITE_TIMEOUT_MS:5000}
+  # 공용 스케줄러(taskScheduler) 스레드 수(RF-D025). 1개면 대기 회원 정리처럼 오래 걸리는 작업이 방송 자동 종료(5초 주기)를 늦춘다.
+  # 서로 다른 예약 작업만 병렬로 돌고, 같은 fixed-delay 작업은 스레드 수와 관계없이 겹쳐 돌지 않는다.
+  task:
+    scheduling:
+      pool:
+        size: 2
 
 logging:
   level:
