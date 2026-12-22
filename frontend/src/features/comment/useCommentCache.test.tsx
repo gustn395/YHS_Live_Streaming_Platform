@@ -524,6 +524,32 @@ describe('떠난 화면의 쓰기와 다시 들어온 화면의 조회 (FE-T125,
     expect(ids()).toEqual([10]);
   });
 
+  it('재조회가 실패한 뒤 저장 중이던 같은 화면의 수정이 성공하면 최종 목록을 1회 다시 조회하고, 그 조회도 실패하면 더 보내지 않는다', async () => {
+    const queryClient = createQueryClient();
+    const reentry = await leaveWhileWriting(queryClient, [10, 9], removeOne(9));
+    act(() => reentry.resolve(pageBody(1, 1, [10, 9], 1)));
+    await settle();
+    await editFirst('고친 내용')(); // 저장 시작: 떠난 화면의 삭제는 아직 끝나지 않았다
+
+    act(() => calls.find((c) => c.method === 'delete')!.resolve(null, 204));
+    await settle();
+    act(() => lastList().reject(new ApiError({ kind: 'network' })));
+    await settle();
+    expect(latest().list.failed).toBe(true);
+    expect(lists()).toHaveLength(3);
+
+    act(() => patches()[0]!.resolve(comment(1, 10, '고친 내용')));
+    await settle();
+    expect(lists()).toHaveLength(4);
+    expect(latest().list.loading).toBe(true);
+
+    act(() => lastList().reject(new ApiError({ kind: 'network' })));
+    await settle();
+    expect(latest().list.failed).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(lists()).toHaveLength(4);
+  });
+
   it('떠난 화면의 쓰기 뒤 재조회가 실패하면 실패로 보이고 자동으로 다시 조회하지 않는다', async () => {
     const queryClient = createQueryClient();
     const reentry = await leaveWhileWriting(queryClient, [10, 9], removeOne(10));

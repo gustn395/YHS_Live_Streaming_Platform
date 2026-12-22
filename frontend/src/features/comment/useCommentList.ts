@@ -44,12 +44,16 @@ const resendIfCurrent = (seen: ListRequest) => (current: ListRequest) => (curren
  * - 다시 들어오면 받아 둔 첫 페이지를 조회 중으로 바로 보인다. 조회 중에는 마지막으로 보인 같은 방송의 페이지를 둔다.
  * - 조회가 실패하면 받아 둔 목록을 정상 응답으로 보이지 않는다.
  * - 쓰기 표지(RF-D027): 조회를 시작할 때의 표지와 지금 표지가 다르면 그 조회의 결과(진행 중이든 끝났든)를 최종으로 보지 않고 같은 요청을 1회 다시 보낸다.
- *   표지를 바꾸는 쪽이 진행 중 조회를 취소하므로, 이 Hook이 정리하지 않은 취소는 다시 보낼 신호다. 실패한 결과는 다시 보내지 않는다(FE-D007).
+ *   표지를 바꾸는 쪽이 진행 중 조회를 취소하므로, 이 Hook이 정리하지 않은 취소는 다시 보낼 신호다. 실패한 조회 자체는 다시 보내지 않고(FE-D007),
+ *   실패를 확인한 뒤 새 쓰기가 끝나 표지가 바뀌면 1회 다시 보낸다.
  */
 export function useCommentList(client: ApiClient, broadcastId: number, onBroadcastNotFound: () => void): CommentListView {
   const queryClient = useQueryClient();
   const [request, setRequest] = useState<ListRequest>({ page: 1 });
-  /** 마지막으로 끝난 조회와 그때 보일 페이지. 요청 객체가 조회의 신원이라, 지금 요청의 결과가 아니면 조회 중이다. */
+  /**
+   * 마지막으로 끝난 조회와 그때 보일 페이지. 요청 객체가 조회의 신원이라, 지금 요청의 결과가 아니면 조회 중이다.
+   * mark는 이 결과가 반영한 쓰기 표지다: 성공은 조회를 시작한 때, 실패는 실패를 확인한 때의 표지.
+   */
   const [result, setResult] = useState<{ request: ListRequest; page: number; failed: boolean; mark: WriteMark } | null>(null);
   /** 지금 반영할 조회. 토큰이 다르면 늦은 결과다. */
   const active = useRef<{ token: object } | null>(null);
@@ -94,7 +98,8 @@ export function useCommentList(client: ApiClient, broadcastId: number, onBroadca
           setRequest(resendIfCurrent(request));
           return;
         }
-        setResult({ request, page: request.page, failed: true, mark });
+        // 실패한 결과는 실패를 확인한 때까지의 쓰기를 반영한 것으로 본다. 그 뒤 새 쓰기가 끝날 때만 다시 보낸다(실패 자체는 다시 보내지 않음, FE-D007)
+        setResult({ request, page: request.page, failed: true, mark: readWriteMark(queryClient, broadcastId) });
         setHeld(null);
         if (isBroadcastNotFound(error)) notifyNotFound();
       },
@@ -107,9 +112,12 @@ export function useCommentList(client: ApiClient, broadcastId: number, onBroadca
     };
   }, [client, broadcastId, request, queryClient]);
 
-  /** 조회가 끝난 뒤 표지가 바뀌었다: 그 결과는 커밋 전에 읽었을 수 있다. 조회 중이면 위 조회가 판단한다. */
+  /**
+   * 조회가 끝난 뒤 표지가 바뀌었다. 성공한 결과는 커밋 전에 읽었을 수 있고, 실패한 결과는 그 뒤 끝난 쓰기를 확인한 적이 없다.
+   * 결과가 기록한 표지(성공은 조회 시작 때, 실패는 실패를 확인한 때)와 다를 때만 1회 다시 보낸다. 조회 중이면 위 조회가 판단한다.
+   */
   const onWriteMark = useEffectEvent(() => {
-    if (active.current !== null || result === null || result.failed || result.request !== request) return;
+    if (active.current !== null || result === null || result.request !== request) return;
     if (readWriteMark(queryClient, broadcastId) === result.mark) return;
     setRequest(resendIfCurrent(request));
   });
