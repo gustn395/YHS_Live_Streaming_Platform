@@ -1012,3 +1012,53 @@ BC-BE-05 PR CodeRabbit 지적(이 문서 BC-BE-05 절의 "E2E 실행하지 않�
 
 - `features/auth/AuthProvider.lifecycle.test.tsx`, `features/auth/AuthProvider.reportSessionEnd.test.tsx`, `features/auth/AuthProvider.authCookieLock.test.tsx`: 코드로 보면 저장한 함수가 최신 값을 ref·세대 관리에서 읽어 위험이 낮다. `lifecycle`의 한 테스트는 저장한 값(`latest.state.epoch`)도 읽지만, 미인증 상태라 값과 관계없이 결과가 같다(모두 실행으로 확인하지 않음).
 - `features/profile/MemberProfileProvider.test.tsx`: 확인하지 않음.
+
+### 2026-12-22 RF-11(Issue #230) 개발 의존성 npm audit 10건 해소 — 브랜치 `feature/230-refactoring-fe-dev-audit`, 기준 커밋 1a6d093 + 작업 트리(커밋 전), 제품 코드 무변경
+
+범위는 [RF-D024](../refactoring/decisions.md#1-확정-결정), 버전 선정 기준은 [FE-D203](decisions.md#1-확정-결정), 공통 정책은 [FE-D204](decisions.md#1-확정-결정)다. 변경 전후 모두 같은 PC(Windows 10)에서
+Node v24.19.0, npm 11.17.0으로 실행했다. RF-07 측정 프로세스가 없는 때에만 설치·테스트·build를 했다.
+
+**버전 선정** — npm 레지스트리의 버전별 공개 시각으로 확인(2026-12-22). lockfile을 만들 때의 `--before`는 2026-12-08T10:59:10Z(14일 전)다.
+
+| 패키지 | 이전 → 이후 | 공개(UTC) | 바뀐 원인 |
+| --- | --- | --- | --- |
+| `eslint`(직접) | 10.14.0 → 10.16.0 | 2026-11-27 | `minimatch` 11을 쓰는 14일 경과 최신 버전. 10.17.0(12-11)은 14일 미만 |
+| `typescript-eslint`(직접) | 8.72.2 → 8.75.0 | 2026-12-07 | `minimatch` 11을 쓰는 14일 경과 최신 버전. 8.76.0(12-14) 이후는 14일 미만 |
+| `@typescript-eslint/*` 10개(eslint-plugin, parser, project-service, scope-manager, tsconfig-utils, type-utils, types, typescript-estree, utils, visitor-keys) | 8.72.2 → 8.75.0 | 2026-12-07 | `typescript-eslint`와 같은 버전을 요구 |
+| `@eslint/config-array` | 0.23.5 → 0.23.7 | 2026-11-27 | `eslint` 10.16.0이 `^0.23.7`을 요구 |
+| `minimatch` | 10.2.6 → 11.0.11 | 2026-12-07(18:05) | 위 세 패키지가 `^11.0.5`(typescript-estree는 `^11.0.1`)를 요구. moderate 9건의 원인이며 권고는 GHSA-g3hv-75wg-m249([FE-D015](decisions.md#1-확정-결정), `<11.0.1`)와 GHSA-c859-jr93-m5j4(`7.4.0`~`11.0.7`)라 11.0.8 이상이 필요하다 |
+| `@isaacs/nonrecursive-glob-match`(신규) | 1.1.0 | 2026-11-05 | `minimatch` 11의 새 매처 |
+| `cross-spawn` | 7.0.6 → 7.1.2 | 2026-11-29 | critical 1건의 수정. 권고 3건([refactoring regression-log](../refactoring/regression-log.md) RF-06 표)을 모두 벗어나려면 7.1.1 이상이 필요하다. `eslint`의 `^7.0.6` 범위 안이라 lockfile만 바뀜 |
+| `brace-expansion` | 5.0.13 → 5.1.4 | 2026-12-07(07:39) | 기존 버전도 범위(`^5.0.12`)를 만족한다. 유일한 사용처인 `minimatch`가 교체되면서 npm이 범위 안 최신으로 다시 골랐다 |
+| `ignore`(`@typescript-eslint/eslint-plugin` 아래) | 7.0.14 → 7.0.17 | 2026-11-25 | 기존 버전도 범위(`^7.0.5`)를 만족한다. 상위 패키지가 교체되면서 npm이 다시 골랐다 |
+
+- 바뀐 항목은 18개(신규 1, 제거 0)이고 모두 개발 전용(`dev`)이다. 14일을 넘기지 않은 버전은 없다.
+- 18개 모두 `preinstall`·`install`·`postinstall`이 없고, 배포 주소는 npm 레지스트리이며 `integrity`가 있다. `@isaacs/nonrecursive-glob-match`는 하위 의존성이 없고 `minimatch`와 관리자가 같다.
+- 새 `overrides`·lockfile 수동 편집·`npm audit fix`·`--force`·`--legacy-peer-deps`·npm 설정 변경은 없다. `openapi-typescript`의 `overrides`([FE-D202](decisions.md#1-확정-결정))는 그대로다.
+- `minimatch` 11 호환성: 변경 내역에서 `makeRe()`·`AST`·`debug`·`matchOne()` 등이 제거됐다. `eslint`·`@eslint/config-array`·`typescript-estree`의 설치된 코드에 제거된 기능을 쓰는 곳은 없다. `@redocly/openapi-core`는 자체 `minimatch` 5.1.9를 써서 바뀌지 않았다.
+
+**로컬 검증**
+
+| 명령 | 변경 전(19:45~19:47) | 변경 후(19:59~20:02) |
+| --- | --- | --- |
+| `npm ci`(날짜 옵션·우회 플래그 없음) | exit 0(18:38) | exit 0 |
+| `npm ls --all` | exit 0 | exit 0 |
+| `npm audit` | exit 1, 10건(critical 1, moderate 9) | exit 0, 0건 |
+| `npm audit --omit=dev` | exit 0, 0건 | exit 0, 0건 |
+| `npm run lint` | exit 0, 지적 0 | exit 0, 지적 0 |
+| `npm run typecheck` | exit 0 | exit 0 |
+| `npm test` | 124파일 2,494건 통과 | 124파일 2,494건 통과(`eslintBoundaries.test.ts` 포함) |
+| `npm run build` | exit 0 | exit 0 |
+| `npm run api:generate` | 실행 안 함 | exit 0, 커밋된 생성 타입과 Git 내용 해시가 같음 |
+| `npm audit signatures` | 실행 안 함 | 325개 레지스트리 서명 확인, 123개 출처 증명(attestation) 확인 |
+
+- lint 규칙(ESLint API로 파일마다 적용 규칙을 계산해 비교): 대상 335개 파일, 파일별 적용 규칙·심각도·옵션, 억제된 지적 2건(`no-control-regex`)이 모두 같다.
+  켜진 규칙 88개 중 `eslint`·`typescript-eslint` 규칙 70개의 소스를 이전 버전과 비교하니 2개만 바뀌었고(나머지 18개는 버전이 그대로인 플러그인 규칙), 둘 다 검출 조건은 같고 자동 수정 제안만 다르다.
+  `no-prototype-builtins`는 `super` 호출에 제안을 내지 않고, `@typescript-eslint/no-unused-vars`는 안 쓰는 타입 별칭·인터페이스를 지우는 제안을 더하고 쓰는 변수를 지우는 제안을 막았다.
+  규칙이 함께 쓰는 공용 코드는 비교하지 않았고, lint 결과가 같은 것으로만 확인했다.
+- 운영 번들: `dist`의 파일 3개(HTML·CSS·JS)가 변경 전후 바이트까지 같다. lockfile의 개발 전용이 아닌 항목도 모두 같다.
+- 공급망 점검(`package.json`·lockfile과 바뀐 18개 패키지 한정): 배포 파일을 다시 받아 계산한 해시가 lockfile의 `integrity`와 모두 같고 주소의 패키지 이름·버전도 맞다. 이전 버전에 없던 하위 프로세스·네트워크·동적 실행·난독화·환경변수 접근 코드(문자열 패턴 검색)와 네이티브 바이너리는 없다. 의심 항목 0건.
+- 자체 리뷰 반영(문서만 바뀜) 뒤 20:09~20:11에 `npm ci`·`api:generate`·`npm audit signatures`를 뺀 위 명령을 다시 실행해 같은 결과를 얻었다.
+- 미실행: 로컬 E2E와 Backend 빌드(제품 코드·운영 의존성이 바뀌지 않음), `frontend-ci`(PR 이후).
+
+**`frontend-ci` 결과** — 대기(PR 이후 실행 ID·대상 커밋·결과를 여기에 적는다). [FE-D015](decisions.md#1-확정-결정) 후속은 이 결과까지 확인한 뒤 완료로 표시한다.
