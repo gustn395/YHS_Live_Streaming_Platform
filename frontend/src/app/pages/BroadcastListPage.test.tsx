@@ -543,6 +543,48 @@ describe('늦은 응답 무시 (FE-T084)', () => {
   });
 });
 
+// FE-T122: 캐시 재사용(RF-D023 (3), DQ1). 다시 들어오면 받아 둔 목록을 바로 busy로 보이고 1회만 다시 조회한다
+describe('다시 들어올 때 캐시 (FE-T122)', () => {
+  it('같은 조건으로 다시 들어오면 이전 목록을 busy로 바로 보이고, 1회 다시 조회한 결과로 바꾼다', async () => {
+    const gate = deferred();
+    let served = 0;
+    const calls = onList(async () => {
+      const n = served++;
+      if (n > 0) await gate.promise;
+      return HttpResponse.json(pageBody([item(n + 1)]));
+    });
+    const { router } = renderApp('/broadcasts?keyword=a');
+    await screen.findByText('방송 1');
+
+    await act(() => router.navigate('/'));
+    await act(() => router.navigate(-1));
+
+    expect(screen.getByText('방송 1')).toBeInTheDocument();
+    expect(screen.getByRole('list')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent(BROADCAST_TEXT.loading);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]).toEqual({ keyword: 'a', page: '0' });
+
+    gate.resolve();
+    expect(await screen.findByText('방송 2')).toBeInTheDocument();
+    expect(screen.queryByText('방송 1')).not.toBeInTheDocument();
+    expect(screen.getByRole('list')).not.toHaveAttribute('aria-busy', 'true');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('다른 조건으로 들어오면 그 조건의 캐시가 없으므로 이전 목록을 보이지 않는다', async () => {
+    onList(({ keyword }) => HttpResponse.json(pageBody([item(keyword === 'b' ? 2 : 1)])));
+    const { router } = renderApp('/broadcasts?keyword=a');
+    await screen.findByText('방송 1');
+
+    await act(() => router.navigate('/'));
+    await act(() => router.navigate('/broadcasts?keyword=b'));
+
+    expect(screen.queryByText('방송 1')).not.toBeInTheDocument();
+    expect(await screen.findByText('방송 2')).toBeInTheDocument();
+  });
+});
+
 describe('진입 링크 (FE-T085)', () => {
   it('첫 화면의 방송 보기 링크로 /broadcasts에 간다', async () => {
     onList(() => HttpResponse.json(pageBody([item(1)])));

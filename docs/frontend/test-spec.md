@@ -51,6 +51,7 @@
 | FE-T078 | 관리 화면 문서 이동 | 로그인·OTP 성공 뒤 `from`이 `/manage`·`/manage/…`(쿼리 포함)이면 `window.location.replace(<from>)` 1회이고 router 이동 없음. `/management`·`/manage-other`·`/managex/…`는 관리 경로가 아니라 기존 router 이동, `//manage`·인코딩 점 세그먼트 등 안전하지 않은 값은 FE-D012대로 `/`. `safeRedirect` 기존 검사 회귀 없음 | FE-D089, FE-D012, FE-D036 | `features/auth/managePath.test.ts`, `app/pages/OtpPage.manage.test.tsx` |
 | FE-T079 | 관리 화면으로 계속 버튼 | `/login?from=<관리 경로>`에서 인증 초기화 중에는 버튼 없음, 인증됨이면 "관리 화면으로 계속" 버튼(자동 이동 없음)이고 누르면 `location.replace(from)`, 미인증이면 기존 로그인 폼만, `from`이 관리 경로가 아니면 버튼 없음 | FE-D089 | `app/pages/LoginPage.manage.test.tsx` |
 | FE-T086 | 방송 관리 링크 | 로그인 앱 레이아웃 Header에 "방송 관리" 링크가 있고 `href="/manage/broadcasts"`인 일반 `<a>`(router 이동 아님, 문서 이동). 기존 Header 링크 유지 | FE-D099 | `app/layout/AppLayout.test.tsx` |
+| FE-T120 | 서버 상태 캐시 기본값 | `createQueryClient()`는 observer 조회 실패를 다시 시도하지 않고(60초 경과에도 요청 1건) Mutation도 다시 보내지 않는다. 창 포커스·네트워크 복구 이벤트로 다시 조회하지 않는다(받은 직후부터 재조회 대상이어도). 오프라인에서도 조회·쓰기를 보류하지 않고 바로 실행한다. `staleTime` 0, `gcTime` 5분, 받아 둔 결과가 있으면 구독을 시작해도 다시 조회하지 않는다(`refetchOnMount` 끔). 부를 때마다 새 인스턴스. `AppProviders`는 받은 QueryClient를 제공하고, 받지 않으면 마운트할 때 한 번 만들어 다시 그려도 같은 인스턴스를 쓴다(마운트마다 새 인스턴스) | [RF-D023](../refactoring/decisions.md#1-확정-결정) (3), FE-D007 | `shared/query/queryClient.test.ts`, `app/AppProviders.test.tsx` |
 | M-01 | XSRF 실제 브라우저 수동 확인 | 개발 서버에서 `XSRF-TOKEN` 쿠키를 둔 채 Client GET 요청을 보내 Network 탭에 `X-XSRF-TOKEN` 헤더가 없음을 확인한다(상태 변경 요청의 부착은 M-02). 자동 결과와 구분해 기록하고, 하지 않았으면 PASS로 적지 않는다. 운영 빌드에서는 확인할 수 없다는 한계를 함께 적는다 | FE-D014 | 수동 |
 | E2E-04 | 새로고침 인증 복원 | 로그인 뒤 `/app`에서 새로고침 → `/app` 유지, `/me` 200, Refresh 0건. `/me`는 인증 복원 1회 + 회원 프로필 조회 1회(FE-D056)로 2회 | FE-D045, FE-D054 | `e2e/session.spec.ts` (E2E, CI는 PR·main push·수동) |
 | E2E-05 | Access 쿠키 삭제 뒤 Refresh 복원 | 회원 프로필 조회가 끝난 뒤(Header 닉네임 표시) `__Host-yhs_at`만 지우고 새로고침 → `/me` 401 → Refresh 200 → `/me` 200 → `/app` 유지. 뒤이어 회원 프로필 조회 `/me` 1회(FE-D056, 합계 `/me` 3회). 실제 15분 만료가 아니라 같은 401 응답으로 FE 복구 경로를 확인하는 것이다 | FE-D045, FE-D046, FE-D054 | `e2e/session.spec.ts` (E2E, CI는 PR·main push·수동) |
@@ -75,6 +76,7 @@
 - [comment](comment/test-spec.md#2-집계) 요구사항 4건(FE-T111~FE-T114)도 위 92건에 넣지 않았다. FE-T111~FE-T113은 원문 추적용으로 먼저 만든 행이고(Issue #150, [FE-D139](decisions.md#1-확정-결정)), FE-T114는 CM-FE-06(#201)에서 더했다. 이 중 FE-T111을 CM-FE-01(#191)에서, FE-T112를 CM-FE-02(#195)에서, FE-T114를 CM-FE-06(#201)에서 구현했다(E2E-21에 단계를 더하거나 바꿨고 E2E 수는 그대로다).
 - [member](member/test-spec.md#2-집계) FE-T119는 Refactoring RF-10(#220)에서 더한 행이라 위 92건과 파일별 member 37건에 넣지 않았다([FE-D200](member/decisions.md#1-확정-결정)). E2E-09에 단계를 더했고 E2E 수는 그대로다.
 - [donation](donation/test-spec.md#2-집계) 요구사항 4건(FE-T115~FE-T118)도 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #213, [FE-D197](decisions.md#1-확정-결정)).
+- Refactoring RF-06(#226)에서 더한 FE-T120(이 문서)·FE-T121~FE-T123([broadcast](broadcast/test-spec.md#2-집계))·FE-T124·FE-T125([comment](comment/test-spec.md#2-집계))도 위 92건과 파일별 수에 넣지 않았다. Vitest 전체 실행 수는 [refactoring regression-log](../refactoring/regression-log.md)에 적는다.
   #115 작업 트리의 Vitest 전체는 87파일 1541건이고, 이번 추가는 91건이다(2026-12-11).
 
 ## 3. E2E 실행 절차 (FE-D039, FE-D040)

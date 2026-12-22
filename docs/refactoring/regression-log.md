@@ -177,6 +177,57 @@ RF-04(#224, 브랜치 `feature/224-refactoring-be-performance`, 기준 `origin/m
 
 각 측정·테스트가 끝난 뒤 남은 컨테이너는 0이었다(Testcontainers Ryuk가 스스로 끝남).
 
+RF-06(#226, Worktree `YHS_Live_Streaming_Platform-rf06`, 브랜치 `feature/226-refactoring-fe-query`, 기준 `origin/main` 8a5387a). 작업 트리(커밋 전) 기준, 시각은 KST.
+명령은 `frontend/`에서 실행했다. BE 변경이 없어 `:app:build`는 실행하지 않는다(④ 승인 조건).
+
+| 시각 | 명령 | 결과 | 비고 |
+| --- | --- | --- | --- |
+| 2026-12-21 07:0x | `npm ci`, `npm install --save-exact @tanstack/react-query@5.108.6` | 성공. lockfile에 `@tanstack/react-query`·`@tanstack/query-core` 5.108.6 두 개만 추가(제거·버전 변경 0). `npm ls`에서 react 19.3.1 하나(deduped) | 두 패키지 공개 2026-12-06, FE-D008 14일 규칙 충족. peer `react ^18 \|\| ^19` |
+| 2026-12-21 07:1x | `npm run build`(의존성만 추가한 상태, 코드 변경 전) | 성공. JS 595.87kB(gzip 186.12kB), CSS 14.74kB | 번들 크기 비교 기준. 500kB 경고는 원래 있던 것 |
+| 2026-12-21 07:1x | `npx vitest run src/shared/query/queryClient.test.ts` | RED(모듈 없음) → RED(라이브러리 기본값으로 4건 실패: 재시도, 포커스, 온라인 복구, 오프라인 실행) → 6건 통과 | FE-T120. Mutation 재시도 테스트는 기본값에서도 통과하는 회귀 방지 |
+| 2026-12-21 07:1x | `npx vitest run src/app/AppProviders.test.tsx`, `src/features/broadcast/broadcastQueries.test.ts` | RED("No QueryClient set", 모듈 없음) → 2건·6건 통과 | FE-T120, FE-T121 |
+| 2026-12-21 07:1x | `npx vitest run src/app/pages/BroadcastListPage.test.tsx` | RED 1건(다시 들어오면 캐시를 보이지 않음) → 전환 뒤 34건 통과(기존 FE-T080~FE-T085 포함) | FE-T122. 다른 조건 테스트는 처음부터 통과하는 회귀 방지 |
+| 2026-12-21 07:1x | `npx vitest run src/features/broadcast/useBroadcastDetail.query.test.tsx` | RED 6건(요청 공유·부재 전파·polling 독립) → 12건 통과 | FE-T123 |
+| 2026-12-21 07:1x | `npx vitest run src/app/pages/BroadcastDetailPage.test.tsx src/app/pages/BroadcastDetailPage.memberMismatch.test.tsx src/app/pages/StudioPage.test.tsx` | 성공. 3 파일 215건 | 상세·스튜디오 회귀 |
+| 2026-12-21 07:2x | `npx vitest run src/features/comment` | RED 4건(캐시 미사용) → 205건 통과. 기존 `CommentSection.test.tsx` 1건은 기대값 수정: 이미 끝난 첫 요청의 signal이 abort되지 않음(이전 구현은 정리 때 끝난 요청에도 abort를 불렀다. 진행 중 요청의 취소 단언은 그대로) | FE-T124·FE-T125. 삭제 뒤 앞 페이지 이동 중 빈 목록 표시 회귀를 테스트로 찾아 고쳤다 |
+| 2026-12-21 07:3x | `npm run typecheck`, `npm run lint` | 성공(테스트 파일 타입·lint 오류 3건 수정 뒤) | |
+| 2026-12-21 07:3x | `npx vitest run` 전체 | 1건 실패: `PasswordResetPage.test.tsx`(또는 `MyInfoPage.logoutAll.test.tsx`)의 "204면 /login으로 replace 이동…" 737ms | 두 파일 단독 3회 36/36 통과. 이번 변경과 관계없는 부하성 간헐 실패 후보(ST-FE-04 인증 테스트 간헐 실패 후보와 같은 유형) |
+| 2026-12-21 07:3x | `npx vitest run` 전체 다시 | 성공. 124 파일 2,482건 | |
+| 2026-12-21 07:5x | S6 리뷰 반영 RED: `useCommentCache.test.tsx`(앞 페이지로 옮기는 중 수정), `useBroadcastDetail.query.test.tsx`(탭 복귀가 다른 소비자의 숨김 중 요청에 붙음), `queryClient.test.ts`(구독 시작 재조회) | 각 1건 실패(기대한 이유: 지난 페이지 key만 취소, 새 요청 없음, `refetchOnMount` 기본값으로 조회) | S6 Spec 지적 1·2·3 |
+| 2026-12-21 08:0x | 수정 뒤 `npx vitest run src/features/comment src/features/broadcast src/shared/query src/app/AppProviders.test.tsx src/app/pages/BroadcastListPage.test.tsx src/app/pages/BroadcastDetailPage*.test.tsx src/app/pages/StudioPage.test.tsx` (나눠 실행), `npx tsc -p tsconfig.app.json --noEmit` | 성공. comment·broadcast 282건, 상세·스튜디오 포함 broadcast 291건, query·목록·Provider 43건 | RF-04 측정 중이라 FE 전체 실행은 측정 뒤 |
+| 2026-12-21 08:0x | `npm audit --omit=dev`, `npm audit`, `npm view @tanstack/{react-query,query-core} time` | 운영 의존성 0건. 전체 10건(critical 1 `cross-spawn`, moderate 9 `minimatch` 계열)은 개발 도구의 기존 항목이고 lockfile 변경(TanStack 2개 추가)과 관계없음. `npm audit fix`는 하지 않음(FE-D008). 공개 2026-12-06T10:27Z(두 패키지) | FE-D008 기록(S6 Standards 지적). 보안 권고: 두 패키지 해당 없음 |
+| 2026-12-21 08:2x | `npm audit --json`, `npm explain cross-spawn`, 의존성 추가 전 lockfile로 `npm audit --package-lock-only --json`, `npm view cross-spawn time`·`@7.1.2 dependencies`, 권고 원문(GitHub Advisory) | critical 1건: `cross-spawn` 7.0.6(dev, eslint 10.14.0의 `^7.0.6` 전이 의존성 한 경로). 권고 GHSA-ghv9-86vm-4v8m(CVE-2026-137199, critical, <7.1.0), GHSA-m6qr-m48x-3xhh(CVE-2026-137198, high, 7.0.4~<7.1.0), GHSA-w3gc-668g-rf8f(CVE-2026-137197, high, <7.1.1). 세 권고 모두 Windows에서 신뢰할 수 없는 인자를 `cmd.exe`·배치 파일로 넘기거나 단순 프로그램 이름이 아닌 명령일 때만 해당. CVE-2024-21538(ReDoS)은 <7.0.5라 7.0.6과 무관. 의존성 추가 전 lockfile도 같은 10건(RF-06 신규·악화 0) | 패키지 변경·`npm audit fix` 없음(사용자 지시). 판단은 아래 보고 |
+| 2026-12-21 12:5x | 측정 서버 `./gradlew :app:perfBaseline --args="--serve=2400 --server-env=…(메일 호스트 이름 2개, 채팅 허용 출처 http://127.0.0.1:4174)"` | 실패(1분 47초). Redis 고정 포트 `127.0.0.1:26379`가 이미 쓰임(`port is already allocated`). 결과 없음, 남은 컨테이너 0 | 같은 측정 환경(`chatload/LoadEnvironment`)을 쓰는 RF-04 측정이 실행 중이었다 |
+| 2026-12-21 13:00~13:43 | 같은 명령(Worktree의 측정용 Redis 포트를 26380으로 잠시 바꿈, 사용자 승인. 서버가 뜬 뒤 원래 값으로 되돌리고 `git diff` 차이 0 확인) | 성공. 2,400초 동안 서비스 | 측정 도구 변경은 커밋하지 않음. 서버 시작 뒤 RF-04 측정이 끝나 실제로 겹친 시간은 없음(사용자 알림) |
+| 2026-12-21 13:0x~13:20 | 기준 사본(`git archive 8a5387a frontend` + `npm ci` + RF-06의 `e2e-perf/requestCount.spec.ts`)과 이 작업 트리에서 `npm run e2e:perf` 각 2회 | 모두 5건 통과. 시나리오 1·2·3·5는 두 쪽이 같은 값. 시나리오 4는 판정·횟수가 흔들려 결과로 쓰지 않음 | spec 보정 2건: 다시 들어온 목록 응답만 1.5초 늦춰 응답 전 표시를 기다려 판정(클릭 직후 한 번 확인하면 화면이 그려지기 전이라 '아니오'가 나옴), 상세에서 `networkidle` 뒤 떠남(제목만 보고 떠나면 상세·채팅 요청 수가 13·10으로 흔들림). 보정 뒤 시나리오 4만 두 쪽 각 2회: 13·13, 판정 기준 '아니오'·RF-06 '예' |
+| 2026-12-21 14:43 | 같은 측정 2회 | 실패(5건 모두 `fetch failed`). 결과로 쓰지 않음 | 측정 서버가 2,400초 제한으로 13:43에 이미 끝난 뒤였다 |
+| 2026-12-21 19:31~19:47 | 측정 서버 `--serve=900`(같은 인자, 포트 변경 없음) + 최종 spec으로 기준·RF-06 `npm run e2e:perf` 각 1회, 로그인 시나리오만 RF-06 2회·기준 1회 더 | 모두 통과. 결과는 아래 표. RF-06 첫 실행의 로그인 시나리오가 21(`members/me` 3)이었고, 같은 시나리오 반복 RF-06 2회·기준 1회와 오후 2회는 모두 20 | `members/me`는 이번 변경이 바꾸지 않은 인증 확인 요청이라 1회 흔들림으로 판정. 끝난 뒤 서버가 스스로 종료, 남은 컨테이너 0 |
+| 2026-12-21 19:42 | `npm run build`(Commit 직전 기준) | 성공. JS 631.28kB(gzip 196.79kB), CSS 14.74kB. 07:1x 기준 대비 JS +35.41kB(gzip +10.67kB), CSS 같음 | TanStack Query 런타임과 Query 계층 코드. 500kB 경고는 원래 있던 것 |
+| 2026-12-21 19:43·19:48 | `npm test`(FE 전체) 2회, `npm run lint`, `npm run typecheck`, `npx tsc -p tsconfig.e2e.json --noEmit` | 테스트 두 번 모두 124파일 2,485건 중 1건 실패(`src/test/eslintBoundaries.test.ts` "shared → features" `Test timed out in 5000ms`), 2,484건 통과. lint·typecheck·e2e 타입 검사 통과 | 첫 번째는 측정 서버 실행 중. 단독 실행 2회는 38건 통과(이 항목 약 1초). 기준 사본(8a5387a) 전체 실행에서도 같은 항목이 같은 이유로 실패(그 사본의 `generateApiTypes` 3건 실패는 사본에 `docs/api` 스냅샷이 없어서이고 비교에서 뺌) → 원래 있던 부하 의존 실패로 판정, 고치지 않음. 테스트와 eslint 설정은 이번 diff에 없음 |
+| 2026-12-21 20:2x | S6 2차 반영 뒤 `npx vitest run src/features/broadcast src/app/pages/BroadcastListPage.test.tsx src/app/pages/BroadcastDetailPage* src/app/pages/StudioPage.test.tsx`, `npm run typecheck`, `npm run lint` | 성공. 11파일 325건 통과, 타입·lint 오류 0 | `fetchFreshDetail` 추출(동작 같음, FE-T123 탭 복귀 테스트가 덮음), 이름 정리, 문서 정정 |
+| 2026-12-21 20:33~20:37 | S10 2차(후보 0건) 뒤 `npm test`(FE 전체), `npm run lint`, `npm run typecheck`, `npx tsc -p tsconfig.e2e.json --noEmit`, `git diff --check`, docs_lint | 테스트 124파일 2,485건 중 3건 실패, 2,482건 통과: `eslintBoundaries` "shared → features"(5초 시간 초과), `PasswordResetPage` FE-T064 204 이동(`/login` 기대에 `/app`), `SignupForm` 재리뷰 R3(5초 시간 초과). lint·typecheck·e2e 타입·diff 검사 통과, docs_lint 337(이전과 같음) | 다른 작업의 컨테이너 63개가 도는 중이라 실행 시간 142초(19:48 실행은 92초). 세 파일과 대상 코드는 이번 diff에 없다. 세 파일만 다시 2회: 1회차 `eslintBoundaries` 1건 실패(같은 시간 초과), 2회차 118건 모두 통과. 원래 있던 부하 의존 실패로 판정(19:48 기준 사본 비교와 같은 항목 포함), 고치지 않음 |
+| 2026-12-21 20:52 | `npm run build`(S6 2차 반영 뒤, Commit 직전) | 성공. JS 631.31kB(gzip 196.81kB), CSS 14.74kB | 19:42 대비 JS +0.03kB(`fetchFreshDetail` 추출·이름 정리) |
+| 2026-12-22 14:1x~14:2x | RF-06 커밋 0249208 뒤 `git merge --no-ff origin/main`(668817f, RF-04 #227) | 충돌 3건(`docs/broadcast/decisions.md` 변경 이력, `docs/refactoring/decisions.md` 확정·미결·이력, 이 파일 1장) 외 충돌 없음. 양쪽 행을 모두 남김(각 쪽과의 차이 줄 수가 상대편 자체 변경과 같음). 병합 뒤 `git diff origin/main --stat`: 34개 파일 +1,590/−131로 RF-06 자체 변경(8a5387a..0249208)과 같은 파일·줄 수, `backend/` 차이 0(main과 같음), `frontend/` 차이 0(RF-06 커밋과 같음), `git diff --check` 통과. docs_lint: main 사본 340건, 병합 결과 343건. 늘어난 3건은 `docs/broadcast/decisions.md`의 `FE-` 접두어 오검출(이미 수용한 3건, RF-04 행 추가로 줄 번호만 이동), main에만 있는 오류 0 | FE 트리가 바뀌지 않아 FE build·테스트는 다시 실행하지 않음(20:52 결과 유효). BE 변경 없음, `:app:build` 미실행(④ 승인 조건) |
+| 2026-12-22 14:5x | PR CodeRabbit 대응(9c9ec9d 위 작업 트리). RED: `npx vitest run` 대상 `useBroadcastDetail.query.test.tsx`의 다른 소비자 ENDED 테스트, `useCommentCache.test.tsx`의 삭제 대기 중 페이지 이동 테스트 | 기대한 이유로 각 1건 실패(`checking`이 true로 남음, 옮긴 페이지 대신 삭제 시작 때 목록 `[20,19]` 표시) | 고친 뒤 `npx vitest run src/features/broadcast/useBroadcastDetail.query.test.tsx src/features/comment`: 9개 파일 221건 통과 |
+| 2026-12-22 14:5x | RED: `useCommentCache.test.tsx` [RF-D027](decisions.md#1-확정-결정) 경합 7건(이탈 수정 기대값 변경 1, 응답 순서를 직접 정한 새 테스트 6) | 7건 모두 기대한 이유로 실패(이탈 수정 본문이 캐시에 남음, 다시 들어온 화면의 조회가 취소되지 않음·다시 조회 없음, 늦은 응답 본문이 최종으로 남음, 재조회 실패 확인 불가) | 구현 뒤 `npx vitest run src/features/comment`: 8개 파일 213건 통과. lint 1건(effect 안 setState)은 표지 구독을 `QueryObserver` + `useEffectEvent`로 바꿔 해소 |
+| 2026-12-22 15:01~15:03 | `npm test`, `npm run lint`, `npm run typecheck`, `npx tsc -p tsconfig.e2e.json --noEmit`, `git diff --check`, docs_lint(main 668817f 대비) | 124개 파일 2,493건 통과, 나머지 exit 0. docs_lint 343건, main 대비 늘어난 것은 이미 수용한 `FE-` 접두어 오검출 3건 | S5 |
+| 2026-12-22 15:0x~15:08 | S6 지적 반영 뒤 변이 검증(같은 화면 수정이 비활성 페이지까지 지우게 임시 변경) → 복원, `npx vitest run src/features/comment src/features/broadcast`, 이어서 위와 같은 전체 검증 | 변이 때 추가 확인 1건 실패(`expected undefined to be defined`), 복원 뒤 15개 파일 290건 통과. 전체 124개 파일 2,493건 통과, lint·typecheck·e2e tsc·diff 검사 exit 0, docs_lint 변화 없음(343건, 같은 3건) | S5 재검증. BE 변경 없음, `:app:build` 미실행(④ 승인 조건). Commit 직전 15:12 `npm run build` exit 0(500kB 청크 경고는 RF-06 커밋 때와 같은 기존 경고), `check-dist` 가안 표지 없음 |
+| 2026-12-22 15:4x | CodeRabbit 추가 지적(ccbcf72 위 작업 트리). RED: `useCommentCache.test.tsx`에 재조회 실패 뒤 저장 중이던 같은 화면 수정 성공 경합 1건 | 기대한 이유로 실패(저장 성공 뒤 GET 4건이어야 하는데 3건) | 실패 결과에 실패를 확인한 때의 쓰기 표지를 기록하도록 고친 뒤 `npx vitest run src/features/comment src/features/broadcast` 15개 파일 291건 통과. 새 쓰기 없는 실패의 0건은 기존 테스트가 확인 |
+| 2026-12-22 15:47~15:48 | `npm test`, `npm run lint`, `npm run typecheck`, `npx tsc -p tsconfig.e2e.json --noEmit`, `git diff --check`, docs_lint(main 668817f 대비) | 124개 파일 2,494건 통과, 나머지 exit 0. docs_lint 343건(수용한 3건 외 늘어난 것 없음) | S5 |
+| 2026-12-22 16:0x~16:24 | S6 재리뷰 지적 확인: 실패 확정 직후 표지 변경 틈을 재현하는 테스트(실패 응답과 같은 동기 구간에서 `settleAwayWrite`) → 주석·FE-T125 문구 반영 뒤 위와 같은 전체 검증 | 재현 테스트는 수정 없이 통과(그 시점에 조회가 아직 진행 중이라 취소 경로로 1회 다시 조회) → 코드 변경 없이 테스트 되돌림. 전체 124개 파일 2,494건 통과, 나머지 exit 0, docs_lint 변화 없음 | S5 재검증. BE 변경 없음, `:app:build` 미실행. Commit 직전 `npm run build` exit 0, `check-dist` 가안 표지 없음 |
+| (Merge 전 기록) | 최종 FE E2E: `e2e-ci` workflow_dispatch FULL(최종 커밋 기준, 사용자 실행) | **미실행**. ⑤ Push 뒤 실행하고, 결과·실행 ID·대상 커밋 해시를 Merge 전에 이 행에 적는다 | Issue #226 완료 조건 (3) |
+
+RF-06 FE 요청 횟수 전후 비교(19:31~19:47 측정 서버, 조건은 [2.2절](#22-fe-요청-횟수)과 같음. 기준은 8a5387a 사본에 RF-06의 측정 spec만 넣은 것). 요청 수 감소는
+완료 조건이 아니다([RF-D023](decisions.md#1-확정-결정) (7)). 같은 요청이 겹쳐 늘어난 곳이 없는지와 다시 들어올 때 캐시 표시를 본다.
+
+| 시나리오 | 기준 8a5387a | RF-06 | 비고 |
+| --- | --- | --- | --- |
+| 공개 방송 목록: 첫 진입 → 다음 → 검색 → 10초 | 6 | 6 | 내역 같음 |
+| 방송 상세(LIVE): 60초 체류 | 38 | 38 | 내역 같음(상세 polling 13, 시청자 수 12 등). 상세 조회를 Query로 옮겨도 겹친 요청 없음 |
+| 방송 상세 댓글 다음 → 이전 → 10초 | 18 | 18 | 댓글 3(이전 페이지로 돌아와도 다시 조회, DQ1) |
+| 공개 방송 목록 → 상세 → 목록 → 10초 (RF-06 추가) | 13 | 13 | 다시 들어온 목록 응답 전 표시: 기준 아니오, RF-06 예(받아 둔 목록을 busy로 보이고 1회 다시 조회). 목록 조회 2 |
+| 로그인 상태 댓글 작성 → 수정 → 삭제 → 10초 | 20 | 20 | 댓글 조회 3(작성·삭제 뒤 재조회, 수정 뒤 재조회 없음). RF-06 1회 21은 위 실행 기록 |
+
 ## 2. 기준선
 
 ### 2.1 BE 주요 경로

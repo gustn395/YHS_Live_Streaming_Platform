@@ -1,10 +1,12 @@
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { ApiError, type ApiFailure } from '../../shared/api/apiError';
+import { createQueryClient } from '../../shared/query/queryClient';
 import type { ApiRequest } from '../../shared/api/requestOptions';
 import { COMMON_TEXT } from '../../shared/ui/commonText';
 import { AuthContext, type AuthContextValue } from '../auth/authContext';
@@ -75,9 +77,11 @@ const reauth = auth({ status: 'unauthenticated', epoch: 2, reason: 'reauthRequir
 const guest = auth({ status: 'unauthenticated', epoch: 2, reason: 'initial' });
 const ui = (value: AuthContextValue) => (
   <MemoryRouter>
-    <AuthContext value={value}>
-      <CommentSection client={client} broadcastId={5} loginHref="/login?from=%2Fbroadcasts%2F5" onBroadcastNotFound={onBroadcastNotFound} />
-    </AuthContext>
+    <QueryClientProvider client={queryClient}>
+      <AuthContext value={value}>
+        <CommentSection client={client} broadcastId={5} loginHref="/login?from=%2Fbroadcasts%2F5" onBroadcastNotFound={onBroadcastNotFound} />
+      </AuthContext>
+    </QueryClientProvider>
   </MemoryRouter>
 );
 async function open(items: Comment[] = [comment(9), comment(8, { authorId: 4 })], value = member()) {
@@ -128,7 +132,11 @@ async function confirmDelete(user: User) {
   await user.click(button(T.deleteYes));
 }
 
+/** 테스트마다 새 캐시. 다시 그려도 같은 것을 쓴다. */
+let queryClient: QueryClient;
+
 beforeEach(() => {
+  queryClient = createQueryClient();
   calls = [];
   onBroadcastNotFound.mockReset();
   reportSessionEnd.mockReset().mockReturnValue(true);
