@@ -73,7 +73,7 @@ FE broadcast 모듈(broadcast Backend 계약(공개 방송 목록 등)을 쓰는
     (첫 조회·같은 상태는 유지, 404면 null, id가 바뀌면 key 재마운트로 초기화). 실패하면 첫 조회는 `error`, 갱신은 마지막 정보 + `stale`이고
     시간·탭 복귀·마감으로 자동 조회하지 않음(수동 새로고침이나 시청 연결 실패 뒤의 상태 확인이 성공하면 재개). `checkStatus`는 시청 연결이 실패했을 때 상태를 1회 확인([FE-D126](../streaming/decisions.md#1-확정-결정)·[FE-D128](../streaming/decisions.md#1-확정-결정)). 채팅의 방송 상태 알림도 `checkStatus`를 부르고(`keepOnFailure`: 진행 중이던 조회가 실패해도 후속 조회를 1회 하고, 그 조회도 실패하면 멈춤) 삭제 알림은 `confirmDeleted`를 부른다. 진행 중 요청을 취소하고 404와 같은 최종 상태로 두어 늦은 응답·탭 복귀로 되살아나지 않는다(CH-FE-04 #172, [FE-D162](../chat/decisions.md#1-확정-결정)·[FE-D163](../chat/decisions.md#1-확정-결정)). 화면을 떠나면 타이머 해제, 그 뒤 결과는 반영 안 함. 공통 Client 기본 timeout(10초)을 넘긴 요청은 갱신 실패다.
     Query 공유(RF-06, 1.1): 예약 polling·첫 조회는 `queryClient.fetchQuery(broadcastDetailQuery)`, 탭 복귀·마감 확인·수동 새로고침·상태 확인은 `fetchFreshDetail`(진행 중 요청을 새 요청으로 바꿈), 화면은 같은 key를 `useQuery({ enabled: false })`로 읽는다. Hook 상태(`ViewState`)는 조율 상태만 갖고 방송 데이터는 캐시에서 읽는다.
-    이 화면의 첫 성공 전에는 캐시를 보이지 않는다. 다른 소비자가 받은 응답(구독 데이터 변화)은 표시·`changedStatus`에만 반영하고 이 화면의 예약·멈춤은 바꾸지 않는다.
+    이 화면의 첫 성공 전에는 캐시를 보이지 않는다. 다른 소비자가 받은 응답(구독 데이터 변화)은 표시·`changedStatus`에만 반영하고 이 화면의 예약·멈춤은 바꾸지 않는다. 다만 그 응답이 ENDED면 직접 받은 ENDED처럼 예약과 기다리던 상태 확인을 끝낸다(끝난 방송을 다시 조회하지 않는다).
     조회가 돌려준 값이 조회 시작 때의 캐시 값 그대로이면(다른 소비자의 취소로 복원된 값) 응답이 아니므로 다음 차례를 이어 간다. 404면 부재 표시를 넣고, `confirmDeleted`는 공유 요청을 취소한 직후 표시를 넣는다.
   - `ReconnectCountdown.tsx`: 마감 `<time dateTime>`(ko-KR 날짜·시:분:초)과 `남은 시간 m분 s초`(`remainingUntil` = 마감 − `Date.now()`, 초 올림). polling과 별개 타이머로 남은 초가 바뀌는 순간에 맞춰
     다시 그림(effect 시점에 이미 지났으면 0ms tick으로 바로 0초 안내). 남은 시간은 live region 밖, 0초 뒤 안내만 상주 `role="status"`에 넣음(자동 갱신 중이면 확인 중, 갱신 실패로 멈췄으면 새로고침 안내, `autoRefresh`). 마감이 바뀌면 `key`로 새로 마운트.

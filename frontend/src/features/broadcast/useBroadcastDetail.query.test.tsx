@@ -309,6 +309,31 @@ describe('polling 정책 독립 (FE-T123, RF-D023 (1))', () => {
     expect(calls).toHaveLength(4); // 스튜디오만 계속
   });
 
+  it('숨김 중 접수한 상태 확인은 다른 소비자가 받은 ENDED로 끝나고, 탭 복귀 때 조회하지 않는다', async () => {
+    mount([
+      { name: 'detail', id: 1 },
+      { name: 'studio', id: 1, keepPolling: true },
+    ]);
+    await settle();
+    act(() => calls[0]!.respond('LIVE'));
+    await settle();
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    act(() => latest.get('detail')!.checkStatus());
+    expect(latest.get('detail')!.checking).toBe(true);
+    await advance(DETAIL_POLL_MS);
+    expect(calls).toHaveLength(2); // 숨김 중 스튜디오 몫
+    act(() => calls[1]!.respond('ENDED'));
+    await settle();
+    expect(latest.get('detail')!.checking).toBe(false);
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await settle();
+    expect(calls).toHaveLength(2);
+  });
+
   it('탭 복귀 조회는 숨김 중 다른 소비자가 시작한 진행 중 요청으로 대신하지 않고 새로 보내며, 그 소비자도 새 응답을 받는다', async () => {
     mount([
       { name: 'detail', id: 1 },

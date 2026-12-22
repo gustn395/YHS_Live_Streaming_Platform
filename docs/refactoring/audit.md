@@ -128,11 +128,6 @@ test-spec과 [regression-log.md](regression-log.md) 1장이다.
 
 **RF-05 처리 결과**(Issue #221, 2026-12-20). 실행 결과는 [regression-log.md](regression-log.md) 1장이다. RF-F44·RF-F45는 RF-W06 범위다.
 
-**RF-06 처리 결과**(Issue #226, 2026-12-21, 커밋 전). RF-F44: 네 곳 모두 응답을 TanStack Query 캐시 하나로 옮겼다. 방송 목록은 `useQuery`, 상세·댓글은 Hook이 정한 때에만
-`fetchQuery`로 조회하고 화면은 자동 조회 없는 구독으로 읽는다. 상세 조율 규칙(polling·마감 확인·실패 뒤 멈춤)은 Hook에 남겼다([RF-D023](decisions.md#1-확정-결정) (2)).
-RF-F45: 유지. 늦은 응답 폐기는 Hook의 차례 표시와 Query 취소로 하고, 쓰기 요청은 계속 signal을 넘기지 않으며 Mutation을 쓰지 않았다. 설계는
-[FE broadcast module 1.1](../frontend/broadcast/module.md#11-서버-상태-캐시-rf-06)·[FE comment module 1.5](../frontend/comment/module.md#15-서버-상태-캐시-rf-06), 실행 결과는 [regression-log.md](regression-log.md) 1장이다.
-
 | ID | 유형 | 처리 |
 | --- | --- | --- |
 | RF-F34 | 공통화 | `shared/api/responseGuards`(`isPositiveId`·`isCount`·`instantText`·`parsePageEnvelope`)로 합쳤다. 허용·거부 조건과 오류 문구는 바꾸기 전과 같고, 상태 검사는 각 feature에 남긴다. 페이지 봉투의 요청 페이지 비교는 응답 모양 검사라 shared에 두고, 예상 ID·상태 판단은 모듈에 둔다 |
@@ -145,6 +140,11 @@ RF-F45: 유지. 늦은 응답 폐기는 Hook의 차례 표시와 Query 취소로
 | RF-F41 | 개선 | OpenAPI 스냅샷([RF-D020](decisions.md#1-확정-결정))과 생성 타입. 계약과 같은 응답 모델은 생성 타입 별칭, 좁힌 모델은 대입 가능 검사, 요청 본문 12곳은 `satisfies`. Parser는 그대로다. 대조 중 응답 스키마의 required·nullable 누락을 찾아 BE 어노테이션으로 보정했다([RF-D021](decisions.md#1-확정-결정)) |
 | RF-F42 | 유지 | `ChatMessage`·`ChatHistoryPage`는 손으로 쓴 타입으로 두고 REST 계약과 같은지만 타입 검사로 본다 |
 | RF-F43 | 공통화 | `shared/api/requestOptions.withSignal`로 12개 API 파일을 바꿨다 |
+
+**RF-06 처리 결과**(Issue #226, 2026-12-21, PR 리뷰 반영 2026-12-22). RF-F44: 네 곳 모두 응답을 TanStack Query 캐시 하나로 옮겼다. 방송 목록은 `useQuery`, 상세·댓글은 Hook이 정한 때에만
+`fetchQuery`로 조회하고 화면은 자동 조회 없는 구독으로 읽는다. 상세 조율 규칙(polling·마감 확인·실패 뒤 멈춤)은 Hook에 남겼다([RF-D023](decisions.md#1-확정-결정) (2)).
+RF-F45: 유지. 늦은 응답 폐기는 Hook의 차례 표시와 Query 취소로 하고(화면을 떠난 뒤 끝난 댓글 쓰기는 본문을 쓰지 않고 다시 조회하게 한다, [RF-D027](decisions.md#1-확정-결정)), 쓰기 요청은 계속 signal을 넘기지 않으며 Mutation을 쓰지 않았다. 설계는
+[FE broadcast module 1.1](../frontend/broadcast/module.md#11-서버-상태-캐시-rf-06)·[FE comment module 1.5](../frontend/comment/module.md#15-서버-상태-캐시-rf-06), 실행 결과는 [regression-log.md](regression-log.md) 1장이다.
 
 ### 2.5 RF-07 Streaming
 

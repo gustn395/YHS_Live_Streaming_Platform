@@ -117,6 +117,12 @@ export function useBroadcastDetail(
       setChangedStatus(null);
       setState({ kind: 'notFound' });
     };
+    /** 상태 확인을 더 하지 않는다(실패·404·ENDED). */
+    const dropCheck = () => {
+      checkPending = false;
+      checkKeepsOnFailure = false;
+      setChecking(false);
+    };
     /** 서버가 확정한 부재를 다른 소비자에게도 알린다(DQ5). 진행 중인 같은 요청의 취소와 그에 따른 이전 상태 복원은 cancel 호출 안에서 끝난다. */
     const publishNotFound = (cancelShared: boolean) => {
       if (cancelShared) void queryClient.cancelQueries({ queryKey: key, exact: true });
@@ -151,12 +157,6 @@ export function useBroadcastDetail(
         inFlight = null;
         setBusy(false);
         if (!checkPending) setChecking(false);
-      };
-      /** 확인을 더 하지 않는다(실패·404·ENDED). */
-      const dropCheck = () => {
-        checkPending = false;
-        checkKeepsOnFailure = false;
-        setChecking(false);
       };
       /** 다른 소비자가 같은 요청을 취소했다. 응답도 실패도 아니므로 부재로 보지 않고 다음 차례를 이어 간다. */
       const interrupted = () => {
@@ -285,7 +285,11 @@ export function useBroadcastDetail(
       if (current.status !== next.status) setChangedStatus(next.status);
       current = next;
       setState({ kind: 'loaded', stale: failed });
-      if (next.status === 'ENDED') clearTimers();
+      if (next.status === 'ENDED') {
+        // 직접 받은 ENDED와 같이 기다리던 상태 확인도 끝낸다(끝난 방송을 다시 조회하지 않는다)
+        dropCheck();
+        clearTimers();
+      }
     };
 
     onKeepPollingRef.current = () => {

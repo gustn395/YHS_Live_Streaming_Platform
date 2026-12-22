@@ -5,7 +5,7 @@ import { COMMON_TEXT } from '../../shared/ui/commonText';
 import { createComment, deleteComment, updateComment, type Comment } from './commentApi';
 import { checkCommentContent } from './commentContent';
 import { COMMENT_TEXT } from './commentText';
-import { dropInactivePages, replaceInCache } from './commentQueries';
+import { dropInactivePages, readWriteMark, settleAwayWrite } from './commentQueries';
 import { classifyWriteFailure, type WriteFailure } from './commentWriteOutcome';
 import type { CommentListView } from './useCommentList';
 
@@ -85,8 +85,8 @@ const isDirty = (edit: WriteState['edit']) => edit !== null && edit.text !== edi
  *   입력·목록·안내뿐 아니라 잠금 해제와 진행 표시도 건드리지 않는다. 서버의 저장이 취소됐다고 보지도 않는다.
  *   예외는 작성의 회원 불일치 알림이다. 작성 주체가 그대로면 화면을 떠난 뒤에도 공통 인증에 알린다(FE-D190 (2)).
  * - 어떤 실패도 자동으로 다시 보내지 않는다.
- * - 성공한 쓰기는 그 방송의 댓글 캐시에 반영한다(RF-D023 (6), DQ3). 화면을 떠난 뒤 끝난 쓰기도 작성 주체(인증 세대·회원)가
- *   그대로일 때만 반영한다(DQ5 보완 (4)). 세대가 바뀐 뒤 끝난 session 요청은 공통 Client가 취소로 바꾸므로(FE-D011) 성공 응답을 받은
+ * - 성공한 쓰기는 그 방송의 댓글 캐시에 반영한다(RF-D023 (6), DQ3). 화면을 떠난 뒤 끝난 쓰기는 작성 주체(인증 세대·회원)가
+ *   그대로일 때만 반영하되(DQ5 보완 (4)), 본문을 쓰지 않고 비활성 페이지 캐시를 지우고 보는 화면이 다시 조회하게 한다(RF-D027). 세대가 바뀐 뒤 끝난 session 요청은 공통 Client가 취소로 바꾸므로(FE-D011) 성공 응답을 받은
  *   동기 구간에서 주체를 확인하고 바로 반영한다. 반영 사이에 기다리는 구간이 없다.
  *
  * author가 null이면 쓸 수 없는 상태(비로그인·확인 중)다.
@@ -210,13 +210,15 @@ export function useCommentWrites(
         setState((current) => ({ ...current, draft: { ...current.draft, ...refusedWith(failure, refused ?? COMMENT_TEXT.createUnknown) } }));
         if (refused === undefined) list.goTo(1);
       },
-      () => dropInactivePages(queryClient, broadcastId),
+      () => settleAwayWrite(queryClient, broadcastId),
     );
   };
 
   const save = (content: string) => {
     if (edit === null) return;
     const { id } = edit.comment;
+    // 저장하는 동안 떠난 화면의 쓰기가 끝나면 이 응답이 마지막 커밋이라는 보장이 없다(RF-D027)
+    const startMark = readWriteMark(queryClient, broadcastId);
     const fail = (failure: WriteFailure, error: string) =>
       setState((current) => ({ ...current, edit: current.edit && { ...current.edit, ...refusedWith(failure, error) } }));
     run(
@@ -224,7 +226,7 @@ export function useCommentWrites(
       () => updateComment(client, broadcastId, id, content),
       (saved) => {
         patch({ edit: null, notice: COMMENT_TEXT.updated });
-        list.replace(saved);
+        list.replace(saved, startMark);
       },
       (failure) => {
         const refused = REFUSED_TEXT[failure];
@@ -233,7 +235,7 @@ export function useCommentWrites(
         else fail(failure, failure === 'conflict' ? COMMENT_TEXT.editConflict : COMMENT_TEXT.editUnknown);
         list.reloadAfterWrite();
       },
-      (saved) => replaceInCache(queryClient, broadcastId, saved),
+      () => settleAwayWrite(queryClient, broadcastId),
     );
   };
 
@@ -254,7 +256,7 @@ export function useCommentWrites(
         });
         list.reloadAfterWrite();
       },
-      () => dropInactivePages(queryClient, broadcastId),
+      () => settleAwayWrite(queryClient, broadcastId),
     );
 
   /** 수정창을 닫거나 바꾸는 일. 호출하는 쪽이 고친 내용을 버려도 되는지 먼저 확인한다. */
