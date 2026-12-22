@@ -9,7 +9,7 @@
 | --- | --- |
 | [decisions.md](decisions.md) | Refactoring 결정 이력(`RF-D###`)·미결(`RF-U##`) |
 | [audit.md](audit.md) | 코드·문서 실사 발견 항목(`RF-F##`)과 담당 Issue·분류 |
-| [PROGRESS.md](PROGRESS.md) | 작업 상태(`RF-W##`, Issue 코드 RF-01~RF-09)·완료 기준·차단 요소 |
+| [PROGRESS.md](PROGRESS.md) | 작업 상태(`RF-W##`, Issue 코드 RF-01~RF-11)·완료 기준·차단 요소 |
 | [regression-log.md](regression-log.md) | 기준선·전후 측정과 실제 실행한 테스트 결과 |
 
 문서 구성은 [RF-D004](decisions.md#1-확정-결정)다. test-spec·module·CONTEXT는 두지 않는다. 각 모듈의 설계·합격 기준·용어는 그 모듈 문서가 원본이다.
