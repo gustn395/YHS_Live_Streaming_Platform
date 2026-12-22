@@ -241,7 +241,7 @@ KST. 측정 수치·계산 방법은 [6장](#6-rf-07-측정-rf-d028), 판정은 
 | 15:14~15:1x | F48 본 측정 3회 루프 | **계획 이탈로 중단.** ④ 계획은 5회·셀당 예열 5건+측정 20건(시간 초과 사례 예열 1건+측정 5건)인데 반복 수와 표본 수가 달랐다. 1회차 중간에 멈췄고 보고서는 남지 않았다. 결과는 쓰지 않음 | 측정 도구를 계획 조건에 맞춘 뒤 처음부터 5회 |
 | 15:25~16:39 | `for r in 1..5: ./gradlew :app:perfRf07 --args="--suite=stop --run=$r"` | 5회 모두 종료 코드 0. 측정 소스 요약 3dedaa45eb7588df | 6.2절 |
 | 16:49~17:46 | `PerfServerRepositoryTest` RED → 구현, D2 예비 실행 2회(`--quick`, 16:50 측정 소스 b9cd39b6584e5ed3, 17:43 be11c3ddf0aa4f17) | RED 1건 실패 → 통과. 예비 실행은 판정에 쓰지 않음 | |
-| 17:46~18:35 | F49 순환 측정 D1·D2 각 5회(`--suite=session --dist=D1|D2 --run=1..5`) | 10회 모두 종료 코드 0. 측정 소스 요약 be11c3ddf0aa4f17 | 6.3절 |
+| 17:46~18:35 | F49 순환 측정 D1·D2 각 5회(`--suite=session --dist=D1\|D2 --run=1..5`) | 10회 모두 종료 코드 0. 측정 소스 요약 be11c3ddf0aa4f17 | 6.3절 |
 | 18:45~18:48 | ABBA·S1 지원 테스트 RED → 구현, S1 예비 실행 2회 | 통과, 예비 실행은 판정에 쓰지 않음 | |
 | 18:50~19:29 | D2 none·conn 순서 통제 5회(`--pair=conn`) | 5회 종료 코드 0. 측정 소스 요약 827a0f864fc5aff8 | 6.4절 |
 | 19:29~19:43 | S1 none·conn 순서 통제 5회 | 5회 종료 코드 0. 같은 측정 소스 | 6.4절 |
@@ -263,6 +263,14 @@ KST. 측정 수치·계산 방법은 [6장](#6-rf-07-측정-rf-d028), 판정은 
 | 21:43 | 변이 확인: `PerfServerMain.RECONCILE_BATCH`를 99로 바꾸고 새 테스트만 실행, 원복 | 1건 실패(`expected: 100 but was: 99`) → 원복(백업과 SHA-256 일치) | 새 테스트가 운영 값과의 어긋남을 잡음 |
 | 21:44~22:02 | `./gradlew :app:build` | 성공. app 테스트 125클래스 1,314건 통과(perfload 포함), 실패·건너뜀 0 | streaming 모듈 테스트는 이 태스크 범위 밖이라 위 20:30 모듈 653건과 21:42 인덱스 테스트 실행으로 대신(그 뒤 streaming 모듈 운영 코드 변경 없음) |
 | 22:03~22:06 | `npm ci` 뒤 `npm run lint`·`npm run typecheck`·`npm test`·`npm run build`(RF-11 반영, eslint 10.16.0·typescript-eslint 8.75.0) | 모두 exit 0, Vitest 125파일 2,512건 통과, build 성공(기존 chunk 크기 경고) | Commit 전 FE 확인 |
+| 23:08 | PR 리뷰 대응 RED: `PerfRf07SupportTest`에 Access 갱신 창 테스트 5건을 먼저 넣고 `./gradlew :app:test --tests 'perfload.PerfRf07SupportTest'` | 컴파일 실패(`AccessWindow` 없음) | 6.7절 |
+| 23:09 | 같은 명령(구현 뒤 GREEN) | 26건 통과 | |
+| 23:10~23:11 | `./gradlew :app:build` | 리뷰(S6) 지적 반영을 위해 직접 중단. 결과 없음 | 아래 23:13 시작 실행으로 대신함 |
+| 23:12 | 정합성 401 차단 테스트 1건 추가 뒤 같은 명령(RED) | 컴파일 실패(`requireAuthenticated` 없음) | |
+| 23:13 | 같은 명령(GREEN) | 27건 통과 | |
+| 23:13 | 변이 확인: 갱신 조건 `isBefore`를 `isAfter`로 바꾸고 같은 명령, 원복 | 3건 실패 → 원복(백업과 바이트 일치) | 갱신 판정 감지 |
+| 23:13~23:32 | `./gradlew :app:build`(PR 리뷰 대응 최종본) | 성공. app 테스트 125클래스 1,320건 통과(perfload 포함), 실패·건너뜀 0 | FE 코드 변경 없음(문서만)이라 FE 검증은 다시 돌리지 않음 |
+| 23:36 | (실행 아님) 2차 리뷰 반영: `PerfRf07SupportTest` 2건 수정(갱신 안 함 테스트에 경과 5분, 허용 상한 지연 1,999ms 경우 추가) | **로컬 미실행**. RF-08 측정과 겹치지 않게 Push 뒤 CI `backend-ci`의 `:app:build`로 확인한다(사용자 지시) | 측정 도구 `PerfRf07Main.java`는 23:13 빌드 때와 같음(f90b6dfe1c24bc53) |
 
 **StudioPage 간헐 실패 판정**([RF-D026](decisions.md#1-확정-결정) (2)): RF-06 반영 상태에서 StudioPage 단독 10회와 전체 Vitest 1회(앞 표)에서
 재현하지 못했다. 이 실행 범위에서 미재현일 뿐 해결됐다고 단정하지 않는다. 이력 구분: 최초 실패는 2026-12-13 ST-FE-05(Issue #126) CodeRabbit 반영 중
@@ -564,8 +572,11 @@ pg_trgm 묶음(c2 없는 상태)의 인덱스 없음 값은 trgm을 먼저 잰 2
 - 환경: 한 PC(논리 CPU 12)에서 측정 서버(JDK 17, 힙 1g)·PostgreSQL 17(Testcontainers `postgres:17-alpine`, `shared_buffers` 128MB)·Redis·측정
   도구를 함께 돌렸다. 운영 배포와 다르다. 서버 백그라운드 작업(대사·자동 종료·정리)은 껐다.
 - MediaMTX는 측정 도구 안 HTTP 대역이다(지연 1,500ms, 시간 초과 사례 응답 보류 3,000ms, 서버 읽기 제한 2,000ms·연결 제한 1,000ms 운영
-  기본값). **대역 수치는 실제 MediaMTX 수치가 아니다.** 대역의 응답별 분류(200 끊김, JSON 404 세션 없음=끊김, 그 밖의 404·5xx 재시도 대상
-  등)는 `MediaMtxDoubleTest`가 실제 Client 구현의 분류와 맞는지 확인한다.
+  기본값). **대역 수치는 실제 MediaMTX 수치가 아니다.** 실제 Client(`MediaMtxSessionClient`)의 kick 분류 규칙([ST-D038](../streaming/decisions.md#1-확정-결정) 적용)은 200·세션 없음 JSON 404가 STOPPED,
+  연결 실패·시간 초과·5xx가 RETRYABLE, 그 밖(다른 404 포함)이 FAILED다. `MediaMtxDoubleTest`는 대역이 내는 응답 6종(200, 세션 없음 JSON 404,
+  400 JSON, 503, 지연 뒤 200, 읽기 제한을 넘긴 응답 보류)이 실제 Client에서 각각 STOPPED·STOPPED·FAILED·RETRYABLE·STOPPED·RETRYABLE로 분류되는지만
+  확인한다. 대역의 kick 응답 종류(`Reply`)에는 일반 404가 없어 이 테스트는 그 분류를 확인하지 않는다. 다른 404·그 밖의 상태·5xx 분류는 streaming 모듈
+  `MediaMtxSessionClientTest`가 검증한다.
 - 원자료: `backend/app/build/perf/rf07-stop-run{1..5}-*`, `rf07-session-{D1,D2,S1}-run{1..5}-*`, `rf07-session-D2-adopted-run1-*`의 `.md`(보고서)·
   `.tsv`(지표 행: 묶음·사례·지표·값)다. 빌드 폴더라 보존되지 않는다. 같은 측정 소스와 명령으로 다시 만들 수 있고, 아래 계산 방법으로 다시
   집계한다. 보고서에는 상수를 지운 SQL과 지표만 남기고, 송출 자격증명·토큰은 쓰지 않았다(grep 0건).
@@ -670,3 +681,25 @@ bcast는 방송별 조회(종료 때 1회)만 줄였고 connected는 연결 조�
   영상·음성을 받았다. 이전·새 송출 연결이 잠깐 함께 있었는지는 이 E2E 범위 밖이다.
 - F48 종료 확인: 실제 MediaMTX의 종료 응답 시간과 `mediaStopped` 값은 **미측정**(기존 E2E·로그에 남지 않음). 간접 근거는 Backend 경고
   "송출 연결 종료를 확인하지 못함" 0건과 종료 뒤 MediaMTX 경로·세션 0이다. 간접 근거는 측정값이 아니다.
+
+### 6.7 PR 리뷰(CodeRabbit) 대응: 측정 도구 Access 갱신과 기존 결과 영향
+
+- 지적: 회차마다 로그인은 한 번뿐이라, 측정이 길어지면 Access Token이 만료될 수 있다. 근거: 운영 Access 유효 시간은 15분이다([MB-D012](../member/decisions.md#1-확정-결정),
+  `JwtAccessTokenService.ACCESS_TOKEN_TTL`, 세션 만료가 더 이르면 그때까지). F48 한 회차는 종료 사례 예상 합계가 약 776초이고, 서버 기동을
+  포함하면 실제로 약 14.5분이 걸렸다. 기본 지연에서 한 사례로 가장 긴 것은 delay-r5(약 225초)다. 허용 범위 안에서 지연을 늘리면 회차가
+  15분을 넘는다.
+- 기존 결과 영향: 없음. 근거는 두 가지다. (1) 종료 사례는 200이 아닌 응답이면 실행을 멈추므로, 401은 표본이 되지 않고 자동 재시도도 없다. 예외: 점유 표본의 지표 조회는
+  401이면 Refresh 뒤 한 번 다시 읽는다(원래 있던 동작, 종료 요청 시간과 무관).
+  (2) F48 본 측정 보고서 5개(`rf07-stop-run1-20261222-152702`·`run2-…-154140`·`run3-…-155621`·`run4-…-161058`·`run5-…-162537`.
+  예비 실행 `run1-…-150923`·`-151944`는 제외)는 모두 사례 행 19개(종료 15·점유 1·정합성 3)가 빠짐없이 있고, 정합성 행의 응답은 모두 200 또는 "시간 초과"다. 보고서에 401·
+  `Refresh 실패`는 0건이다(`.tsv`의 "401" 일치 2건은 `4079.2401` 같은 측정값 숫자다). 따라서 재측정하지 않는다.
+- 도구 변경(측정 뒤, 측정 수치와 무관): `PerfRf07Main.AccessWindow`.
+  - 측정 구간(종료 사례 하나, 점유 사례, 정합성 사례 하나)을 시작하기 전, 즉 타이머 밖에서 남은 유효 시간을 확인한다. 남은 시간이
+    "그 구간 예상 소요 + 60초"보다 짧으면 기존 `POST /api/v1/auth/refresh`로 한 번 갱신한다. 다시 로그인하지 않는다(OTP·로그인 제한).
+  - Refresh가 실패하면 재시도하지 않고 측정을 끝낸다. 한 구간이 유효 시간 안에 끝날 수 없으면 시작 전에 실패한다.
+  - 정합성 점검은 응답 코드를 그대로 표에 적으므로, 401이면 적지 않고 측정을 끝낸다(`requireAuthenticated`).
+  - 허용 지연 상한(1,999ms, 읽기 제한 2초 미만)에서도 가장 긴 종료 사례 + 여유가 유효 시간 안이다(테스트로 확인, 측정은 하지 않음).
+  - 운영 인증 정책·유효 시간·[FE-D007](../frontend/decisions.md#1-확정-결정)은 바꾸지 않았다.
+- 소스 구분: 6.1의 측정 소스 요약(F48 3dedaa45eb7588df 등)은 측정 당시 소스다. 대응 뒤 파일 SHA-256 앞 16자는 `PerfRf07Main.java`
+  3c8d308bfde7c122(커밋 1472cd8) → f90b6dfe1c24bc53, `PerfRf07SupportTest.java` fe323232125025de → e5138745fa654c67이다. 대응 뒤 소스로는
+  다시 측정하지 않았다.

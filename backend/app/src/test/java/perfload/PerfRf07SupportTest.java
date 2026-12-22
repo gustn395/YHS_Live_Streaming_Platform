@@ -4,11 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.yhs.livestreaming.global.security.jwt.JwtAccessTokenService;
 import com.yhs.livestreaming.streaming.app.StreamReconciliationService;
 import java.lang.reflect.Field;
+import java.time.Instant;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import perfload.PerfRf07Main.AccessWindow;
 import perfload.PerfRf07Main.Kick;
 import perfload.PerfRf07Main.StopCase;
 
@@ -246,5 +251,87 @@ class PerfRf07SupportTest {
         Field field = StreamReconciliationService.class.getDeclaredField(name);
         field.setAccessible(true);
         return field.get(null);
+    }
+
+    // ---- Access 갱신 창(CodeRabbit 리뷰: 장시간 측정 중 Access 만료) ----
+
+    private static final Instant ISSUED = Instant.parse("2026-12-22T00:00:00Z");
+    private static final Duration TTL = JwtAccessTokenService.ACCESS_TOKEN_TTL;
+
+    /** 갱신 횟수를 세는 갱신 창. 시각은 {@code now}를 바꿔 움직인다. */
+    private static AccessWindow window(AtomicReference<Instant> now, AtomicInteger refreshes) {
+        AccessWindow window = new AccessWindow(now::get, TTL, AccessWindow.MARGIN, refreshes::incrementAndGet);
+        window.issued();
+        return window;
+    }
+
+    @Test
+    void 다음_구간이_끝나기_전에_토큰이_만료되면_구간_전에_한_번_갱신한다() throws Exception {
+        AtomicReference<Instant> now = new AtomicReference<>(ISSUED);
+        AtomicInteger refreshes = new AtomicInteger();
+        AccessWindow window = window(now, refreshes);
+        now.set(ISSUED.plus(Duration.ofMinutes(11)));
+
+        window.ensureFor(Duration.ofSeconds(225));
+        window.ensureFor(Duration.ofSeconds(225));
+
+        assertThat(refreshes).hasValue(1); // 갱신한 뒤에는 새 유효 시간 기준이라 다시 갱신하지 않는다
+    }
+
+    @Test
+    void 토큰이_다음_구간보다_충분히_남으면_갱신하지_않는다() throws Exception {
+        AtomicReference<Instant> now = new AtomicReference<>(ISSUED);
+        AtomicInteger refreshes = new AtomicInteger();
+        AccessWindow window = window(now, refreshes);
+        now.set(ISSUED.plus(Duration.ofMinutes(5))); // 발급 5분 뒤: 남은 600초 > 다음 구간 225초 + 여유 60초
+
+        window.ensureFor(Duration.ofSeconds(225));
+
+        assertThat(refreshes).hasValue(0);
+    }
+
+    @Test
+    void 갱신이_실패하면_다시_시도하지_않고_측정을_실패시킨다() {
+        AtomicReference<Instant> now = new AtomicReference<>(ISSUED);
+        AtomicInteger refreshes = new AtomicInteger();
+        AccessWindow window = new AccessWindow(now::get, TTL, AccessWindow.MARGIN, () -> {
+            refreshes.incrementAndGet();
+            throw new IllegalStateException("Refresh 실패: 401");
+        });
+        window.issued();
+        now.set(ISSUED.plus(Duration.ofMinutes(14)));
+
+        assertThatThrownBy(() -> window.ensureFor(Duration.ofSeconds(30))).hasMessageContaining("Refresh 실패");
+        assertThat(refreshes).hasValue(1);
+    }
+
+    @Test
+    void 한_구간이_토큰_유효_시간보다_길면_갱신하지_않고_시작_전에_실패한다() {
+        AtomicReference<Instant> now = new AtomicReference<>(ISSUED);
+        AtomicInteger refreshes = new AtomicInteger();
+        AccessWindow window = window(now, refreshes);
+
+        assertThatThrownBy(() -> window.ensureFor(TTL)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("유효 시간");
+        assertThat(refreshes).hasValue(0);
+    }
+
+    @Test
+    void 기본_지연과_허용_상한_지연에서_가장_긴_종료_사례도_새_토큰_하나로_끝난다() {
+        // 허용 지연은 읽기 제한(2초) 미만이다(Options 검증). 상한 1,999ms에서도 한 구간이 유효 시간 안에 끝나야 시작 전 실패가 없다.
+        for (Duration delay : List.of(DELAY, READ_TIMEOUT.minusMillis(1))) {
+            Duration longest = PerfRf07Main.STOP_CASES.stream()
+                    .map(c -> c.estimate(PerfRf07Main.BASE_COST, delay, READ_TIMEOUT))
+                    .max(Duration::compareTo).orElseThrow();
+
+            assertThat(longest.plus(AccessWindow.MARGIN)).as("지연 %sms", delay.toMillis()).isLessThan(TTL);
+        }
+    }
+
+    @Test
+    void 인증_실패_응답은_측정값으로_적지_않고_측정을_실패시킨다() {
+        assertThatThrownBy(() -> PerfRf07Main.requireAuthenticated("timeout-last-r3 재요청", 401))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("인증 실패");
+        assertThatCode(() -> PerfRf07Main.requireAuthenticated("timeout-last-r3 재요청", 200)).doesNotThrowAnyException();
     }
 }

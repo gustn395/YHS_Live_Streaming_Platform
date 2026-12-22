@@ -2,6 +2,7 @@ package perfload;
 
 import chatload.LoadEnvironment;
 import com.yhs.livestreaming.global.auth.AuthCookieNames;
+import com.yhs.livestreaming.global.security.jwt.JwtAccessTokenService;
 import com.yhs.livestreaming.streaming.app.PublishProperties;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
@@ -21,6 +22,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -36,6 +38,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.testcontainers.containers.GenericContainer;
@@ -101,6 +104,58 @@ public final class PerfRf07Main {
                 case TIMEOUT -> readTimeout.multipliedBy(2);
                 default -> Duration.ZERO;
             };
+        }
+    }
+
+    /**
+     * Access Token 갱신 창(CodeRabbit 리뷰 대응). 로그인은 회차마다 한 번이라 측정이 길어지면 Access(15분)가 끝날 수 있다. 측정
+     * 구간(종료 사례·점유·정합성)을 시작하기 전, 즉 측정 타이머 밖에서 남은 유효 시간이 그 구간의 예상 소요와 여유보다 짧으면 기존
+     * Refresh로 한 번 갱신한다. 갱신이 실패하면 다시 시도하지 않고 측정 실패로 끝낸다. 한 구간이 유효 시간 안에 끝날 수 없으면
+     * 시작하기 전에 실패시킨다. 운영 인증 정책·유효 시간은 바꾸지 않는다.
+     */
+    static final class AccessWindow {
+        /** 예상 소요 밖의 여유(사례 준비·DB 확인 등). */
+        static final Duration MARGIN = Duration.ofSeconds(60);
+
+        interface Refresher {
+            void refresh() throws Exception;
+        }
+
+        private final Supplier<Instant> clock;
+        private final Duration ttl;
+        private final Duration margin;
+        private final Refresher refresher;
+        private volatile Instant issuedAt;
+
+        AccessWindow(Supplier<Instant> clock, Duration ttl, Duration margin, Refresher refresher) {
+            this.clock = clock;
+            this.ttl = ttl;
+            this.margin = margin;
+            this.refresher = refresher;
+        }
+
+        /** 로그인으로 새 Access를 받기 직전 시각을 남긴다(발급 시각보다 늦게 적지 않아 남은 시간을 길게 보지 않는다). */
+        void issued() {
+            issuedAt = clock.get();
+        }
+
+        /** 다음 측정 구간이 끝날 때까지 Access가 남도록 필요하면 구간 전에 갱신한다. */
+        void ensureFor(Duration next) throws Exception {
+            if (next.plus(margin).compareTo(ttl) >= 0) {
+                throw new IllegalStateException("측정 구간 예상 소요 " + next.toSeconds() + "초가 Access 유효 시간 "
+                        + ttl.toMinutes() + "분 안에 끝나지 않는다");
+            }
+            if (issuedAt == null || issuedAt.plus(ttl).isBefore(clock.get().plus(next).plus(margin))) {
+                refreshNow();
+            }
+        }
+
+        /** 기존 Refresh로 바로 갱신한다(Access가 만료돼 401을 받은 지표 조회도 쓴다). */
+        void refreshNow() throws Exception {
+            // 요청 전 시각을 쓴다. 지표 조회 스레드와 갱신 순서가 엇갈려도 기록은 실제 발급보다 늦지 않다(보수적).
+            Instant requested = clock.get();
+            refresher.refresh();
+            issuedAt = requested;
         }
     }
 
@@ -250,6 +305,8 @@ public final class PerfRf07Main {
     private final Object metricLock = new Object();
     /** 쿠키. 표본 스레드가 Access 쿠키를 읽으므로 동시 접근에 안전한 Map을 쓴다. */
     private Map<String, String> session = new ConcurrentHashMap<>();
+    private final AccessWindow access = new AccessWindow(Instant::now, JwtAccessTokenService.ACCESS_TOKEN_TTL,
+            AccessWindow.MARGIN, this::refreshAccess);
     private String sourceDigest = "";
     private String authSecret;
     private long ownerId;
@@ -439,6 +496,7 @@ public final class PerfRf07Main {
         line("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
         Map<String, List<Double>> timeouts = new LinkedHashMap<>();
         for (StopCase stopCase : order) {
+            access.ensureFor(stopCase.estimate(BASE_COST, options.delay(), READ_TIMEOUT));
             List<Double> latencies = runStopCase(stopCase);
             PerfStats.Summary summary = PerfStats.summarize(latencies);
             double p95 = percentile(latencies, 0.95);
@@ -645,6 +703,7 @@ public final class PerfRf07Main {
                     failures.add(ex);
                 }
             });
+            access.ensureFor(OCCUPANCY_CASE.estimate(BASE_COST, options.delay(), READ_TIMEOUT));
             try {
                 runStopCase(OCCUPANCY_CASE);
             } finally {
@@ -713,6 +772,8 @@ public final class PerfRf07Main {
         for (String name : CONSISTENCY_CASES) {
             StopCase base = STOP_CASES.stream().filter(stopCase -> stopCase.name().equals(name)).findFirst().orElseThrow();
             StopCase one = new StopCase(base.name(), base.reconnects(), base.kicks(), 0, 1);
+            // 끊긴 첫 요청 뒤 재조회·재요청까지 한다: 사례 예상 두 번 + FE 제한 시간을 한 구간으로 본다.
+            access.ensureFor(one.estimate(BASE_COST, options.delay(), READ_TIMEOUT).multipliedBy(2).plus(FE_TIMEOUT));
             Seeded broadcast = seedStopBroadcasts(one).get(0);
             Map<String, Integer> index = new HashMap<>();
             for (int i = 0; i < broadcast.targets().size(); i++) {
@@ -727,6 +788,7 @@ public final class PerfRf07Main {
             long cutNanos = Long.MAX_VALUE;
             try {
                 HttpResponse<String> response = send(session, "POST", path + "/stop", null, FE_TIMEOUT);
+                requireAuthenticated(name + " 첫 종료", response.statusCode());
                 feResult = "응답 " + response.statusCode() + (response.body().contains("\"mediaStopped\":true")
                         ? " mediaStopped=true" : " mediaStopped=false");
             } catch (java.net.http.HttpTimeoutException timedOut) {
@@ -752,10 +814,12 @@ public final class PerfRf07Main {
             String serverBroadcast = column("SELECT status FROM broadcasts WHERE id = " + broadcast.broadcastId()).get(0);
             String serverSessions = sessionStates(broadcast.broadcastId());
             HttpResponse<String> detail = send(session, "GET", path, null);
+            requireAuthenticated(name + " 상태 재조회", detail.statusCode());
             String recheck = detail.statusCode() + " " + (detail.body().contains("\"status\":\"ENDED\"") ? "ENDED" : "ENDED 아님");
             media.reply((id, attempt) -> one.retryReply(index.get(id)));
             media.clearCalls();
             HttpResponse<String> again = send(session, "POST", path + "/stop", null);
+            requireAuthenticated(name + " 재요청", again.statusCode());
             String retry = again.statusCode() + (again.body().contains("\"mediaStopped\":true") ? " mediaStopped=true"
                     : " mediaStopped=false");
             line("| " + name + " | " + f(one.kickTime(options.delay(), READ_TIMEOUT).toMillis() / 1000.0) + " | " + feResult
@@ -1429,6 +1493,7 @@ public final class PerfRf07Main {
             throw new IllegalStateException("로그인 실패: " + loggedIn.statusCode());
         }
         String code = PerfBaselineMain.waitForOtp(http, mailpitApi, OWNER, List.of(), Duration.ofSeconds(30));
+        access.issued(); // OTP 확인 응답이 Access를 준다. 요청 전 시각을 남긴다.
         HttpResponse<String> verified = send(session, "POST", "/api/v1/auth/otp/verify", "{\"code\":\"" + code + "\"}");
         if (verified.statusCode() != 200) {
             throw new IllegalStateException("OTP 확인 실패: " + verified.statusCode());
@@ -1445,6 +1510,23 @@ public final class PerfRf07Main {
         }
     }
 
+    /** 정합성 점검은 응답 코드를 그대로 표에 적는다. 401은 측정값이 아니라 인증 실패이므로 적지 않고 측정을 끝낸다(다시 시도하지 않는다). */
+    static void requireAuthenticated(String step, int status) {
+        if (status == 401) {
+            throw new IllegalStateException(step + " 인증 실패(401): 측정값으로 적지 않고 측정을 끝낸다");
+        }
+    }
+
+    /** 기존 Refresh로 Access를 새로 받는다. 실패하면 측정 실패다(다시 시도하지 않는다). 지표 조회 스레드와 겹치지 않게 같은 잠금을 쓴다. */
+    private void refreshAccess() throws Exception {
+        synchronized (metricLock) {
+            HttpResponse<String> rotated = send(session, "POST", "/api/v1/auth/refresh", null);
+            if (rotated.statusCode() != 200) {
+                throw new IllegalStateException("Refresh 실패: " + rotated.statusCode());
+            }
+        }
+    }
+
     private Map<String, Double> readMetric(String name) throws Exception {
         for (int attempt = 0; ; attempt++) {
             HttpResponse<String> response = PerfBaselineMain.sendWithin(http, HttpRequest.newBuilder(URI.create(
@@ -1452,10 +1534,7 @@ public final class PerfRf07Main {
                     .header("Cookie", AuthCookieNames.ACCESS_TOKEN + "=" + session.get(AuthCookieNames.ACCESS_TOKEN))
                     .build(), REQUEST_TIMEOUT);
             if (response.statusCode() == 401 && attempt == 0) {
-                HttpResponse<String> rotated = send(session, "POST", "/api/v1/auth/refresh", null);
-                if (rotated.statusCode() != 200) {
-                    throw new IllegalStateException("Refresh 실패: " + rotated.statusCode());
-                }
+                access.refreshNow();
                 continue;
             }
             return PerfBaselineMain.measurements(name, response.statusCode(), response.body());
