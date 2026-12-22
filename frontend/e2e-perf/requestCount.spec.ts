@@ -78,3 +78,47 @@ test('방송 상세(LIVE): 댓글 다음 페이지 → 이전 페이지 → 10�
   await page.waitForTimeout(10_000);
   record('방송 상세 댓글 이동 (실제 Backend)', '비로그인, 탭 활성, 빈 캐시. 첫 진입 → 댓글 다음 → 이전 → 10초 대기(폴링 포함)', counts);
 });
+
+// RF-06(#226) 추가 시나리오(① Q8): 다시 들어온 목록의 캐시 재사용. 기준(8a5387a)과 RF-06을 같은 조건으로 잰다
+test('공개 방송 목록 → 상세 → 목록으로: 다시 들어온 뒤 10초 대기 (실제 Backend)', async ({ page }) => {
+  const counts = countRequests(page);
+  const first = listResponse(page, () => true);
+  await page.goto('/broadcasts');
+  expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
+  expect((await first).status(), '목록 첫 응답').toBe(200);
+  await page.getByRole('list').getByRole('link').first().click();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  // 상세 화면이 첫 요청을 다 보낸 뒤 떠난다. 제목만 보고 떠나면 상세·채팅 요청이 나가기 전일 수 있어 횟수가 흔들린다.
+  await page.waitForLoadState('networkidle');
+  // 다시 들어온 목록 응답만 1.5초 늦춘다(요청 수는 그대로). 그 응답 전에 목록이 보이는지로 캐시 재사용 여부를 본다.
+  // 클릭 직후 한 번만 보면 화면이 아직 그려지기 전이라 캐시가 있어도 '아니오'가 나올 수 있다.
+  let answered = false;
+  const isList = (url: URL) => url.pathname === '/api/v1/broadcasts';
+  await page.route(
+    isList,
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    },
+  );
+  const again = listResponse(page, () => true).then((response) => {
+    answered = true;
+    return response;
+  });
+  await page.getByRole('link', { name: '목록으로' }).click();
+  const shownBeforeResponse = await page
+    .getByRole('list')
+    .getByRole('link')
+    .first()
+    .waitFor({ state: 'visible', timeout: 1_000 })
+    .then(() => !answered)
+    .catch(() => false);
+  expect((await again).status(), '다시 들어온 목록 응답').toBe(200);
+  await page.unroute(isList);
+  await page.waitForTimeout(10_000);
+  record(
+    '공개 방송 목록 → 상세 → 목록 (실제 Backend)',
+    `비로그인, 탭 활성, 빈 캐시. 첫 진입 → 첫 항목 상세 → 목록으로 → 10초 대기. 다시 들어온 직후 응답 전 목록 표시: ${shownBeforeResponse ? '예' : '아니오'}`,
+    counts,
+  );
+});

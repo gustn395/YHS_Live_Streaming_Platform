@@ -1,9 +1,11 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { COMMON_TEXT } from '../../shared/ui/commonText';
 import { createComment, deleteComment, updateComment, type Comment } from './commentApi';
 import { checkCommentContent } from './commentContent';
 import { COMMENT_TEXT } from './commentText';
+import { dropInactivePages, replaceInCache } from './commentQueries';
 import { classifyWriteFailure, type WriteFailure } from './commentWriteOutcome';
 import type { CommentListView } from './useCommentList';
 
@@ -74,6 +76,7 @@ interface CommentWriteEvents {
 
 const isDirty = (edit: WriteState['edit']) => edit !== null && edit.text !== edit.comment.content;
 
+
 /**
  * 댓글 작성·수정·삭제의 실행과 상태(FE-D182~FE-D186).
  *
@@ -82,6 +85,9 @@ const isDirty = (edit: WriteState['edit']) => edit !== null && edit.text !== edi
  *   입력·목록·안내뿐 아니라 잠금 해제와 진행 표시도 건드리지 않는다. 서버의 저장이 취소됐다고 보지도 않는다.
  *   예외는 작성의 회원 불일치 알림이다. 작성 주체가 그대로면 화면을 떠난 뒤에도 공통 인증에 알린다(FE-D190 (2)).
  * - 어떤 실패도 자동으로 다시 보내지 않는다.
+ * - 성공한 쓰기는 그 방송의 댓글 캐시에 반영한다(RF-D023 (6), DQ3). 화면을 떠난 뒤 끝난 쓰기도 작성 주체(인증 세대·회원)가
+ *   그대로일 때만 반영한다(DQ5 보완 (4)). 세대가 바뀐 뒤 끝난 session 요청은 공통 Client가 취소로 바꾸므로(FE-D011) 성공 응답을 받은
+ *   동기 구간에서 주체를 확인하고 바로 반영한다. 반영 사이에 기다리는 구간이 없다.
  *
  * author가 null이면 쓸 수 없는 상태(비로그인·확인 중)다.
  */
@@ -93,6 +99,7 @@ export function useCommentWrites(
   { onBroadcastNotFound, onMemberMismatch }: CommentWriteEvents,
 ) {
   const subject = author === null ? null : `${author.epoch}:${author.memberId}`;
+  const queryClient = useQueryClient();
   const [state, setState] = useState(() => initial(subject));
   /** 회원 불일치로 인증을 끝냈다. 인증이 끝난 뒤에 보일 안내라 subject와 함께 버리지 않고 다시 로그인하면 지운다(FE-D190 (4)). */
   const [mismatched, setMismatched] = useState(false);
@@ -116,9 +123,19 @@ export function useCommentWrites(
   const patch = (change: Partial<WriteState>) => setState((current) => ({ ...current, ...change }));
   const { draft, edit, discard, pending } = state;
 
-  function run<T>(next: NonNullable<WriteState['pending']>, request: () => Promise<T>, onSaved: (value: T) => void, onFailed: (failure: WriteFailure) => void) {
+  /**
+   * @param onCommittedAway 화면을 떠났거나 lock을 잃은 뒤 끝난 성공의 캐시 반영. 작성 주체가 그대로일 때만 부른다.
+   */
+  function run<T>(
+    next: NonNullable<WriteState['pending']>,
+    request: () => Promise<T>,
+    onSaved: (value: T) => void,
+    onFailed: (failure: WriteFailure) => void,
+    onCommittedAway: (value: T) => void,
+  ) {
     if (subject === null || lock.current !== null) return;
     const mine = {};
+    const mySubject = subject;
     lock.current = mine;
     // 다시 보내는 입력의 이전 실패 안내는 지운다. 다른 입력의 안내는 남긴다
     setState((current) => ({
@@ -138,7 +155,13 @@ export function useCommentWrites(
       apply();
     };
     request().then(
-      (value) => settle(() => onSaved(value)),
+      (value) => {
+        if (lock.current !== mine) {
+          if (currentSubject.current === mySubject) onCommittedAway(value);
+          return;
+        }
+        settle(() => onSaved(value));
+      },
       (error: unknown) =>
         settle(() => {
           const failure = classifyWriteFailure(error);
@@ -175,6 +198,7 @@ export function useCommentWrites(
           edit: leavesPage && (!isDirty(current.edit) || current.edit?.text === agreedText) ? null : current.edit,
           notice: COMMENT_TEXT.created,
         }));
+        dropInactivePages(queryClient, broadcastId);
         list.goTo(1);
       },
       (failure) => {
@@ -186,6 +210,7 @@ export function useCommentWrites(
         setState((current) => ({ ...current, draft: { ...current.draft, ...refusedWith(failure, refused ?? COMMENT_TEXT.createUnknown) } }));
         if (refused === undefined) list.goTo(1);
       },
+      () => dropInactivePages(queryClient, broadcastId),
     );
   };
 
@@ -208,6 +233,7 @@ export function useCommentWrites(
         else fail(failure, failure === 'conflict' ? COMMENT_TEXT.editConflict : COMMENT_TEXT.editUnknown);
         list.reloadAfterWrite();
       },
+      (saved) => replaceInCache(queryClient, broadcastId, saved),
     );
   };
 
@@ -217,6 +243,7 @@ export function useCommentWrites(
       () => deleteComment(client, broadcastId, id),
       () => {
         patch({ notice: COMMENT_TEXT.deleted });
+        dropInactivePages(queryClient, broadcastId);
         list.reloadAfterWrite();
       },
       (failure) => {
@@ -227,6 +254,7 @@ export function useCommentWrites(
         });
         list.reloadAfterWrite();
       },
+      () => dropInactivePages(queryClient, broadcastId),
     );
 
   /** 수정창을 닫거나 바꾸는 일. 호출하는 쪽이 고친 내용을 버려도 되는지 먼저 확인한다. */

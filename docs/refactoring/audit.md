@@ -123,10 +123,15 @@ test-spec과 [regression-log.md](regression-log.md) 1장이다.
 | RF-F41 | 손으로 쓴 REST 계약 타입 약 22개(API 파일 11개) | `FE/features/*/*Api.ts` | 개선 | OpenAPI 생성 타입 도입, 런타임 파서 유지([RF-D009](decisions.md#1-확정-결정) (2)). 파서가 생성 타입보다 좁게 보는 부분은 입력 타입으로만 쓴다 | 확인 |
 | RF-F42 | REST 기록 조회와 STOMP 메시지가 `ChatMessage` 형식을 같이 쓴다 | `FE/features/chat/chatApi.ts`, `chatTopic.ts` | 유지 | STOMP 계약은 chat 소유라 생성 타입으로 바꾸지 않는다([RF-D009](decisions.md#1-확정-결정) (5)) | 확인 |
 | RF-F43 | `signal` 전달 조건식이 API 파일에 반복된다(streamingApi만 `withSignal` helper) | `FE/features/*/*Api.ts` | 개선 | 작은 정리. RF-W05에서 선택 | 확인 |
-| RF-F44 | RF-06 이전 대상: 방송 목록(페이지 안 조회 로직), 방송 상세 polling hook, 댓글 목록, 댓글 쓰기 | `FE/app/pages/BroadcastListPage.tsx`, `FE/features/broadcast/useBroadcastDetail.ts`, `FE/features/comment/useCommentList.ts`, `useCommentWrites.ts` | 개선 | [FE-D198](../frontend/decisions.md#1-확정-결정) 대상. 상세 hook의 조율 규칙(실패 뒤 자동 조회 중단, 재연결 마감 대기, 숨김 탭 polling 유지 등)은 Query 기본 동작만으로 표현하기 어렵다. QueryClient 기본값에서 `retry`·`refetchOnWindowFocus`·`refetchOnReconnect`를 끄는지 RF-U02에서 함께 정한다. 기준선 요청 수는 regression-log | 확인(설계 방향은 추정) |
+| RF-F44 | RF-06 이전 대상: 방송 목록(페이지 안 조회 로직), 방송 상세 polling hook, 댓글 목록, 댓글 쓰기 | `FE/app/pages/BroadcastListPage.tsx`, `FE/features/broadcast/useBroadcastDetail.ts`, `FE/features/comment/useCommentList.ts`, `useCommentWrites.ts` | 개선 | [FE-D198](../frontend/decisions.md#1-확정-결정) 대상. 상세 hook의 조율 규칙(실패 뒤 자동 조회 중단, 재연결 마감 대기, 숨김 탭 polling 유지 등)은 Query 기본 동작만으로 표현하기 어렵다. QueryClient 기본값에서 `retry`·`refetchOnWindowFocus`·`refetchOnReconnect`를 끄고, 상세 조율 규칙은 Hook에 남긴다([RF-D023](decisions.md#1-확정-결정) (2)·(3)). 기준선 요청 수는 regression-log | 확인(설계 방향은 추정) |
 | RF-F45 | 늦은 응답 폐기(인증 세대 비교, abort + identity 비교), 쓰기 요청은 signal을 넘기지 않음 | `FE/shared/api/apiClient.ts`, `FE/features/comment/useCommentWrites.ts` | 유지 | RF-W06 회귀 대상 | 확인 |
 
 **RF-05 처리 결과**(Issue #221, 2026-12-20). 실행 결과는 [regression-log.md](regression-log.md) 1장이다. RF-F44·RF-F45는 RF-W06 범위다.
+
+**RF-06 처리 결과**(Issue #226, 2026-12-21, 커밋 전). RF-F44: 네 곳 모두 응답을 TanStack Query 캐시 하나로 옮겼다. 방송 목록은 `useQuery`, 상세·댓글은 Hook이 정한 때에만
+`fetchQuery`로 조회하고 화면은 자동 조회 없는 구독으로 읽는다. 상세 조율 규칙(polling·마감 확인·실패 뒤 멈춤)은 Hook에 남겼다([RF-D023](decisions.md#1-확정-결정) (2)).
+RF-F45: 유지. 늦은 응답 폐기는 Hook의 차례 표시와 Query 취소로 하고, 쓰기 요청은 계속 signal을 넘기지 않으며 Mutation을 쓰지 않았다. 설계는
+[FE broadcast module 1.1](../frontend/broadcast/module.md#11-서버-상태-캐시-rf-06)·[FE comment module 1.5](../frontend/comment/module.md#15-서버-상태-캐시-rf-06), 실행 결과는 [regression-log.md](regression-log.md) 1장이다.
 
 | ID | 유형 | 처리 |
 | --- | --- | --- |

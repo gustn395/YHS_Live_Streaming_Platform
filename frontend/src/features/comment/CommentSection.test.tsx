@@ -1,9 +1,11 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { ApiError } from '../../shared/api/apiError';
+import { createQueryClient } from '../../shared/query/queryClient';
 import { AuthContext, type AuthContextValue } from '../auth/authContext';
 import type { Comment, CommentPage } from './commentApi';
 import { CommentSection } from './CommentSection';
@@ -52,9 +54,11 @@ const notFound = () => problem(404, 'BROADCAST_NOT_FOUND');
 const guest = { state: { status: 'unauthenticated', epoch: 0, reason: 'initial' } } as unknown as AuthContextValue;
 const ui = (notify: () => void = onBroadcastNotFound) => (
   <MemoryRouter>
-    <AuthContext value={guest}>
-      <CommentSection client={client} broadcastId={5} loginHref="/login" onBroadcastNotFound={notify} />
-    </AuthContext>
+    <QueryClientProvider client={queryClient}>
+      <AuthContext value={guest}>
+        <CommentSection client={client} broadcastId={5} loginHref="/login" onBroadcastNotFound={notify} />
+      </AuthContext>
+    </QueryClientProvider>
   </MemoryRouter>
 );
 const open = () => {
@@ -66,7 +70,11 @@ const contents = () => [...section().querySelectorAll('[data-part="content"]')].
 const button = (name: string) => screen.getByRole('button', { name });
 const status = () => within(section()).getByRole('status').textContent;
 
+/** 테스트마다 새 캐시. 다시 그려도 같은 것을 쓴다. */
+let queryClient: QueryClient;
+
 beforeEach(() => {
+  queryClient = createQueryClient();
   calls = [];
   onBroadcastNotFound.mockReset();
 });
@@ -232,7 +240,8 @@ describe('늦은 응답 (FE-D177 (3), FE-D178 (2))', () => {
     await user.click(button(T.next));
     await user.click(button(T.next));
     await user.click(button(T.refresh));
-    expect(calls.map((c) => [c.page, c.signal.aborted])).toEqual([[0, true], [1, true], [2, true], [2, false]]);
+    // 끝난 첫 요청은 취소할 것이 없다(RF-D023: 취소는 진행 중인 요청만). 진행 중이던 2·3페이지 요청은 취소한다
+    expect(calls.map((c) => [c.page, c.signal.aborted])).toEqual([[0, false], [1, true], [2, true], [2, false]]);
 
     await settle(calls[1]!);
     expect(status()).toBe(T.loading);
