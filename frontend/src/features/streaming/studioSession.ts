@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../shared/api/apiClient';
 import { createAudioMixer, type AudioMixer } from './audioMixer';
-import { captureFailureOf, stopStream, type CaptureFailure } from './capture';
+import { captureFailureOf, listenTracks, stopStream, type CaptureFailure } from './capture';
 import { createMicrophone, NO_MICROPHONE, type MicrophoneState } from './microphone';
 import { createPublisher, isPublishing, type PublishState } from './publisher';
 import { captureScreen } from './screenCapture';
@@ -44,6 +44,8 @@ export function createStudioSession({ client, broadcastId }: { client: ApiClient
   let mixer: AudioMixer | null = null;
   /** 송출 교체를 기다리는 새 화면. 교체가 끝나지 않아도 정리할 수 있게 둔다. */
   let replacing: MediaStream | null = null;
+  /** 지금 화면 트랙의 리스너를 뗀다. 그 화면을 놓을 때(교체·정리) 부른다(RF-F46). */
+  let unwatchScreen = () => {};
   /** 정리할 때마다 올린다. 정리 전에 시작한 화면 선택의 늦은 결과를 버린다. */
   let generation = 0;
 
@@ -75,9 +77,10 @@ export function createStudioSession({ client, broadcastId }: { client: ApiClient
   const applyScreen = (stream: MediaStream) => {
     const audio = stream.getAudioTracks()[0] ?? null;
     ensureMixer().setScreenAudio(audio);
+    unwatchScreen();
     stopStream(state.screen?.stream ?? null);
     update({ screen: { stream, ended: false, hasAudio: audio !== null }, selecting: false });
-    stream.getTracks().forEach((track) => track.addEventListener('ended', () => syncEnded(stream)));
+    unwatchScreen = listenTracks(stream.getTracks(), ['ended'], () => syncEnded(stream));
     // 교체를 기다리는 동안 이미 끝났을 수 있다.
     syncEnded(stream);
   };
@@ -139,6 +142,8 @@ export function createStudioSession({ client, broadcastId }: { client: ApiClient
       publisher.stop();
       stopStream(replacing);
       replacing = null;
+      unwatchScreen();
+      unwatchScreen = () => {};
       stopStream(state.screen?.stream ?? null);
       microphone.release();
       mixer?.close();

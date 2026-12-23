@@ -7,6 +7,9 @@ import com.yhs.livestreaming.member.app.cleanup.PendingMemberCleanupService;
 import com.yhs.livestreaming.member.app.password.PasswordHasher;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
 import com.yhs.livestreaming.member.app.session.NewLoginSession;
+import com.yhs.livestreaming.streaming.app.StreamSessionRepository;
+import com.yhs.livestreaming.streaming.domain.StreamSession;
+import com.yhs.livestreaming.streaming.domain.StreamSessionStatus;
 import jakarta.persistence.EntityManagerFactory;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -16,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 import org.springframework.boot.SpringApplication;
@@ -63,9 +67,18 @@ public final class PerfServerMain {
      * 같은 키가 두 번 오면 Spring이 값을 이어 붙인다).
      */
     static final List<String> SCENARIOS = List.of("baseline", "pool-5", "pool-20", "pool-40", "scheduler-1",
-            "scheduler-2", "rf08");
+            "scheduler-2", PerfServerMain.RF07_SCENARIO, "rf08");
+    /**
+     * RF-07 RF-F48·F49 시나리오(RF-D026 (4)·(6)): 주기 작업을 모두 끄고 MediaMTX Control API를 측정 도구의 루프백 대역
+     * ({@link MediaMtxDouble#BASE_URL})으로 고정한다. 대사는 꺼 두고 측정 도구가 Repository 명령으로만 부른다.
+     */
+    static final String RF07_SCENARIO = "rf07-media";
     /** scheduler 시나리오의 대기 회원 정리 주기. 운영 기본값(1시간)보다 짧게 줄인 측정 조건이다(④ 설계 추가 조건 3). */
     static final String SCHEDULER_CLEANUP_INTERVAL = "PT10S";
+
+    /** 대사 배치 크기와 첫 커서(StreamReconciliationService의 BATCH·FIRST와 같은 값). */
+    static final int RECONCILE_BATCH = 100;
+    static final UUID FIRST = new UUID(0, 0);
 
     private PerfServerMain() {
     }
@@ -77,6 +90,11 @@ public final class PerfServerMain {
         if (scenario.startsWith("pool-")) {
             List<String> options = new ArrayList<>(SCHEDULERS_OFF);
             options.add("--spring.datasource.hikari.maximum-pool-size=" + scenario.substring("pool-".length()));
+            return List.copyOf(options);
+        }
+        if (scenario.equals(RF07_SCENARIO)) {
+            List<String> options = new ArrayList<>(SCHEDULERS_OFF);
+            options.add("--streaming.mediamtx.api-base-url=" + MediaMtxDouble.BASE_URL);
             return List.copyOf(options);
         }
         if (scenario.startsWith("scheduler-")) {
@@ -152,6 +170,8 @@ public final class PerfServerMain {
                 }
                 // 공용 스케줄러 작업의 실행 시간과 시작 지연(RF-04 F28·F57). scheduler 시나리오에서만 모은다
                 case "sched" -> reply(tracker.describe());
+                // 송출 세션 Repository 조회 한 번(RF-07 RF-F49). 운영 Repository·드라이버 기본값을 그대로 쓴다
+                case "repo" -> reply(repository(context.getBean(StreamSessionRepository.class), command[1]));
                 default -> reply("unknown");
             }
         }
@@ -165,6 +185,71 @@ public final class PerfServerMain {
         context.getBean(LoginSessionStore.class)
                 .create(new NewLoginSession(sid, memberId, "%064x".formatted(memberId), expiresAt));
         return context.getBean(AccessTokenIssuer.class).issue(memberId, "USER", sid, expiresAt).value();
+    }
+
+    /**
+     * {@code repo <조회> [인자]}: 운영 {@link StreamSessionRepository} 메서드를 한 번 부르고 걸린 시간과 행 수를 돌려준다. 바깥 트랜잭션
+     * 없이 부르므로 운영 호출(대사·Hook·종료 준비)처럼 조회마다 Spring Data 트랜잭션이 따로 열린다. {@code *-pass}는 대사처럼 ID 순서로
+     * 끝까지 넘기며 페이지 수와 전체 시간을 잰다. 조회 결과(자격증명 해시 등)는 돌려주지 않는다.
+     */
+    static String repository(StreamSessionRepository sessions, String request) {
+        String[] parts = request.split(" ");
+        long start = System.nanoTime();
+        int rows;
+        int pages = 1;
+        switch (parts[0]) {
+            case "conn" -> rows = sessions.findByConnectionId(parts[1]).size();
+            case "broadcast" -> rows = sessions.findByBroadcastId(Long.parseLong(parts[1])).size();
+            case "connected" -> rows = sessions.findConnectedAfter(UUID.fromString(parts[1]), RECONCILE_BATCH).size();
+            case "expired" -> rows = sessions.findExpiredPreparingAfter(Instant.now(), UUID.fromString(parts[1]),
+                    RECONCILE_BATCH).size();
+            case "conn-cycle" -> {
+                // 대사의 연결 조회 누적 비용만 잰다(대사 전체 실행 시간이 아니다). 송출 중 연결 목록은 MediaMTX 목록 대신
+                // ACTIVE 세션에서 시간 밖으로 모으고, 연결마다 운영과 같은 조회를 한 번씩 부른다
+                List<String> publishing = activeConnections(sessions);
+                start = System.nanoTime();
+                rows = 0;
+                for (String connectionId : publishing) {
+                    rows += sessions.findByConnectionId(connectionId).size();
+                }
+                pages = publishing.size();
+            }
+            case "connected-pass", "expired-pass" -> {
+                boolean connected = parts[0].equals("connected-pass");
+                Instant now = Instant.now();
+                UUID after = FIRST;
+                rows = 0;
+                pages = 0;
+                while (true) {
+                    List<StreamSession> batch = connected ? sessions.findConnectedAfter(after, RECONCILE_BATCH)
+                            : sessions.findExpiredPreparingAfter(now, after, RECONCILE_BATCH);
+                    pages++;
+                    rows += batch.size();
+                    if (batch.size() < RECONCILE_BATCH) {
+                        break;
+                    }
+                    after = batch.get(batch.size() - 1).getId();
+                }
+            }
+            default -> {
+                return "unknown";
+            }
+        }
+        return "elapsedMs=" + (System.nanoTime() - start) / 1_000_000.0 + " rows=" + rows + " pages=" + pages;
+    }
+
+    private static List<String> activeConnections(StreamSessionRepository sessions) {
+        List<String> connections = new ArrayList<>();
+        UUID after = FIRST;
+        while (true) {
+            List<StreamSession> batch = sessions.findConnectedAfter(after, RECONCILE_BATCH);
+            batch.stream().filter(session -> session.getStatus() == StreamSessionStatus.ACTIVE)
+                    .map(StreamSession::getConnectionId).forEach(connections::add);
+            if (batch.size() < RECONCILE_BATCH) {
+                return connections;
+            }
+            after = batch.get(batch.size() - 1).getId();
+        }
     }
 
     private static void reply(String text) {

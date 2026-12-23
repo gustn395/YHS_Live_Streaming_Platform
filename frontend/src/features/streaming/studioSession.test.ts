@@ -544,3 +544,108 @@ describe('재연결', () => {
     expect(allEnded(stream)).toBe(false);
   });
 });
+
+// RF-F46·RF-F47(RF-D026 (3)): 리스너 해제와 정리 뒤 재사용 계약. 리스너 제거(listenerCount)와 실제 자원 해제(readyState·close)를 따로 본다.
+describe('리스너 해제와 재사용', () => {
+  const listening = (stream: FakeMediaStream) => stream.tracks.map((t) => t.listenerCount());
+
+  async function withMicrophone(screen = screenStream(true)) {
+    const opened = await publishing(screen);
+    const mic = micStream('mic-1');
+    nextMic(mic);
+    await opened.studio.openMicrophone();
+    await flush();
+    return { ...opened, mic };
+  }
+
+  it('정리하면 화면·마이크 트랙의 리스너를 떼고 트랙도 멈춘다', async () => {
+    const { studio, stream, mic } = await withMicrophone();
+    expect(listening(stream).every((n) => n > 0)).toBe(true);
+    expect(audio(mic).listenerCount('ended')).toBe(1);
+    studio.release();
+    expect(listening(stream)).toEqual([0, 0]);
+    expect(audio(mic).listenerCount()).toBe(0);
+    expect(allEnded(stream) && allEnded(mic)).toBe(true);
+  });
+
+  it('화면을 바꾸면 옛 화면 리스너만 떼고 새 화면과 마이크의 리스너는 남긴다', async () => {
+    const { studio, stream: old, mic } = await withMicrophone();
+    const next = screenStream(true);
+    nextScreen(next);
+    await studio.selectScreen();
+    expect(listening(old)).toEqual([0, 0]);
+    expect(allEnded(old)).toBe(true);
+    expect(listening(next).every((n) => n > 0)).toBe(true);
+    expect(audio(mic).listenerCount('ended')).toBe(1);
+    // 남은 리스너는 여전히 동작한다
+    video(next).endByUser();
+    expect(studio.getState().screen).toMatchObject({ stream: next, ended: true });
+  });
+
+  it('마이크를 바꾸면 옛 마이크 리스너만 떼고 화면 리스너는 남긴다', async () => {
+    const { studio, stream, mic: old } = await withMicrophone();
+    const next = micStream('mic-2');
+    nextMic(next);
+    await studio.openMicrophone('mic-2');
+    await flush();
+    expect(audio(old).listenerCount()).toBe(0);
+    expect(allEnded(old)).toBe(true);
+    expect(audio(next).listenerCount('ended')).toBe(1);
+    expect(listening(stream).every((n) => n > 0)).toBe(true);
+    audio(next).endByUser();
+    expect(studio.getState()).toMatchObject({ microphone: null, microphoneFailure: 'lost' });
+  });
+
+  it('만들기만 한 세션은 캡처·AudioContext·송출 요청을 얻지 않는다(StrictMode에서 버려지는 객체)', () => {
+    const studio = create();
+    expect(media.mediaDevices.getDisplayMedia).not.toHaveBeenCalled();
+    expect(media.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(FakeAudioContext.all).toHaveLength(0);
+    expect(request).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    studio.release();
+    expect(FakeAudioContext.all).toHaveLength(0);
+  });
+
+  it('정리를 여러 번 불러도 자원을 한 번만 닫고 상태가 같다', async () => {
+    const { studio } = await withMicrophone();
+    const used = context();
+    studio.release();
+    const after = studio.getState();
+    studio.release();
+    expect(used.close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(studio.getState()).toEqual(after);
+  });
+
+  it('정리 뒤 다시 쓴 세션에 옛 트랙 이벤트와 늦은 응답이 영향을 주지 않는다', async () => {
+    const { studio, stream: oldScreen, mic: oldMic } = await withMicrophone();
+    const lateMic = deferred<FakeMediaStream>();
+    media.mediaDevices.getUserMedia.mockReturnValueOnce(lateMic.promise);
+    void studio.openMicrophone('mic-2');
+    studio.release();
+
+    const newScreen = screenStream(true);
+    nextScreen(newScreen);
+    await studio.selectScreen();
+    const newMic = micStream('mic-3');
+    nextMic(newMic);
+    await studio.openMicrophone('mic-3');
+    await flush();
+
+    video(oldScreen).endByUser();
+    audio(oldMic).endByUser();
+    const late = micStream('mic-2');
+    lateMic.resolve(late);
+    await flush();
+
+    expect(allEnded(late)).toBe(true);
+    expect(audio(late).listenerCount()).toBe(0);
+    expect(studio.getState()).toMatchObject({
+      screen: { stream: newScreen, ended: false },
+      microphone: { deviceId: 'mic-3' },
+      microphoneFailure: null,
+    });
+    expect(context().audible()).toEqual([audio(newScreen), audio(newMic)]);
+  });
+});

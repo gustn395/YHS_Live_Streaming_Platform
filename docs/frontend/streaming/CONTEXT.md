@@ -26,3 +26,4 @@ FE streaming 모듈 화면의 역할·유스케이스다. 액터와 공통 용�
 | 재생 복구 | 시청자 화면이 INTERRUPTED→LIVE 전이에서 새 WHEP 연결로 재생을 다시 시작하는 것. 화면의 수동 `다시 연결` 버튼과 구분한다 | [FE-D131](decisions.md#1-확정-결정) |
 | 송출 중단 | 방송자가 송출 연결만 닫는 것. 서버는 비정상 중단(INTERRUPTED)으로 처리하고 마감 전이면 재연결할 수 있다 | [FE-D132](decisions.md#1-확정-결정) |
 | 방송 종료 | 방송자가 종료 API(`/stop`)로 방송을 ENDED로 끝내는 것. 종료 뒤에는 재연결할 수 없다 | [FE-D132](decisions.md#1-확정-결정) |
+| 스튜디오 세션 | 방송자 화면 하나가 송출에 쓰는 브라우저 자원을 묶어 관리하는 객체. 방송 방식마다 따로 있고 관리하는 자원이 다르다: PC(`createStudioSession`)는 화면 캡처·마이크·오디오 믹서·WHIP 연결, 카메라(`createCameraStudioSession`)는 카메라 캡처·마이크·오디오 믹서·WHIP 연결·화면 꺼짐 방지(Wake Lock). 서버의 송출 세션([GLOSSARY.md](../../GLOSSARY.md))과 다르며, 재연결로 송출 세션이 바뀌어도 같은 스튜디오 세션을 쓴다 | [RF-D026](../../refactoring/decisions.md#1-확정-결정) (3) |
