@@ -17,13 +17,15 @@ final class PlanLog {
     private static final Pattern QUERY_TEXT = Pattern.compile("\"Query Text\": \"([^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+)\"");
     private static final Pattern NODE = Pattern.compile("\"Node Type\": \"([^\"]+)\"");
     private static final Pattern INDEX = Pattern.compile("\"Index Name\": \"([^\"]+)\"");
+    private static final Pattern HEAP_FETCHES = Pattern.compile("\"Heap Fetches\": (\\d+)");
     private static final Pattern REMOVED = Pattern.compile("\"Rows Removed by Filter\": (\\d+)");
 
     private PlanLog() {
     }
 
     record Plan(double durationMs, String queryText, double totalTimeMs, long sharedHit, long sharedRead,
-                long rowsRemovedByFilter, List<String> nodes) {
+                long rowsRemovedByFilter, double totalCost, long scanPlanRows, long scanActualRows, long heapFetches,
+                List<String> nodes) {
 
         boolean countQuery() {
             return queryText.stripLeading().toLowerCase().startsWith("select count(");
@@ -68,6 +70,11 @@ final class PlanLog {
         while (filter.find()) {
             removed += Long.parseLong(filter.group(1));
         }
+        long fetches = 0;
+        Matcher heap = HEAP_FETCHES.matcher(json);
+        while (heap.find()) {
+            fetches += Long.parseLong(heap.group(1));
+        }
         List<String> nodes = new ArrayList<>();
         Matcher node = NODE.matcher(json);
         while (node.find()) {
@@ -76,7 +83,10 @@ final class PlanLog {
             Matcher index = INDEX.matcher(scope);
             nodes.add(index.find() ? node.group(1) + "(" + index.group(1) + ")" : node.group(1));
         }
-        return new Plan(durationMs, text, total, hit, read, removed, List.copyOf(nodes));
+        // 테이블을 읽는 노드는 가장 안쪽(마지막)이다. Bitmap Heap Scan이면 마지막이 Bitmap Index Scan이므로 이 값을 쓰지 않는다. LIMIT 노드의 예상 행 수는 요청한 건수일 뿐이라 원인을 설명하지 못한다
+        String scan = json.substring(Math.max(0, json.lastIndexOf("\"Node Type\"")));
+        return new Plan(durationMs, text, total, hit, read, removed, first(json, "Total Cost"),
+                (long) first(scan, "Plan Rows"), (long) first(scan, "Actual Rows"), fetches, List.copyOf(nodes));
     }
 
     private static double first(String json, String key) {

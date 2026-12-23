@@ -158,7 +158,9 @@
 [V20261216_1__comment_create_comments.sql](../../backend/modules/comment/src/main/resources/db/migration/V20261216_1__comment_create_comments.sql)이고
 테이블은 `comments` 하나다. 방송·회원 ID는 다른 모듈 데이터를 가리키는 ID 참조이고, 다른 모듈 테이블로 가는
 물리 FK와 다른 모듈 Entity와의 JPA 연관을 두지 않는다([CM-D001](decisions.md#1-확정-결정)).
-본문은 `VARCHAR(1000)`이고 입력 규칙은 [CM-D008](decisions.md#1-확정-결정)이다. 인덱스는 방송별 목록용 `(broadcast_id, created_at DESC, id DESC)`만 두고 작성자 조회 인덱스는
+본문은 `VARCHAR(1000)`이고 입력 규칙은 [CM-D008](decisions.md#1-확정-결정)이다. 인덱스는 지우지 않은 댓글만 담는 방송별 목록용 부분 인덱스
+`(broadcast_id, created_at DESC, id DESC) WHERE deleted_at IS NULL`만 두고([CM-D027](decisions.md#1-확정-결정),
+[V20261223_1](../../backend/modules/comment/src/main/resources/db/migration/V20261223_1__comment_visible_list_index.sql)) 작성자 조회 인덱스는
 만들지 않는다([CM-D009](decisions.md#1-확정-결정)).
 
 | 컬럼 | 타입 | 비고 |

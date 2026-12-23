@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 public class CommentRepositoryAdapter implements CommentRepository {
 
-    /** 인덱스 {@code (broadcast_id, created_at DESC, id DESC)}와 같은 순서다. */
+    /** 지우지 않은 댓글만 담은 인덱스 {@code (broadcast_id, created_at DESC, id DESC)}와 같은 순서다(CM-D027). */
     private static final Sort LIST_ORDER = Sort.by(Sort.Direction.DESC, "createdAt", "id");
 
     private final CommentJpaRepository jpa;

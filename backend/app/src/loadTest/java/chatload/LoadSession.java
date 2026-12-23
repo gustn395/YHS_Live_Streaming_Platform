@@ -143,9 +143,15 @@ final class LoadSession implements AutoCloseable {
     }
 
     private StompConnection openOne(int index, StompConnection.Listener listener, Step afterConnect) throws Exception {
-        String cookie = index < tokens.size() ? AuthCookieNames.ACCESS_TOKEN + "=" + tokens.get(index) : null;
+        return openAs(index < tokens.size() ? index : -1, index, listener, afterConnect);
+    }
+
+    /** 회원 {@code member}(음수면 비로그인)로 연결을 연다. {@link #connections}에는 넣지 않으므로 호출자가 넣거나 닫는다. */
+    StompConnection openAs(int member, int index, StompConnection.Listener listener, Step afterConnect)
+            throws Exception {
+        String cookie = member < 0 ? null : cookie(member);
         StompConnection connection = StompConnection.open(clients.get(index % clients.size()), server.port(), index,
-                csrf, cookie, "198.18.0." + (index / CONNECTIONS_PER_IP + 1), listener);
+                csrf, cookie, clientIp(index), listener);
         try { // 닫힌 연결은 heartbeat를 보내지 않고, 예약은 이 실행이 끝날 때 함께 없어진다
             heartbeats.scheduleAtFixedRate(connection::heartbeat, 5_000 + index * 37L % 5_000, 10_000,
                     TimeUnit.MILLISECONDS);
@@ -155,6 +161,34 @@ final class LoadSession implements AutoCloseable {
             connection.close();
             throw failed;
         }
+    }
+
+    /** 화면의 연결 시도 하나. 준비 단계가 실패해도 다시 하지 않는다. {@link #connections}에는 넣지 않는다. */
+    StompConnection dial(int member, int index, StompConnection.Listener listener, long limitMillis, Runnable upgraded)
+            throws Exception {
+        StompConnection connection = StompConnection.open(clients.get(index % clients.size()), server.port(), index, csrf,
+                member < 0 ? null : cookie(member), clientIp(index), listener, limitMillis, upgraded);
+        heartbeats.scheduleAtFixedRate(connection::heartbeat, 5_000 + index * 37L % 5_000, 10_000, TimeUnit.MILLISECONDS);
+        return connection;
+    }
+
+    private String cookie(int member) {
+        return AuthCookieNames.ACCESS_TOKEN + "=" + tokens.get(member);
+    }
+
+    private static String clientIp(int index) {
+        return "198.18.0." + (index / CONNECTIONS_PER_IP + 1);
+    }
+
+    /** 회원으로 부르는 GET. */
+    String get(String path, int member) throws Exception {
+        HttpResponse<String> response = clients.get(member % clients.size()).sendAsync(HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + server.port() + path)).header("Cookie", cookie(member)).build(),
+                HttpResponse.BodyHandlers.ofString()).get(HTTP_SECONDS, TimeUnit.SECONDS);
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException(path + " 응답 " + response.statusCode());
+        }
+        return response.body();
     }
 
     String get(String path) throws Exception {

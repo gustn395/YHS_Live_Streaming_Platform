@@ -17,7 +17,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-/** CM-T001·CM-T002: Flyway 스키마(V20261216_1). 열 타입, 본문 제약, 외래 키 없음(CM-D001), 인덱스 구성(CM-D009)과 목록 인덱스 사용 가능 여부. */
+/** CM-T001·CM-T002: Flyway 스키마(V20261216_1·V20261223_1). 열 타입, 본문 제약, 외래 키 없음(CM-D001), 인덱스 구성(CM-D009, CM-D027)과 목록 인덱스 사용 가능 여부. */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Testcontainers
@@ -90,7 +90,8 @@ class CommentSchemaTest {
 
         assertThat(definitions).hasSize(2);
         assertThat(definitions).anySatisfy(d -> assertThat(d).contains("UNIQUE").endsWith("(id)"));
-        assertThat(definitions).anySatisfy(d -> assertThat(d).endsWith("(broadcast_id, created_at DESC, id DESC)"));
+        assertThat(definitions).anySatisfy(d -> assertThat(d).contains("INDEX ix_comments_visible_broadcast_id_created_at_id ON ")
+                .endsWith("(broadcast_id, created_at DESC, id DESC) WHERE (deleted_at IS NULL)"));
     }
 
     /**
@@ -107,6 +108,6 @@ class CommentSchemaTest {
                 ORDER BY created_at DESC, id DESC LIMIT 20
                 """, String.class));
 
-        assertThat(plan).contains("ix_comments_broadcast_id_created_at_id").doesNotContain("Sort");
+        assertThat(plan).contains("ix_comments_visible_broadcast_id_created_at_id").doesNotContain("Sort");
     }
 }

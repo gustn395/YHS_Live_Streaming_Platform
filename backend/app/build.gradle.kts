@@ -141,3 +141,25 @@ tasks.register<JavaExec>("perfRf04") {
     doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
     outputs.upToDateWhen { false }
 }
+
+// RF-08 Chat·Comment 측정(RF-D029). SEND·구독·접속자 수. 예: ./gradlew :app:chatRf08 --args="--plan=focus,spread --run=1"
+tasks.register<JavaExec>("chatRf08") {
+    group = "verification"
+    description = "RF-08 채팅 전송·구독·접속자 수 측정(수동 실행 전용, Docker 필요)"
+    classpath = loadTestClasspath
+    mainClass = "chatload.Rf08Main"
+    jvmArgs("-Xms2g", "-Xmx2g")
+    doFirst { systemProperty("chatload.server-classpath", loadTestClasspath.asPath) }
+    outputs.upToDateWhen { false }
+}
+
+// RF-08 채팅 기록·댓글 목록과 인덱스 후보 측정(RF-D029). 예: ./gradlew :app:perfRf08 --args="--runs=1-5"
+tasks.register<JavaExec>("perfRf08") {
+    group = "verification"
+    description = "RF-08 채팅 기록·댓글 목록 측정(수동 실행 전용, Docker 필요)"
+    classpath = loadTestClasspath
+    mainClass = "perfload.PerfRf08Main"
+    workingDir = projectDir
+    doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
+    outputs.upToDateWhen { false }
+}
