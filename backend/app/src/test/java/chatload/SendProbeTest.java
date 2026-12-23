@@ -11,6 +11,8 @@ import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 
@@ -88,19 +90,25 @@ class SendProbeTest {
     void failedPresenceQueryIsCountedApart() throws Exception {
         DataSource source = SendProbe.timed(stub(DataSource.class));
         SendProbe.REFRESH.reset();
-        Thread presence = new Thread(() -> {
+        FutureTask<Void> queries = new FutureTask<>(() -> {
             try (Connection db = source.getConnection()) {
                 PreparedStatement sql = db.prepareStatement("select 1");
                 sql.execute();
                 failure = new SQLException("broken");
                 assertThatThrownBy(sql::execute).isSameAs(failure);
                 failure = null;
-            } catch (SQLException unexpected) {
-                throw new IllegalStateException(unexpected);
             }
-        }, SendProbe.PRESENCE_THREAD);
+            return null;
+        });
+        Thread presence = new Thread(queries, SendProbe.PRESENCE_THREAD);
+        presence.setDaemon(true);
         presence.start();
-        presence.join();
+        try {
+            queries.get(5, TimeUnit.SECONDS); // 작업 스레드의 단언 실패와 예외를 여기서 던진다
+        } finally {
+            presence.interrupt();
+            presence.join(5_000);
+        }
 
         RefreshResult result = SendProbe.REFRESH.await(0);
         assertThat(result.statements()).isEqualTo(2);

@@ -38,7 +38,7 @@ final class ReconnectRun implements StompConnection.Listener {
     private static final long LIMIT_SECONDS = 240; // 9번 모두 실패해도 대기 합계는 최대 151초다
     private static final long STOP_MILLIS = 10_000;
 
-    private static final class Client {
+    static final class Client {
         volatile StompConnection connection;
         volatile CountDownLatch lost;
         volatile String error;
@@ -46,8 +46,8 @@ final class ReconnectRun implements StompConnection.Listener {
         volatile Set<Long> history;
     }
 
-    private final Client[] clients = new Client[CLIENTS];
-    private final Map<StompConnection, List<Long>> received = new ConcurrentHashMap<>();
+    final Client[] clients = new Client[CLIENTS];
+    final Map<StompConnection, List<Long>> received = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> failures = new ConcurrentHashMap<>();
     private final CountDownLatch settled = new CountDownLatch(CLIENTS);
     /** 끊기지 않고 계속 보내는 연결. */
@@ -91,13 +91,29 @@ final class ReconnectRun implements StompConnection.Listener {
             Report report = new Report();
             report.require(!sending.isAlive(), "복구 중 전송이 끝나지 않음");
             report.require(all, "제한 시간 안에 결과가 정해지지 않은 연결 " + settled.getCount() + "개");
-            summarize(report);
-            resources(report, session, startedAt, directory);
-            verify(report, session, broadcast, topic, after);
-            long left = workers.stop();
-            report.require(left == 0, "정리되지 않은 작업 스레드 " + left + "개");
+            aggregate(report, workers, () -> {
+                summarize(report);
+                resources(report, session, startedAt, directory);
+                verify(report, session, broadcast, topic, after);
+            });
             return report;
         }
+    }
+
+    /**
+     * 작업자를 모두 멈춰 결과가 더 바뀌지 않게 한 뒤에만 집계한다. 끝나지 않은 작업자가 있으면 집계하지 않고 실패로 적는다. 집계가 검증 메시지를
+     * 받아야 하므로 연결은 여기서 닫지 않는다({@link #closeConnections}). 다시 연결할 작업자가 없으므로 집계가 끝났을 때 끊겨 있으면 실패다.
+     */
+    void aggregate(Report report, Workers workers, Workers.Task aggregation) throws Exception {
+        long left = workers.stop();
+        report.require(left == 0, "정리되지 않은 작업 스레드 " + left + "개");
+        if (left > 0) {
+            return;
+        }
+        aggregation.run();
+        long lost = java.util.Arrays.stream(clients).filter(client -> client != null && client.connection != null
+                && !client.connection.isOpen()).count();
+        report.require(lost == 0, "집계가 끝났을 때 끊겨 있는 연결 " + lost + "개");
     }
 
     private void closeConnections() {
@@ -160,10 +176,12 @@ final class ReconnectRun implements StompConnection.Listener {
                     connection.close();
                 }
                 if (error != null && error.contains("AUTH_ACCESS_DENIED")) {
+                    client.connection = null;
                     break; // 화면은 바로 멈춘다
                 }
             }
             client.connection = null;
+            client.history = null; // 다음 시도가 끝나지 않은 채 멈추면 이전 연결의 기록으로 누락을 판정하지 않는다
             client.result = new ReconnectPlan.Client(attempts, -1, -1, member ? false : null);
             failed++;
         }
