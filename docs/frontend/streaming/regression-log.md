@@ -4,6 +4,10 @@ FE streaming 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [
 
 ## 1. 실행 기록
 
+### 2026-12-23 Refactoring RF-09(Issue #235) 실미디어 방송의 채팅·댓글(FE-T126) — 기준 6d46910 + 작업 트리(커밋 전), 앱 소스 무변경
+
+실행 기록의 원본은 [refactoring regression-log 8.2절](../../refactoring/regression-log.md#82-실미디어-통합-시나리오-fe-t126)이다. `npm run e2e:media` 통과(1건)와 변이 검증.
+
 ### 2026-12-22 Refactoring RF-07(Issue #229) 스튜디오 자원 정리·StudioPage 판정·실미디어 E2E — 기준 668817f·1a6d093 + 작업 트리(커밋 전)
 
 실행 기록의 원본은 [refactoring regression-log](../../refactoring/regression-log.md) 1장 RF-07 표와 6.6절이다. 대상: FE-T093·FE-T096 (7) 리스너 해제·재사용 테스트,

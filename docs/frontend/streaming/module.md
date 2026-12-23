@@ -119,8 +119,9 @@ PC·카메라 스튜디오(2.2·2.3)와 시청 플레이어(2.4)에 더했다.
 | 파일 | 역할 |
 | --- | --- |
 | `frontend/playwright.media.config.ts` | 실미디어 전용 설정. `testDir` `./e2e-media`(일반 `e2e`와 다른 폴더라 기본 설정·CI가 수집하지 않음), `globalSetup`은 일반 E2E 것을 재사용, workers 1·재시도 0·timeout 300초, trace·스크린샷·영상 끔(자격증명·세션 주소·쿠키가 산출물에 남지 않게), 결과는 OS 임시 폴더 `yhs-e2e-media`, Chrome 가짜 카메라·마이크와 자동 재생 허용 |
-| `frontend/e2e-media/streaming.spec.ts` | 테스트 하나에 `test.step` M-1~M-4: 카메라 방식 송출 → 비로그인 시청 수신 → 시청자 수 0→1→2→1 → Control API로 이 방송 송출 세션만 끊은 뒤 대기·남은 시간·`다시 연결`·시청 자동 복구 → 종료 뒤 ENDED·시청자 수 숨김·새 WHEP 없음·경로 세션 0. 중간 실패·제한 시간 초과에도 `test.afterEach`에서 방송 종료 API와 컨텍스트 정리(제한 시간을 넘기면 본문의 `finally`는 실행되지 않는다). 시청 B는 페이지를 떠난 뒤 닫는다(강제 종료는 MediaMTX 세션이 약 30초 남음, [regression-log](regression-log.md)) |
+| `frontend/e2e-media/streaming.spec.ts` | 테스트 하나에 `test.step` M-1~M-4: 카메라 방식 송출 → 비로그인 시청 수신 → 시청자 수 0→1→2→1 → Control API로 이 방송 송출 세션만 끊은 뒤 대기·남은 시간·`다시 연결`·시청 자동 복구 → 종료 뒤 ENDED·시청자 수 숨김·새 WHEP 없음·경로 세션 0. 중간 실패·제한 시간 초과에도 `test.afterEach`에서 방송 종료 API와 컨텍스트 정리(제한 시간을 넘기면 본문의 `finally`는 실행되지 않는다). 시청 B는 페이지를 떠난 뒤 닫는다(강제 종료는 MediaMTX 세션이 약 30초 남음, [regression-log](regression-log.md)). 같은 방송에서 로그인 회원의 채팅·댓글도 LIVE·INTERRUPTED·LIVE 복귀·ENDED마다 확인한다([FE-D205](decisions.md#1-확정-결정)) |
 | `frontend/e2e-media/support/media.ts` | `RTCPeerConnection` 기록(`addInitScript`), `getStats` 수신 지표(영상 `framesDecoded`, 음성 `packetsReceived`·`totalAudioEnergy`)를 같은 연결 안에서만 비교, MediaMTX Control API(`E2E_MEDIAMTX_API_URL`·`E2E_MEDIAMTX_API_SECRET` 필수, 루프백 주소만), 응답에서 `id`·`state`·`path`만 남겨 실패 메시지에 주소가 나가지 않게 함, 대상 경로의 송출 세션이 정확히 하나일 때만 끊기 |
+| `frontend/e2e-media/support/interaction.ts` | 채팅·댓글 단계의 도우미. 채팅 소켓은 관찰만 한다(열린 수, 살아 있는 수, 받은 상태 알림). 앱의 연결·인증·메시지는 바꾸지 않는다 |
 | `frontend/e2e/support/broadcasts.ts` | READY 방송 생성 등 방송 준비 함수. `broadcast.spec.ts`에서 옮겨 두 spec이 함께 쓴다(동작 같음) |
 
 실행: `npm run e2e:media`(일반 E2E 환경 + 실제 MediaMTX·Caddy 스택, 절차는 [test-spec 3장](test-spec.md#3-실미디어-e2e와-실기기-확인)).

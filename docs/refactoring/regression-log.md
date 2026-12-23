@@ -104,7 +104,7 @@ RF-03(#219, 브랜치 `feature/219-refactoring-member-broadcast-integrity`, 기�
 실행하지 않았다. 실행한 범위: 셸 문법 검사뿐. 미검증: 8절(가입·로그인·OTP 뒤 CSRF 누락 403, 정상 PATCH 200, 다른 회원 방송 송출 거부)의
 실제 응답. 같은 요청 계약은 App 통합 테스트(MB-T145·BC-T079)가 실제 Backend로 확인했다.
 
-RF-10 쪽 확인(2026-12-20, GitHub Actions 공개 API 조회): RF-10 브랜치의 E2E CI는 pull_request 실행(569675a·af15dbb, `@slow` 제외 범위)만 성공했고 workflow_dispatch 실행은 없다. E2E-09는 `@slow`라 그 실행에 들어가지 않는다. 50fc38f의 main push E2E CI(FULL, run 50636672468)는 뒤에 성공으로 끝났다(사용자 직접 확인, 공개 API로 `Run Playwright (FULL)`·`Verify E2E result (count·scope)` 성공 조회). E2E-09는 그 커밋의 FULL 필수 목록에 있고 결과 검증 스크립트(`.github/ci/e2e_report.py`)가 필수 누락·건너뜀·실패를 실패로 판정하므로 실행·통과로 본다. 작업 로그 원문은 관리자 권한이 필요해 보지 못했다. Merge 뒤 검증이라는 한계와 예외 수용은 PROGRESS RF-W10 행에 적었다. 새 FE와 RF-03 Backend의 통합은 이 브랜치 Push 뒤 `e2e-ci` workflow_dispatch FULL로 확인한다(미실행). RF-05(#221)는 main에 없고 main에 OpenAPI 스냅샷·생성 타입이 없으므로 이 브랜치에서 갱신하지 않는다([RF-D019](decisions.md#1-확정-결정) (3)).
+RF-10 쪽 확인(2026-12-20, GitHub Actions 공개 API 조회): RF-10 브랜치의 E2E CI는 pull_request 실행(569675a·af15dbb, `@slow` 제외 범위)만 성공했고 workflow_dispatch 실행은 없다. E2E-09는 `@slow`라 그 실행에 들어가지 않는다. 50fc38f의 main push E2E CI(FULL, run 50636672468)는 뒤에 성공으로 끝났다(사용자 직접 확인, 공개 API로 `Run Playwright (FULL)`·`Verify E2E result (count·scope)` 성공 조회). E2E-09는 그 커밋의 FULL 필수 목록에 있고 결과 검증 스크립트(`.github/ci/e2e_report.py`)가 필수 누락·건너뜀·실패를 실패로 판정하므로 실행·통과로 본다. 작업 로그 원문은 관리자 권한이 필요해 보지 못했다. Merge 뒤 검증이라는 한계와 예외 수용은 PROGRESS RF-W10 행에 적었다. 새 FE와 RF-03 Backend의 통합은 이 브랜치 Push 뒤 `e2e-ci` workflow_dispatch FULL로 확인한다(미실행. Merge 전 실행은 확인되지 않고, Merge 뒤 `main` 28233a7의 FULL 50641967194는 성공, [8.5절](#85-잔여-항목과-완료-판정)). RF-05(#221)는 main에 없고 main에 OpenAPI 스냅샷·생성 타입이 없으므로 이 브랜치에서 갱신하지 않는다([RF-D019](decisions.md#1-확정-결정) (3)).
 
 RF-05(#221, Worktree `-rf05`, 브랜치 `feature/221-refactoring-fe-common-openapi`, 기준 `origin/main` cccaf46). TDD 순서대로 적는다.
 시각은 KST이고, 23:00 이전 행은 시각을 따로 남기지 않았다. Commit 직전 `:app:build`는 아래에 따로 적는다.
@@ -136,7 +136,7 @@ RF-05(#221, Worktree `-rf05`, 브랜치 `feature/221-refactoring-fe-common-opena
 | 2026-12-21 00:44 | 추가 전후 `:app:dependencies` 비교(`runtimeClasspath`, `testRuntimeClasspath`, `compileClasspath`) | 세 구성 출력이 바이트 단위로 같음. 모듈 `build.gradle.kts`·`libs.versions.toml` diff 0 | 운영·런타임·공개 범위 무변경 |
 | 2026-12-21 00:50~00:58 | S5 재검증(S6 반영·main 반영·의존성 추가 뒤): `npm run lint`, `npm run typecheck`, `npm run api:generate`(전후 sha256), `npx vitest run`, `npm run build` | 성공. lint·typecheck rc 0, 생성 파일 해시 같음(02236b43…), 118 파일 2,442건 통과, build rc 0 | |
 | 2026-12-21 00:46~01:05 | Commit 직전 `:app:build` | 성공(18분 46초). app 테스트 112개 클래스 1,236건, 실패·오류·건너뜀 0. `unknown enum constant` 경고 0 | |
-| (Merge 전 기록) | 최종 FE E2E: `e2e-ci` workflow_dispatch FULL(최종 커밋 기준, 사용자 실행) | **미실행**. ⑤ Push 뒤 실행하고, 결과·실행 ID·대상 커밋 해시를 Merge 전에 이 행에 적는다 | FE-D044 (3). RF-10의 Merge 전 FULL 기록 누락을 반복하지 않는다 |
+| (Merge 전 기록) | 최종 FE E2E: `e2e-ci` workflow_dispatch FULL(최종 커밋 기준, 사용자 실행) | **Merge 전 미실행**(수동 실행 이력 없음, 2026-12-23 공개 API 조회). Merge 뒤 `main` 8a5387a push의 E2E FULL은 성공(실행 50681401429). 원래 조건과의 차이는 [8.5절](#85-잔여-항목과-완료-판정) | FE-D044 (3). RF-10의 Merge 전 FULL 기록 누락을 반복하지 않는다 |
 
 RF-04(#224, 브랜치 `feature/224-refactoring-be-performance`, 기준 `origin/main` 28233a7). 시각은 KST, 시각이 없는 행은 행 순서가 실행 순서다.
 측정 결과와 판정은 5장이다. 측정 보고서·집계 원본은 `backend/app/build/perf/`(Git 밖)에 있다. 측정 소스 digest는 HEAD와 backend 아래
@@ -215,7 +215,7 @@ RF-06(#226, Worktree `YHS_Live_Streaming_Platform-rf06`, 브랜치 `feature/226-
 | 2026-12-22 15:4x | CodeRabbit 추가 지적(ccbcf72 위 작업 트리). RED: `useCommentCache.test.tsx`에 재조회 실패 뒤 저장 중이던 같은 화면 수정 성공 경합 1건 | 기대한 이유로 실패(저장 성공 뒤 GET 4건이어야 하는데 3건) | 실패 결과에 실패를 확인한 때의 쓰기 표지를 기록하도록 고친 뒤 `npx vitest run src/features/comment src/features/broadcast` 15개 파일 291건 통과. 새 쓰기 없는 실패의 0건은 기존 테스트가 확인 |
 | 2026-12-22 15:47~15:48 | `npm test`, `npm run lint`, `npm run typecheck`, `npx tsc -p tsconfig.e2e.json --noEmit`, `git diff --check`, docs_lint(main 668817f 대비) | 124개 파일 2,494건 통과, 나머지 exit 0. docs_lint 343건(수용한 3건 외 늘어난 것 없음) | S5 |
 | 2026-12-22 16:0x~16:24 | S6 재리뷰 지적 확인: 실패 확정 직후 표지 변경 틈을 재현하는 테스트(실패 응답과 같은 동기 구간에서 `settleAwayWrite`) → 주석·FE-T125 문구 반영 뒤 위와 같은 전체 검증 | 재현 테스트는 수정 없이 통과(그 시점에 조회가 아직 진행 중이라 취소 경로로 1회 다시 조회) → 코드 변경 없이 테스트 되돌림. 전체 124개 파일 2,494건 통과, 나머지 exit 0, docs_lint 변화 없음 | S5 재검증. BE 변경 없음, `:app:build` 미실행. Commit 직전 `npm run build` exit 0, `check-dist` 가안 표지 없음 |
-| (Merge 전 기록) | 최종 FE E2E: `e2e-ci` workflow_dispatch FULL(최종 커밋 기준, 사용자 실행) | **미실행**. ⑤ Push 뒤 실행하고, 결과·실행 ID·대상 커밋 해시를 Merge 전에 이 행에 적는다 | Issue #226 완료 조건 (3) |
+| (Merge 전 기록) | 최종 FE E2E: `e2e-ci` workflow_dispatch FULL(최종 커밋 기준, 사용자 실행) | **Merge 전 미실행**(수동 실행 이력 없음, 2026-12-23 공개 API 조회). Merge 뒤 `main` 1a6d093 push의 E2E FULL은 성공(실행 51001105924). 원래 조건과의 차이는 [8.5절](#85-잔여-항목과-완료-판정) | Issue #226 완료 조건 (3) |
 
 RF-06 FE 요청 횟수 전후 비교(19:31~19:47 측정 서버, 조건은 [2.2절](#22-fe-요청-횟수)과 같음. 기준은 8a5387a 사본에 RF-06의 측정 spec만 넣은 것). 요청 수 감소는
 완료 조건이 아니다([RF-D023](decisions.md#1-확정-결정) (7)). 같은 요청이 겹쳐 늘어난 곳이 없는지와 다시 들어올 때 캐시 표시를 본다.
@@ -270,7 +270,7 @@ KST. 측정 수치·계산 방법은 [6장](#6-rf-07-측정-rf-d028), 판정은 
 | 23:13 | 같은 명령(GREEN) | 27건 통과 | |
 | 23:13 | 변이 확인: 갱신 조건 `isBefore`를 `isAfter`로 바꾸고 같은 명령, 원복 | 3건 실패 → 원복(백업과 바이트 일치) | 갱신 판정 감지 |
 | 23:13~23:32 | `./gradlew :app:build`(PR 리뷰 대응 최종본) | 성공. app 테스트 125클래스 1,320건 통과(perfload 포함), 실패·건너뜀 0 | FE 코드 변경 없음(문서만)이라 FE 검증은 다시 돌리지 않음 |
-| 23:36 | (실행 아님) 2차 리뷰 반영: `PerfRf07SupportTest` 2건 수정(갱신 안 함 테스트에 경과 5분, 허용 상한 지연 1,999ms 경우 추가) | **로컬 미실행**. RF-08 측정과 겹치지 않게 Push 뒤 CI `backend-ci`의 `:app:build`로 확인한다(사용자 지시) | 측정 도구 `PerfRf07Main.java`는 23:13 빌드 때와 같음(f90b6dfe1c24bc53) |
+| 23:36 | (실행 아님) 2차 리뷰 반영: `PerfRf07SupportTest` 2건 수정(갱신 안 함 테스트에 경과 5분, 허용 상한 지연 1,999ms 경우 추가) | **로컬 미실행**. RF-08 측정과 겹치지 않게 Push 뒤 CI `backend-ci`의 `:app:build`로 확인한다(사용자 지시). CI 실행 여부는 확인하지 못했고, RF-09에서 최종 코드로 실행해 통과했다([8.1절](#81-실행-기록-2026-12-23)) | 측정 도구 `PerfRf07Main.java`는 23:13 빌드 때와 같음(f90b6dfe1c24bc53) |
 
 **StudioPage 간헐 실패 판정**([RF-D026](decisions.md#1-확정-결정) (2)): RF-06 반영 상태에서 StudioPage 단독 10회와 전체 Vitest 1회(앞 표)에서
 재현하지 못했다. 이 실행 범위에서 미재현일 뿐 해결됐다고 단정하지 않는다. 이력 구분: 최초 실패는 2026-12-13 ST-FE-05(Issue #126) CodeRabbit 반영 중
@@ -1169,3 +1169,145 @@ bcast는 방송별 조회(종료 때 1회)만 줄였고 connected는 연결 조�
 | 변이 | 집계 전에 연결을 닫으면 `recoveredConnectionsKeepReceivingDuringAggregation`이 실패. `SendProbeTest` 작업 스레드의 단언을 깨면 수정 전에는 통과, 수정 뒤에는 실패 |
 | 도구 동작 확인(측정이 아니며 수치는 쓰지 않음): `:app:chatRf08 --args="--plan=reconnect --run=4 --seconds=2/3/2"` | `OK`. 작업자를 멈춘 뒤에도 재연결한 1,000개가 검증 메시지를 받았고 누락·중복 0, 서버의 연결 수는 보내는 연결을 더해 1,001 |
 | `./gradlew :app:build` | 성공(19분 12초). App 테스트 1,387건(`chatload` 174건·`perfload` 126건 포함), 실패 0·건너뜀 0. clean·모듈 단독 테스트·로컬 E2E는 실행하지 않음 |
+
+## 8. RF-09 통합 회귀·비교표·완료 판정 (RF-D031)
+
+Issue #235, 브랜치 `feature/235-refactoring-integration-regression`, 기준 6d46910 + 작업 트리(커밋 전). 운영 코드는 6d46910과 같다. 시각은 KST.
+
+### 8.1 실행 기록 (2026-12-23)
+
+| 시각 | 명령 | 결과 | 비고 |
+| --- | --- | --- | --- |
+| 21:17~21:23 | `./gradlew :modules:<모듈>:test --continue`(6개 모듈) | 성공. 실제 실행: member 63클래스 638건, broadcast 25·263, streaming 25·653, chat 51·552, comment 10·139. 실패·건너뜀 0 | global 14클래스 136건은 **UP-TO-DATE라 이번에 실행되지 않았다**(결과 파일은 2026-12-20 것) |
+| 21:25~21:28 | `npm run lint`, `npm test`, `npm run build` | lint 0, 125파일 2,516건 통과, 빌드 성공 | |
+| 21:3x | `npm run typecheck`, `npm run api:generate` | 성공. 다시 만든 생성 타입은 커밋된 파일과 내용이 같다(Git blob 해시 일치) | 스냅샷과 실제 명세의 비교는 `OpenApiSnapshotTest`(`:app:build`) |
+| 21:3x | `npx playwright test --list` | 23건, `e2e-media` 0건 | 일반 E2E와 CI가 실미디어 테스트를 수집하지 않는다 |
+| 21:30 | `./gradlew :app:test --tests 'perfload.PerfRf07SupportTest'` | 27건 통과, 건너뜀 0 | RF-07에서 23:36에 고친 뒤 로컬에서 실행하지 않은 2건을 최종 코드로 실행한 결과다. 당시 CI에서 이 2건이 실행됐는지는 로그를 보지 못해 확인하지 못했다 |
+| 21:26~21:36 | `npm run e2e:media` | 통과(1건, 83초). 환경과 변이 검증은 8.2절 | |
+| 21:57~22:00 | 코드 리뷰 반영 뒤 `npm run e2e:media`, `npx eslint e2e-media`, `npm run typecheck` | 모두 통과(E2E 1건, 69초) | 중단 중 Enter 전송 시도와 종료 뒤 기존 화면의 채팅 기록 확인을 더하고 중복 코드를 묶었다 |
+| 21:36~21:56 | `./gradlew :app:build`(Commit 직전) | 성공(19분 54초). App 테스트 142클래스 1,387건 실제 실행, 실패·건너뜀 0. 작업 41개 중 4개 실행, 37개 UP-TO-DATE | 8.3절의 `:app:build` 테스트가 모두 들어 있다. 이 뒤 바뀐 것은 실미디어 E2E와 문서뿐이고 Backend는 바뀌지 않았다 |
+| — | 일반 로컬 E2E(`npm run e2e`) | **미실행**. 이 작업에 한해 Merge 전 `e2e-ci` FULL로 대신한다(사용자 승인) | |
+| (Merge 전 기록) | `e2e-ci` workflow_dispatch FULL(사용자 실행) | **미실행**. Push 뒤 실행하고 실행 ID·대상 커밋을 여기에 적는다 | 그 뒤 문서만 바뀐 커밋이 있으면 대상 커밋과 코드가 같은지 확인한다 |
+
+`main` push CI(공개 API로 조회, 모두 첫 시도). 앞 작업들이 확인하지 않고 넘긴 결과다.
+
+| 커밋 | 작업 | Backend | Frontend | E2E(FULL) |
+| --- | --- | --- | --- | --- |
+| dcc162a | RF-01 | 성공 50614427104 | 성공 50614427077 | 성공 50614427051 |
+| cccaf46 | RF-02 | 성공 50627957292 | 성공 50627957305 | 성공 50627957261 |
+| 50fc38f | RF-10 | 성공 50636672431 | 성공 50636672440 | 성공 50636672468 |
+| 28233a7 | RF-03 | 성공 50641967097 | 성공 50641967253 | 성공 50641967194 |
+| 8a5387a | RF-05 | 성공 50681401446 | 성공 50681401481 | 성공 50681401429 |
+| 668817f | RF-04 | 성공 50976713929 | 성공 50976713854 | 성공 50976713935 |
+| 1a6d093 | RF-06 | 성공 51001105915 | 성공 51001106061 | 성공 51001105924 |
+| 74a1bd8 | RF-11 | 성공 51045116502 | 성공 51045116544 | 성공 51045116618 |
+| ae28945 | RF-07 | 성공 51090099439 | 성공 51090099643 | 성공 51090099306 |
+| 6d46910 | RF-08 | **실패** 51326616004 | 성공 51326616242 | 성공 51326616024 |
+
+### 8.2 실미디어 통합 시나리오 (FE-T126)
+
+환경: 실제 MediaMTX·Caddy·Backend·Vite·Chrome(가짜 카메라). DB·Redis는 새 Compose 프로젝트 `yhs-rf09-e2e`로 띄워 기존 `yhs-e2e` 볼륨을 지우지 않았다.
+포트가 Windows 예약 범위에 없는지 먼저 확인했고, Control API는 예약 범위(9970~10069)에 걸린 9997 대신 18997을 썼다. 가입 제한은 E2E 값(`MEMBER_LIMITS_SIGNUP_MAX=100`), 대사는 껐다.
+
+검증하는 기능은 이미 있어 첫 실행부터 통과했다. 구현 전 RED는 없다. 대신 시나리오의 한 단계를 일부러 빼거나 더해 해당 단언이 실패하는지 확인했다(변이 검증, 실행마다 원래 파일로 되돌리고 해시를 확인).
+
+| 변이 | 기대 | 결과 |
+| --- | --- | --- |
+| LIVE에서 회원의 채팅 전송을 뺌 | 시청 A 화면에 채팅이 없음 | 실패(기대 1, 실제 0) |
+| 시청 A의 `댓글 새로고침`을 뺌 | 시청 A 화면에 댓글이 없음 | 실패(기대 1, 실제 0). 댓글이 실시간으로 퍼지지 않는 것도 함께 확인 |
+| INTERRUPTED에서 댓글 작성을 뺌 | 새로 들어온 화면에 댓글이 없음 | 실패(기대 1, 실제 0) |
+| LIVE 복귀 뒤 전송을 뺌 | 시청 A 화면에 채팅이 없음 | 실패(기대 1, 실제 0) |
+| LIVE 복귀 뒤 회원 화면을 새로고침 | 새 채팅 소켓이 생김 | 실패(회원 소켓 기대 1, 실제 2) |
+| ENDED에서 댓글 작성을 뺌(리뷰 반영 뒤 코드) | 새로 들어온 화면에 댓글이 없음 | 실패(기대 1, 실제 0) |
+
+앞의 5건은 리뷰 반영 전 코드에서 실행했고 해당 단언은 그 뒤 바뀌지 않았다. 중단 중 전송 차단은 앱을 바꿔야 해서 변이로 확인하지 않았다.
+
+회원 화면이 하나 늘어 시청 수는 중단 전과 복귀 뒤 모두 2(회원·시청 A)로 확인한다. 종료 뒤에는 회원 화면도 새 WHEP 요청이 없고 경로 세션이 0이다.
+댓글은 자동으로 퍼지지 않으므로 다른 화면에서는 `댓글 새로고침`이나 새로 들어온 화면으로 확인한다. STOMP 단절·복구는 판정하지 않는다(E2E-23).
+
+### 8.3 동시성·장애 복구 회귀 대응
+
+| 위험 | 테스트 | 실행 |
+| --- | --- | --- |
+| 방송 상태 전이 경합(중복·늦은 신호, 종료·재연결·자동 종료) | `BroadcastLifecycleConcurrencyIntegrationTest`, `StreamingCompositeRaceIntegrationTest` | `:app:build` |
+| 회원 정지·탈퇴와 방송 생성·댓글·로그인 경합 | `BroadcastMemberStatusRaceIntegrationTest`, `CommentMemberStatusRaceIntegrationTest` / `LoginCompletionAdminRacePersistenceTest`, `WithdrawalConcurrencyPersistenceTest` | `:app:build` / 모듈 |
+| 송출 종료와 새 연결·신호 경합 | `StreamStopConcurrencyIntegrationTest` | 모듈 |
+| 신호 유실·MediaMTX 재시작과 장애 뒤 대사, 앱 기동 때의 방송 대사 | `StreamReconciliationCycleIntegrationTest`, `StreamingReconciliationIntegrationTest`, `BroadcastReconciliationIntegrationTest` | `:app:build` |
+| 채팅 전송과 방송 상태 변경, 같은 메시지 동시 전송 | `ChatSendStateRaceIntegrationTest` / `ChatMessageConcurrentConflictIntegrationTest` | `:app:build` / 모듈 |
+| 채팅 끊김·서버 강제 종료 뒤 누락·중복 | `ChatReconnectRecoveryIntegrationTest`, `ChatServerRestartRecoveryTest` | `:app:build` |
+| 구독 등록·해제 경합 | `SubscriptionRegistrationRaceTest` | 모듈 |
+| Redis 장애(접속자 수, 세션 확인, 로그인·갱신·로그아웃) | `ChatPresenceOutageIntegrationTest`, `ChatWebSocketSessionStoreFailureIntegrationTest`, `AuthStoreFailureIntegrationTest` | `:app:build` |
+| 로그인 토큰 회전과 계정 정지 경합, 같은 OTP의 동시 사용 | `RedisMemberAuthStateRevokerTest`(MB-T146), `RedisOtpChallengeStoreTest`(MB-T147) | 모듈 |
+| 댓글 동시 수정·삭제, 방송 삭제와 경합 | `CommentConcurrentChangeIntegrationTest`, `CommentBroadcastDeleteRaceIntegrationTest` | `:app:build` |
+| 모듈 경계, 공개 REST 계약 | `ModuleBoundaryTest`, `OpenApiSnapshotTest` | `:app:build` |
+
+핵심 위험마다 테스트가 있어 새 Backend 테스트를 제안하지 않는다. 여러 서버를 띄운 환경과 배포 환경(Linux)의 장애는 이 표가 다루지 않는다.
+
+### 8.4 성능 전후 비교표
+
+측정마다 데이터·부하·반복 방법이 달라 서로 더하거나 전체 서비스 개선율로 바꾸지 않는다. RF-01 기준선은 조건이 달라 쓰지 않았다. 모두 같은 PC에서 잰 값이고 운영 성능이 아니다. 측정별 환경은 원본 칸의 절을 따른다.
+RF-06은 Backend를 호스트의 별도 JVM으로, 화면을 호스트의 Vite preview로 띄웠고 PostgreSQL·Redis·Mailpit만 Testcontainers 컨테이너를 썼다(측정 서버 구성은 [2.1절](#21-be-주요-경로), 화면은 [2.2절](#22-fe-요청-횟수)).
+
+| 작업 | 대상·조건 | 전 → 후 | 반복 | 비용·한계 | 원본 |
+| --- | --- | --- | --- | --- | --- |
+| RF-04 | 공개 목록 API p50, 첫·중간·깊은 쪽(E2) | 13.3·14.4·14.2 → 5.4·6.7·7.8ms(-59·-53·-45%) | 5회 중앙값 | 범위 겹침(한 회차가 15~19ms). 인덱스 456KiB, 전이 쓰기 +11.4·+8.1·-2.8%(범위 겹침), B0 COUNT +10.96% 예외 수용 | 5.2절 |
+| RF-04 | 공개 목록 쿼리 실행, 같은 쪽 | 6.39·10.06·8.58 → 0.06·1.59·3.12ms(-99·-84·-64%) | 5회 중앙값 | 범위 안 겹침 | 5.2절 |
+| RF-04 | 방송 자동 종료의 예정 대비 시작 지연 최댓값(스케줄러 스레드 1 → 2) | 1,391 → 7.2ms(-99%) | 5회 중앙값 | 정리 주기를 10초로 줄인 조건. 운영 주기(1시간)에서는 겹침이 시간당 최대 한 번 | 5.2절 |
+| RF-06 | 화면 5개 시나리오의 요청 수 | 6·38·18·13·20 → 같음 | 최종 각 1회, 로그인 시나리오만 기준 2회·RF-06 3회. RF-06 한 번은 21(인증 확인 요청 1건 많음, 일시적 흔들림으로 판정) | 요청 수는 줄지 않았다. 바뀐 것은 구조(캐시·취소·무효화 공통화)와 다시 들어온 목록을 바로 보여 주는 것이다. JS +35.4kB(gzip +10.7kB) | 1장 RF-06 표 |
+| RF-07 | 대사 1주기의 연결 조회 누적 p50(D2) | 14,386 → 423ms(-97.0%) | 5회, 방법 A | **대사 전체 시간이 아니다**(재지 않음). 쓰기 -5.9·-23.1·+28.3%(회차별 편차 큼), 사후 보정한 방법 B로는 +14.6·+17.4·+9.8% | 6.4절 |
+| RF-07 | Hook 세션 조회 p50, 있음·없음(D2) | 17.5·15.8 → 3.8·2.3ms(-78.5·-85.1%) | 5회, 방법 A | 대상 밖 조회 p95의 회귀는 판정 불가로 수용 | 6.4절 |
+| RF-08 | 조용한 10만 건 방송의 채팅 최신 쪽 API p50 | 64.9 → 3.8ms(-94%) | 5회 중앙값 | 이력 조회 한 건의 값이다. 재연결 전체의 복구 시간이나 성공률이 아니다. 다른 3개 사례의 p95 +18.1·+12.1·+11.7%는 판정 불가로 수용했다(`after` 2건은 행 비교를 채택하기 전 후보의 값) | 7.7절 |
+| RF-08 | 조용한 방송의 재연결 복구(`after`) API p50, 등호 → 채택한 행 비교 | 통계가 낡았을 때 72.8 → 4.3ms, 갱신 뒤 74.1 → 3.3ms | 3회 중앙값 | 위와 같음. 방송 크기는 위 행과 다르다. 처음 후보(`between`)는 먼 커서에서 느려 버렸다 | 7.11절 |
+| RF-08 | 댓글 목록 API p50, 인덱스 교체(5만 건 방송, 6개 사례) | VACUUM 뒤 -28~-53%, 정리 전 -21~-32% | 5회 중앙값 | 작은 방송은 차이 없음. INSERT +2%·논리 삭제 -16%(행당), 전체 인덱스 -17% | 7.7절 |
+
+바꾸지 않은 것:
+
+| 후보 | 측정 근거 | 유지·미채택 이유 | 다시 볼 조건 |
+| --- | --- | --- | --- |
+| Hikari Pool 5·20·40(RF-F27) | 5는 처리량 -22%, 20·40은 0~+7%에 DB CPU·p95 증가(5.4절) | 10이 이 환경에서 가장 균형이 맞는다 | DB를 별도 서버로 배포, 운영 부하 관측 |
+| 제목 검색 pg_trgm(RF-F26) | 5.3절 | 지금은 도입하지 않는다([RF-D025](decisions.md#1-확정-결정)) | [RF-U03](decisions.md#2-미결) |
+| 목록 인덱스 c1, 대기 회원 인덱스 m1(RF-F31) | c1 -2~-12%, m1 -5·-16·+4%(5.2절) | c2보다 효과가 작음 / 범위가 겹치고 플래너가 거의 쓰지 않음 | 결정에 따로 정하지 않았다 |
+| Refresh Redis 왕복(RF-F29) | 줄여도 p50의 2% 이하(추정) | 효과가 작고 재확인 조회는 필요하다 | 결정에 따로 정하지 않았다 |
+| 종료 API의 동기 연결 종료(RF-F48) | 정상 사례 p95 최대 36.8ms, 시간 초과 약 4초, 지연이 겹치면 최대 11.6초(6.2절, MediaMTX 대역) | 정상일 때 짧고, 늦어도 방송은 ENDED로 끝난다. 다만 10초를 넘으면 화면이 응답을 못 받아 "송출 연결 차단 미확인" 안내가 나오지 않는다 | 종료 요청 시간 초과, 종료 뒤 송출 연결 잔존, 대사의 연결 종료 반복 실패가 관측될 때([RF-D028](decisions.md#1-확정-결정) (1)) |
+| 채팅 SEND의 이중 잠금·상태·닉네임 projection(RF-F51~F53) | 두 번째 잠금 0.42ms, 조회 0.51·0.46ms, 수신 p95 11.3ms(7.2절) | 예상 이득이 작다. projection은 직접 비교하지 않았으므로 효과가 없다는 뜻은 아니다 | SEND 병목이 이 조회로 확인될 때 |
+| 채팅 부분 인덱스 | 9개 사례의 계획·버퍼가 같음(7.4절) | 효과를 확인하지 못했다 | 결정에 따로 정하지 않았다 |
+| 구독 상태 조회·접속자 수 갱신(RF-F56·F57) | 1,000개 동시 구독 p95 0.81초, 1,000방송 갱신 p95 1.93초(1.87~2.26, 기준 2초를 넘은 회차 있음, 7.3절) | 지금 규모에서 받아들인다 | 동시 방송 수 증가, 갱신 지연 |
+
+### 8.5 잔여 항목과 완료 판정
+
+RF 차단은 Refactoring 완료를, DN 차단은 Donation 구현 착수를 막는지다.
+
+| 항목 | 담당·ID | 현재 상태 | 남은 일·재검토 조건 | RF 차단 | DN 차단 |
+| --- | --- | --- | --- | --- | --- |
+| `main` 6d46910의 Backend CI 실패(실행 51326616004, `Build and test`) | RF-08 RF-W08 | **원인 미확정**. 파일 구성이 같은 PR 실행 51323566254는 성공했지만 간헐 실패로 판단하지 않는다 | 실패 로그로 원인을 찾고 처리 방침을 정한다 | 예 | 예(RF 완료가 선행) |
+| RF-09의 PR·CI·E2E FULL·Merge | RF-09 RF-W09 | 진행 중 | 8.1절의 남은 행 | 예 | 예(RF 완료가 선행) |
+| 외부망 HTTPS 판정 | streaming ST-W18(ST-T057, #134) | 진행 중 유지 | ST-T057 판정 | 아니오: 실기기·외부망 실측은 분리([RF-D031](decisions.md#1-확정-결정) (6)) | 아니오: 후원은 미디어 전송 경로를 쓰지 않는다 |
+| LAN 송출 측 Wi-Fi 단절, 기기 쪽 ICE 후보 | FE streaming FE-W22(FE-T100·FE-T103) | 진행 중 유지, 미검증 | 미검증을 받아들일지 다시 잴지 결정 | 아니오: 위와 같음 | 아니오: 위와 같음 |
+| 인덱스 배포 전제: 목록, 송출 세션 | broadcast·streaming, [RF-D025](decisions.md#1-확정-결정)·[RF-D028](decisions.md#1-확정-결정) | 확정, 배포 전 | 기존 서버의 요청이 끝난 뒤 새 앱 기동. 만드는 동안 쓰기가 기다린다. 기동 지연은 재지 않았다 | 아니오: 배포할 때 지킬 조건 | 아니오: 개발 착수와 무관 |
+| 댓글 부분 인덱스 교체 | comment, [RF-D030](decisions.md#1-확정-결정) (3) | 확정, 배포 전 | 위와 같고, 옛 인덱스를 지우는 순간부터 커밋까지 읽기도 기다린다 | 아니오: 위와 같음 | 아니오: 위와 같음 |
+| 전체 재연결 때 연결 거부 | chat, [RF-D030](decisions.md#1-확정-결정) (6) | 원인 미확정. 이력 복구 95.6~100%, 전송 가능 95.4~100%(재측정 5회). 첫 측정은 전송 가능 상태를 정확히 남기지 않아 하한이 60.3%까지라 95.4%를 최악값으로 보지 않는다 | 배포 환경(Linux)에서 거부·실패율, `accept-count`·`somaxconn`·프록시 한도 확인 | 아니오: 화면이 실패를 알리고 다시 시도할 수 있다 | 아니오: 같은 이유 |
+| 후원 알림 세부 | chat CH-U14(CH-W13) | 미결 유지 | CH-BE-12에서 결정 | 아니오: 후속 모듈의 정책 | 아니오: DN-W06이 CH-W13보다 먼저다 |
+| 이벤트 유실 허용 범위 중 Donation·Recording 몫 | broadcast BC-U06 | 일부 확정, 나머지 미결 유지 | 그 소비자를 구현할 때 결정 | 아니오: 위와 같음 | 아니오: 후원 전달 방식은 [DN-D012](../donation/decisions.md#1-확정-결정)가 정했다 |
+| 다시보기의 댓글 노출 | comment CM-U12 | 미결 유지 | Recording 착수 때 결정 | 아니오: 위와 같음 | 아니오: 후원과 무관 |
+| streaming 공개 API | streaming, [module 3장](../streaming/module.md#3-공개-api) | 다른 모듈에 주는 것은 대사 포트 구현뿐이다 | Recording이 필요한 계약은 그 착수 때 정한다 | 아니오 | 아니오: 후원은 broadcast의 상태 조회를 쓴다 |
+
+완료 조건과의 차이: RF-03·RF-05·RF-06은 `e2e-ci` FULL을 **Merge 전에** 통과하기로 했지만 확인되는 실행이 없다. RF-03은 당시 성공했다고 전달받았으나, 공개 API의 수동 실행 목록(2026-12-23 조회)에는
+Refactoring 기간의 실행이 하나도 없다. Merge 뒤 `main` push의 FULL은 셋 다 성공했다(8.1절).
+Merge를 막는 역할은 하지 못했으므로 원래 조건을 충족했다고 적지 않고, 이 3건에 한한 예외로 완료를 인정했다([RF-D032](decisions.md#1-확정-결정)).
+
+**판정: Refactoring은 아직 완료가 아니다.** RF 차단이 "예"인 두 항목이 남았다. 그 전에는 RF-W08·RF-W09를 완료로 바꾸지 않고, Donation 구현도 시작하지 않는다.
+
+### 8.6 문서 검사기 개선 전후
+
+저장소 밖 개인 도구 `docs_lint.py`를 같은 문서(2026-12-23 작업 트리)에 돌려 비교했다. 검사 대상은 63개 파일에서 frontend 49·global 7·refactoring 5개가 늘었다. 검사기 테스트는 57건 통과했고, 기능이 없던 때에는 새 테스트가 실패했다.
+
+| 오류 유형 | 전 | 후 | 판단 |
+| --- | --- | --- | --- |
+| 알 수 없는 접두어(`RF-` 등) | 299 | 0 | 검사기 결함 |
+| 참조만 있고 정의 없음 | 43 | 0 | 검사기 결함(변경 표시가 붙은 ID, 범위 표기를 읽지 못함) |
+| 중복 정의 | 9 | 5 | 4건은 검사기 결함(한 행을 두 번 셈), 5건은 아래의 실제 오류 |
+| 모듈·종류 불일치 | 5 | 5 | 아래의 실제 오류 |
+| migration | 2 | 0 | 검사기 결함 |
+| 합계 | 358 | 10 | |
+
+남은 10건은 모두 [comment regression-log](../comment/regression-log.md) 65~69행이 CM-T002·CM-T021·CM-T023·CM-T029·CM-T030을 표 첫 열에 다시 적어 생긴 기존 문서의 오류다. RF 범위의 오류는 0건이다. 이 작업에서는 고치지 않는다.

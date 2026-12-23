@@ -33,9 +33,11 @@ FE member 모듈에서 실제 실행한 테스트 결과다. 작성 규칙: [doc
 | 회귀 | `npx vitest run src/features/profile src/app/pages/MyInfoPage src/app/layout/AppLayout.test.tsx` | 5파일 81건 통과 |
 | 정적 검사·빌드 | `npm run lint`, `npm run typecheck`, `npm run build` | 모두 종료 코드 0(build는 기존 500 kB chunk 경고만, `check-dist` 통과) |
 | S6 리뷰 반영 뒤 재검증(22:40) | E2E-09 리스너 해제·예외 처리, `/me` 단언을 저장 클릭~PATCH 순서로 좁힘, 테스트 도우미 정리 뒤 위 회귀 명령·`lint`·`typecheck` | 5파일 81건 통과, 정적 검사 종료 코드 0 |
-| E2E-09 | `npx playwright test --list e2e/profile.spec.ts` | 목록 1건. 실행은 **미실행**: 이 브랜치의 `e2e-ci` workflow_dispatch FULL로 확인한다(FE-D200 (4)) |
+| E2E-09 | `npx playwright test --list e2e/profile.spec.ts` | 목록 1건. 실행은 **미실행**: 이 브랜치의 `e2e-ci` workflow_dispatch FULL로 확인한다(FE-D200 (4)). Merge 뒤 확인은 아래 |
 | 새 FE → 기존 BE 호환성 | 현재 main Backend가 여분 필드 `expectedMemberId`를 무시하고 닉네임을 저장하는지 | **검증 예정**: 위 FULL(E2E-09) 통과 전까지 확인되지 않음 |
 | 실제 Backend 409 | 예상 memberId 불일치 409 | **미실행**: RF-03(#219)이 맡는다. 이 작업은 대역 응답(FE-T119 (3)·(4))으로만 확인 |
+
+FULL 실행 이력(RF-09에서 보완, 2026-12-23): 이 브랜치에서 workflow_dispatch FULL은 실행하지 않았다. Merge 뒤 50fc38f의 `main` push E2E CI(FULL, 실행 50636672468)가 성공해 위 E2E-09와 호환성 두 행을 확인했다. 예외로 인정한 근거와 한계는 [refactoring PROGRESS](../../refactoring/PROGRESS.md) RF-W10이다.
 
 기존 테스트가 보장해 새로 만들지 않은 항목: 응답 memberId 불일치의 재인증 보고(`NicknameEditor.test.tsx` FE-T057, 안내 없음 단언만 더함), 저장 중 로그아웃 뒤 늦은 성공 응답 무시(`AppLayout.test.tsx` FE-T059).
 

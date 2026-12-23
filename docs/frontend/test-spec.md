@@ -76,6 +76,7 @@
 - [comment](comment/test-spec.md#2-집계) 요구사항 4건(FE-T111~FE-T114)도 위 92건에 넣지 않았다. FE-T111~FE-T113은 원문 추적용으로 먼저 만든 행이고(Issue #150, [FE-D139](decisions.md#1-확정-결정)), FE-T114는 CM-FE-06(#201)에서 더했다. 이 중 FE-T111을 CM-FE-01(#191)에서, FE-T112를 CM-FE-02(#195)에서, FE-T114를 CM-FE-06(#201)에서 구현했다(E2E-21에 단계를 더하거나 바꿨고 E2E 수는 그대로다).
 - [member](member/test-spec.md#2-집계) FE-T119는 Refactoring RF-10(#220)에서 더한 행이라 위 92건과 파일별 member 37건에 넣지 않았다([FE-D200](member/decisions.md#1-확정-결정)). E2E-09에 단계를 더했고 E2E 수는 그대로다.
 - [donation](donation/test-spec.md#2-집계) 요구사항 4건(FE-T115~FE-T118)도 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #213, [FE-D197](decisions.md#1-확정-결정)).
+- [streaming](streaming/test-spec.md#2-집계) FE-T126은 Refactoring RF-09(#235)에서 더한 행이라 위 92건에 넣지 않았다. 실미디어 E2E(`npm run e2e:media`)라 위 E2E 수에도 넣지 않는다.
 - Refactoring RF-06(#226)에서 더한 FE-T120(이 문서)·FE-T121~FE-T123([broadcast](broadcast/test-spec.md#2-집계))·FE-T124·FE-T125([comment](comment/test-spec.md#2-집계))도 위 92건과 파일별 수에 넣지 않았다. Vitest 전체 실행 수는 [refactoring regression-log](../refactoring/regression-log.md)에 적는다.
   #115 작업 트리의 Vitest 전체는 87파일 1541건이고, 이번 추가는 91건이다(2026-12-11).
 
