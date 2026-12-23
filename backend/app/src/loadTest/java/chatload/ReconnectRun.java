@@ -8,8 +8,10 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
@@ -34,8 +36,7 @@ final class ReconnectRun implements StompConnection.Listener {
     private static final long CONNECT_MILLIS = 10_000;
     private static final long RECEIPT_MILLIS = 5_000;
     private static final long LIMIT_SECONDS = 240; // 9번 모두 실패해도 대기 합계는 최대 151초다
-    private static final Pattern MESSAGE_ID = Pattern.compile("\"messageId\":(\\d+)");
-    private static final Pattern NEXT = Pattern.compile("\"nextCursor\":(\\d+)");
+    private static final long STOP_MILLIS = 10_000;
 
     private static final class Client {
         volatile StompConnection connection;
@@ -49,54 +50,65 @@ final class ReconnectRun implements StompConnection.Listener {
     private final Map<StompConnection, List<Long>> received = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> failures = new ConcurrentHashMap<>();
     private final CountDownLatch settled = new CountDownLatch(CLIENTS);
+    /** 끊기지 않고 계속 보내는 연결. */
+    private volatile StompConnection sender;
     private final AtomicBoolean finished = new AtomicBoolean();
 
     Report execute(LoadEnvironment environment, Path directory) throws Exception {
         try (LoadSession session = new LoadSession(environment, 0, MEMBERS, directory.resolve("server.log"),
-                SendProbe.OPTION)) {
+                SendProbe.OPTION); AutoCloseable connections = this::closeConnections;
+                Workers workers = new Workers(STOP_MILLIS)) { // 스레드 → 연결 → 서버 순서로 닫는다
             long broadcast = session.broadcast();
             String topic = "/topic/chat/" + broadcast;
             session.open(CLIENTS, this, connection -> subscribe(connection, topic, connection.index < MEMBERS));
-            StompConnection sender = session.openAs(MEMBERS - 1, CLIENTS, this,
+            sender = session.openAs(MEMBERS - 1, CLIENTS, this,
                     connection -> connection.subscribeConfirmed("t", topic));
             // 화면은 최신 30건을 들고 있다가 가장 오래된 것부터 다시 확인한다(FE-D167 (2))
-            long after = ids(session.get(path(broadcast) + "?size=30"), MESSAGE_ID).stream().mapToLong(Long::longValue)
+            long after = HistoryRecovery.ids(session.get(path(broadcast) + "?size=30")).stream().mapToLong(Long::longValue)
                     .min().orElseThrow() - 1;
             session.server.command("pool-reset");
 
-            Thread sending = daemon("chatload-reconnect-send", () -> {
+            List<StompConnection> previous = List.copyOf(session.connections);
+            long startedAt = System.currentTimeMillis();
+            long start = System.nanoTime();
+            previous.forEach(StompConnection::close);
+            Thread sending = workers.start("chatload-reconnect-send", () -> {
                 while (!finished.get()) {
                     sender.chat(broadcast, LoadRun.body(UUID.randomUUID(), "[r]"), nanos -> { });
                     Thread.sleep(1_500); // 전송 제한에 걸리지 않는 간격
                 }
             });
-            List<StompConnection> previous = List.copyOf(session.connections);
-            long startedAt = System.currentTimeMillis();
-            long start = System.nanoTime();
-            previous.forEach(StompConnection::close);
-            sending.start();
             for (int i = 0; i < CLIENTS; i++) {
                 int index = i;
                 clients[i] = new Client();
                 clients[i].result = new ReconnectPlan.Client(0, -1, -1, index < MEMBERS ? false : null);
-                daemon("chatload-reconnect-" + i, () -> client(session, index, broadcast, topic, after, start)).start();
+                workers.start("chatload-reconnect-" + i, () -> client(session, index, broadcast, topic, after, start));
             }
             boolean all = settled.await(LIMIT_SECONDS, TimeUnit.SECONDS);
             finished.set(true);
             sending.join(5_000);
 
             Report report = new Report();
+            report.require(!sending.isAlive(), "복구 중 전송이 끝나지 않음");
             report.require(all, "제한 시간 안에 결과가 정해지지 않은 연결 " + settled.getCount() + "개");
             summarize(report);
             resources(report, session, startedAt, directory);
-            verify(report, session, sender, broadcast, topic, after);
-            for (Client client : clients) {
-                if (client.connection != null) {
-                    client.connection.close();
-                }
-            }
-            sender.close();
+            verify(report, session, broadcast, topic, after);
+            long left = workers.stop();
+            report.require(left == 0, "정리되지 않은 작업 스레드 " + left + "개");
             return report;
+        }
+    }
+
+    private void closeConnections() {
+        for (Client client : clients) {
+            StompConnection connection = client == null ? null : client.connection;
+            if (connection != null) {
+                connection.close();
+            }
+        }
+        if (sender != null) {
+            sender.close();
         }
     }
 
@@ -124,10 +136,10 @@ final class ReconnectRun implements StompConnection.Listener {
                 stage[0] = "SUBSCRIBE";
                 subscribe(connection, topic, confirmed);
                 long receipt = (System.nanoTime() - start) / 1_000;
-                Set<Long> history = recover(session, broadcast, after);
-                client.history = history;
+                HistoryRecovery.Recovered history = recover(session, broadcast, after);
+                client.history = history == null ? null : history.messageIds();
                 client.result = new ReconnectPlan.Client(attempts, receipt,
-                        history == null ? -1 : (System.nanoTime() - start) / 1_000, member ? confirmed : null);
+                        history == null ? -1 : (history.finishedNanos() - start) / 1_000, member ? confirmed : null);
                 if (!reported) {
                     reported = true;
                     settled.countDown();
@@ -160,16 +172,24 @@ final class ReconnectRun implements StompConnection.Listener {
         }
     }
 
-    /** 실패하면 화면처럼 읽기 전용으로 연결한다(FE-D165 (4)). 연결 실패로 세지 않고 따로 적는다. */
-    private boolean confirm(LoadSession session, int member) {
+    /** 실패를 단계 이름으로 세고 {@code otherwise}를 돌려준다. 중단은 실패로 세지 않고 그대로 던져 스레드를 끝낸다. */
+    <T> T orRecord(String stage, T otherwise, Callable<T> step) throws InterruptedException {
         try {
+            return step.call();
+        } catch (InterruptedException stopped) {
+            throw stopped;
+        } catch (Exception failed) {
+            failures.computeIfAbsent(ReconnectPlan.failure(stage, failed), key -> new LongAdder()).increment();
+            return otherwise;
+        }
+    }
+
+    /** 실패하면 화면처럼 읽기 전용으로 연결한다(FE-D165 (4)). 연결 실패로 세지 않고 따로 적는다. */
+    private boolean confirm(LoadSession session, int member) throws InterruptedException {
+        return orRecord("회원 확인(시도마다 셈)", false, () -> {
             session.get("/api/v1/members/me", member);
             return true;
-        } catch (Exception failed) {
-            failures.computeIfAbsent(ReconnectPlan.failure("회원 확인(시도마다 셈)", failed), key -> new LongAdder())
-                    .increment();
-            return false;
-        }
+        });
     }
 
     private static void subscribe(StompConnection connection, String topic, boolean member) throws Exception {
@@ -179,26 +199,24 @@ final class ReconnectRun implements StompConnection.Listener {
         connection.subscribeAsync("t", topic, nanos -> { }).get(RECEIPT_MILLIS, TimeUnit.MILLISECONDS);
     }
 
-    private Set<Long> recover(LoadSession session, long broadcast, long after) {
-        try {
-            return history(session, broadcast, after);
-        } catch (Exception failed) {
-            failures.computeIfAbsent(ReconnectPlan.failure("기록 복구", failed), key -> new LongAdder()).increment();
-            return null;
-        }
+    private HistoryRecovery.Recovered recover(LoadSession session, long broadcast, long after)
+            throws InterruptedException {
+        return orRecord("기록 복구", null, () -> HistoryRecovery.recover((cursor, limit) ->
+                session.getWithin(page(broadcast, cursor), limit), after, System::nanoTime));
     }
 
+    /** 서버에 저장된 전체. 화면의 복구가 아니라 대조 기준이므로 한도를 두지 않는다. */
     private static Set<Long> history(LoadSession session, long broadcast, long after) throws Exception {
         Set<Long> found = new HashSet<>();
         long cursor = after;
         while (true) {
-            String body = session.get(path(broadcast) + "?size=100&after=" + cursor);
-            found.addAll(ids(body, MESSAGE_ID));
-            Matcher next = NEXT.matcher(body);
-            if (!next.find()) {
+            String body = session.get(page(broadcast, cursor));
+            found.addAll(HistoryRecovery.ids(body));
+            OptionalLong next = HistoryRecovery.next(body);
+            if (next.isEmpty()) {
                 return found;
             }
-            cursor = Long.parseLong(next.group(1));
+            cursor = next.getAsLong();
         }
     }
 
@@ -238,8 +256,7 @@ final class ReconnectRun implements StompConnection.Listener {
         }
     }
 
-    private void verify(Report report, LoadSession session, StompConnection sender, long broadcast, String topic,
-                        long after) throws Exception {
+    private void verify(Report report, LoadSession session, long broadcast, String topic, long after) throws Exception {
         for (int i = 0; i < 3; i++) { // 모두 복구한 뒤의 메시지
             Thread.sleep(1_500);
             sender.chat(broadcast, LoadRun.body(UUID.randomUUID(), "[r]"), nanos -> { });
@@ -290,41 +307,18 @@ final class ReconnectRun implements StompConnection.Listener {
         report.require(actual == expected, name + " " + actual + "개(실제 연결 " + expected + "개)");
     }
 
+    private static String page(long broadcast, long after) {
+        return path(broadcast) + "?size=100&after=" + after;
+    }
+
     private static String path(long broadcast) {
         return "/api/v1/broadcasts/" + broadcast + "/chats";
-    }
-
-    private static List<Long> ids(CharSequence text, Pattern pattern) {
-        List<Long> found = new ArrayList<>();
-        Matcher id = pattern.matcher(text);
-        while (id.find()) {
-            found.add(Long.parseLong(id.group(1)));
-        }
-        return found;
-    }
-
-    private interface Task {
-        void run() throws Exception;
-    }
-
-    private static Thread daemon(String name, Task task) {
-        Thread thread = new Thread(null, () -> {
-            try {
-                task.run();
-            } catch (InterruptedException stopped) {
-                Thread.currentThread().interrupt();
-            } catch (Exception failed) {
-                throw new IllegalStateException(failed);
-            }
-        }, name, 256 * 1024);
-        thread.setDaemon(true);
-        return thread;
     }
 
     @Override
     public void message(StompConnection connection, CharSequence frame, long nanos) {
         received.computeIfAbsent(connection, key -> Collections.synchronizedList(new ArrayList<>()))
-                .addAll(ids(frame, MESSAGE_ID));
+                .addAll(HistoryRecovery.ids(frame));
     }
 
     @Override

@@ -20,13 +20,14 @@ final class SendTrace {
     private static final int INSERT = 4;
     private static final int NICKNAME = 5;
 
-    /** 마이크로초. 시작은 서버의 단조 시각이라 같은 서버의 행끼리만 비교한다. 거치지 않은 단계는 -1이다. */
+    /** 마이크로초. 시작은 서버의 단조 시각이라 같은 서버의 행끼리만 비교한다. 거치지 않은 단계는 -1이다. {@code failedLock}은 얻지 못한 잠금 호출의 시간이다. */
     record Row(String id, String result, long startMicros, long totalMicros, long connectionMicros, long transactionMicros,
                long firstLockMicros, long relockMicros, long lockHeldMicros, long idempotencyMicros,
-               long broadcastMicros, long insertMicros, long commitMicros, long nicknameMicros, int statements) {
+               long broadcastMicros, long insertMicros, long commitMicros, long nicknameMicros, long failedLockMicros,
+               int statements) {
 
         static final String HEADER = "id,result,startUs,totalUs,connectionUs,transactionUs,firstLockUs,relockUs,lockHeldUs,"
-                + "idempotencyUs,broadcastUs,insertUs,commitUs,nicknameUs,statements";
+                + "idempotencyUs,broadcastUs,insertUs,commitUs,nicknameUs,failedLockUs,statements";
 
         String csv() {
             return String.join(",", id, result, String.valueOf(startMicros),
@@ -34,14 +35,14 @@ final class SendTrace {
                     String.valueOf(transactionMicros), String.valueOf(firstLockMicros), String.valueOf(relockMicros),
                     String.valueOf(lockHeldMicros), String.valueOf(idempotencyMicros), String.valueOf(broadcastMicros),
                     String.valueOf(insertMicros), String.valueOf(commitMicros), String.valueOf(nicknameMicros),
-                    String.valueOf(statements));
+                    String.valueOf(failedLockMicros), String.valueOf(statements));
         }
 
         static Row parse(String line) {
             String[] text = line.split(",");
             long[] v = Arrays.stream(text, 2, text.length).mapToLong(Long::parseLong).toArray();
             return new Row(text[0], text[1], v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10],
-                    v[11], (int) v[12]);
+                    v[11], v[12], (int) v[13]);
         }
 
         /** 처리 구간이 겹쳤는지(끝과 시작이 같으면 겹치지 않은 것이다). */
@@ -57,6 +58,7 @@ final class SendTrace {
     private long connection = -1;
     private long firstSql = -1;
     private long locked = -1;
+    private long failedLock = -1;
     private long commit = -1;
     private long ended = -1;
     private int statements;
@@ -73,14 +75,17 @@ final class SendTrace {
         }
     }
 
-    void sql(String statement, long from, long to) {
+    /** 실패한 실행도 SQL 수와 시간에 넣는다. 잠금은 성공했을 때만 얻은 것으로 적는다. */
+    void sql(String statement, long from, long to, boolean succeeded) {
         statements++;
         if (firstSql < 0) {
             firstSql = from;
         }
         String sql = statement.toLowerCase();
         if (sql.contains("pg_advisory_xact_lock")) {
-            if (locked < 0) {
+            if (!succeeded) {
+                failedLock = to - from;
+            } else if (locked < 0) {
                 locked = to;
                 steps[FIRST_LOCK] = to - from;
             } else {
@@ -99,7 +104,7 @@ final class SendTrace {
 
     /** 저장 트랜잭션의 커밋·롤백. 뒤에 오는 읽기 전용 트랜잭션의 것은 적지 않는다. */
     void transactionEnd(long from, long to) {
-        if (locked >= 0 && ended < 0) {
+        if ((locked >= 0 || failedLock >= 0) && ended < 0) {
             commit = to - from;
             ended = to;
         }
@@ -107,9 +112,9 @@ final class SendTrace {
 
     Row end(String result, long now) {
         return new Row(id, result, start / 1_000, micros(now - start), micros(connection), ended < 0 ? -1 : micros(ended - firstSql),
-                micros(steps[FIRST_LOCK]), micros(steps[RELOCK]), ended < 0 ? -1 : micros(ended - locked),
+                micros(steps[FIRST_LOCK]), micros(steps[RELOCK]), ended < 0 || locked < 0 ? -1 : micros(ended - locked),
                 micros(steps[IDEMPOTENCY]), micros(steps[BROADCAST]), micros(steps[INSERT]), micros(commit),
-                micros(steps[NICKNAME]), statements);
+                micros(steps[NICKNAME]), micros(failedLock), statements);
     }
 
     private static long micros(long nanos) {

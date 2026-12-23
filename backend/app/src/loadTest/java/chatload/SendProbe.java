@@ -33,11 +33,11 @@ final class SendProbe implements BeanPostProcessor {
 
     static final String OPTION = "--chatload.probe=true";
     static final ThreadLocal<SendTrace> CURRENT = new ThreadLocal<>();
-    private static final String PRESENCE_THREAD = "chat-presence";
+    static final String PRESENCE_THREAD = "chat-presence";
 
     private static final Queue<SendTrace.Row> ROWS = new ConcurrentLinkedQueue<>();
     private static final LongAdder ACQUIRE_TIMEOUTS = new LongAdder();
-    private static final Refresh REFRESH = new Refresh();
+    static final Refresh REFRESH = new Refresh();
     private static volatile LongestSpan pending = new LongestSpan();
 
     static long acquireTimeouts() {
@@ -55,13 +55,17 @@ final class SendProbe implements BeanPostProcessor {
         }
         if (bean instanceof ChatPresenceStore) {
             return proxy(ChatPresenceStore.class, (method, arguments) -> {
+                if (!method.getName().equals("replace")) {
+                    return method.invoke(bean, arguments);
+                }
                 long start = System.nanoTime();
                 try {
-                    return method.invoke(bean, arguments);
-                } finally {
-                    if (method.getName().equals("replace")) {
-                        REFRESH.written(start, System.nanoTime());
-                    }
+                    Object value = method.invoke(bean, arguments);
+                    REFRESH.written(start, System.nanoTime());
+                    return value;
+                } catch (InvocationTargetException failure) {
+                    REFRESH.failed(start);
+                    throw failure;
                 }
             });
         }
@@ -156,15 +160,18 @@ final class SendProbe implements BeanPostProcessor {
                 return method.invoke(statement, arguments);
             }
             long start = System.nanoTime();
+            boolean succeeded = false;
             try {
-                return method.invoke(statement, arguments);
+                Object value = method.invoke(statement, arguments);
+                succeeded = true;
+                return value;
             } finally {
                 long end = System.nanoTime();
                 SendTrace trace = CURRENT.get();
                 if (trace != null) {
-                    trace.sql(sql, start, end);
+                    trace.sql(sql, start, end, succeeded);
                 } else if (Thread.currentThread().getName().equals(PRESENCE_THREAD)) {
-                    REFRESH.queried(start, end);
+                    REFRESH.queried(start, end, succeeded);
                 }
             }
         });
@@ -191,7 +198,7 @@ final class SendProbe implements BeanPostProcessor {
     // ---- 접속자 수 전체 갱신 ----
 
     /** 전용 스레드가 한 전체 갱신: 첫 방송 확인부터 마지막 기록 쓰기까지. 신호를 합치려고 기다리는 시간은 들어가지 않는다. */
-    private static final class Refresh {
+    static final class Refresh {
 
         private long first;
         private long last;
@@ -199,6 +206,8 @@ final class SendProbe implements BeanPostProcessor {
         private long storeNanos;
         private int statements;
         private int written;
+        private int failed;
+        private int failedStatements;
 
         synchronized void reset() {
             first = 0;
@@ -207,12 +216,15 @@ final class SendProbe implements BeanPostProcessor {
             storeNanos = 0;
             statements = 0;
             written = 0;
+            failed = 0;
+            failedStatements = 0;
         }
 
-        synchronized void queried(long from, long to) {
+        synchronized void queried(long from, long to, boolean succeeded) {
             begin(from);
             sqlNanos += to - from;
             statements++;
+            failedStatements += succeeded ? 0 : 1;
         }
 
         synchronized void written(long from, long to) {
@@ -223,20 +235,30 @@ final class SendProbe implements BeanPostProcessor {
             notifyAll();
         }
 
+        /** 실패한 쓰기는 완료 수·저장소 시간·끝 시각에 넣지 않는다. */
+        synchronized void failed(long from) {
+            begin(from);
+            failed++;
+            notifyAll();
+        }
+
         private void begin(long from) {
             if (first == 0) {
                 first = from;
             }
         }
 
-        /** "전체µs SQL수 SQLµs 쓴 방송 수 저장소µs". 25초 안에 다 쓰지 못하면 그때까지의 값이고 쓴 방송 수가 모자란다. */
-        synchronized String await(int broadcasts) throws InterruptedException {
+        /**
+         * 쓰기가 실패하면 서버는 그 갱신을 멈추므로 바로 돌아오고, 25초 안에 다 쓰지 못해도 그때까지의 값을 준다. 두 경우 모두 쓴 방송 수가
+         * 모자란다.
+         */
+        synchronized RefreshResult await(int broadcasts) throws InterruptedException {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25);
-            while (written < broadcasts && System.nanoTime() < deadline) {
+            while (written < broadcasts && failed == 0 && System.nanoTime() < deadline) {
                 wait(100);
             }
-            return (last - first) / 1_000 + " " + statements + " " + sqlNanos / 1_000 + " " + written + " "
-                    + storeNanos / 1_000;
+            return new RefreshResult(Math.max(0, last - first) / 1_000, statements, failedStatements, sqlNanos / 1_000,
+                    written, failed, storeNanos / 1_000);
         }
     }
 
@@ -270,7 +292,7 @@ final class SendProbe implements BeanPostProcessor {
             case "presence-refresh" -> {
                 REFRESH.reset();
                 context.getBean(ChatPresenceService.class).requestRefresh();
-                return REFRESH.await(Integer.parseInt(command[1]));
+                return REFRESH.await(Integer.parseInt(command[1])).text();
             }
             default -> {
                 return null;

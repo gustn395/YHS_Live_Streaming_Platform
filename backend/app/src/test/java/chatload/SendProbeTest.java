@@ -3,6 +3,7 @@ package chatload;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.yhs.livestreaming.chat.app.ChatPresenceStore;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -59,6 +60,74 @@ class SendProbeTest {
         assertThat(row.connectionMicros()).isNotNegative();
         assertThat(row.commitMicros()).isNotNegative();
         assertThat(calls).contains("setInt", "execute", "commit", "close");
+    }
+
+    @Test
+    void failedLockIsNotRecordedAsAcquired() throws Exception {
+        DataSource source = SendProbe.timed(stub(DataSource.class));
+        SendTrace trace = new SendTrace("id", System.nanoTime());
+        SendProbe.CURRENT.set(trace);
+        try (Connection db = source.getConnection()) {
+            PreparedStatement sql = db.prepareStatement("select pg_advisory_xact_lock(?, ?)");
+            failure = new SQLException("canceling statement due to lock timeout", "55P03");
+            assertThatThrownBy(sql::execute).isSameAs(failure);
+            failure = null;
+            db.rollback();
+        } finally {
+            SendProbe.CURRENT.remove();
+        }
+
+        SendTrace.Row row = trace.end("CHAT_SEND_BUSY", System.nanoTime());
+        assertThat(row.statements()).isEqualTo(1);
+        assertThat(row.failedLockMicros()).isNotNegative();
+        assertThat(row.lockHeldMicros()).isEqualTo(-1);
+    }
+
+    /** 서버는 방송 확인 SQL이 실패해도 기록을 쓰므로 따로 세야 한다. */
+    @Test
+    void failedPresenceQueryIsCountedApart() throws Exception {
+        DataSource source = SendProbe.timed(stub(DataSource.class));
+        SendProbe.REFRESH.reset();
+        Thread presence = new Thread(() -> {
+            try (Connection db = source.getConnection()) {
+                PreparedStatement sql = db.prepareStatement("select 1");
+                sql.execute();
+                failure = new SQLException("broken");
+                assertThatThrownBy(sql::execute).isSameAs(failure);
+                failure = null;
+            } catch (SQLException unexpected) {
+                throw new IllegalStateException(unexpected);
+            }
+        }, SendProbe.PRESENCE_THREAD);
+        presence.start();
+        presence.join();
+
+        RefreshResult result = SendProbe.REFRESH.await(0);
+        assertThat(result.statements()).isEqualTo(2);
+        assertThat(result.failedStatements()).isEqualTo(1);
+    }
+
+    /** 실패한 쓰기는 완료로 세지 않고 원래 예외를 그대로 던진다. */
+    @Test
+    void failedPresenceWriteIsCountedApart() throws Exception {
+        IllegalStateException broken = new IllegalStateException("redis");
+        ChatPresenceStore store = (ChatPresenceStore) new SendProbe().postProcessAfterInitialization(
+                Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {ChatPresenceStore.class},
+                        (proxy, method, args) -> {
+                            if (args[0].equals(2L)) {
+                                throw broken;
+                            }
+                            return null;
+                        }), "store");
+        SendProbe.REFRESH.reset();
+        store.replace(1, List.of());
+        assertThatThrownBy(() -> store.replace(2, List.of())).isSameAs(broken);
+
+        long start = System.nanoTime();
+        RefreshResult result = SendProbe.REFRESH.await(2);
+        assertThat(result.written()).isEqualTo(1);
+        assertThat(result.failedWrites()).isEqualTo(1);
+        assertThat(System.nanoTime() - start).as("실패하면 남은 시간을 기다리지 않는다").isLessThan(5_000_000_000L);
     }
 
     @Test

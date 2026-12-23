@@ -191,6 +191,21 @@ final class LoadSession implements AutoCloseable {
         return response.body();
     }
 
+    /** 본문까지 {@code limitNanos} 안에 받지 못하면 요청을 취소하고 TimeoutException을 던진다. */
+    String getWithin(String path, long limitNanos) throws Exception {
+        CompletableFuture<HttpResponse<String>> request = clients.get(0).sendAsync(HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + server.port() + path)).build(), HttpResponse.BodyHandlers.ofString());
+        try {
+            HttpResponse<String> response = request.get(limitNanos, TimeUnit.NANOSECONDS);
+            if (response.statusCode() != 200) {
+                throw new IllegalStateException(path + " 응답 " + response.statusCode());
+            }
+            return response.body();
+        } finally {
+            request.cancel(true); // 이미 끝났으면 아무 일도 하지 않는다
+        }
+    }
+
     String get(String path) throws Exception {
         HttpResponse<String> response = request(path, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) {

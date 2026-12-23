@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.function.ToLongFunction;
@@ -31,6 +32,44 @@ final class SendRun implements StompConnection.Listener {
     static final int RATE = 80;
     private static final int EXISTING_PER_BROADCAST = 5_000;
     private static final long SECOND = 1_000_000_000L;
+    private static final long WARMUP_LIMIT_MILLIS = 10_000;
+
+    record Tally(int missing, int duplicated, int unexpected) {
+    }
+
+    /** 메시지 x 연결의 수신 수를 받아야 할 연결과 맞춰 본다. */
+    static final class Receipts {
+
+        private final Shape shape;
+        private final int messages;
+        private final AtomicIntegerArray counts;
+
+        Receipts(Shape shape, int messages) {
+            this.shape = shape;
+            this.messages = messages;
+            counts = new AtomicIntegerArray(messages * CONNECTIONS);
+        }
+
+        void add(int message, int connection) {
+            counts.incrementAndGet(message * CONNECTIONS + connection);
+        }
+
+        Tally tally() {
+            int missing = 0;
+            int duplicated = 0;
+            int unexpected = 0;
+            for (int m = 0; m < messages; m++) {
+                for (int c = 0; c < CONNECTIONS; c++) {
+                    int count = counts.get(m * CONNECTIONS + c);
+                    boolean target = SendPlan.subscription(c, BROADCASTS) == SendPlan.target(shape, m, BROADCASTS);
+                    missing += target && count == 0 ? 1 : 0;
+                    duplicated += target && count > 1 ? 1 : 0;
+                    unexpected += !target && count > 0 ? 1 : 0;
+                }
+            }
+            return new Tally(missing, duplicated, unexpected);
+        }
+    }
 
     private final Shape shape;
     private final boolean probe;
@@ -38,10 +77,12 @@ final class SendRun implements StompConnection.Listener {
     private final int measure;
     private final int collect;
     private final AtomicLongArray sentAt;
-    /** 메시지 x 연결의 수신 수. */
-    private final AtomicIntegerArray received;
-    private final List<Long> latencies = Collections.synchronizedList(new ArrayList<>());
-    private final List<String> failures = Collections.synchronizedList(new ArrayList<>());
+    private final Receipts warmed;
+    final Receipts measured;
+    /** 수신 집계의 마감({@link System#nanoTime()}). 정하기 전에는 null이다. */
+    private volatile Long deadline;
+    final List<Long> latencies = Collections.synchronizedList(new ArrayList<>());
+    final List<String> failures = Collections.synchronizedList(new ArrayList<>());
 
     SendRun(Shape shape, boolean probe, int warmup, int measure, int collect) {
         this.shape = shape;
@@ -50,7 +91,8 @@ final class SendRun implements StompConnection.Listener {
         this.measure = measure;
         this.collect = collect;
         sentAt = new AtomicLongArray(RATE * measure);
-        received = new AtomicIntegerArray(RATE * measure * CONNECTIONS);
+        warmed = new Receipts(shape, RATE * warmup);
+        measured = new Receipts(shape, RATE * measure);
     }
 
     Report execute(LoadEnvironment environment, Path directory) throws Exception {
@@ -66,9 +108,17 @@ final class SendRun implements StompConnection.Listener {
                 connection.subscribeConfirmed("t",
                         "/topic/chat/" + broadcasts[SendPlan.subscription(connection.index, BROADCASTS)]);
             });
-            LoadSession.requireTokens(session.tokensExpireAt(), java.time.Instant.now(), warmup + measure + collect + 10L);
+            LoadSession.requireTokens(session.tokensExpireAt(), java.time.Instant.now(),
+                    warmup + measure + collect + 10L + WARMUP_LIMIT_MILLIS / 1_000);
             send(session, broadcasts, SendSchedule.create(RATE, warmup, CONNECTIONS, 1), true);
-            Thread.sleep(2_000); // 워밍업의 전달이 끝나고 전송 제한 창이 비기 시작할 시간
+            String unfinished = warmupProblem(probe ? () -> Long.parseLong(session.server.command("trace-count")) : null,
+                    WARMUP_LIMIT_MILLIS);
+            if (unfinished != null) {
+                Report aborted = new Report();
+                aborted.require(false, "워밍업이 끝나지 않아 본 측정을 하지 않음: " + unfinished);
+                return aborted;
+            }
+            Thread.sleep(2_000); // 전송 제한 창이 비기 시작할 시간. 워밍업의 완료는 위에서 확인했다
             if (probe) {
                 session.server.command("trace-reset");
                 session.server.command("pool-reset");
@@ -77,10 +127,8 @@ final class SendRun implements StompConnection.Listener {
             long postgres = environment.postgresCpuMicros();
             long wallStart = System.currentTimeMillis();
             UUID[] ids = send(session, broadcasts, SendSchedule.create(RATE, measure, CONNECTIONS, 2), false);
-            Thread.sleep(collect * 1_000L);
+            collect(session.connections);
             postgres = environment.postgresCpuMicros() - postgres;
-            session.connections.forEach(StompConnection::finishReceiving);
-
             Report report = new Report();
             judge(report, session, ids, stored(environment));
             resources(report, session, wallStart, postgres);
@@ -97,6 +145,39 @@ final class SendRun implements StompConnection.Listener {
         }
     }
 
+    /** 마감까지 기다린 뒤 처리 중인 콜백이 끝나면 돌아온다. 마감 뒤에 받은 것은 세지 않으므로 그 뒤로 집계가 바뀌지 않는다. */
+    void collect(List<StompConnection> connections) throws InterruptedException {
+        long end = System.nanoTime() + collect * SECOND;
+        deadline = end;
+        LoadRun.waitUntil(end + 1);
+        connections.forEach(StompConnection::finishReceiving);
+    }
+
+    /**
+     * 워밍업이 제대로 끝나지 않은 이유. 끝났으면 null이다. 모든 메시지가 구독자 모두에게 한 번씩 왔고, 계측하면({@code traced}가 null이 아니면)
+     * 서버의 처리 기록도 보낸 수만큼 남았어야 끝난 것이다.
+     */
+    String warmupProblem(Callable<Long> traced, long limitMillis) throws Exception {
+        long end = System.nanoTime() + limitMillis * 1_000_000;
+        long expected = (long) RATE * warmup;
+        while (true) {
+            Tally tally = warmed.tally();
+            boolean delivered = tally.missing() == 0;
+            long processed = delivered && traced != null ? traced.call() : expected;
+            boolean waiting = !delivered || processed != expected;
+            if (failures.isEmpty() && waiting && System.nanoTime() - end < 0) {
+                Thread.sleep(20);
+                continue;
+            }
+            if (failures.isEmpty() && !waiting && tally.duplicated() == 0 && tally.unexpected() == 0) {
+                return null;
+            }
+            return "전달 누락 " + tally.missing() + "건, 전달 중복 " + tally.duplicated() + "건, 다른 방송 구독자에게 전달 "
+                    + tally.unexpected() + "건, 서버 처리 기록 " + (delivered && traced != null ? processed + "건" : "확인 안 함")
+                    + "(전송 " + expected + "건), 오류 " + failures.stream().distinct().toList();
+        }
+    }
+
     private UUID[] send(LoadSession session, long[] broadcasts, List<SendSchedule.Send> schedule, boolean warm)
             throws InterruptedException {
         UUID[] ids = new UUID[schedule.size()];
@@ -104,7 +185,7 @@ final class SendRun implements StompConnection.Listener {
         for (int i = 0; i < schedule.size(); i++) {
             int message = i;
             ids[i] = UUID.randomUUID();
-            String body = LoadRun.body(ids[i], warm ? "[w]" : "[m-" + i + "]");
+            String body = LoadRun.body(ids[i], (warm ? "[w-" : "[m-") + i + "]");
             LoadRun.waitUntil(start + schedule.get(i).offsetNanos());
             session.connections.get(schedule.get(i).sender()).chat(broadcasts[SendPlan.target(shape, i, BROADCASTS)],
                     body, nanos -> {
@@ -118,6 +199,9 @@ final class SendRun implements StompConnection.Listener {
 
     @Override
     public void message(StompConnection connection, CharSequence frame, long nanos) {
+        if (closed(nanos)) {
+            return;
+        }
         int content = LoadRun.indexOf(frame, LoadRun.CONTENT, 0);
         if (content < 0) {
             failures.add(frame.toString().lines().reduce((head, last) -> last).orElse("")
@@ -125,17 +209,25 @@ final class SendRun implements StompConnection.Listener {
             return;
         }
         int marker = content + LoadRun.CONTENT.length();
+        int message = (int) LoadRun.number(frame, marker + "[m-".length());
         if (frame.charAt(marker + 1) == 'w') {
+            warmed.add(message, connection.index);
             return;
         }
-        int message = (int) LoadRun.number(frame, marker + "[m-".length());
-        received.incrementAndGet(message * CONNECTIONS + connection.index);
+        measured.add(message, connection.index);
         latencies.add((nanos - sentAt.get(message)) / 1_000);
     }
 
     @Override
     public void failure(StompConnection connection, boolean disconnected, String detail) {
-        failures.add((disconnected ? "끊김 " : "ERROR ") + detail);
+        if (!closed(System.nanoTime())) {
+            failures.add((disconnected ? "끊김 " : "ERROR ") + detail);
+        }
+    }
+
+    private boolean closed(long nanos) {
+        Long end = deadline;
+        return end != null && nanos - end > 0;
     }
 
     private static Map<UUID, Integer> stored(LoadEnvironment environment) throws Exception {
@@ -151,19 +243,10 @@ final class SendRun implements StompConnection.Listener {
 
     private void judge(Report report, LoadSession session, UUID[] ids, Map<UUID, Integer> stored) {
         int missingRows = 0;
-        int missing = 0;
-        int duplicated = 0;
-        int unexpected = 0;
         for (int m = 0; m < ids.length; m++) {
             missingRows += stored.containsKey(ids[m]) ? 0 : 1;
-            for (int c = 0; c < CONNECTIONS; c++) {
-                int count = received.get(m * CONNECTIONS + c);
-                boolean target = SendPlan.subscription(c, BROADCASTS) == SendPlan.target(shape, m, BROADCASTS);
-                missing += target && count == 0 ? 1 : 0;
-                duplicated += target && count > 1 ? 1 : 0;
-                unexpected += !target && count > 0 ? 1 : 0;
-            }
         }
+        Tally tally = measured.tally();
         List<SendSchedule.Send> actual = new ArrayList<>();
         int[] perSender = new int[CONNECTIONS];
         for (int m = 0; m < ids.length; m++) {
@@ -188,9 +271,9 @@ final class SendRun implements StompConnection.Listener {
         report.require(actual.size() / Math.max(1e-9, (last - first) / 1e9) >= RATE * 0.99, "처리량이 목표의 99% 미만");
         report.require(missingRows == 0, "저장 누락 " + missingRows + "건");
         report.require(stored.values().stream().allMatch(count -> count == 1), "저장 중복");
-        report.require(missing == 0, "전달 누락 " + missing + "건");
-        report.require(duplicated == 0, "전달 중복 " + duplicated + "건");
-        report.require(unexpected == 0, "다른 방송 구독자에게 전달 " + unexpected + "건");
+        report.require(tally.missing() == 0, "전달 누락 " + tally.missing() + "건");
+        report.require(tally.duplicated() == 0, "전달 중복 " + tally.duplicated() + "건");
+        report.require(tally.unexpected() == 0, "다른 방송 구독자에게 전달 " + tally.unexpected() + "건");
         failures.stream().collect(Collectors.groupingBy(f -> f, TreeMap::new, Collectors.counting()))
                 .forEach((detail, count) -> report.problems().add(count + "건 " + detail));
     }
@@ -212,6 +295,7 @@ final class SendRun implements StompConnection.Listener {
         steps.put("connection_wait", Row::connectionMicros);
         steps.put("transaction", Row::transactionMicros);
         steps.put("first_lock_call", Row::firstLockMicros);
+        steps.put("failed_lock_call", Row::failedLockMicros);
         steps.put("relock_call", Row::relockMicros);
         steps.put("lock_held", Row::lockHeldMicros);
         steps.put("idempotency", Row::idempotencyMicros);

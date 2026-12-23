@@ -25,7 +25,11 @@ final class SubscribeRun implements StompConnection.Listener {
     private static final int CONNECTIONS = 1_000;
     private static final int TIMEOUT_SECONDS = 15;
 
-    private final List<Integer> probed = Collections.synchronizedList(new ArrayList<>());
+    /** 확인용 메시지 하나와 그것을 받아야 할 현재 연결. 받은 연결 번호를 확인마다 따로 모아 이전 확인의 늦은 콜백이 섞이지 않는다. */
+    private record Probe(String marker, List<StompConnection> connections, List<Integer> received) {
+    }
+
+    private volatile Probe probe = new Probe("", List.of(), List.of());
     private final List<String> failures = Collections.synchronizedList(new ArrayList<>());
 
     Report execute(LoadEnvironment environment, Path directory) throws Exception {
@@ -99,6 +103,17 @@ final class SubscribeRun implements StompConnection.Listener {
         report.percentiles("reconnect_to_receipt", List.copyOf(restored));
     }
 
+    List<Integer> probed() {
+        return List.copyOf(probe.received());
+    }
+
+    /** 확인용 메시지 한 번을 시작한다. 그 뒤의 수신만 {@link #probed()}에 남는다. */
+    String beginProbe(List<StompConnection> connections) {
+        String marker = "[p-" + UUID.randomUUID() + "]";
+        probe = new Probe(marker, List.copyOf(connections), Collections.synchronizedList(new ArrayList<>()));
+        return marker;
+    }
+
     private void verify(Report report, LoadSession session, String name, long broadcast, String topic)
             throws Exception {
         String[] pool = session.server.command("pool").split(" ");
@@ -108,21 +123,26 @@ final class SubscribeRun implements StompConnection.Listener {
         long registered = session.server.command("registered " + topic).split(" ").length;
         report.add(name + "_registered", registered);
         report.require(registered == CONNECTIONS, name + ": 브로커 등록 " + registered + "개");
-        probed.clear();
-        session.connections.get(0).chat(broadcast, LoadRun.body(UUID.randomUUID(), "[p]"), nanos -> { });
-        for (int i = 0; i < 100 && probed.size() < CONNECTIONS; i++) {
+        String marker = beginProbe(session.connections);
+        session.connections.get(0).chat(broadcast, LoadRun.body(UUID.randomUUID(), marker), nanos -> { });
+        for (int i = 0; i < 100 && probed().size() < CONNECTIONS; i++) {
             Thread.sleep(50);
         }
         Thread.sleep(300);
-        long distinct = List.copyOf(probed).stream().distinct().count();
-        report.add(name + "_probe_received", probed.size());
-        report.require(distinct == CONNECTIONS && probed.size() == CONNECTIONS,
-                name + ": 확인용 메시지 수신 " + probed.size() + "건(연결 " + distinct + "개)");
+        List<Integer> received = probed();
+        long distinct = received.stream().distinct().count();
+        report.add(name + "_probe_received", received.size());
+        report.require(distinct == CONNECTIONS && received.size() == CONNECTIONS,
+                name + ": 확인용 메시지 수신 " + received.size() + "건(연결 " + distinct + "개)");
     }
 
     @Override
     public void message(StompConnection connection, CharSequence frame, long nanos) {
-        probed.add(connection.index);
+        Probe current = probe;
+        if (connection.index < current.connections().size() && current.connections().get(connection.index) == connection
+                && LoadRun.indexOf(frame, LoadRun.CONTENT + current.marker(), 0) >= 0) {
+            current.received().add(connection.index);
+        }
     }
 
     @Override
