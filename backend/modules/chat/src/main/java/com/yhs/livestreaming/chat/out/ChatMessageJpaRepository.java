@@ -42,21 +42,38 @@ interface ChatMessageJpaRepository extends JpaRepository<ChatMessage, Long> {
             + " and m.deletedAt is null")
     int markDeleted(@Param("broadcastId") long broadcastId, @Param("id") long id, @Param("deletedAt") Instant deletedAt);
 
-    /** 최신 페이지(CH-D012). 논리 삭제·만료 제외를 DB가 거른 뒤 limit을 적용한다. 인덱스 (broadcast_id, id)를 쓴다. */
-    @Query("select m from ChatMessage m where m.broadcastId = :broadcastId and m.deletedAt is null"
-            + " and m.createdAt > :cutoff order by m.id desc")
+    /**
+     * 최신 페이지(CH-D012). 논리 삭제·만료 제외를 DB가 거른 뒤 limit을 적용한다.
+     *
+     * <p>방송 조건을 {@code between :broadcastId and :broadcastId}로 쓰고 방송 ID로도 정렬하는 이유(CH-D069): 결과와 순서는
+     * {@code broadcastId = :broadcastId order by id}와 같지만, 등호로 쓰면 PostgreSQL이 값이 하나뿐인 방송 ID를 정렬에서 지운다. 그러면
+     * 기본 키를 끝에서부터 훑으며 다른 방송의 메시지를 모두 거르는 계획을 고를 수 있어, 조용해진 방송이 느려진다. 범위로 쓰면 정렬이
+     * (broadcast_id, id)로 남아 같은 순서의 인덱스가 유리해진다. 계획을 강제하지는 않는다. {@code before} 조회도 같다. 등호로 "정리"하지 않는다.
+     */
+    @Query("select m from ChatMessage m where m.broadcastId between :broadcastId and :broadcastId"
+            + " and m.deletedAt is null"
+            + " and m.createdAt > :cutoff order by m.broadcastId desc, m.id desc")
     List<ChatMessage> findLatestVisible(@Param("broadcastId") long broadcastId, @Param("cutoff") Instant cutoff,
                                         Limit limit);
 
     /** {@code before}보다 작은 ID의 페이지(CH-D012). null 파라미터 타입 추론을 피하려고 최신 페이지와 메서드를 나눈다. */
-    @Query("select m from ChatMessage m where m.broadcastId = :broadcastId and m.id < :before and m.deletedAt is null"
-            + " and m.createdAt > :cutoff order by m.id desc")
+    @Query("select m from ChatMessage m where m.broadcastId between :broadcastId and :broadcastId"
+            + " and m.id < :before and m.deletedAt is null"
+            + " and m.createdAt > :cutoff order by m.broadcastId desc, m.id desc")
     List<ChatMessage> findVisibleBefore(@Param("broadcastId") long broadcastId, @Param("before") long before,
                                         @Param("cutoff") Instant cutoff, Limit limit);
 
-    /** {@code after}보다 큰 ID의 페이지를 오름차순으로(CH-D040). 제외 조건과 인덱스는 위와 같다. */
-    @Query("select m from ChatMessage m where m.broadcastId = :broadcastId and m.id > :after and m.deletedAt is null"
-            + " and m.createdAt > :cutoff order by m.id asc")
+    /**
+     * {@code after}보다 큰 ID의 페이지를 오름차순으로(CH-D040). 제외 조건은 위와 같다.
+     *
+     * <p>방송 조건과 커서를 행 비교 하나로 묶는 이유(CH-D069, RF-D030 (2)): 결과와 순서는 {@code broadcastId = :broadcastId and id > :after}와
+     * 같다(두 열은 NOT NULL, 두 값은 {@code long}). 등호로 쓰면 조용해진 방송에서 다른 방송의 메시지를 모두 거르는 계획이 나온다(위 설명).
+     * {@code between}과 {@code id > :after}로 쓰면 통계가 낡고 커서가 멀 때, 커서 뒤 모든 방송의 메시지를 기본 키로 읽고 정렬한 뒤에야 limit을
+     * 적용하는 계획이 나온다. 행 비교는 (broadcast_id, id) 인덱스에서 바로 시작점이 된다. 행 비교는 JPA 표준이 아닌 Hibernate 문법이다.
+     */
+    @Query("select m from ChatMessage m where m.broadcastId <= :broadcastId"
+            + " and (m.broadcastId, m.id) > (:broadcastId, :after) and m.deletedAt is null"
+            + " and m.createdAt > :cutoff order by m.broadcastId asc, m.id asc")
     List<ChatMessage> findVisibleAfter(@Param("broadcastId") long broadcastId, @Param("after") long after,
                                        @Param("cutoff") Instant cutoff, Limit limit);
 

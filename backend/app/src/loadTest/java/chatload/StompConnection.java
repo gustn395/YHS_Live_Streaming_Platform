@@ -52,18 +52,26 @@ final class StompConnection implements WebSocket.Listener {
     /** 연결하고 CONNECTED를 받을 때까지 기다린다. {@code accessCookie}가 null이면 비로그인이다. */
     static StompConnection open(HttpClient http, int port, int index, String csrf, String accessCookie,
                                 String clientIp, Listener listener) throws Exception {
+        return open(http, port, index, csrf, accessCookie, clientIp, listener, WAIT.toMillis(), () -> { });
+    }
+
+    /** WebSocket 연결부터 CONNECTED까지 합쳐 {@code limitMillis}를 넘기지 않는다. WebSocket이 열리면 {@code upgraded}를 부른다. */
+    static StompConnection open(HttpClient http, int port, int index, String csrf, String accessCookie, String clientIp,
+                                Listener listener, long limitMillis, Runnable upgraded) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(limitMillis);
         StompConnection connection = new StompConnection(index, listener);
-        CompletableFuture<WebSocket> handshake = http.newWebSocketBuilder().connectTimeout(WAIT)
+        CompletableFuture<WebSocket> handshake = http.newWebSocketBuilder().connectTimeout(Duration.ofMillis(limitMillis))
                 .header("Origin", LoadEnvironment.ORIGIN)
                 .header("Cookie", "XSRF-TOKEN=" + csrf + (accessCookie == null ? "" : "; " + accessCookie))
                 .header("X-Forwarded-For", clientIp)
                 .header(INDEX_HEADER, String.valueOf(index))
                 .buildAsync(URI.create("ws://127.0.0.1:" + port + "/ws/chat"), connection);
         try {
-            connection.socket = handshake.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+            connection.socket = handshake.get(limitMillis, TimeUnit.MILLISECONDS);
+            upgraded.run();
             connection.send("CONNECT\naccept-version:1.2\nhost:localhost\nheart-beat:10000,10000\nX-XSRF-TOKEN:" + csrf
                     + "\n\n\0");
-            connection.connected.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+            connection.connected.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             return connection;
         } catch (Exception failed) { // 호출자는 이 연결을 받지 못하므로 여기서 닫는다. 업그레이드가 뒤늦게 끝나도 닫는다
             connection.closing = true;
@@ -74,6 +82,14 @@ final class StompConnection implements WebSocket.Listener {
 
     /** 구독하고 등록 확인(RECEIPT, CH-D041)을 기다린다. */
     void subscribeConfirmed(String id, String destination) throws Exception {
+        subscribeAsync(id, destination, nanos -> { }).get(WAIT.toSeconds(), TimeUnit.SECONDS);
+    }
+
+    /**
+     * 구독을 보내고 바로 돌아온다. RECEIPT가 오면 끝나고, 연결이 끊기면 예외로 끝난다. SUBSCRIBE를 보낸 것만으로는 끝나지 않는다.
+     * {@code started}에는 프레임을 실제로 보내기 시작한 시각을 준다.
+     */
+    CompletableFuture<Void> subscribeAsync(String id, String destination, LongConsumer started) {
         CompletableFuture<Void> confirmed = new CompletableFuture<>();
         synchronized (receiving) {
             receipt = confirmed;
@@ -81,8 +97,8 @@ final class StompConnection implements WebSocket.Listener {
                 confirmed.completeExceptionally(new IllegalStateException("이미 끊긴 연결이다"));
             }
         }
-        send("SUBSCRIBE\nid:" + id + "\ndestination:" + destination + "\nreceipt:" + id + "\n\n\0");
-        confirmed.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        send("SUBSCRIBE\nid:" + id + "\ndestination:" + destination + "\nreceipt:" + id + "\n\n\0", started);
+        return confirmed;
     }
 
     void subscribe(String id, String destination) {

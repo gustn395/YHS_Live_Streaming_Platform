@@ -1894,4 +1894,113 @@ describe('댓글 영역 (FE-T111)', () => {
     expect(await screen.findByText('방송 5 댓글 2쪽')).toBeInTheDocument();
     expect(commentCalls).toEqual(['5:0', '5:1']);
   });
+
+  // RF-D029 (9): 댓글은 STOMP를 쓰지 않으므로 채팅 연결과는 방송 상태로만 만난다. 로그인 회원이 댓글을 쓰는 중에 채팅 쪽 사건이 와도 서로 섞이지 않는지 본다
+  describe('채팅 사건과 댓글 쓰기 (FE-T111)', () => {
+    async function writingWithChat(detail: (n: number) => Response, respond: () => Response | Promise<Response>) {
+      onComments();
+      onDetail(detail);
+      const posts: unknown[] = [];
+      server.use(
+        http.get(ME, () => HttpResponse.json({ memberId: 7, email: 'a@b.co', nickname: '닉', role: 'USER' })),
+        http.post(COMMENTS, async ({ request }) => {
+          posts.push(await request.json());
+          return respond();
+        }),
+      );
+      const view = renderApp('/broadcasts/5', { initialize: async () => ({ authenticated: true, principal: { memberId: 7, role: 'USER' } }) });
+      const socket = await connectChat();
+      await view.user.type(await screen.findByRole('textbox', { name: C.createInput }), '쓰던 댓글');
+      expect(commentCalls).toEqual(['5:0']);
+      return { ...view, socket, posts };
+    }
+    const input = () => screen.getByRole('textbox', { name: C.createInput });
+    const receive = (socket: FakeWebSocket, type: string, data: object) =>
+      act(async () => {
+        const subscribe = socket.sent.find((frame) => frame.startsWith('SUBSCRIBE') && frame.includes('destination:/topic/chat/5'))!;
+        const id = /\nid:([^\n]+)/.exec(subscribe)![1]!;
+        socket.receive(
+          stompFrame(
+            'MESSAGE',
+            { subscription: id, 'message-id': 'n', destination: '/topic/chat/5' },
+            JSON.stringify({ type, data: { broadcastId: 5, occurredAt: at('10:06:01'), ...data } }),
+          ),
+        );
+      });
+
+    it('채팅 알림으로 ENDED가 돼도 댓글 목록과 쓰던 내용을 유지하고 등록할 수 있다', async () => {
+      const created = () => HttpResponse.json({ ...commentPage(5, 0).items[0], id: 99, authorId: 7, content: '쓰던 댓글' }, { status: 201 });
+      const { socket, posts, user } = await writingWithChat((n) => HttpResponse.json(body(5, n === 1 ? live : ended)), created);
+      await receive(socket, 'BROADCAST_STATUS_CHANGED', { status: 'ENDED' });
+      await advance(SPREAD_MS);
+      expect(await screen.findByText(T.statusChanged(T.status.ENDED))).toBeInTheDocument();
+      await waitFor(() => expect(socket.commands()).toContain('DISCONNECT'));
+
+      expect(screen.getByText('방송 5 댓글 1쪽')).toBeInTheDocument();
+      expect(input()).toHaveValue('쓰던 댓글');
+      expect(commentCalls).toEqual(['5:0']);
+      await user.click(screen.getByRole('button', { name: C.create }));
+      await waitFor(() => expect(posts).toEqual([{ content: '쓰던 댓글', expectedMemberId: 7 }]));
+      await waitFor(() => expect(input()).toHaveValue(''));
+      expect(screen.queryByText(T.notFound)).toBeNull();
+    });
+
+    it('댓글을 등록하는 중에 방송 삭제 알림이 오면 늦은 등록 응답이 화면을 되살리지 않는다', async () => {
+      const slow = deferred();
+      const { socket, posts, user } = await writingWithChat(() => HttpResponse.json(body(5, live)), () => slow.promise);
+      await user.click(screen.getByRole('button', { name: C.create }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      await receive(socket, 'BROADCAST_DELETED', {});
+      expect(screen.getByText(T.notFound)).toBeInTheDocument();
+      expect(section()).toBeNull();
+      const detailCalls = calls.length;
+
+      slow.resolve(HttpResponse.json({ ...commentPage(5, 0).items[0], id: 99, authorId: 7, content: '쓰던 댓글' }, { status: 201 }));
+      await settle();
+      await advance(20_000);
+      expect(screen.getByText(T.notFound)).toBeInTheDocument();
+      expect(section()).toBeNull();
+      expect(commentCalls).toEqual(['5:0']);
+      expect(calls).toHaveLength(detailCalls);
+    });
+
+    it('채팅이 끊겼다 다시 연결돼도 댓글을 다시 조회하지 않고 쓰던 내용을 유지한다', async () => {
+      const { socket } = await writingWithChat(() => HttpResponse.json(body(5, live)), serverError);
+      await act(async () => socket.serverClose(1006));
+      await advance(1_000);
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+      const next = FakeWebSocket.instances[1]!;
+      await act(async () => {
+        next.open();
+        next.receive(stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }));
+        next.confirmSubscription();
+      });
+      await settle();
+      expect(next.sent.filter((frame) => frame.startsWith('SUBSCRIBE') && frame.includes('destination:/topic/chat/5'))).toHaveLength(1);
+      expect(commentCalls).toEqual(['5:0']);
+      expect(input()).toHaveValue('쓰던 댓글');
+    });
+  });
+
+  it('StrictMode의 이중 실행에도 살아 있는 채팅 구독은 하나다', async () => {
+    onComments();
+    onDetail(() => HttpResponse.json(body(5, live)));
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/broadcasts/5'] });
+    render(
+      <StrictMode>
+        <AppProviders router={router} adapter={unavailableAuthAdapter} client={apiClient} />
+      </StrictMode>,
+    );
+    await screen.findByText('방송 5 댓글 1쪽');
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
+    await act(async () => {
+      for (const socket of FakeWebSocket.instances) {
+        socket.open();
+        socket.receive(stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }));
+      }
+    });
+    await settle();
+    const subscribed = FakeWebSocket.instances.filter((socket) => socket.commands().includes('SUBSCRIBE') && !socket.commands().includes('DISCONNECT'));
+    expect(subscribed).toHaveLength(1);
+  });
 });

@@ -74,6 +74,9 @@ public final class ServerMain {
             beans.registerBean("chatloadLockTimer", LockTimer.class, LockTimer::new);
             beans.registerBean("chatloadOverloadCounter", OverloadCounter.class, OverloadCounter::new);
             beans.registerBean("chatloadConnections", ConnectionIndex.class, ConnectionIndex::new);
+            if (Arrays.asList(args).contains(SendProbe.OPTION)) {
+                beans.registerBean("chatloadSendProbe", SendProbe.class, SendProbe::new);
+            }
         });
         List<String> options = new ArrayList<>(Arrays.asList(args).subList(2, args.length));
         options.addAll(List.of("--server.address=127.0.0.1", "--server.port=0",
@@ -122,8 +125,13 @@ public final class ServerMain {
                         context.getBean(ChatOutboundProperties.class).queueCapacity()));
                 case "limit-closes" -> reply(LIMIT_CLOSES.byConnection().entrySet().stream()
                         .map(closed -> closed.getKey() + "=" + closed.getValue()).collect(Collectors.joining(" ")));
+                case "sessions" -> reply(String.valueOf(context.getBean(WebSocketMessageBrokerStats.class)
+                        .getWebSocketSessionStats().getWebSocketSessions()));
                 case "registered" -> reply(registered(registry, command[1]));
-                default -> reply("unknown");
+                default -> {
+                    String answer = SendProbe.command(context, line);
+                    reply(answer == null ? "unknown" : answer);
+                }
             }
         }
         System.exit(0);

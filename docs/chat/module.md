@@ -277,6 +277,8 @@
   것만 반환한다. 계산은 `ChatRetentionProperties.expiryCutoff`에 있고 메시지 삭제도 쓴다. 만료 삭제도 같은 계산·같은 설정을 쓴다.
 - 이후 방향([CH-D040](decisions.md#1-확정-결정)): `ChatHistoryService.findHistoryAfter`가 정렬·커서 방향만 다르고 나머지 처리(상태 판정·만료·size+1·닉네임)를
   `findHistory`와 같이 쓴다. 스키마·인덱스 변경은 없다(`(broadcast_id, id)`를 쓴다).
+- 쿼리 모양([CH-D069](decisions.md#1-확정-결정)): 세 조회 모두 `(broadcast_id, id)`로 정렬한다. 방송 조건은 최신·`before`가 `between`, `after`가 행 비교다. 결과는 등호와 같다.
+  실행 계획 때문에 이렇게 쓰므로 등호나 `between`으로 "정리"하지 않는다(이유는 CH-D069, 회귀 `ChatMessageHistoryCostTest`).
 - 작성자를 찾지 못하면 `IllegalStateException`(broadcastId·senderId·messageId)을 던지고 전역 처리가 500 `COMMON_INTERNAL_ERROR`와 ERROR 로그를 낸다.
 
 **만료 삭제([CH-D050](decisions.md#1-확정-결정)~[CH-D053](decisions.md#1-확정-결정), CH-BE-10 ④ 설계 세부)**
@@ -340,7 +342,7 @@
 
 **부하 측정 도구([CH-D057](decisions.md#1-확정-결정)~[CH-D059](decisions.md#1-확정-결정), CH-BE-11 ④ 설계 세부)**
 
-- 위치: `backend/app/src/loadTest/java/chatload`(별도 소스 세트). 수동 태스크 `chatLoadTest`로만 측정하며 `build`·`check`·CI·WAR에 들어가지 않는다. 판정 코드의 단위 테스트, 측정 환경·연결 정리 테스트(`app/src/test/java/chatload`)와
+- 위치: `backend/app/src/loadTest/java/chatload`(별도 소스 세트). 수동 태스크 `chatLoadTest`와 `chatRf08`(RF-08 SEND 단계·중복·구독·재연결·접속자 수)로만 측정하며 `build`·`check`·CI·WAR에 들어가지 않는다. 판정 코드의 단위 테스트, 측정 환경·연결 정리 테스트(`app/src/test/java/chatload`)와
   서버 재시작 테스트(CH-T038)만 `:app:test`에서 돈다.
 - 실행(`backend/`, Docker 필요): `./gradlew :app:chatLoadTest --args="--runs=1000x20@0 --consistency=0"`. `--runs`는 `연결 수x초당 메시지@조회 캐시 한도`, `--consistency`는 집계·전달 대조를
   할 캐시 한도이고 둘 다 쉼표로 여러 개를 적는다. `--seconds=60/180/10`(워밍업/본 측정/수집, 기본값)으로 시간을 바꾼다. 결과는 `backend/app/build/chatload/<시각>-<임의 값>/`의 CSV이며 Git에 올리지 않는다. 빈 항목과 실행하지 못한 항목은 `ABORTED`로 남고, `consistency.csv`의 `order`는 로그 디렉터리 이름의 번호와 같다.

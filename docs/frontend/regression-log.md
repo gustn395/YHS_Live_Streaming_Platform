@@ -1061,4 +1061,6 @@ Node v24.19.0, npm 11.17.0으로 실행했다. RF-07 측정 프로세스가 없�
 - 자체 리뷰 반영(문서만 바뀜) 뒤 20:09~20:11에 `npm ci`·`api:generate`·`npm audit signatures`를 뺀 위 명령을 다시 실행해 같은 결과를 얻었다.
 - 미실행: 로컬 E2E와 Backend 빌드(제품 코드·운영 의존성이 바뀌지 않음), `frontend-ci`(PR 이후).
 
-**`frontend-ci` 결과** — 대기(PR 이후 실행 ID·대상 커밋·결과를 여기에 적는다). [FE-D015](decisions.md#1-확정-결정) 후속은 이 결과까지 확인한 뒤 완료로 표시한다.
+**`frontend-ci` 결과** — 성공. PR #231의 Frontend CI(run 51043985569, `pull_request`, 대상 eb44b41)에서 `frontend-changes`·`frontend-build`·Gate `frontend-ci`가 모두 성공했다. 같은 커밋의 E2E CI(51043985507)와
+Backend CI(51043985321)도 성공했다. 2026-12-22 20:24(KST)에 main 74a1bd8로 병합했고, 이 커밋의 main push CI도 Frontend(51045116544)·Backend(51045116502)·E2E(51045116618) 모두 성공했다.
+결과는 RF-08(#232)에서 GitHub 공개 API로 확인했다(로그 본문은 보지 않음). [FE-D015](decisions.md#1-확정-결정) 후속은 완료다.

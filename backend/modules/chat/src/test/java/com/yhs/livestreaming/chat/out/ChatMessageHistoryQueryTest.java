@@ -7,6 +7,7 @@ import com.yhs.livestreaming.chat.domain.MessageContent;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -176,5 +177,75 @@ class ChatMessageHistoryQueryTest {
 
         // 제외 대상 3건이 사이에 있어도 limit 2에 유효 행 두 건이 들어온다
         assertThat(historyAfter(start, 2)).containsExactly(boundary, last);
+    }
+
+    // ---- 조건의 정의와 같은 결과(CH-D069)
+
+    /**
+     * 최신·before·after를 모든 커서 경계와 페이지 크기에서, 저장된 행을 조건 그대로 거른 결과와 비교한다. 삭제·만료·다른 방송 행이 섞여 있고
+     * 결과가 비는 경계(가장 오래된 메시지의 before, 마지막 메시지의 after)도 들어 있다.
+     */
+    @Test
+    void everyCursorAndSizeMatchesTheDefinition() {
+        List<Long> visible = new ArrayList<>();
+        List<Long> all = new ArrayList<>();
+        for (int i = 0; i < 24; i++) {
+            append(i % 2 == 0 ? OTHER_BROADCAST : BROADCAST - 1, FRESH); // 방송 ID가 바로 앞뒤인 방송
+            long id = append(BROADCAST, i % 5 == 3 ? CUTOFF : FRESH);
+            all.add(id);
+            if (i % 4 == 1) {
+                markDeleted(id);
+            } else if (i % 5 != 3) {
+                visible.add(id);
+            }
+        }
+        List<Long> newestFirst = visible.stream().sorted(Comparator.reverseOrder()).toList();
+
+        for (int size : new int[] {1, 3, visible.size(), 101}) {
+            assertThat(history(null, size)).isEqualTo(newestFirst.stream().limit(size).toList());
+            for (long cursor : all) {
+                assertThat(history(cursor, size)).as("before %s, %s건", cursor, size)
+                        .isEqualTo(newestFirst.stream().filter(id -> id < cursor).limit(size).toList());
+                assertThat(historyAfter(cursor, size)).as("after %s, %s건", cursor, size)
+                        .isEqualTo(visible.stream().filter(id -> id > cursor).limit(size).toList());
+            }
+        }
+    }
+
+    /** 복구 커서가 다른 방송의 메시지 ID이거나 그 앞뒤에 다른 방송의 메시지가 섞여 있어도 요청한 방송의 메시지만 나온다. */
+    @Test
+    void afterNeverReturnsMessagesOfOtherBroadcasts() {
+        long[] broadcasts = {BROADCAST - 1, BROADCAST, OTHER_BROADCAST};
+        List<Long> cursors = new ArrayList<>(List.of(0L));
+        List<List<Long>> stored = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        for (int i = 0; i < 30; i++) {
+            int index = (i * i + i / 3) % broadcasts.length;
+            long id = append(broadcasts[index], FRESH);
+            stored.get(index).add(id);
+            cursors.add(id);
+        }
+        assertThat(stored).allSatisfy(ids -> assertThat(ids).hasSizeGreaterThan(3));
+
+        for (int index = 0; index < broadcasts.length; index++) {
+            for (long cursor : cursors) {
+                List<ChatMessage> found = repository.findHistoryAfter(broadcasts[index], cursor, CUTOFF, 101);
+                assertThat(found).extracting(ChatMessage::getBroadcastId).containsOnly(found.isEmpty()
+                        ? new Long[0] : new Long[] {broadcasts[index]});
+                assertThat(found).extracting(ChatMessage::getId).as("방송 %s, after %s", broadcasts[index], cursor)
+                        .isEqualTo(stored.get(index).stream().filter(id -> id > cursor).toList());
+            }
+        }
+    }
+
+    @Test
+    void returnsNothingWhenEveryMessageIsExcluded() {
+        append(OTHER_BROADCAST, FRESH);
+        long deleted = append(BROADCAST, FRESH);
+        markDeleted(deleted);
+        long expired = append(BROADCAST, CUTOFF);
+
+        assertThat(history(null, 30)).isEmpty();
+        assertThat(history(expired + 1, 30)).isEmpty();
+        assertThat(historyAfter(0, 30)).isEmpty();
     }
 }

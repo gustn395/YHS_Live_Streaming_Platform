@@ -1,9 +1,12 @@
 package perfload;
 
 import com.yhs.livestreaming.LiveStreamingApplication;
+import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
 import com.yhs.livestreaming.member.app.cleanup.CleanupResult;
 import com.yhs.livestreaming.member.app.cleanup.PendingMemberCleanupService;
 import com.yhs.livestreaming.member.app.password.PasswordHasher;
+import com.yhs.livestreaming.member.app.session.LoginSessionStore;
+import com.yhs.livestreaming.member.app.session.NewLoginSession;
 import com.yhs.livestreaming.streaming.app.StreamSessionRepository;
 import com.yhs.livestreaming.streaming.domain.StreamSession;
 import com.yhs.livestreaming.streaming.domain.StreamSessionStatus;
@@ -11,6 +14,7 @@ import jakarta.persistence.EntityManagerFactory;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,6 +25,7 @@ import org.hibernate.stat.Statistics;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 
 /**
@@ -62,7 +67,7 @@ public final class PerfServerMain {
      * 같은 키가 두 번 오면 Spring이 값을 이어 붙인다).
      */
     static final List<String> SCENARIOS = List.of("baseline", "pool-5", "pool-20", "pool-40", "scheduler-1",
-            "scheduler-2", PerfServerMain.RF07_SCENARIO);
+            "scheduler-2", PerfServerMain.RF07_SCENARIO, "rf08");
     /**
      * RF-07 RF-F48·F49 시나리오(RF-D026 (4)·(6)): 주기 작업을 모두 끄고 MediaMTX Control API를 측정 도구의 루프백 대역
      * ({@link MediaMtxDouble#BASE_URL})으로 고정한다. 대사는 꺼 두고 측정 도구가 Repository 명령으로만 부른다.
@@ -115,8 +120,13 @@ public final class PerfServerMain {
         }
         options.addAll(PINNED);
         options.addAll(scenarioOptions(scenario));
-        ConfigurableApplicationContext context = new SpringApplication(LiveStreamingApplication.class)
-                .run(options.toArray(String[]::new));
+        SpringApplication application = new SpringApplication(LiveStreamingApplication.class);
+        ChatHistoryRewrite history = new ChatHistoryRewrite();
+        if (scenario.equals("rf08")) { // 채팅 기록 쿼리의 변경 전후를 비교하는 측정에서만 데이터소스를 감싼다
+            application.addInitializers(beans -> ((GenericApplicationContext) beans).registerBean("perfloadChatHistory",
+                    ChatHistoryRewrite.class, () -> history));
+        }
+        ConfigurableApplicationContext context = application.run(options.toArray(String[]::new));
 
         Statistics statistics = context.getBean(EntityManagerFactory.class).unwrap(SessionFactory.class).getStatistics();
         PasswordHasher hasher = context.getBean(PasswordHasher.class);
@@ -133,6 +143,15 @@ public final class PerfServerMain {
             String[] command = line.split(" ", 2);
             switch (command[0]) {
                 case "hash" -> reply(hasher.hash(command[1]));
+                case "history-query" -> {
+                    if (command[1].equals("between")) {
+                        history.useBetween();
+                    } else {
+                        history.enable(command[1].equals("before"));
+                    }
+                    reply("ok");
+                }
+                case "token" -> reply(token(context, Long.parseLong(command[1])));
                 case "stats-reset" -> {
                     statistics.clear();
                     reply("ok");
@@ -157,6 +176,15 @@ public final class PerfServerMain {
             }
         }
         System.exit(0);
+    }
+
+    /** 로그인 세션(하루)과 Access Token을 만든다(chatload ServerMain과 같은 방식). */
+    private static String token(ConfigurableApplicationContext context, long memberId) {
+        String sid = ("Perf" + memberId + "Sid" + "x".repeat(48)).substring(0, 43);
+        Instant expiresAt = Instant.now().plus(Duration.ofDays(1));
+        context.getBean(LoginSessionStore.class)
+                .create(new NewLoginSession(sid, memberId, "%064x".formatted(memberId), expiresAt));
+        return context.getBean(AccessTokenIssuer.class).issue(memberId, "USER", sid, expiresAt).value();
     }
 
     /**
