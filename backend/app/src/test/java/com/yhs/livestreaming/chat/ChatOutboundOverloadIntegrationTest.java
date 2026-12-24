@@ -22,6 +22,7 @@ import com.yhs.livestreaming.chat.app.ChatDeliveryBacklog;
 import com.yhs.livestreaming.chat.app.ChatSendRejectedException;
 import com.yhs.livestreaming.chat.app.ChatSendResult;
 import com.yhs.livestreaming.chat.app.ChatSendService;
+import com.yhs.livestreaming.chat.in.websocket.ChatClosingState;
 import com.yhs.livestreaming.global.auth.AuthCookieNames;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
@@ -183,13 +184,36 @@ class ChatOutboundOverloadIntegrationTest {
 
     /** 고른 연결 하나의 실제 소켓 쓰기를 멈춘다. 버퍼 한도 검사는 이 바깥의 운영 코드가 그대로 한다. */
     static final class SessionHold {
+        /** 멈춘 쓰기. 시작 시각은 운영 코드가 전송 시작을 기록한 바로 뒤다. */
+        record HeldWrite(String frame, long startedNanos) {
+        }
+
         private volatile String lastSessionId;
         private volatile String heldSessionId;
         private volatile CountDownLatch entered = new CountDownLatch(1);
+        private volatile HeldWrite firstHeld;
         private volatile CountDownLatch released = new CountDownLatch(1);
+        private volatile CountDownLatch errorRequested = new CountDownLatch(1);
+        private volatile CountDownLatch requestAfterRejection = new CountDownLatch(1);
+        private volatile boolean openAfterRejection;
 
         WebSocketHandler decorate(WebSocketHandler handler) {
             return new WebSocketHandlerDecorator(handler) {
+                @Override
+                public void handleMessage(WebSocketSession session, WebSocketMessage<?> message) throws Exception {
+                    boolean closingBefore = ChatClosingState.closing(session);
+                    super.handleMessage(session, message);
+                    if (!session.getId().equals(heldSessionId) || !ChatClosingState.closing(session)) {
+                        return;
+                    }
+                    if (closingBefore) {
+                        requestAfterRejection.countDown();
+                    } else {
+                        openAfterRejection = session.isOpen();
+                        errorRequested.countDown();
+                    }
+                }
+
                 @Override
                 public void afterConnectionEstablished(WebSocketSession session) throws Exception {
                     lastSessionId = session.getId();
@@ -197,6 +221,9 @@ class ChatOutboundOverloadIntegrationTest {
                         @Override
                         public void sendMessage(WebSocketMessage<?> message) throws IOException {
                             if (getId().equals(heldSessionId)) {
+                                if (entered.getCount() > 0) { // 뒤의 프레임이 덮어쓰지 않는다
+                                    firstHeld = new HeldWrite(String.valueOf(message.getPayload()), System.nanoTime());
+                                }
                                 entered.countDown();
                                 awaitRelease(released);
                             }
@@ -210,11 +237,25 @@ class ChatOutboundOverloadIntegrationTest {
         void hold(String sessionId) {
             entered = new CountDownLatch(1);
             released = new CountDownLatch(1);
+            errorRequested = new CountDownLatch(1);
+            requestAfterRejection = new CountDownLatch(1);
             heldSessionId = sessionId;
         }
 
-        void awaitEntered() throws InterruptedException {
+        /** 서버가 거부를 처리해 ERROR 요청을 접수하고, 연결을 닫지 않은 채 앞 전송을 기다린다. */
+        void awaitRejectedAndStillOpen() throws InterruptedException {
+            assertThat(errorRequested.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("ERROR 요청 접수").isTrue();
+            assertThat(openAfterRejection).as("ERROR를 보내기 전 연결 유지").isTrue();
+        }
+
+        /** 종료가 정해진 뒤 그 연결이 보낸 요청을 서버가 받아 처리(버림)까지 마쳤다. */
+        void awaitRequestAfterRejection() throws InterruptedException {
+            assertThat(requestAfterRejection.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("종료가 정해진 뒤의 요청 도착").isTrue();
+        }
+
+        HeldWrite awaitEntered() throws InterruptedException {
             assertThat(entered.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("느린 연결의 쓰기 시작").isTrue();
+            return firstHeld;
         }
 
         void release() {
@@ -481,6 +522,53 @@ class ChatOutboundOverloadIntegrationTest {
         send(sender, broadcast, body(UUID.randomUUID(), "복구 뒤"));
         assertChatMessage(reconnected, broadcast, "복구 뒤");
         assertChatMessage(healthy, broadcast, "복구 뒤");
+    }
+
+    // ---- ERROR를 보낸 뒤 종료(CH-T054) ----
+
+    @Test
+    void errorIsSentAfterThePrecedingFrameAndOnlyThenTheConnectionIsClosed() throws Exception {
+        long broadcast = f.liveBroadcast();
+        RawStompClient sender = f.memberReady(f.accessToken(f.member("ov05")), broadcast);
+        RawStompClient rejected = f.memberReady(f.accessToken(f.member("ov06")), broadcast);
+        sessionHold.hold(sessionHold.lastSessionId);
+        send(sender, broadcast, body(UUID.randomUUID(), "앞 전송"));
+        assertChatMessage(sender, broadcast, "앞 전송");
+        sessionHold.awaitEntered();
+        long stored = f.totalMessages();
+
+        rejected.subscribe("over", "/topic/unknown"); // 거부된다. ERROR는 앞 전송이 끝나야 보낼 수 있다
+        sessionHold.awaitRejectedAndStillOpen();
+        send(rejected, broadcast, body(UUID.randomUUID(), "종료가 정해진 뒤의 요청"));
+        sessionHold.awaitRequestAfterRejection();
+        send(sender, broadcast, body(UUID.randomUUID(), "종료가 정해진 뒤의 메시지"));
+        assertChatMessage(sender, broadcast, "종료가 정해진 뒤의 메시지"); // 다른 연결에는 영향이 없다
+        sessionHold.release();
+
+        assertChatMessage(rejected, broadcast, "앞 전송");
+        ChatSendFixtures.assertErrorAndClosed(rejected, "AUTH_ACCESS_DENIED");
+        assertThat(rejected.poll(Duration.ZERO)).isNull();
+        assertThat(f.totalMessages()).isEqualTo(stored + 1);
+    }
+
+    @Test
+    void connectionIsClosedWithoutTheErrorWhenThePrecedingFrameStaysBlocked() throws Exception {
+        long broadcast = f.liveBroadcast();
+        RawStompClient sender = f.memberReady(f.accessToken(f.member("ov07")), broadcast);
+        RawStompClient rejected = f.anonymousReady(broadcast);
+        sessionHold.hold(sessionHold.lastSessionId);
+        send(sender, broadcast, body(UUID.randomUUID(), "막힌 전송"));
+        SessionHold.HeldWrite blocked = sessionHold.awaitEntered();
+        assertThat(blocked.frame()).as("멈춘 프레임").contains("막힌 전송");
+        Thread.sleep(2_000); // 마감은 ERROR 요청이 아니라 앞 전송의 쓰기 시작부터 잰다
+
+        rejected.subscribe("over", "/topic/unknown");
+
+        awaitUntil("마감 뒤 종료", rejected::isClosed);
+        assertThat(Duration.ofNanos(System.nanoTime() - blocked.startedNanos()))
+                .isBetween(Duration.ofMillis(9_900), Duration.ofMillis(11_500));
+        assertThat(rejected.awaitClose()).isEqualTo(CloseStatus.SESSION_NOT_RELIABLE.getCode());
+        assertThat(rejected.poll(Duration.ZERO)).isNull();
     }
 
     // ---- 실행기 ----

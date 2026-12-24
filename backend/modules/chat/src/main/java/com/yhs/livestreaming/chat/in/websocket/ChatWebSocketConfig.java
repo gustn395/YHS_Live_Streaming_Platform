@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.messaging.Message;
+import org.springframework.messaging.SubscribableChannel;
 import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
@@ -29,6 +30,7 @@ import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBr
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
+import org.springframework.web.socket.messaging.SubProtocolWebSocketHandler;
 
 /**
  * 실시간 채팅 WebSocket/STOMP 구성(CH-D015~CH-D017, stomp-protocol 1·2장). 연결 경로는 {@code /ws/chat} 하나이고 SockJS는 쓰지 않는다.
@@ -117,12 +119,13 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     }
 
     /**
-     * 연결 종료 표시(CH-D067), 구독 등록 확인(CH-D041)과 접속 집계(CH-D044). 보안 인터셉터와의 순서에 기대지 않는다. 인가에서 거부된
+     * 닫히는 중인 연결의 요청 차단(CH-D070), 연결 종료 표시(CH-D067), 구독 등록 확인(CH-D041)과 접속 집계(CH-D044). 보안 인터셉터와의 순서에 기대지 않는다. 인가에서 거부된
      * SUBSCRIBE도 ID 이력에 적힐 수 있지만 그 연결은 끊긴다.
      */
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
-        registration.interceptors(new SessionEndMarker(), new ChatSubscriptionReceiptInterceptor(subscriptions),
+        registration.interceptors(new ClosingSessionFilter(), new SessionEndMarker(),
+                new ChatSubscriptionReceiptInterceptor(subscriptions),
                 new ChatPresenceInterceptor(presence, subscriptions));
     }
 
@@ -165,6 +168,35 @@ class ChatWebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     broker.setSubscriptionRegistry(registry.getObject());
                 }
                 return bean;
+            }
+        };
+    }
+
+    /** ERROR를 보내지 못한 채 마감이 지난 연결을 닫는다(CH-D070). */
+    @Bean
+    ChatSessionCloser chatSessionCloser() {
+        return new ChatSessionCloser(brokerScheduler, warnings);
+    }
+
+    /**
+     * STOMP 처리기를 {@link ChatSubProtocolWebSocketHandler}로 바꾼다. 처리기를 고르는 설정이 없어 빈을 만든 직후에 바꾼다. 전송 한도와
+     * 하위 프로토콜은 그 뒤 엔드포인트를 등록할 때 Spring이 바뀐 처리기에 넣는다.
+     */
+    @Bean
+    static BeanPostProcessor chatSubProtocolHandlerInstaller(
+            @Qualifier("clientInboundChannel") ObjectProvider<SubscribableChannel> inbound,
+            @Qualifier("clientOutboundChannel") ObjectProvider<SubscribableChannel> outbound,
+            ObjectProvider<ChatSessionCloser> closer) {
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                if (bean.getClass() != SubProtocolWebSocketHandler.class) {
+                    return bean;
+                }
+                ChatSubProtocolWebSocketHandler handler = new ChatSubProtocolWebSocketHandler(inbound.getObject(),
+                        outbound.getObject(), closer.getObject());
+                handler.setPhase(((SubProtocolWebSocketHandler) bean).getPhase());
+                return handler;
             }
         };
     }
