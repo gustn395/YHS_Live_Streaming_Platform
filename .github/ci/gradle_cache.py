@@ -1,6 +1,6 @@
 """Backend·E2E CI Gradle 사용자 홈 캐시 키 계산과 저장 직전 검사 (Python 3 표준 라이브러리만 사용).
 
-정책 원본: docs/testing/ci-gradle-cache.md 1장 Q3(키)·Q4(경로·민감정보)·Q6(기존 basic 보조 키).
+정책 원본: docs/testing/ci-gradle-cache.md 1장 Q3(키)·Q4(경로·민감정보).
 
 사용:
   python3 -B -I .github/ci/gradle_cache.py key    # GITHUB_OUTPUT에 key·restore-keys·paths를 쓴다
@@ -22,10 +22,6 @@ KEY_VERSION = "v1"
 WRAPPER_PROPERTIES = "backend/gradle/wrapper/gradle-wrapper.properties"
 VERSION_CATALOG = "backend/gradle/libs.versions.toml"
 SKIP_DIRS = {"build", ".gradle", "node_modules"}
-
-# Q6: 최초 전환 때만 쓰는 마지막 완전한 main basic 항목(Gradle 9.9.2, Linux·X64). 새 키가 main에 저장되면 지운다.
-LEGACY_BASIC_KEY = "setup-java-Linux-x64-gradle-ed9237cc6edc63e0c8163e183cd5ca1f4ba1f8d99f9a19b1bcc19b2f50221607"
-LEGACY_CONDITION = ("Linux", "X64", "9.9.2")  # (RUNNER_OS, RUNNER_ARCH, Gradle 버전)
 
 _DIST_URL = re.compile(r"^distributionUrl=.*/gradle-([0-9][0-9A-Za-z.\-]*?)-(?:bin|all)\.zip\s*$", re.M)
 _TOKEN = re.compile(r"[A-Za-z0-9]+")
@@ -90,19 +86,16 @@ def _gradle_user_home(env):
 
 
 def compute(root, env):
-    """캐시 key·restore-keys·paths를 계산한다(Q3·Q6). 경로 문자열·순서는 기존 basic과 같게 둔다."""
+    """캐시 key·restore-keys·paths를 계산한다(Q3). 경로 문자열·순서를 바꾸면 이미 저장한 캐시를 복원하지 못한다."""
     runner_os = _token(env, "RUNNER_OS")
     runner_arch = _token(env, "RUNNER_ARCH")
     home = _gradle_user_home(env)
     with open(os.path.join(root, WRAPPER_PROPERTIES), encoding="utf-8") as f:
         version = gradle_version(f.read())
     prefix = f"gradle-{KEY_VERSION}-{runner_os}-{runner_arch}-g{version}-"
-    restore_keys = [prefix]
-    if (runner_os, runner_arch, version) == LEGACY_CONDITION:
-        restore_keys.append(LEGACY_BASIC_KEY)
     return {
         "key": prefix + build_files_hash(root),
-        "restore_keys": restore_keys,
+        "restore_keys": [prefix],
         "paths": [f"{home}/caches", f"{home}/wrapper"],
     }
 
