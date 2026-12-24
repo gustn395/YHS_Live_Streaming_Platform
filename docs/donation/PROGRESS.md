@@ -14,9 +14,9 @@ main에 있어야 하는 작업이다. 구현 Issue(DN-W02~DN-W09, DN-FE-01~04)�
 | ID | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | DN-W00 | DN-DOC-01 | — | 초기 기획·결정 문서화 | CM-FE-03 병합 | 원문 보관·정정표·대조표, DN-D001~D016·DN-U01~U09·[G-D024](../policy.md#3-공통-결정-이력), DON-01~20·D-01~D-12·10장 완료 기준 DN-T·FE-T 추적, 13개 계획, FE 최소 문서([FE-D197](../frontend/decisions.md#1-확정-결정)), 정합성 검증. 코드·빌드 변경 없음 | #213 | 완료(PR #214) |
-| DN-W02 | DN-BE-01 | D-01 | Toss 클라이언트: 승인·조회(`paymentKey`), 고정 Idempotency-Key, 타임아웃, 결과 분류(성공·명확한 실패·불확실) | DN-W00, RF-09 | 대역으로 분류 테스트 통과, 실제 테스트 키 실측 기록([DN-D002](decisions.md#1-확정-결정), [DN-D016](decisions.md#1-확정-결정)). 결정: DN-U01 → [DN-D017](decisions.md#1-확정-결정)~[DN-D019](decisions.md#1-확정-결정), [DN-D025](decisions.md#1-확정-결정) | #240 | 진행 중 |
-| DN-W03 | DN-BE-02 | D-02, D-04 | 주문 스키마·생성·조회·결제 포기(CANCELED), 자격·금액 검증 | DN-W00, RF-09 | 생성·거부 규칙과 상태 전이 테스트, API 계약 일치([DN-D003](decisions.md#1-확정-결정)~[DN-D005](decisions.md#1-확정-결정)). 결정: DN-U02 | — | 대기 |
-| DN-W04 | DN-BE-03 | D-03, D-06, D-07, D-10 | donations·Outbox 스키마, 승인(선점 → Toss → 확정), 공통 후원 확정 로직, 이벤트 페이로드 계약 | DN-W02, DN-W03 | 동시·중복 승인이 1건만 확정, 확정과 Outbox가 원자적, 금액 변조 거부([DN-D006](decisions.md#1-확정-결정), [DN-D013](decisions.md#1-확정-결정) (3)). 결정: DN-U03 | — | 대기 |
+| DN-W02 | DN-BE-01 | D-01 | Toss 클라이언트: 승인·조회(`paymentKey`), 고정 Idempotency-Key, 타임아웃, 결과 분류(성공·명확한 실패·불확실) | DN-W00, RF-09 | 대역으로 분류 테스트 통과, 실제 테스트 키 실측 기록([DN-D002](decisions.md#1-확정-결정), [DN-D016](decisions.md#1-확정-결정)). 결정: DN-U01 → [DN-D017](decisions.md#1-확정-결정)~[DN-D019](decisions.md#1-확정-결정), [DN-D025](decisions.md#1-확정-결정) | #240 | 완료(PR #243) |
+| DN-W03 | DN-BE-02 | D-02, D-04 | 주문 스키마·생성·조회·결제 포기(CANCELED), 자격·금액 검증 | DN-W00, RF-09 | 생성·거부 규칙과 상태 전이 테스트, 멱등성·요청 제한·만료 테스트, API 계약 일치([DN-D003](decisions.md#1-확정-결정)~[DN-D005](decisions.md#1-확정-결정)). 결정: DN-U02 → [DN-D020](decisions.md#1-확정-결정)~[DN-D024](decisions.md#1-확정-결정) | #242 | 진행 중 |
+| DN-W04 | DN-BE-03 | D-03, D-06, D-07, D-10 | donations·Outbox 스키마, 승인(선점 → Toss → 확정), 공통 후원 확정 로직, 이벤트 페이로드 계약 | DN-W02, DN-W03 | 동시·중복 승인이 1건만 확정, 확정과 Outbox가 원자적, 금액 변조 거부. 승인 선점 때 `expiresAt`으로 만료 검사([DN-D006](decisions.md#1-확정-결정), [DN-D013](decisions.md#1-확정-결정) (3), [DN-D020](decisions.md#1-확정-결정) (4)). 결정: DN-U03 | — | 대기 |
 | DN-W05 | DN-BE-04 | D-08 | 대사 스케줄러: 만료, 고착 → UNKNOWN, 저장된 `paymentKey` 조회로 확정(공통 확정 로직 재사용), 전액 취소 → REFUNDED, 부분 취소 정책 확정 | DN-W04 | 승인 후 DB 실패·타임아웃·재시작에서 중복 확정 없이 복구, 부분 취소 오판정 없음([DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정)). 결정: DN-U04·DN-U05 | — | 대기 |
 | DN-W06 | DN-BE-05 | D-10, D-11 | 소비 포트(`donation.app.api`), Outbox 전달기(백오프·24시간 기한·SENT·FAILED), 모듈 경계 검사 규칙 | DN-W04 | 소비자 대역으로 SENT 정의·재전달("이미 있음") 처리·기한·영구 거부 검증(실제 채팅 메시지 1건은 CH-W13·DN-FE-04, DN-T027. [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정)). 병합하면 chat CH-W13(CH-BE-12) 차단 해제. 결정: DN-U06 | — | 대기 |
 | DN-W07 | DN-BE-06 | D-09 | 방송별 후원 목록·합계 공개 API | DN-W04 | 원본 거래와 일치, REFUNDED·삭제 방송 제외, 계약 일치([DN-D015](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정)). 결정: DN-U07 | — | 대기 |
@@ -36,7 +36,7 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
-| DN-FE-01 | D-05 | 후원 폼·주문 생성, 결제위젯 V2 결제 요청, 실패 시 결제 포기 보고 | DN-W03, RF-09 | 위젯 대역으로 주문 → 결제 요청 → 실패 보고 흐름 테스트 통과. 결정: DN-U09 | — | 대기 |
+| DN-FE-01 | D-05 | 후원 폼·주문 생성, 결제위젯 V2 결제 요청, 실패 시 결제 포기 보고 | DN-W03, RF-09 | 위젯 대역으로 주문 → 결제 요청 → 실패 보고 흐름 테스트 통과. 후원 시도마다 `clientRequestId`를 만들고 재요청에는 같은 키 유지([DN-D023](decisions.md#1-확정-결정)). 결정: DN-U09 | — | 대기 |
 | DN-FE-02 | — | 승인 결과 화면: 승인 호출, 완료·처리 중·실패 표시, 재진입 안전 | DN-W04, DN-FE-01 | 중복 진입에도 결과가 일관되고, 처리 중 → 최종 상태 전환 확인. 결정: DN-U09 | — | 대기 |
 | DN-FE-03 | D-09 | 방송 상세 후원 내역·합계 표시, 승인 뒤 갱신 | DN-W07, DN-FE-02 | 목록·합계·빈 상태·삭제 방송 처리 테스트 통과. 방송 상세 후원 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정), DN-W01 대체 몫). 결정: DN-U09 | — | 대기 |
 | DN-FE-04 | D-12 | 통합 E2E(위젯 대역): 주문 → 승인 → 내역·합계 → 채팅 후원 메시지, 실제 Toss·실기기 수동 회귀 | DN-W09, DN-FE-01~03, CH-W13(CH-BE-12), CH-FE-06 | E2E 통과, 수동 회귀 기록([DN-D016](decisions.md#1-확정-결정)), Donation 완료 판정 | — | 대기 |

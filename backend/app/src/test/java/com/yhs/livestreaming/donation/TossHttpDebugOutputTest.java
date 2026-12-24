@@ -41,6 +41,7 @@ class TossHttpDebugOutputTest {
             Base64.getEncoder().encodeToString((SECRET_MARK + ":").getBytes(StandardCharsets.UTF_8));
     private static final String PAYMENT_MARK = "PAYMENTKEYMARK";
     private static final String FINISHED = "CHILD-FINISHED";
+    private static final String INTERNAL_CLIENT_LOGGER = "jdk.internal.httpclient";
 
     @TempDir
     private Path temp;
@@ -100,6 +101,31 @@ class TossHttpDebugOutputTest {
         Child child = run("-Djdk.httpclient.HttpClient.log=all", "-Dlogging.level.jdk.httpclient.HttpClient=INFO");
 
         assertThat(child.output()).contains(FINISHED, BASIC_MARK, PAYMENT_MARK);
+    }
+
+    /**
+     * 진단 옵션 없이 전체 로그 수준만 올려도 JDK 내부 디버그 로그({@code jdk.internal.httpclient})가 요청 URL의 {@code paymentKey}를 남길 수
+     * 있다. 운영 {@code application.yml}이 이 로거를 끄므로 TRACE에서도 나오지 않는다. 기동 거부({@link #directDebugOutputFailsStartup})와는
+     * 다른 경로다.
+     */
+    @Test
+    void theApplicationLogSettingsKeepTheInternalClientLogOffAtTraceLevel() throws Exception {
+        Child child = run("-Dlogging.level.root=TRACE");
+
+        assertThat(child.output()).contains(FINISHED).contains(" TRACE ")
+                .doesNotContain(INTERNAL_CLIENT_LOGGER, SECRET_MARK, BASIC_MARK, PAYMENT_MARK);
+        assertThat(child.exitCode()).isZero();
+        assertThat(requests).hasValue(2);
+    }
+
+    /** 대조군: 운영 설정이 끈 내부 로거만 다시 켜면 같은 조건에서 {@code paymentKey}가 출력된다. */
+    @Test
+    void thePaymentKeyIsVisibleWhenTheInternalClientLoggerIsTurnedOn() throws Exception {
+        Child child = run("-Dlogging.level.root=TRACE", "-Dlogging.level." + INTERNAL_CLIENT_LOGGER + "=TRACE");
+
+        assertThat(child.output()).contains(FINISHED, INTERNAL_CLIENT_LOGGER, PAYMENT_MARK);
+        assertThat(child.exitCode()).isZero();
+        assertThat(requests).hasValue(2);
     }
 
     private Child run(String... options) throws Exception {

@@ -1,0 +1,159 @@
+package com.yhs.livestreaming.donation.out;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.sql.SQLException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import com.yhs.livestreaming.donation.domain.DonationOrderStatus;
+
+/** DN-T001·T004·T034·T039: Flyway 스키마(V20261224_1). 열 타입, 업무 제약, UNIQUE, 외래 키 없음. 앱 검증을 거치지 않고 SQL로 넣는다. */
+@DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Testcontainers
+class DonationOrderSchemaTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    /** 정상 행에서 넘긴 열만 바꿔 넣는다. 성공이면 "OK", 실패면 위반한 제약 이름(없으면 SQLSTATE). */
+    private String insert(Object... overrides) {
+        Map<String, Object> row = new HashMap<>(Map.of("order_id", UUID.randomUUID(), "client_request_id",
+                UUID.randomUUID(), "donor_id", 42L, "recipient_id", 9L, "amount", 1_000L, "status", "PENDING"));
+        for (int i = 0; i < overrides.length; i += 2) {
+            row.put((String) overrides[i], overrides[i + 1]);
+        }
+        List<String> columns = List.copyOf(row.keySet());
+        try {
+            jdbc.update("INSERT INTO donation_orders (broadcast_id, expires_at, created_at, updated_at, "
+                    + String.join(", ", columns) + ") VALUES (7, now(), now(), now(), "
+                    + columns.stream().map(c -> "?").collect(Collectors.joining(", ")) + ")",
+                    columns.stream().map(row::get).toArray());
+            return "OK";
+        } catch (DataAccessException e) {
+            SQLException cause = (SQLException) e.getMostSpecificCause();
+            java.util.regex.Matcher name = java.util.regex.Pattern.compile("constraint \"(\\w+)\"")
+                    .matcher(cause.getMessage());
+            return name.find() ? name.group(1) : cause.getSQLState();
+        }
+    }
+
+    @Test
+    void columnsHaveExpectedTypesAndNoSensitivePaymentData() {
+        Map<String, String> types = jdbc.queryForList("""
+                SELECT column_name, data_type || ' ' || is_nullable AS type
+                FROM information_schema.columns WHERE table_name = 'donation_orders'
+                """).stream().collect(Collectors.toMap(r -> (String) r.get("column_name"), r -> (String) r.get("type")));
+
+        assertThat(types).containsExactlyInAnyOrderEntriesOf(Map.ofEntries(
+                Map.entry("id", "bigint NO"),
+                Map.entry("order_id", "uuid NO"),
+                Map.entry("client_request_id", "uuid NO"),
+                Map.entry("broadcast_id", "bigint NO"),
+                Map.entry("donor_id", "bigint NO"),
+                Map.entry("recipient_id", "bigint NO"),
+                Map.entry("amount", "bigint NO"),
+                Map.entry("message", "character varying YES"),
+                Map.entry("status", "character varying NO"),
+                Map.entry("payment_key", "character varying YES"),
+                Map.entry("expires_at", "timestamp with time zone NO"),
+                Map.entry("created_at", "timestamp with time zone NO"),
+                Map.entry("updated_at", "timestamp with time zone NO")));
+    }
+
+    @ParameterizedTest
+    @EnumSource(DonationOrderStatus.class)
+    void acceptsEveryDomainStatus(DonationOrderStatus status) {
+        assertThat(insert("status", status.name())).isEqualTo("OK");
+    }
+
+    @Test
+    void rejectsUnknownStatus() {
+        assertThat(insert("status", "RECONCILING")).isEqualTo("ck_donation_orders_status");
+    }
+
+    @Test
+    void acceptsAmountBounds() {
+        assertThat(insert("amount", 1_000L)).isEqualTo("OK");
+        assertThat(insert("amount", 1_000_000L)).isEqualTo("OK");
+    }
+
+    @Test
+    void rejectsAmountBelowTheMinimum() {
+        assertThat(insert("amount", 999L)).isEqualTo("ck_donation_orders_amount");
+    }
+
+    @Test
+    void rejectsAmountAboveTheMaximum() {
+        assertThat(insert("amount", 1_000_001L)).isEqualTo("ck_donation_orders_amount");
+    }
+
+    @Test
+    void acceptsMessageOf300CodePoints() {
+        assertThat(insert("message", "😀".repeat(300))).isEqualTo("OK");
+    }
+
+    @Test
+    void rejectsMessageOf301Characters() {
+        assertThat(insert("message", "가".repeat(301))).isEqualTo("22001");
+    }
+
+    @Test
+    void rejectsEmptyMessage() {
+        assertThat(insert("message", "")).isEqualTo("ck_donation_orders_message_not_empty");
+    }
+
+    @Test
+    void rejectsDonationToOneself() {
+        assertThat(insert("recipient_id", 42L)).isEqualTo("ck_donation_orders_not_self");
+    }
+
+    @Test
+    void orderIdIsUnique() {
+        UUID orderId = UUID.randomUUID();
+        assertThat(insert("order_id", orderId)).isEqualTo("OK");
+        assertThat(insert("order_id", orderId)).isEqualTo("uk_donation_orders_order_id");
+    }
+
+    @Test
+    void clientRequestIdIsUniquePerDonor() {
+        UUID requestId = UUID.randomUUID();
+        assertThat(insert("client_request_id", requestId)).isEqualTo("OK");
+        assertThat(insert("client_request_id", requestId, "donor_id", 43L)).as("다른 후원자").isEqualTo("OK");
+        assertThat(insert("client_request_id", requestId)).isEqualTo("uk_donation_orders_donor_client_request");
+    }
+
+    @Test
+    void paymentKeyIsUniqueButMayBeMissing() {
+        assertThat(insert()).isEqualTo("OK");
+        assertThat(insert()).as("NULL은 여러 개").isEqualTo("OK");
+        assertThat(insert("payment_key", "k1")).isEqualTo("OK");
+        assertThat(insert("payment_key", "k1")).isEqualTo("uk_donation_orders_payment_key");
+    }
+
+    @Test
+    void hasNoForeignKeys() {
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM pg_constraint WHERE conrelid = 'donation_orders'::regclass AND contype = 'f'
+                """, Long.class)).isZero();
+    }
+}

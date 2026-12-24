@@ -10,17 +10,17 @@
 [FE donation test-spec](../frontend/donation/test-spec.md)의 FE-T이고, 이 표는 원문 추적과 FE-T 링크만 둔다([FE-D091](../frontend/decisions.md#1-확정-결정) (3)).
 외부 결제는 CI에서 대역만 쓰고 실제 Toss는 로컬 수동 회귀다([DN-D016](decisions.md#1-확정-결정)). 테스트 클래스 이름은 구현할 때 더한다.
 
-이 표는 추적이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적으며, 2026-12-24 기준 DN-T020, DN-T014의 클라이언트 몫, DN-T021의 DN-W02 몫(실제 Toss 승인·조회)만 실행했다. DN-T021의 DN-FE-04 몫(서비스 화면의 결제위젯 결제)과 나머지 행은 **미실행**이다.
+이 표는 추적이다. 실행 결과는 [regression-log.md](regression-log.md)에만 적는다. 아직 구현하지 않은 행은 **미실행**이고, 실행한 행은 2장 집계에 있다.
 
 | ID | 요구사항 | 합격 기준 | 원문 | 근거 | 담당 |
 | --- | --- | --- | --- | --- | --- |
-| DN-T001 | 후원 주문 생성 | 로그인 ACTIVE 회원이 LIVE 방송에 유효한 금액으로 주문하면 PENDING 주문이 저장되고, 수신자는 방송 소유자, `orderId`는 서버가 만든 UUID다 | D-01, DON-01 | [DN-D003](decisions.md#1-확정-결정), [DN-D004](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T001 | 후원 주문 생성 | 로그인 ACTIVE 회원이 LIVE 방송에 유효한 금액으로 주문하면 PENDING 주문이 저장되고, 수신자는 방송 소유자, `orderId`는 서버가 만든 UUID다. 응답은 201과 필드 7개다 | D-01, DON-01 | [DN-D003](decisions.md#1-확정-결정), [DN-D004](decisions.md#1-확정-결정), [DN-D024](decisions.md#1-확정-결정) | DN-W03 |
 | DN-T002 | 비로그인 주문 거부 | 인증 없는 주문 생성은 401이고 주문이 생기지 않는다 | DON-02 | [G-D004](../policy.md#3-공통-결정-이력) | DN-W03 |
-| DN-T003 | LIVE가 아닌 방송 주문 거부 | READY·INTERRUPTED·ENDED·없거나 삭제된 방송에는 주문이 생기지 않는다. 판정은 생성 때 broadcast 공개 상태 조회다 | D-09, DON-03, DON-04 | [BC-D015](../broadcast/decisions.md#1-확정-결정), [DN-D004](decisions.md#1-확정-결정) | DN-W03 |
-| DN-T004 | 금액·메시지·자격 검증 | 1,000원 미만·1,000,000원 초과·정수가 아닌 금액, 300자 초과 메시지, 본인 방송, 후원자 또는 수신자가 ACTIVE가 아닌 주문은 거부된다 | D-01, D-05 | [DN-D004](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T003 | LIVE가 아닌 방송 주문 거부 | READY·INTERRUPTED·ENDED 방송은 409 `DONATION_BROADCAST_NOT_LIVE`, 없거나 삭제된 방송은 404 `BROADCAST_NOT_FOUND`이고 주문이 생기지 않는다. 판정은 생성 때 broadcast 공개 상태 조회다 | D-09, DON-03, DON-04 | [BC-D015](../broadcast/decisions.md#1-확정-결정), [DN-D004](decisions.md#1-확정-결정), [DN-D024](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T004 | 금액·메시지·자격 검증 | 1,000원 미만·1,000,000원 초과 금액과 메시지 규칙 위반(300자 초과·제어 문자·짝이 없는 surrogate)은 400 `COMMON_INVALID_INPUT`, JSON 정수가 아닌 금액은 400 `COMMON_BAD_REQUEST`다. 메시지가 없거나 공백·서식 문자뿐이면 NULL로 저장한다. 본인 방송은 409 `DONATION_SELF_NOT_ALLOWED`, ACTIVE가 아닌 후원자는 403, ACTIVE가 아닌 수신자는 409 `DONATION_RECIPIENT_UNAVAILABLE`이며 응답에 수신자의 상태·사유가 없다. 예상 회원이 다르면 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`이고 요청 횟수도 늘지 않는다 | D-01, D-05 | [DN-D004](decisions.md#1-확정-결정), [DN-D021](decisions.md#1-확정-결정), [DN-D024](decisions.md#1-확정-결정) | DN-W03 |
 | DN-T005 | 수신자 변조 방지 | 요청에 수신자 값을 넣어도 무시되고, 승인 때도 주문의 수신자가 유지된다 | D-05, DON-08 | [DN-D004](decisions.md#1-확정-결정) | DN-W03, DN-W04 |
-| DN-T006 | 주문 상태 조회 | 주문 소유자만 조회하고 다른 회원은 거부된다 | 4.1 | [DN-D005](decisions.md#1-확정-결정) | DN-W03 |
-| DN-T007 | 결제 포기 보고 | PENDING 주문만 CANCELED가 되고, 다른 상태의 주문은 바뀌지 않는다 | 3.4, D-12 | [DN-D005](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T006 | 주문 상태 조회 | 주문 소유자만 조회한다. 다른 회원의 주문과 없는 주문은 똑같이 404 `DONATION_ORDER_NOT_FOUND`다 | 4.1 | [DN-D005](decisions.md#1-확정-결정), [DN-D024](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T007 | 결제 포기 보고 | 만료 전 PENDING 주문만 CANCELED가 되고 200과 현재 주문을 받는다. 이미 CANCELED면 만료와 관계없이 200이고, 다른 상태의 주문은 바뀌지 않으며 409 `DONATION_ORDER_NOT_CANCELABLE`이다. 다른 회원의 주문은 404다 | 3.4, D-12 | [DN-D005](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정), [DN-D024](decisions.md#1-확정-결정) | DN-W03 |
 | DN-T008 | 정상 승인 | Toss 승인 성공이면 주문 COMPLETED, 후원 1건, Outbox 1건이 한 트랜잭션으로 저장된다 | D-03, 3.3, DON-05 | [DN-D006](decisions.md#1-확정-결정) | DN-W04 |
 | DN-T009 | 금액 변조 거부 | 요청 금액이 주문 금액과 다르면 Toss를 호출하지 않고 거부한다. 승인 응답의 금액·orderId가 주문과 다르거나 통화가 주문 통화(KRW)가 아니면 확정하지 않는다 | D-04, DON-06 | [DN-D004](decisions.md#1-확정-결정) (1), [DN-D006](decisions.md#1-확정-결정) | DN-W04 |
 | DN-T010 | 주문 변조 거부 | 다른 회원의 주문, 없는 주문, 종결 상태 주문의 승인 요청은 Toss를 호출하지 않고 거부된다 | DON-07 | [DN-D006](decisions.md#1-확정-결정) | DN-W04 |
@@ -42,7 +42,7 @@
 | DN-T026 | 재시도 기한·종결 | 기한은 Outbox 최초 생성 시각 기준 24시간이고 전달 직전·재시작 뒤에도 같다. 기한 초과·영구 거부는 FAILED와 사유로 끝나고 WARN 로그가 남는다 | 5.4 | [DN-D014](decisions.md#1-확정-결정) | DN-W06 |
 | DN-T027 | Chat 중복 이벤트 | 같은 후원 이벤트가 여러 번 전달돼도 실제 채팅 후원 메시지는 1건이다. Chat 소비자 구현 뒤 검증하며 Chat 쪽 합격 기준은 [CH-T031](../chat/test-spec.md#1-요구사항과-합격-기준) | D-10, DON-17 | [DN-D012](decisions.md#1-확정-결정), [CH-U14](../chat/decisions.md#2-미결) | CH-W13, DN-FE-04 |
 | DN-T028 | 알림 실패 격리 | 전달 실패·FAILED가 주문·후원 상태를 바꾸지 않는다 | D-10 | [DN-D011](decisions.md#1-확정-결정) | DN-W06 |
-| DN-T029 | 모듈 경계 | Donation은 Chat을 참조하지 않고, 다른 모듈은 `donation.app.api`만 참조한다(모듈 경계 검사) | 6장 | [DN-D013](decisions.md#1-확정-결정), [G-D015](../policy.md#3-공통-결정-이력) | DN-W06 |
+| DN-T029 | 모듈 경계 | Donation은 Chat을 참조하지 않고, 다른 모듈은 `donation.app.api`만 참조한다(모듈 경계 검사) | 6장 | [DN-D013](decisions.md#1-확정-결정), [G-D015](../policy.md#3-공통-결정-이력) | DN-W03, DN-W06 |
 | DN-T030 | Webhook 처리 | Webhook 입력값을 그대로 반영하지 않고 저장된 `paymentKey`의 PG 조회 결과로만 상태를 바꾼다. 위조·중복·순서 역전 수신에도 결과가 같다 | 4.6, D-06, D-11 | [DN-D009](decisions.md#1-확정-결정), [DN-D017](decisions.md#1-확정-결정) | DN-W08 |
 | DN-T031 | Webhook 보안 범위 | Donation 전용 보안 체인은 Webhook 경로 POST에만 적용되고 다른 경로의 인증·CSRF 규칙은 바뀌지 않는다 | 4.6 | [DN-D009](decisions.md#1-확정-결정) | DN-W08, DN-W09 |
 | DN-T032 | Swagger 계약 | 문서화된 결제 REST API가 실제 요청·응답·오류와 일치하고, Webhook은 공개 문서에 없다 | 4.6, DON-20, 10장-5 | [DN-D001](decisions.md#1-확정-결정) | DN-W03, DN-W04, DN-W07, DN-W09 |
@@ -52,15 +52,19 @@
 | DN-T036 | 승인 결과 화면 | [FE-T116](../frontend/donation/test-spec.md#1-요구사항과-합격-기준) | D-03 | [DN-D006](decisions.md#1-확정-결정) | DN-FE-02 |
 | DN-T037 | 후원 내역·합계 화면 | [FE-T117](../frontend/donation/test-spec.md#1-요구사항과-합격-기준) | D-07, D-08 | [DN-D015](decisions.md#1-확정-결정) | DN-FE-03 |
 | DN-T038 | 통합 E2E | [FE-T118](../frontend/donation/test-spec.md#1-요구사항과-합격-기준) | 10장-1, 10장-4 | [DN-D016](decisions.md#1-확정-결정) | DN-FE-04 |
+| DN-T039 | 주문 생성 멱등성 | 같은 후원자가 같은 `clientRequestId`로 같은 내용(방송·금액·정리한 메시지)을 다시 보내면 200과 기존 주문이고, 방송이 LIVE가 아니게 됐거나 기존 주문이 만료·CANCELED여도 새 주문이 생기지 않는다. 내용이 하나라도 다르면 409 `DONATION_REQUEST_ID_CONFLICT`다. 다른 후원자는 같은 키를 쓸 수 있다 | — | [DN-D023](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T040 | 주문 생성 동시 요청 | 실제 PostgreSQL에서 같은 키의 동시 요청이 겹쳐도 주문은 1건이고 모두 같은 주문을 받는다. 후원자 ID + `clientRequestId` 제약이 아닌 DB 오류는 멱등 재조회로 바꾸지 않는다 | — | [DN-D023](decisions.md#1-확정-결정) (4) | DN-W03 |
+| DN-T041 | 주문 생성 요청 제한 | 회원당 10분에 10회까지 허용하고 11회째는 429와 `Retry-After`다. 실제 Redis에서 동시 요청도 한도까지만 허용하고, 증가와 최초 TTL 설정이 원자적이며 이후 요청이 TTL을 늘리지 않는다. 재요청과 자격 거부도 센다. Redis 장애는 503이고 주문이 생기지 않는다. 회원끼리 영향이 없고 조회·결제 포기에는 적용되지 않는다 | — | [DN-D022](decisions.md#1-확정-결정) | DN-W03 |
+| DN-T042 | 주문 만료 판정 | 현재 시각이 `expiresAt`보다 앞이면 유효하고 같거나 지나면 만료다. 만료된 PENDING은 조회 때 EXPIRED로 보이고 결제 포기는 409이며 DB 상태는 바뀌지 않는다. 승인 선점의 만료 검사는 DN-W04가 검증한다 | — | [DN-D020](decisions.md#1-확정-결정) | DN-W03, DN-W04 |
 
 ## 2. 집계
 
-2026-12-19 DN-W00(Issue #213) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-24 DN-W03(Issue #242) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| DN-T 전체 | 38 (BE 합격 기준 34, FE 추적 4) |
-| 실행 | DN-T020. 일부 실행: DN-T014(클라이언트 분류), DN-T021(DN-W02 몫). 나머지 미실행 |
+| DN-T 전체 | 42 (BE 합격 기준 38, FE 추적 4. DN-T039~DN-T042는 DN-W03(Issue #242)에서 추가) |
+| 실행 | 10 전체(DN-T001~T004·T006·T007·T020·T039~T041), 7 일부(DN-T005·T029·T032·T034·T042 가운데 DN-W03 몫, DN-T014의 클라이언트 분류, DN-T021의 DN-W02 몫. T034는 민감 결제정보 열이 없는 것만 테스트로 확인). 나머지는 미실행 |
 | 원문 기능 요구사항 D-01~D-12 | 12/12 추적 |
 | 원문 테스트 명세 DON-01~DON-20 | 20/20 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |

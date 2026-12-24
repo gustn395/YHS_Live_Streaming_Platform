@@ -471,6 +471,92 @@
         },
         "type" : "object"
       },
+      "DonationOrderCreateRequest" : {
+        "description" : "후원 주문 생성 요청",
+        "properties" : {
+          "amount" : {
+            "description" : "후원 금액(원, 정수)",
+            "example" : 5000,
+            "format" : "int64",
+            "maximum" : 1000000,
+            "minimum" : 1000,
+            "type" : "integer"
+          },
+          "broadcastId" : {
+            "description" : "방송 ID",
+            "example" : 10,
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "clientRequestId" : {
+            "description" : "주문 시도마다 클라이언트가 만드는 UUID. 같은 시도를 다시 보낼 때는 같은 값을 쓴다",
+            "example" : "0b9f8a1e-7c55-4d0e-9a8f-1c2d3e4f5a6b",
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "expectedMemberId" : {
+            "description" : "화면이 보여 준 회원 ID(로그인한 회원과 같아야 한다). 비교에만 쓰고 후원자를 정하지 않는다",
+            "example" : 1,
+            "exclusiveMinimum" : 0,
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "message" : {
+            "description" : "후원 메시지(선택). 앞뒤 공백을 지운 뒤 300자(유니코드 문자 기준) 이하. 개행·탭 등 제어 문자는 불가. 공백·서식 문자만 있으면 메시지가 없는 것으로 본다",
+            "example" : "방송 잘 보고 있어요!",
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "amount", "broadcastId", "clientRequestId", "expectedMemberId" ],
+        "type" : "object"
+      },
+      "DonationOrderResponse" : {
+        "description" : "후원 주문",
+        "properties" : {
+          "amount" : {
+            "description" : "후원 금액(원)",
+            "example" : 5000,
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "broadcastId" : {
+            "description" : "방송 ID",
+            "example" : 10,
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "createdAt" : {
+            "description" : "생성 시각(UTC)",
+            "example" : "2026-12-24T01:00:00.123456Z",
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "description" : "결제 가능 기한(UTC). 이 시각부터 만료다",
+            "example" : "2026-12-24T01:30:00.123456Z",
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "message" : {
+            "description" : "정규화해 저장한 메시지(없으면 null). HTML로 해석하지 않는 일반 텍스트다",
+            "type" : [ "string", "null" ]
+          },
+          "orderId" : {
+            "description" : "주문 ID. 결제창에 그대로 넘긴다",
+            "example" : "7d3c2f0e-5b1a-4c8d-9e6f-0a1b2c3d4e5f",
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "status" : {
+            "description" : "주문 상태. 결제 가능 시간이 지난 PENDING은 EXPIRED로 준다",
+            "enum" : [ "PENDING", "APPROVING", "COMPLETED", "FAILED", "CANCELED", "EXPIRED", "UNKNOWN", "REFUNDED" ],
+            "example" : "PENDING",
+            "type" : "string"
+          }
+        },
+        "required" : [ "amount", "broadcastId", "createdAt", "expiresAt", "message", "orderId", "status" ],
+        "type" : "object"
+      },
       "ExpectedMemberRequest" : {
         "description" : "예상 회원 확인 요청",
         "properties" : {
@@ -3775,6 +3861,303 @@
         "tags" : [ "Streaming" ]
       }
     },
+    "/api/v1/donations/orders" : {
+      "post" : {
+        "description" : "로그인한 활성 회원이 방송 중(LIVE)인 다른 회원의 방송에 후원 주문을 만든다. 결제는 아직 일어나지 않는다. 후원자는 인증 정보, 수신자는 방송 소유자로 정하고 요청 본문에 받지 않는다. 같은 clientRequestId로 같은 내용을 다시 보내면 방송이 끝났거나 주문이 만료·취소됐어도 기존 주문을 200으로 돌려주고 새로 만들지 않는다. 회원마다 정해진 시간 동안 생성 요청 수를 제한한다(다시 보낸 요청과 거부된 요청도 센다).",
+        "operationId" : "createOrder",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/DonationOrderCreateRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DonationOrderResponse"
+                }
+              }
+            },
+            "description" : "같은 요청으로 이미 만든 주문"
+          },
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DonationOrderResponse"
+                }
+              }
+            },
+            "description" : "새로 만든 주문"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "필수 값 없음·금액 범위 위반·메시지 규칙 위반(code=COMMON_INVALID_INPUT, errors[]) 또는 본문 없음·JSON 오류·정수가 아닌 ID나 금액·UUID가 아닌 clientRequestId(code=COMMON_BAD_REQUEST)"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "인증 없음·세션 만료 또는 회원을 찾을 수 없음. code=AUTH_UNAUTHENTICATED"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "활성 회원이 아님(AUTH_ACCESS_DENIED) 또는 CSRF 실패(AUTH_CSRF_INVALID)"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "expectedMemberId가 로그인한 회원과 다름(MEMBER_EXPECTED_MEMBER_MISMATCH), 같은 clientRequestId로 다른 내용(DONATION_REQUEST_ID_CONFLICT), 방송 중이 아님(DONATION_BROADCAST_NOT_LIVE), 본인 방송(DONATION_SELF_NOT_ALLOWED), 수신자가 후원을 받을 수 없음(DONATION_RECIPIENT_UNAVAILABLE)"
+          },
+          "429" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "생성 요청이 너무 많음. code=COMMON_TOO_MANY_REQUESTS",
+            "headers" : {
+              "Retry-After" : {
+                "description" : "다시 시도할 수 있을 때까지 초",
+                "style" : "simple"
+              }
+            }
+          },
+          "500" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "저장 장애 등 서버 오류. 저장 여부를 모르면 같은 clientRequestId로 다시 보낸다. code=COMMON_INTERNAL_ERROR"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "요청 제한 저장소 장애(COMMON_RATE_LIMIT_UNAVAILABLE) 또는 로그인 세션 저장소 장애(AUTH_SESSION_STORE_UNAVAILABLE)"
+          }
+        },
+        "security" : [ {
+          "accessTokenCookie" : [ ],
+          "csrfHeader" : [ ]
+        } ],
+        "summary" : "후원 주문 생성",
+        "tags" : [ "Donation" ]
+      }
+    },
+    "/api/v1/donations/orders/{orderId}" : {
+      "get" : {
+        "description" : "후원자가 자신의 주문을 조회한다. 결제 가능 시간이 지난 PENDING은 EXPIRED로 준다.",
+        "operationId" : "getOrder",
+        "parameters" : [ {
+          "description" : "주문 ID",
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DonationOrderResponse"
+                }
+              }
+            },
+            "description" : "후원 주문"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "없는 주문·다른 회원의 주문·형식이 틀린 주문 ID. code=DONATION_ORDER_NOT_FOUND"
+          },
+          "500" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "서버 오류. code=COMMON_INTERNAL_ERROR"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE"
+          }
+        },
+        "security" : [ {
+          "accessTokenCookie" : [ ]
+        } ],
+        "summary" : "내 후원 주문 조회",
+        "tags" : [ "Donation" ]
+      }
+    },
+    "/api/v1/donations/orders/{orderId}/cancel" : {
+      "post" : {
+        "description" : "후원자가 결제하지 않은 자신의 주문을 취소한다. 결제 가능 시간이 남은 PENDING만 취소되고, 이미 취소한 주문은 그대로 돌려준다. 결제가 끝난 후원의 환불이 아니다.",
+        "operationId" : "cancelOrder",
+        "parameters" : [ {
+          "description" : "주문 ID",
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DonationOrderResponse"
+                }
+              }
+            },
+            "description" : "취소된 주문(이미 취소한 주문 포함)"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "CSRF 실패. code=AUTH_CSRF_INVALID"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "없는 주문·다른 회원의 주문·형식이 틀린 주문 ID. code=DONATION_ORDER_NOT_FOUND"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "만료됐거나 결제가 진행·종결된 주문. code=DONATION_ORDER_NOT_CANCELABLE"
+          },
+          "500" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "서버 오류. code=COMMON_INTERNAL_ERROR"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE"
+          }
+        },
+        "security" : [ {
+          "accessTokenCookie" : [ ],
+          "csrfHeader" : [ ]
+        } ],
+        "summary" : "결제 포기",
+        "tags" : [ "Donation" ]
+      }
+    },
     "/api/v1/members/me" : {
       "get" : {
         "description" : "로그인한 회원 본인의 정보를 돌려준다. 요청마다 계정 상태를 다시 확인한다: 사용이 중지된 계정이면 이 로그인 세션을 폐기하고 인증 쿠키를 지운 뒤 403, 회원이 없으면 세션을 폐기하고 인증 쿠키를 지운 뒤 401이다.",
@@ -4272,6 +4655,9 @@
   }, {
     "description" : "관리자의 회원 조회·정지·역할 변경(ADMIN 전용)",
     "name" : "Admin Member"
+  }, {
+    "description" : "방송 후원",
+    "name" : "Donation"
   }, {
     "description" : "방송 댓글",
     "name" : "Comment"

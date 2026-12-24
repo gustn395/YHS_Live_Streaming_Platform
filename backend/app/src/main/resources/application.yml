@@ -20,7 +20,7 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
-  # Redis(로그인 세션·OTP·요청 제한 MB-D014~D019, 채팅 전송 제한 CH-D025~D027). 접속 정보는 SPRING_DATA_REDIS_HOST·_PORT·_PASSWORD·_SSL_ENABLED
+  # Redis(로그인 세션·OTP·요청 제한 MB-D014~D019, 채팅 전송 제한 CH-D025~D027, 후원 주문 생성 제한 DN-D022). 접속 정보는 SPRING_DATA_REDIS_HOST·_PORT·_PASSWORD·_SSL_ENABLED
   # 환경변수로 받는다(비밀번호 기본값 없음). 장애 시 인증 요청은 503(fail-closed, MB-D019).
   data:
     redis:
@@ -119,6 +119,9 @@ chat:
   # 구독자 전송이 밀릴 때의 보호(CH-D062~CH-D064)도 코드 기본값(ChatOutboundProperties)을 쓴다. 바꿀 때는 chat.outbound.send-reject-threshold
   # (SEND 거부 기준, 기본 50000)·queue-capacity(전송 대기열 최종 상한, 기본 100000)·session-buffer-size(느린 연결의 버퍼 한도, 기본 128KB,
   # 1KB = 1024byte)를 쓴다(재시작 반영). 거부 기준은 최종 상한보다 작아야 한다.
+
+# 후원 주문의 결제 가능 시간(DN-D020, 기본 30분)과 회원당 생성 요청 제한(DN-D022, 기본 10분에 10회)은 코드 기본값(DonationOrderProperties)을 쓴다.
+# 바꿀 때는 donation.order.ttl·donation.order.rate-limit.limit·window를 쓴다(재시작 반영).
 
 server:
   port: ${BACKEND_PORT:8080}

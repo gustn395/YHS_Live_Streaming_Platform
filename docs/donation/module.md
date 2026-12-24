@@ -43,7 +43,7 @@
 
 | 테이블 | 역할 | 확정 사항 | 세부 결정 |
 | --- | --- | --- | --- |
-| `donation_orders` | 후원 주문과 PG 상태 | 내부 BIGINT PK, 외부 `orderId`(UUID 문자열) UNIQUE, paymentKey UNIQUE, 방송·후원자·수신자 ID, 금액, 메시지, 상태 8개([DN-D003](decisions.md#1-확정-결정), [DN-D005](decisions.md#1-확정-결정), [DN-D006](decisions.md#1-확정-결정) (6)) | DN-BE-02 |
+| `donation_orders` | 후원 주문과 PG 상태 | 내부 BIGINT PK, 외부 `orderId`(UUID 문자열) UNIQUE, paymentKey UNIQUE(NULL 허용), 방송·후원자·수신자 ID, `clientRequestId`(후원자 ID와 복합 UNIQUE), 금액, 메시지(NULL 허용), 상태 8개, 만료 시각 `expiresAt`([DN-D003](decisions.md#1-확정-결정), [DN-D005](decisions.md#1-확정-결정), [DN-D006](decisions.md#1-확정-결정) (6), [DN-D020](decisions.md#1-확정-결정), [DN-D021](decisions.md#1-확정-결정), [DN-D023](decisions.md#1-확정-결정)) | DN-BE-02 |
 | `donations` | 확정 후원 | 주문 FK UNIQUE(주문당 최대 1건), 외부 취소 시각([DN-D010](decisions.md#1-확정-결정)) | DN-BE-03 |
 | `donation_outbox` | 후원 확정 이벤트 전달 | 확정 트랜잭션에서 저장, 상태 PENDING·SENT·FAILED, 시도 횟수, 다음 시도 시각, 실패 사유, 최초 생성 시각 기준 기한([DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정)) | DN-BE-03(스키마·페이로드), DN-BE-05(전달) |
 
@@ -51,7 +51,7 @@
 
 ### 1.5 승인 흐름
 
-1. TX1: 주문 소유자·금액 확인 → PENDING → APPROVING 조건부 선점, paymentKey 저장.
+1. TX1: 주문 소유자·금액 확인 → 만료 전(`expiresAt`, [DN-D020](decisions.md#1-확정-결정) (4)) PENDING → APPROVING 조건부 선점, paymentKey 저장.
 2. 트랜잭션 밖: Toss 승인(서버 금액, 고정 Idempotency-Key). 결과 분류는 [DN-D017](decisions.md#1-확정-결정), 타임아웃은 [DN-D018](decisions.md#1-확정-결정).
 3. 결과 성공 → 후원 확정 로직(TX2), 명확한 실패 → FAILED, 판단 불가 → UNKNOWN.
 4. 확정 실패·UNKNOWN·오래된 APPROVING은 대사가 PG 조회(저장된 `paymentKey`)로 같은 확정 로직을 불러 복구한다.
@@ -65,9 +65,9 @@
 
 | Method | 경로 | 원안 권한 | 결정 시점 |
 | --- | --- | --- | --- |
-| POST | `/api/v1/donations/orders` | 로그인, Access 쿠키 + CSRF | DN-BE-02([DN-U02](decisions.md#2-미결)) |
-| GET | `/api/v1/donations/orders/{orderId}` | 주문 소유자 | DN-BE-02 |
-| (경로 미정) | 결제 포기 보고 | 주문 소유자, CSRF | DN-BE-02([DN-U02](decisions.md#2-미결)) |
+| POST | `/api/v1/donations/orders` | 로그인, Access 쿠키 + CSRF | DN-BE-02 확정([DN-D022](decisions.md#1-확정-결정)~[DN-D024](decisions.md#1-확정-결정)) |
+| GET | `/api/v1/donations/orders/{orderId}` | 주문 소유자 | DN-BE-02 확정([DN-D024](decisions.md#1-확정-결정)) |
+| POST | `/api/v1/donations/orders/{orderId}/cancel` | 주문 소유자, CSRF | DN-BE-02 확정([DN-D024](decisions.md#1-확정-결정) (4)) |
 | POST | `/api/v1/donations/orders/{orderId}/confirm` | 주문 소유자, CSRF | DN-BE-03([DN-U03](decisions.md#2-미결)) |
 | GET | `/api/v1/broadcasts/{id}/donations` | 공개 | DN-BE-06([DN-U07](decisions.md#2-미결)) |
 | GET | `/api/v1/broadcasts/{id}/donations/summary` | 공개 | DN-BE-06([DN-U07](decisions.md#2-미결)) |
@@ -81,9 +81,29 @@
 
 ## 2. As-Is
 
-2026-12-24 기준(DN-W02 Toss 클라이언트, #240).
+2026-12-24 코드 기준(DN-W02 #240, DN-W03 #242). Toss 클라이언트와 후원 주문의 저장·생성·조회·결제 포기가 있다. 둘은 아직 이어지지 않았고 승인·확정·대사·공개 내역은 없다.
 
-- 빌드: [modules/donation/build.gradle.kts](../../backend/modules/donation/build.gradle.kts) — `yhs.domain-module-conventions`, `:modules:global`(Spring Web·설정 바인딩). 새 라이브러리 없음.
+- 빌드: [modules/donation/build.gradle.kts](../../backend/modules/donation/build.gradle.kts) — global·broadcast·member 의존, Swagger 어노테이션(springdoc), Redis, 영속성·Redis 테스트 의존.
+- `domain`: `DonationMessage`(메시지 규칙, [DN-D021](decisions.md#1-확정-결정)), `InvalidDonationMessageException`(거부 사유), `DonationAmount`(허용 금액), `DonationOrderStatus`(8개), `DonationOrder`(Entity, setter 없음).
+  - `statusAt(now)`: 만료된 PENDING을 EXPIRED로 돌려준다. 저장된 상태는 바꾸지 않는다([DN-D020](decisions.md#1-확정-결정)).
+  - `isSameRequest`: 방송·금액·정리한 메시지가 모두 같은지 본다([DN-D023](decisions.md#1-확정-결정)).
+- `app`:
+  - `DonationOrderCreateService`: 판정 순서는 [DN-D024](decisions.md#1-확정-결정) (3)이다. 요청 제한은 DB 트랜잭션 밖에서 한 번 세고, 기존 주문 조회부터 저장까지가 쓰기 트랜잭션 하나다. 트랜잭션 경계를 `TransactionTemplate`으로 직접 가지며,
+    이미 트랜잭션 안이면 `IllegalTransactionStateException`이다. 멱등 키 충돌(`DuplicateDonationRequestException`)이면 롤백한 뒤 새 트랜잭션에서 기존 주문을 읽는다. 회원·방송은 잠그지 않는다.
+  - `DonationOrderService`: 자기 주문 조회와 결제 포기. 결제 포기는 조건부 UPDATE(소유자·PENDING·만료 전) 뒤 항상 소유자 조건으로 다시 읽어 없거나 다른 회원의 주문이면 404, CANCELED면 200, 나머지는 409다.
+  - `DonationErrorCode`(400·401·403·429·503은 global 코드를 쓴다), `InvalidDonationOrderException`(어긴 입력 규칙 전부), `DonationOrderProperties`(`donation.order.*`, 설정은 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수)).
+  - 포트: `DonationOrderRepository`(`append`, `findByDonorAndClientRequestId`, `findByOrderIdAndDonor`, `cancelPending`), `DonationOrderRateLimiter`(`acquire`).
+- `out`: `DonationOrderJpaRepository`, `DonationOrderRepositoryAdapter`(저장은 flush 뒤 refresh. UNIQUE 위반 가운데 제약 이름이 `uk_donation_orders_donor_client_request`인 것만 멱등 키 충돌로 바꾼다),
+  `RedisDonationOrderRateLimiter`(키 `donation:order-rate:{memberId}`, [order_rate_limit.lua](../../backend/modules/donation/src/main/resources/redis/donation/order_rate_limit.lua)로 증가와 최초 만료 설정을 함께 한다. Redis 장애는 503).
+- `in`: `ApiV1DonationOrderController`·`ApiV1DonationOrderSpec`, `DonationOrderProblems`(입력 규칙 위반 → `errors[]`), `DonationOpenApiConfig`(보안 요구사항을 "쿠키 그리고 CSRF"로 합침), `in/dto`의 요청·응답.
+  `DonationOrderCreateRequest`는 ID·금액을 JSON 정수, `message`를 JSON 문자열(또는 null), `clientRequestId`를 36자 표준 표기 UUID로만 받고, Bean Validation은 `expectedMemberId`에만 붙인다(판정 순서 유지).
+  주문 ID 경로 값이 표준 표기 UUID가 아니면 없는 주문과 같은 404다.
+- 테스트: 모듈의 `DonationMessageTest`, `DonationOrderTest`, `DonationOrderCreateServiceTest`, `DonationOrderServiceTest`, `DonationOrderPropertiesTest`, `DonationOrderSchemaTest`, `DonationOrderRepositoryAdapterTest`(둘은 Testcontainers PostgreSQL),
+  `RedisDonationOrderRateLimiterTest`(Testcontainers Redis)와 app의 `DonationOrderApiIntegrationTest`, `DonationOrderConcurrencyIntegrationTest`(겹친 트랜잭션을 실제 DB 잠금으로 만든다), `DonationOrderRedisUnavailableIntegrationTest`,
+  `DonationOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
+
+Toss 클라이언트(DN-W02):
+
 - `app`: 결제 포트 `PaymentGateway`(`approve`, `findPayment(paymentKey)`), 승인 결과 `PaymentApprovalResult`(Approved·Rejected·Uncertain), 조회 결과
   `PaymentLookupResult`(Found·Uncertain), 결제 `GatewayPayment`(`toString`에 `paymentKey` 없음). 아직 이 포트를 부르는 코드는 없다.
 - `out`: `TossPaymentsClient`(승인 `POST /v1/payments/confirm`, 조회 `GET /v1/payments/{paymentKey}`, 멱등키 `donation-confirm-{orderId}`, 결과 분류
@@ -91,17 +111,46 @@
   Uncertain으로 돌려준다. 환경변수는 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수).
 - 키 노출 방지: 로그에는 HTTP 상태·형식을 확인한 오류 코드·예외 클래스 이름만 남긴다. JDK HttpClient 요청·내부 디버그 로거는 app `application.yml`에서 끈다.
   로거를 거치지 않고 요청 정보를 출력하는 JVM 옵션이 켜져 있으면 기동에 실패한다([DN-D025](decisions.md#1-확정-결정)).
-- 계층 패키지 `in`·`domain`은 아직 없다.
 - 테스트: `TossPaymentsClientTest`(로컬 HTTP 서버 대역), `TossPaymentsPropertiesTest`, app `TossHttpDebugOutputTest`(별도 JVM의 실제 출력).
+
+### 2.1 주문 REST
+
+| Method | 경로 | 권한 | 성공 | 실패 |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/donations/orders` | 로그인 ACTIVE 회원, CSRF | 201 새 주문, 200 같은 요청의 기존 주문 | 400 입력 오류, 401, 403(비활성 회원·CSRF), 404 `BROADCAST_NOT_FOUND`, 409 `MEMBER_EXPECTED_MEMBER_MISMATCH`·`DONATION_REQUEST_ID_CONFLICT`·`DONATION_BROADCAST_NOT_LIVE`·`DONATION_SELF_NOT_ALLOWED`·`DONATION_RECIPIENT_UNAVAILABLE`, 429(`Retry-After`), 503 |
+| GET | `/api/v1/donations/orders/{orderId}` | 주문 소유자 | 200 | 401, 404 `DONATION_ORDER_NOT_FOUND`, 503(세션 저장소) |
+| POST | `/api/v1/donations/orders/{orderId}/cancel` | 주문 소유자, CSRF | 200 | 401, 403(CSRF), 404 `DONATION_ORDER_NOT_FOUND`, 409 `DONATION_ORDER_NOT_CANCELABLE`, 503(세션 저장소) |
+
+요청·응답 필드는 [openapi.json](../api/openapi.json)의 `DonationOrderCreateRequest`·`DonationOrderResponse`다.
 
 ## 3. 공개 API
 
-- 해당 없음 (구현 전)
+- 없음. `donation.app.api`는 DN-BE-05에서 만든다(1.7).
 
 ## 4. 다른 모듈 의존
 
-- `global`(빌드 의존만, 쓰는 타입 없음)
+| 모듈 | 현재 사용 |
+| --- | --- |
+| global | `BaseTimeEntity`·JPA 감사 설정([G-D010](../policy.md#3-공통-결정-이력)), `@CurrentMember`, 오류 계약, OpenAPI 보안 스킴 이름 |
+| broadcast | `BroadcastQueryApi.findStatus`(주문 생성의 방송 존재·LIVE·소유자 확인) |
+| member | `MemberQueryApi.findById`(후원자 상태), `isActive`(수신자 상태) |
 
 ## 5. 데이터 모델
 
-- 해당 없음 (구현 전)
+스키마 원본은 Flyway
+[V20261224_1__donation_create_donation_orders.sql](../../backend/modules/donation/src/main/resources/db/migration/V20261224_1__donation_create_donation_orders.sql)이고
+테이블은 `donation_orders` 하나다. 방송·회원 ID는 다른 모듈 데이터의 ID 참조이고 물리 FK를 두지 않는다([DN-D003](decisions.md#1-확정-결정) (4)).
+UNIQUE는 `order_id`, (`donor_id`, `client_request_id`), `payment_key`다. 조회용 인덱스는 따로 두지 않았다.
+
+| 컬럼 | 타입 | 비고 |
+| --- | --- | --- |
+| `id` | BIGINT IDENTITY | PK. 외부에 내보내지 않는다 |
+| `order_id` | UUID NOT NULL | 서버가 만드는 외부 주문 ID |
+| `client_request_id` | UUID NOT NULL | 멱등 키([DN-D023](decisions.md#1-확정-결정)) |
+| `broadcast_id`, `donor_id`, `recipient_id` | BIGINT NOT NULL | ID 참조. 후원자와 수신자가 같으면 거부(CHECK) |
+| `amount` | BIGINT NOT NULL | 1,000~1,000,000(CHECK) |
+| `message` | VARCHAR(300) | 없으면 NULL. 빈 문자열 금지(CHECK) |
+| `status` | VARCHAR(20) NOT NULL | 상태 8개(CHECK). 지금 앱이 저장하는 값은 PENDING·CANCELED뿐이다 |
+| `payment_key` | VARCHAR(200) | 승인 선점 때 저장(DN-BE-03). 아직 Entity에 매핑하지 않았다 |
+| `expires_at` | TIMESTAMPTZ NOT NULL | 만료 시각([DN-D020](decisions.md#1-확정-결정)) |
+| `created_at`, `updated_at` | TIMESTAMPTZ NOT NULL | JPA 감사 |

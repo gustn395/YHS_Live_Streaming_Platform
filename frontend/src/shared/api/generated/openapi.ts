@@ -558,6 +558,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/donations/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 후원 주문 생성
+         * @description 로그인한 활성 회원이 방송 중(LIVE)인 다른 회원의 방송에 후원 주문을 만든다. 결제는 아직 일어나지 않는다. 후원자는 인증 정보, 수신자는 방송 소유자로 정하고 요청 본문에 받지 않는다. 같은 clientRequestId로 같은 내용을 다시 보내면 방송이 끝났거나 주문이 만료·취소됐어도 기존 주문을 200으로 돌려주고 새로 만들지 않는다. 회원마다 정해진 시간 동안 생성 요청 수를 제한한다(다시 보낸 요청과 거부된 요청도 센다).
+         */
+        post: operations["createOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/donations/orders/{orderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 내 후원 주문 조회
+         * @description 후원자가 자신의 주문을 조회한다. 결제 가능 시간이 지난 PENDING은 EXPIRED로 준다.
+         */
+        get: operations["getOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/donations/orders/{orderId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 결제 포기
+         * @description 후원자가 결제하지 않은 자신의 주문을 취소한다. 결제 가능 시간이 남은 PENDING만 취소되고, 이미 취소한 주문은 그대로 돌려준다. 결제가 끝난 후원의 환불이 아니다.
+         */
+        post: operations["cancelOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/members/me": {
         parameters: {
             query?: never;
@@ -1043,6 +1103,79 @@ export interface components {
             headerName?: string;
             parameterName?: string;
             token?: string;
+        };
+        /** @description 후원 주문 생성 요청 */
+        DonationOrderCreateRequest: {
+            /**
+             * Format: int64
+             * @description 후원 금액(원, 정수)
+             * @example 5000
+             */
+            amount: number;
+            /**
+             * Format: int64
+             * @description 방송 ID
+             * @example 10
+             */
+            broadcastId: number;
+            /**
+             * Format: uuid
+             * @description 주문 시도마다 클라이언트가 만드는 UUID. 같은 시도를 다시 보낼 때는 같은 값을 쓴다
+             * @example 0b9f8a1e-7c55-4d0e-9a8f-1c2d3e4f5a6b
+             */
+            clientRequestId: string;
+            /**
+             * Format: int64
+             * @description 화면이 보여 준 회원 ID(로그인한 회원과 같아야 한다). 비교에만 쓰고 후원자를 정하지 않는다
+             * @example 1
+             */
+            expectedMemberId: number;
+            /**
+             * @description 후원 메시지(선택). 앞뒤 공백을 지운 뒤 300자(유니코드 문자 기준) 이하. 개행·탭 등 제어 문자는 불가. 공백·서식 문자만 있으면 메시지가 없는 것으로 본다
+             * @example 방송 잘 보고 있어요!
+             */
+            message?: string | null;
+        };
+        /** @description 후원 주문 */
+        DonationOrderResponse: {
+            /**
+             * Format: int64
+             * @description 후원 금액(원)
+             * @example 5000
+             */
+            amount: number;
+            /**
+             * Format: int64
+             * @description 방송 ID
+             * @example 10
+             */
+            broadcastId: number;
+            /**
+             * Format: date-time
+             * @description 생성 시각(UTC)
+             * @example 2026-12-24T01:00:00.123456Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description 결제 가능 기한(UTC). 이 시각부터 만료다
+             * @example 2026-12-24T01:30:00.123456Z
+             */
+            expiresAt: string;
+            /** @description 정규화해 저장한 메시지(없으면 null). HTML로 해석하지 않는 일반 텍스트다 */
+            message: string | null;
+            /**
+             * Format: uuid
+             * @description 주문 ID. 결제창에 그대로 넘긴다
+             * @example 7d3c2f0e-5b1a-4c8d-9e6f-0a1b2c3d4e5f
+             */
+            orderId: string;
+            /**
+             * @description 주문 상태. 결제 가능 시간이 지난 PENDING은 EXPIRED로 준다
+             * @example PENDING
+             * @enum {string}
+             */
+            status: "PENDING" | "APPROVING" | "COMPLETED" | "FAILED" | "CANCELED" | "EXPIRED" | "UNKNOWN" | "REFUNDED";
         };
         /** @description 예상 회원 확인 요청 */
         ExpectedMemberRequest: {
@@ -3629,6 +3762,249 @@ export interface operations {
             };
             /** @description 없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    createOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DonationOrderCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 같은 요청으로 이미 만든 주문 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DonationOrderResponse"];
+                };
+            };
+            /** @description 새로 만든 주문 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DonationOrderResponse"];
+                };
+            };
+            /** @description 필수 값 없음·금액 범위 위반·메시지 규칙 위반(code=COMMON_INVALID_INPUT, errors[]) 또는 본문 없음·JSON 오류·정수가 아닌 ID나 금액·UUID가 아닌 clientRequestId(code=COMMON_BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증 없음·세션 만료 또는 회원을 찾을 수 없음. code=AUTH_UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 활성 회원이 아님(AUTH_ACCESS_DENIED) 또는 CSRF 실패(AUTH_CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description expectedMemberId가 로그인한 회원과 다름(MEMBER_EXPECTED_MEMBER_MISMATCH), 같은 clientRequestId로 다른 내용(DONATION_REQUEST_ID_CONFLICT), 방송 중이 아님(DONATION_BROADCAST_NOT_LIVE), 본인 방송(DONATION_SELF_NOT_ALLOWED), 수신자가 후원을 받을 수 없음(DONATION_RECIPIENT_UNAVAILABLE) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 생성 요청이 너무 많음. code=COMMON_TOO_MANY_REQUESTS */
+            429: {
+                headers: {
+                    /** @description 다시 시도할 수 있을 때까지 초 */
+                    "Retry-After"?: unknown;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 저장 장애 등 서버 오류. 저장 여부를 모르면 같은 clientRequestId로 다시 보낸다. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 제한 저장소 장애(COMMON_RATE_LIMIT_UNAVAILABLE) 또는 로그인 세션 저장소 장애(AUTH_SESSION_STORE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 주문 ID */
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 후원 주문 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DonationOrderResponse"];
+                };
+            };
+            /** @description 인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없는 주문·다른 회원의 주문·형식이 틀린 주문 ID. code=DONATION_ORDER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 서버 오류. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    cancelOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 주문 ID */
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 취소된 주문(이미 취소한 주문 포함) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DonationOrderResponse"];
+                };
+            };
+            /** @description 인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 실패. code=AUTH_CSRF_INVALID */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없는 주문·다른 회원의 주문·형식이 틀린 주문 ID. code=DONATION_ORDER_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 만료됐거나 결제가 진행·종결된 주문. code=DONATION_ORDER_NOT_CANCELABLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 서버 오류. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

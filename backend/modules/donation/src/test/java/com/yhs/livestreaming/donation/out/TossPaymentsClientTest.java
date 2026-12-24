@@ -351,13 +351,23 @@ class TossPaymentsClientTest {
 
     // --- 키 비노출(DN-D019 (3)) ---
 
-    /** Spring·HTTP 라이브러리의 원문 로그까지 모두 켠 상태에서 성공·거절·불확실·연결 실패를 거쳐도 키가 남지 않는다. */
+    /**
+     * Spring의 원문 로그까지 모두 켠 상태에서 성공·거절·불확실·연결 실패를 거쳐도 키가 남지 않는다. 같은 JVM에서 Spring Boot가 먼저 뜬 적이
+     * 있으면 JDK 로그가 SLF4J로 들어와 이 테스트에도 찍힌다. JDK HttpClient 내부 로거(운영 {@code application.yml}에서 끈다)와 대역 서버의
+     * 로거는 이 클라이언트가 남기는 로그가 아니므로 끄고 본다.
+     */
     @Test
     void keysAreNotLoggedEvenAtTraceLevel(CapturedOutput output) throws IOException {
         Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
-        Level before = root.getLevel();
-        root.setLevel(Level.TRACE);
+        Logger jdkClient = (Logger) LoggerFactory.getLogger("jdk.internal.httpclient");
+        Logger stubServer = (Logger) LoggerFactory.getLogger("com.sun.net.httpserver");
+        Level rootBefore = root.getLevel();
+        Level jdkClientBefore = jdkClient.getLevel();
+        Level stubServerBefore = stubServer.getLevel();
         try {
+            jdkClient.setLevel(Level.OFF);
+            stubServer.setLevel(Level.OFF);
+            root.setLevel(Level.TRACE);
             json(200, payment("DONE"));
             client().approve(COMMAND);
             client().findPayment(PAYMENT_KEY);
@@ -374,7 +384,9 @@ class TossPaymentsClientTest {
             client().approve(COMMAND);
             connectionRefusedIsUncertain();
         } finally {
-            root.setLevel(before);
+            root.setLevel(rootBefore);
+            jdkClient.setLevel(jdkClientBefore);
+            stubServer.setLevel(stubServerBefore);
         }
         assertThat(output).contains("UNAUTHORIZED_KEY");
         assertThat(output).doesNotContain(SECRET).doesNotContain(BASIC).doesNotContain(PAYMENT_KEY);
