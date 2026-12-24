@@ -51,7 +51,7 @@
 
 ### 1.5 승인 흐름
 
-1. TX1: 주문 소유자·금액 확인 → 만료 전(`expiresAt`, [DN-D020](decisions.md#1-확정-결정) (4)) PENDING → APPROVING 조건부 선점, paymentKey 저장.
+1. TX1: 주문 소유자·금액 확인 → 만료 전(`expiresAt`, [DN-D020](decisions.md#1-확정-결정) (4)) PENDING → APPROVING 조건부 선점, paymentKey 저장 → 현재 시각으로 만료 재검사(만료면 롤백).
 2. 트랜잭션 밖: Toss 승인(서버 금액, 고정 Idempotency-Key). 결과 분류는 [DN-D017](decisions.md#1-확정-결정), 타임아웃은 [DN-D018](decisions.md#1-확정-결정).
 3. 결과 성공 → 후원 확정 로직(TX2), 명확한 실패 → FAILED, 판단 불가 → UNKNOWN.
 4. 확정 실패·UNKNOWN·오래된 APPROVING은 대사가 PG 조회(저장된 `paymentKey`)로 같은 확정 로직을 불러 복구한다.
@@ -92,8 +92,8 @@
 - `app`:
   - `DonationOrderCreateService`: 판정 순서는 [DN-D024](decisions.md#1-확정-결정) (3)이다. 요청 제한은 DB 트랜잭션 밖에서 한 번 세고, 기존 주문 조회부터 저장까지가 쓰기 트랜잭션 하나다. 트랜잭션 경계를 `TransactionTemplate`으로 직접 가지며,
     이미 트랜잭션 안이면 `IllegalTransactionStateException`이다. 멱등 키 충돌(`DuplicateDonationRequestException`)이면 롤백한 뒤 새 트랜잭션에서 기존 주문을 읽는다. 회원·방송은 잠그지 않는다.
-  - `DonationOrderService`: 자기 주문 조회와 결제 포기. 결제 포기는 조건부 UPDATE(소유자·PENDING·만료 전) 뒤 항상 소유자 조건으로 다시 읽어 없거나 다른 회원의 주문이면 404, CANCELED면 200, 나머지는 409다.
-  - `DonationConfirmService`: 결제 승인. 이미 트랜잭션 안이면 선점 전에 `IllegalTransactionStateException`이다. 트랜잭션 1에서 요청 값 검사와 선점을 하고, 커밋한 뒤
+  - `DonationOrderService`: 자기 주문 조회와 결제 포기. 결제 포기는 조건부 UPDATE(소유자·PENDING·만료 전) 뒤 항상 소유자 조건으로 다시 읽어 없거나 다른 회원의 주문이면 404, CANCELED면 200, 나머지는 409다. 승인과 같이 UPDATE 뒤 만료를 다시 검사하고 만료면 롤백한다.
+  - `DonationConfirmService`: 결제 승인. 이미 트랜잭션 안이면 선점 전에 `IllegalTransactionStateException`이다. 트랜잭션 1에서 요청 값 검사와 선점을 하고(선점 UPDATE가 잠금·UNIQUE 검사를 기다리는 동안 만료될 수 있어, UPDATE 뒤 만료를 다시 검사하고 만료면 롤백한다), 커밋한 뒤
     트랜잭션 밖에서 `PaymentGateway.approve`를 부르고, 결과 저장은 `DonationSettlementService`에 맡긴다. 선점하지 못하면 최신 주문으로 요청 값을 다시 검사한다([DN-D026](decisions.md#1-확정-결정)).
     결과 저장·커밋이 실패하면 선점 때의 APPROVING 주문으로 답하고 주문을 바꾸지 않는다([DN-D028](decisions.md#1-확정-결정)).
   - `DonationSettlementService`: 승인과 대사(DN-BE-04)가 함께 쓰는 확정 로직([DN-D027](decisions.md#1-확정-결정)). `settleApproved`(주문 COMPLETED·후원·Outbox를 한 트랜잭션으로 저장, 결제가 주문과 다르면 UNKNOWN),

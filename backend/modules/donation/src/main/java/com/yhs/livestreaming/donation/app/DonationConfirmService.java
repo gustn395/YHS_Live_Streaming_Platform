@@ -59,7 +59,7 @@ public class DonationConfirmService {
             throw new IllegalTransactionStateException("DonationConfirmService.confirm은 트랜잭션 밖에서 불러야 한다");
         }
         validate(command);
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS); // DB(TIMESTAMPTZ) 정밀도
+        Instant now = now();
         Claim claim = claim(command, now);
         if (!claim.won()) {
             return DonationOrderView.of(claim.order(), now);
@@ -83,6 +83,11 @@ public class DonationConfirmService {
     private record Claim(DonationOrder order, boolean won) {
     }
 
+    /**
+     * 선점 UPDATE는 행 잠금과 {@code paymentKey} UNIQUE 검사에서 다른 트랜잭션을 기다릴 수 있다. UPDATE의 만료 조건은 기다리기 전의
+     * {@code now}로 판정하므로 그사이의 만료를 잡지 못한다. 그래서 UPDATE가 끝난 뒤 현재 시각으로 다시 검사하고, 만료됐으면 예외로 선점을
+     * 롤백한다(DN-D020 (4)).
+     */
     private Claim claim(DonationConfirmCommand command, Instant now) {
         try {
             return transaction.execute(status -> {
@@ -94,6 +99,9 @@ public class DonationConfirmService {
                 boolean won = orders.claimApproval(command.orderId(), command.donorId(), command.paymentKey(), now);
                 DonationOrder latest = requireMatchingOrder(command);
                 requireConfirmedOrInProgress(latest);
+                if (won && latest.isExpiredAt(now())) {
+                    throw DonationErrorCode.ORDER_NOT_CONFIRMABLE.toException();
+                }
                 return new Claim(latest, won);
             });
         } catch (DuplicatePaymentKeyException used) {
@@ -131,6 +139,11 @@ public class DonationConfirmService {
             return settlement.settleRejected(command.orderId(), rejected.code());
         }
         return settlement.settleUncertain(command.orderId());
+    }
+
+    /** DB(TIMESTAMPTZ) 정밀도. */
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 
     private static void validate(DonationConfirmCommand command) {

@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -540,6 +542,71 @@ class DonationConfirmIntegrationTest {
         assertThat(fixtures.row(orderId)).containsEntry("payment_key", null);
     }
 
+    /** 행 잠금을 기다리는 사이 만료되고, 잠금을 쥔 쪽이 롤백해 주문이 PENDING 그대로인 경우. */
+    @Test
+    void anOrderThatExpiresWhileWaitingForTheRowIsNotApproved() throws Exception { // DN-T042, DN-D020 (4)
+        Throwable thrown = thrownAfterExpiringBehind(
+                () -> jdbc.update("UPDATE donation_orders SET status = 'CANCELED' WHERE order_id = ?", orderId),
+                this::confirmDirectly);
+
+        assertNotClaimed(thrown);
+    }
+
+    /** 같은 paymentKey를 쓰는 다른 주문의 커밋을 기다리는 사이 만료되고, 그쪽이 롤백한 경우. 행 잠금은 이미 얻은 뒤다. */
+    @Test
+    void anOrderThatExpiresWhileWaitingForThePaymentKeyIsNotApproved() throws Exception { // DN-T042, DN-D020 (4)
+        UUID other = order("PENDING");
+
+        Throwable thrown = thrownAfterExpiringBehind(
+                () -> jdbc.update("UPDATE donation_orders SET payment_key = ? WHERE order_id = ?", key, other),
+                this::confirmDirectly);
+
+        assertNotClaimed(thrown);
+    }
+
+    @Test
+    void anOrderThatExpiresWhileWaitingForTheRowIsNotCanceled() throws Exception { // DN-T042, DN-D020 (3)
+        Throwable thrown = thrownAfterExpiringBehind(
+                () -> jdbc.update("UPDATE donation_orders SET updated_at = now() WHERE order_id = ?", orderId),
+                () -> orders.cancel(orderId, donor));
+
+        assertConflict(thrown, DonationErrorCode.ORDER_NOT_CANCELABLE);
+        assertStatus("PENDING");
+    }
+
+    private void assertNotClaimed(Throwable thrown) {
+        assertConflict(thrown, DonationErrorCode.ORDER_NOT_CONFIRMABLE);
+        assertThat(gateway.calls).isEmpty();
+        assertThat(fixtures.row(orderId)).containsEntry("status", "PENDING").containsEntry("payment_key", null);
+        assertConfirmed(0);
+    }
+
+    private static void assertConflict(Throwable thrown, DonationErrorCode code) {
+        assertThat(thrown).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.errorCode()).isEqualTo(code));
+        assertThat(code.status().value()).isEqualTo(409);
+    }
+
+    /** 요청이 {@code hold}의 잠금을 기다리는 동안 주문이 만료되고 {@code hold}는 롤백한다. 요청이 던진 예외를 돌려준다. */
+    private Throwable thrownAfterExpiringBehind(Runnable hold, ThrowingCallable request) throws Exception {
+        jdbc.update("UPDATE donation_orders SET expires_at = clock_timestamp() + interval '3 seconds' WHERE order_id = ?",
+                orderId);
+        Instant expiresAt = jdbc.queryForObject("SELECT expires_at FROM donation_orders WHERE order_id = ?",
+                OffsetDateTime.class, orderId).toInstant();
+        Future<Throwable> running = new TransactionTemplate(transactionManager).execute(status -> {
+            hold.run();
+            Future<Throwable> waiting = pool.submit(() -> catchThrowable(request));
+            awaitLockWait();
+            assertThat(Instant.now()).as("만료 전에 기다리기 시작해야 한다").isBefore(expiresAt);
+            while (!Instant.now().isAfter(expiresAt)) {
+                Thread.onSpinWait();
+            }
+            status.setRollbackOnly();
+            return waiting;
+        });
+        return running.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+    }
+
     @Test
     void parallelApprovalAndCancellationMakeOneTransition() throws Exception { // DN-T007
         for (int round = 0; round < 10; round++) {
@@ -581,7 +648,7 @@ class DonationConfirmIntegrationTest {
                 Instant deadline = Instant.now().plus(WAIT);
                 while (jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
                         + "AND wait_event_type = 'Lock' AND query ILIKE '%donation_orders%'", Integer.class) == 0) {
-                    assertThat(Instant.now()).as("승인이 잠금에서 기다려야 한다").isBefore(deadline);
+                    assertThat(Instant.now()).as("요청이 잠금에서 기다려야 한다").isBefore(deadline);
                     Thread.onSpinWait();
                 }
             }).get(WAIT.toSeconds() + 5, TimeUnit.SECONDS);

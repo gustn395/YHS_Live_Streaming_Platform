@@ -24,6 +24,9 @@ public interface DonationOrderRepository {
     /**
      * 후원자 자신의 만료 전 PENDING 주문만 CANCELED로 바꾼다(DN-D024 (4)). 호출자 트랜잭션 안에서 부른다.
      *
+     * <p>잠금을 기다리는 동안 {@code now}가 지난 값이 될 수 있다. 호출자는 true를 받은 뒤 현재 시각으로 만료를 다시 검사하고, 만료됐으면
+     * 롤백해야 한다.
+     *
      * @return 이 호출이 바꿨으면 true
      */
     boolean cancelPending(UUID orderId, long donorId, Instant now);
@@ -33,6 +36,8 @@ public interface DonationOrderRepository {
 
     /**
      * 후원자 자신의 만료 전 PENDING 주문을 APPROVING으로 바꾸고 {@code paymentKey}를 저장한다(DN-D006 (1)). 호출자 트랜잭션 안에서 부른다.
+     *
+     * <p>{@link #cancelPending}과 같이 호출자는 true를 받은 뒤 만료를 다시 검사해야 한다. {@code paymentKey} UNIQUE 검사에서도 기다릴 수 있다.
      *
      * @return 이 호출이 선점했으면 true
      * @throws DuplicatePaymentKeyException 다른 주문이 이미 쓴 {@code paymentKey}일 때만. 트랜잭션은 롤백해야 한다. 다른 DB 오류는 이 예외로

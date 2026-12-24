@@ -34,7 +34,8 @@ public class DonationOrderService {
     /**
      * 만료 전 PENDING 주문을 CANCELED로 바꾼다. 이미 CANCELED면 만료와 관계없이 그대로 돌려준다.
      *
-     * <p>조건부 UPDATE로 먼저 바꾸고, 바꾸지 못한 이유는 소유자를 확인하는 조회로 판정한다. 승인 선점과 겹쳐도 하나만 전이한다.
+     * <p>조건부 UPDATE로 먼저 바꾸고, 바꾸지 못한 이유는 소유자를 확인하는 조회로 판정한다. 승인 선점과 겹쳐도 하나만 전이한다. UPDATE가 잠금을
+     * 기다리는 동안 만료될 수 있어, 바꾼 뒤 현재 시각으로 다시 검사하고 만료됐으면 예외로 롤백한다(DN-D020 (3)).
      *
      * @throws BusinessException 없거나 다른 회원의 주문(404), 만료됐거나 다른 상태인 주문(409)
      */
@@ -43,7 +44,7 @@ public class DonationOrderService {
         Instant now = now();
         boolean canceled = orders.cancelPending(orderId, donorId, now);
         DonationOrder order = ownOrder(orderId, donorId);
-        if (!canceled && order.getStatus() != DonationOrderStatus.CANCELED) {
+        if (canceled ? order.isExpiredAt(now()) : order.getStatus() != DonationOrderStatus.CANCELED) {
             throw DonationErrorCode.ORDER_NOT_CANCELABLE.toException();
         }
         return DonationOrderView.of(order, now);

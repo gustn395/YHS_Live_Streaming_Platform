@@ -93,7 +93,12 @@ public class DonationOrder extends BaseTimeEntity {
 
     /** 그 시각에 유효한 상태. 만료 시각과 같거나 지난 PENDING은 DB 값이 그대로여도 EXPIRED다(DN-D020 (2)·(3)). */
     public DonationOrderStatus statusAt(Instant now) {
-        return status == DonationOrderStatus.PENDING && !now.isBefore(expiresAt) ? DonationOrderStatus.EXPIRED : status;
+        return status == DonationOrderStatus.PENDING && isExpiredAt(now) ? DonationOrderStatus.EXPIRED : status;
+    }
+
+    /** 상태와 관계없이 만료 시각과 같거나 지났는지(DN-D020 (2)). */
+    public boolean isExpiredAt(Instant now) {
+        return !now.isBefore(expiresAt);
     }
 
     /** 같은 멱등 키로 다시 온 요청이 처음 요청과 같은 내용인지(DN-D023 (2)). */
