@@ -19,7 +19,7 @@ import org.springframework.web.socket.handler.WebSocketSessionDecorator;
  * 중이면 ERROR는 버퍼에만 있고 닫으면서 버려진다. 그래서 ERROR 뒤의 1002 종료 요청을 받아들이지 않고, 아래 중 먼저 온 것이 한 번만 닫는다.
  *
  * <ul>
- *   <li>ERROR를 다 썼다: 쓴 스레드가 1002로 닫는다.
+ *   <li>ERROR를 다 썼다: 쓴 스레드가 1002로 닫는다. 그때 마감이 지났으면 4500이다.
  *   <li>마감이 지났다: 4500(느린 연결, CH-D064)으로 닫는다. 마감은 첫 ERROR 때 진행 중이던 전송의 시작부터 전송 시간 한도만큼이고(없으면
  *       그때부터) 다시 정하지 않는다. {@link ChatSessionCloser}가 닫고, 그것이 밀리면 이 연결에 쓰던 스레드가 다음 프레임을 쓰기 전에 닫는다.
  *   <li>쓰기가 실패했거나 버퍼 한도를 넘었다: 4500으로 닫는다.
@@ -130,8 +130,14 @@ final class ErrorThenCloseSession extends ConcurrentWebSocketSessionDecorator {
         return errorRequested && System.nanoTime() - deadlineNanos >= 0;
     }
 
+    /**
+     * ERROR를 다 쓴 뒤 닫는다. 마감이 지났으면 늦은 전송이므로 4500이다. 종료할 권리를 얻은 뒤에 확인해, 권리를 기다리는 동안 지난 마감도
+     * 놓치지 않는다.
+     */
     private void closeAfterError() throws IOException {
-        closeOnce(CloseStatus.PROTOCOL_ERROR);
+        if (end()) {
+            super.close(overdue() ? CloseStatus.SESSION_NOT_RELIABLE : CloseStatus.PROTOCOL_ERROR);
+        }
     }
 
     private void closeUnreliable() {

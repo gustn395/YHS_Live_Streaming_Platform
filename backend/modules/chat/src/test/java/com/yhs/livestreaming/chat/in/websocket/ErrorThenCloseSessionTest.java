@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -41,6 +42,8 @@ class ErrorThenCloseSessionTest {
     private static final int LIMIT_MS = 1_000;
     /** 마감 시각을 재는 테스트의 한도. 잘못 계산하면 800ms 이상 늦어지게 해 느린 환경의 지연과 구별한다. */
     private static final int MEASURED_LIMIT_MS = 1_500;
+    /** 앞 프레임과 ERROR가 한도를 나눠 쓰는 테스트의 한도. 스레드가 절반(1.5초)까지 늦어도 순서가 바뀌지 않는다. */
+    private static final int SHARED_LIMIT_MS = 3_000;
     private static final TextMessage ERROR = new TextMessage("ERROR\nmessage:AUTH_ACCESS_DENIED\n\n\0");
     private static final TextMessage FRAME = new TextMessage("MESSAGE\n\nx\0");
     private static final TextMessage SECOND = new TextMessage("MESSAGE\n\ny\0");
@@ -53,6 +56,7 @@ class ErrorThenCloseSessionTest {
     private volatile CountDownLatch entered = new CountDownLatch(1);
     private volatile CountDownLatch gate = new CountDownLatch(0);
     private volatile String blockedPayload;
+    private volatile Thread writer;
     private ChatSessionCloser closer;
     private ErrorThenCloseSession session;
 
@@ -64,6 +68,7 @@ class ErrorThenCloseSessionTest {
                 Duration.ofMillis(5));
         given(socket.getAttributes()).willReturn(attributes);
         willAnswer(call -> {
+            writer = Thread.currentThread();
             String payload = call.<TextMessage>getArgument(0).getPayload();
             if (payload.equals(blockedPayload)) {
                 entered.countDown();
@@ -170,6 +175,101 @@ class ErrorThenCloseSessionTest {
         gate.countDown();
         rejecting.get(5, TimeUnit.SECONDS);
         assertThat(events).filteredOn(e -> e.startsWith("close")).hasSize(1);
+    }
+
+    @Test
+    void errorWrittenBeforeTheDeadlineClosesNormally() throws Exception {
+        session = ErrorThenCloseSession.decorate(socket, 60_000, 200, closer); // 테스트 동안 마감이 오지 않는다
+        CompletableFuture<Void> sending = blockSending(FRAME);
+        rejectLikeSpring();
+        assertThat(timers()).isEqualTo(1);
+
+        gate.countDown();
+        sending.get(5, TimeUnit.SECONDS);
+
+        assertThat(events).containsExactly("MESSAGE", "ERROR", "close 1002");
+        assertNothingLeft();
+    }
+
+    @Test
+    void errorWrittenAfterTheDeadlineClosesAsUnreliableEvenIfItsOwnWriteWasShort() throws Exception {
+        session = ErrorThenCloseSession.decorate(socket, SHARED_LIMIT_MS, 200, closer);
+        CountDownLatch busy = occupyCloser();
+        CompletableFuture<Void> sending = blockSending(FRAME);
+        rejectLikeSpring();
+        long requested = System.nanoTime(); // 마감은 늦어도 이때부터 한도만큼 뒤다
+        letTheErrorStartAfterHalfTheLimit(requested);
+        await(() -> closer.waiting() == 1 && elapsed(requested, SHARED_LIMIT_MS)); // 마감 종료가 차례를 기다린다
+
+        gate.countDown();
+        sending.get(5, TimeUnit.SECONDS);
+
+        assertThat(events).containsExactly("MESSAGE", "ERROR", "close 4500");
+        assertNothingLeft();
+        busy.countDown();
+    }
+
+    @Test
+    void deadlinePassingWhileWaitingForTheRightToCloseIsNotMissed() throws Exception {
+        session = ErrorThenCloseSession.decorate(socket, SHARED_LIMIT_MS, 200, closer);
+        CountDownLatch busy = occupyCloser();
+        CompletableFuture<Void> sending = blockSending(FRAME);
+        rejectLikeSpring();
+        long requested = System.nanoTime();
+        letTheErrorStartAfterHalfTheLimit(requested);
+        synchronized (session) { // ERROR를 쓴 스레드가 종료 권한을 얻기 직전에 멈춘다
+            gate.countDown();
+            await(() -> events.contains("ERROR") && writer.getState() == Thread.State.BLOCKED);
+            await(() -> closer.waiting() == 1 && elapsed(requested, SHARED_LIMIT_MS));
+        }
+        sending.get(5, TimeUnit.SECONDS);
+
+        assertThat(events).containsExactly("MESSAGE", "ERROR", "close 4500");
+        assertNothingLeft();
+        busy.countDown();
+    }
+
+    @Test
+    void errorWrittenWhileTheDeadlineCloseIsRunningDoesNotCloseAgain() throws Exception {
+        CountDownLatch closing = new CountDownLatch(1);
+        CountDownLatch finishClose = new CountDownLatch(1);
+        willAnswer(call -> {
+            events.add("close " + call.<CloseStatus>getArgument(0).getCode());
+            closing.countDown();
+            awaitQuietly(finishClose);
+            return null;
+        }).given(socket).close(any());
+        session = ErrorThenCloseSession.decorate(socket, SHARED_LIMIT_MS, 200, closer);
+        CompletableFuture<Void> sending = blockSending(FRAME);
+        rejectLikeSpring();
+        letTheErrorStartAfterHalfTheLimit(System.nanoTime());
+        assertThat(closing.await(5, TimeUnit.SECONDS)).as("마감 종료 시작").isTrue();
+
+        gate.countDown();
+        sending.get(5, TimeUnit.SECONDS); // 진행 중인 종료를 기다리지 않는다
+        finishClose.countDown();
+
+        assertThat(events).containsExactly("MESSAGE", "close 4500", "ERROR");
+        assertNothingLeft();
+    }
+
+    @Test
+    void deadlineCloseArrivingAfterTheCompletedErrorTookTheRightDoesNotCloseAgain() throws Exception {
+        willAnswer(call -> {
+            await(ErrorThenCloseSessionTest::closerWaitsForTheRight); // 마감 종료가 실행을 시작했다
+            return events.add("ERROR");
+        }).given(socket).sendMessage(any());
+
+        synchronized (session) { // 이 스레드가 ERROR를 쓰고 종료 권한을 먼저 얻는다
+            rejectLikeSpring();
+            assertThat(events).containsExactly("ERROR", "close 4500");
+        }
+
+        CountDownLatch lateCloseFinished = new CountDownLatch(1);
+        closer.reserve(Duration.ZERO, lateCloseFinished::countDown); // 종료 스레드는 하나라 뒤늦은 종료 다음에 실행된다
+        assertThat(lateCloseFinished.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(events).containsExactly("ERROR", "close 4500");
+        assertNothingLeft();
     }
 
     @RepeatedTest(20)
@@ -402,6 +502,47 @@ class ErrorThenCloseSessionTest {
         CompletableFuture<Void> sending = async(() -> session.sendMessage(message));
         assertThat(entered.await(5, TimeUnit.SECONDS)).as("앞 전송 시작").isTrue();
         return sending;
+    }
+
+    /** 앞 프레임이 한도의 절반을 쓰고 끝나, ERROR의 쓰기가 막힌 채로 시작한다. */
+    private void letTheErrorStartAfterHalfTheLimit(long requested) throws Exception {
+        CountDownLatch preceding = gate;
+        entered = new CountDownLatch(1);
+        gate = new CountDownLatch(1);
+        blockedPayload = ERROR.getPayload();
+        await(() -> elapsed(requested, SHARED_LIMIT_MS / 2));
+        preceding.countDown();
+        assertThat(entered.await(5, TimeUnit.SECONDS)).as("ERROR 쓰기 시작").isTrue();
+    }
+
+    private static boolean elapsed(long since, int millis) {
+        return System.nanoTime() - since >= TimeUnit.MILLISECONDS.toNanos(millis);
+    }
+
+    /** 하나뿐인 종료 스레드를 다른 연결에 묶어, 마감 종료가 대기열에서 기다리게 한다. */
+    private CountDownLatch occupyCloser() throws InterruptedException {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch busy = new CountDownLatch(1);
+        closer.reserve(Duration.ZERO, () -> {
+            started.countDown();
+            awaitQuietly(busy);
+        });
+        assertThat(started.await(5, TimeUnit.SECONDS)).as("종료 스레드 점유").isTrue();
+        return busy;
+    }
+
+    private static boolean closerWaitsForTheRight() {
+        return Thread.getAllStackTraces().entrySet().stream()
+                .filter(entry -> entry.getKey().getName().startsWith("chat-session-closer-"))
+                .filter(entry -> entry.getKey().getState() == Thread.State.BLOCKED)
+                .flatMap(entry -> Arrays.stream(entry.getValue()))
+                .anyMatch(frame -> frame.getClassName().equals(ErrorThenCloseSession.class.getName())
+                        && frame.getMethodName().equals("end"));
+    }
+
+    private void assertNothingLeft() {
+        assertThat(timers()).as("남은 타이머").isZero();
+        assertThat(closer.waiting()).as("대기 중인 종료").isZero();
     }
 
     private interface Sending {

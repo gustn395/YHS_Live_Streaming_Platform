@@ -22,6 +22,7 @@ import com.yhs.livestreaming.chat.app.ChatDeliveryBacklog;
 import com.yhs.livestreaming.chat.app.ChatSendRejectedException;
 import com.yhs.livestreaming.chat.app.ChatSendResult;
 import com.yhs.livestreaming.chat.app.ChatSendService;
+import com.yhs.livestreaming.chat.in.websocket.ChatClosingState;
 import com.yhs.livestreaming.global.auth.AuthCookieNames;
 import com.yhs.livestreaming.global.security.jwt.AccessTokenIssuer;
 import com.yhs.livestreaming.member.app.session.LoginSessionStore;
@@ -187,9 +188,27 @@ class ChatOutboundOverloadIntegrationTest {
         private volatile String heldSessionId;
         private volatile CountDownLatch entered = new CountDownLatch(1);
         private volatile CountDownLatch released = new CountDownLatch(1);
+        private volatile CountDownLatch errorRequested = new CountDownLatch(1);
+        private volatile CountDownLatch requestAfterRejection = new CountDownLatch(1);
+        private volatile boolean openAfterRejection;
 
         WebSocketHandler decorate(WebSocketHandler handler) {
             return new WebSocketHandlerDecorator(handler) {
+                @Override
+                public void handleMessage(WebSocketSession session, WebSocketMessage<?> message) throws Exception {
+                    boolean closingBefore = ChatClosingState.closing(session);
+                    super.handleMessage(session, message);
+                    if (!session.getId().equals(heldSessionId) || !ChatClosingState.closing(session)) {
+                        return;
+                    }
+                    if (closingBefore) {
+                        requestAfterRejection.countDown();
+                    } else {
+                        openAfterRejection = session.isOpen();
+                        errorRequested.countDown();
+                    }
+                }
+
                 @Override
                 public void afterConnectionEstablished(WebSocketSession session) throws Exception {
                     lastSessionId = session.getId();
@@ -210,7 +229,20 @@ class ChatOutboundOverloadIntegrationTest {
         void hold(String sessionId) {
             entered = new CountDownLatch(1);
             released = new CountDownLatch(1);
+            errorRequested = new CountDownLatch(1);
+            requestAfterRejection = new CountDownLatch(1);
             heldSessionId = sessionId;
+        }
+
+        /** 서버가 거부를 처리해 ERROR 요청을 접수하고, 연결을 닫지 않은 채 앞 전송을 기다린다. */
+        void awaitRejectedAndStillOpen() throws InterruptedException {
+            assertThat(errorRequested.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("ERROR 요청 접수").isTrue();
+            assertThat(openAfterRejection).as("ERROR를 보내기 전 연결 유지").isTrue();
+        }
+
+        /** 종료가 정해진 뒤 그 연결이 보낸 요청을 서버가 받아 처리(버림)까지 마쳤다. */
+        void awaitRequestAfterRejection() throws InterruptedException {
+            assertThat(requestAfterRejection.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("종료가 정해진 뒤의 요청 도착").isTrue();
         }
 
         void awaitEntered() throws InterruptedException {
@@ -497,9 +529,9 @@ class ChatOutboundOverloadIntegrationTest {
         long stored = f.totalMessages();
 
         rejected.subscribe("over", "/topic/unknown"); // 거부된다. ERROR는 앞 전송이 끝나야 보낼 수 있다
-        assertThat(rejected.poll(Duration.ofMillis(500))).isNull();
-        assertThat(rejected.isClosed()).as("ERROR를 보내기 전 종료").isFalse();
+        sessionHold.awaitRejectedAndStillOpen();
         send(rejected, broadcast, body(UUID.randomUUID(), "종료가 정해진 뒤의 요청"));
+        sessionHold.awaitRequestAfterRejection();
         send(sender, broadcast, body(UUID.randomUUID(), "종료가 정해진 뒤의 메시지"));
         assertChatMessage(sender, broadcast, "종료가 정해진 뒤의 메시지"); // 다른 연결에는 영향이 없다
         sessionHold.release();

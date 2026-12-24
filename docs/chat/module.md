@@ -340,6 +340,7 @@
 
 - 구성: `ChatWebSocketConfig`의 `BeanPostProcessor`가 Spring의 `SubProtocolWebSocketHandler` 빈을 `ChatSubProtocolWebSocketHandler`로 바꾼다. 이 처리기는 `decorateSession`에서 연결마다
   `ErrorThenCloseSession`(Spring `ConcurrentWebSocketSessionDecorator` 확장)을 만든다. Spring이 ERROR 전송 직후 부르는 1002 종료는 받아들이지 않고, ERROR를 실제로 쓴 스레드가 닫는다.
+- 종료 코드: ERROR를 쓴 스레드는 종료할 권리를 얻은 뒤 마감을 확인해, 지나지 않았으면 1002, 지났으면 4500으로 닫는다. 마감 직전에 다 썼어도 확인 전에 스레드가 멈추면 4500이 될 수 있다.
 - 프레임 순서: 연결 버퍼는 넣은 순서대로 보낸다. ERROR 요청 확인과 겹쳐 ERROR 뒤에 들어간 프레임은 실제로 쓰는 곳(전송 잠금 안)에서 막는다.
 - 요청 차단: 새 WebSocket 메시지는 `ChatSubProtocolWebSocketHandler`가 STOMP 처리 전에 버려 인가 검사(세션·방송 조회)도 하지 않는다. `ClosingSessionFilter`는 거부된 프레임과 한 메시지에
   묶여 온 나머지 프레임(`preSend`, 인가 검사 뒤)과 대기열에 있던 요청(`beforeHandle`)을 막는다. 연결이 끝날 때 서버가 만드는 DISCONNECT는 통과시킨다.
