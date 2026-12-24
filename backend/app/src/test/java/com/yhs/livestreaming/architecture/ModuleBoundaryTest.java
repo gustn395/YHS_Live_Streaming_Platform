@@ -144,7 +144,7 @@ class ModuleBoundaryTest {
                     .and(not(resideInAPackage(BASE + ".comment.app.api.."))))
             .as("comment 밖의 코드는 comment.app.api 패키지만 참조한다(G-D015)");
 
-    /** donation 밖의 코드는 공개 패키지만 참조한다(G-D015, DN-W03). 지금은 공개 계약이 없다. */
+    /** donation 밖의 코드는 공개 패키지만 참조한다(G-D015, DN-W03). 지금은 이벤트 페이로드 계약만 있고 참조하는 모듈은 없다. */
     static final ArchRule ONLY_DONATION_PUBLIC_API = noClasses()
             .that().resideOutsideOfPackage(BASE + ".donation..")
             .should().dependOnClassesThat(resideInAPackage(BASE + ".donation..")
@@ -460,7 +460,7 @@ class ModuleBoundaryTest {
                 .doesNotThrowAnyException();
     }
 
-    /** RF-02 ④ 조건: 영속 저장소 Port 판정은 현재 확인된 12개를 모두 찾고, DB가 아닌 Port는 넣지 않는다. */
+    /** RF-02 ④ 조건: 영속 저장소 Port 판정은 현재 확인된 14개를 모두 찾고, DB가 아닌 Port는 넣지 않는다. */
     @Test
     void persistencePortPredicateFindsExactlyTheDatabasePorts() {
         Set<String> found = PRODUCTION.stream().filter(PERSISTENCE_PORT).map(JavaClass::getSimpleName)
@@ -470,7 +470,7 @@ class ModuleBoundaryTest {
                 "MemberRepository", "GoogleAccountRepository", "WithdrawalRepository", "AdminMemberChangeRepository",
                 "AdminMemberQueryRepository", "MemberStatusLockStore", "ExpiredPendingMemberStore",
                 "BroadcastRepository", "StreamSessionRepository", "ChatMessageRepository", "CommentRepository",
-                "DonationOrderRepository");
+                "DonationOrderRepository", "DonationRepository", "DonationOutboxRepository");
         org.assertj.core.api.Assertions.assertThat(found).doesNotContain( // in이 정상적으로 쓰는 DB 밖 Port 포함
                 "RequestRateLimiter", "OAuthStateStore", "ChatBroadcastNoticePublisher", "LoginSessionStore",
                 "OtpChallengeStore", "ChatPresenceStore", "MediaSessionReader", "OtpMailSender");

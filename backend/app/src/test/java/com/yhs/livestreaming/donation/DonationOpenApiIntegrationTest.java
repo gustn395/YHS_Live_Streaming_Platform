@@ -15,7 +15,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import testsupport.AppIntegrationTest;
 
-/** DN-T032(DN-W03 몫): 주문 API 세 개의 Spec이 실제 응답({@link DonationOrderApiIntegrationTest})과 같은 상태·코드·보안 요구사항을 문서화한다(G-D008). */
+/** DN-T032(DN-W03·DN-W04 몫): 주문·승인 API의 Spec이 실제 응답({@link DonationOrderApiIntegrationTest}, {@link DonationConfirmIntegrationTest})과 같은 상태·코드·보안 요구사항을 문서화한다(G-D008). */
 @SpringBootTest(properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
 @AppIntegrationTest
@@ -24,6 +24,7 @@ class DonationOpenApiIntegrationTest {
     private static final String CREATE = "$.paths['/api/v1/donations/orders'].post";
     private static final String READ = "$.paths['/api/v1/donations/orders/{orderId}'].get";
     private static final String CANCEL = "$.paths['/api/v1/donations/orders/{orderId}/cancel'].post";
+    private static final String CONFIRM = "$.paths['/api/v1/donations/orders/{orderId}/confirm'].post";
     private static final String SCHEMAS = "$.components.schemas.";
     private static final String ORDER_REF = "#/components/schemas/DonationOrderResponse";
 
@@ -100,6 +101,30 @@ class DonationOpenApiIntegrationTest {
         expectProblem(CANCEL, "403", "AUTH_CSRF_INVALID");
         expectProblem(CANCEL, "404", "DONATION_ORDER_NOT_FOUND");
         expectProblem(CANCEL, "409", "DONATION_ORDER_NOT_CANCELABLE");
+    }
+
+    @Test
+    void confirmSpecDocumentsEveryResponse() throws Exception {
+        expectCookieAndCsrf(CONFIRM);
+        docs.andExpect(jsonPath(CONFIRM + ".responses.keys()",
+                Matchers.containsInAnyOrder("200", "202", "400", "401", "403", "404", "409", "500", "503")));
+        expectOrder(CONFIRM, "200");
+        expectOrder(CONFIRM, "202");
+        docs.andExpect(jsonPath(CONFIRM + ".responses['202'].description", // DN-D028 (2), DN-D026 (6)
+                Matchers.allOf(Matchers.containsString("마지막으로 확인된 상태"), Matchers.containsString("실제 상태와 다를 수"),
+                        Matchers.containsString("기존 주문 조회"))));
+        expectProblem(CONFIRM, "400", "COMMON_INVALID_INPUT", "COMMON_BAD_REQUEST");
+        expectProblem(CONFIRM, "401", "AUTH_UNAUTHENTICATED");
+        expectProblem(CONFIRM, "403", "AUTH_CSRF_INVALID");
+        expectProblem(CONFIRM, "404", "DONATION_ORDER_NOT_FOUND");
+        expectProblem(CONFIRM, "409", "DONATION_AMOUNT_MISMATCH", "DONATION_PAYMENT_KEY_MISMATCH",
+                "DONATION_PAYMENT_REJECTED", "DONATION_ORDER_NOT_CONFIRMABLE");
+        expectProblem(CONFIRM, "500", "COMMON_INTERNAL_ERROR");
+        expectProblem(CONFIRM, "503", "AUTH_SESSION_STORE_UNAVAILABLE");
+        String request = SCHEMAS + "DonationConfirmRequest";
+        docs.andExpect(jsonPath(request + ".properties.keys()", Matchers.containsInAnyOrder("paymentKey", "amount")))
+                .andExpect(jsonPath(request + ".required", Matchers.containsInAnyOrder("paymentKey", "amount")))
+                .andExpect(jsonPath(request + ".properties.amount.type").value("integer"));
     }
 
     @Test

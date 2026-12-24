@@ -15,6 +15,8 @@ final class DonationFixtures {
     }
 
     void cleanUp() {
+        jdbc.update("DELETE FROM donation_outbox");
+        jdbc.update("DELETE FROM donations");
         jdbc.update("DELETE FROM donation_orders");
         jdbc.update("DELETE FROM broadcasts");
         jdbc.update("DELETE FROM members");
@@ -55,8 +57,12 @@ final class DonationFixtures {
         jdbc.update("UPDATE donation_orders SET expires_at = now() - interval '1 second' WHERE order_id = ?", orderId);
     }
 
+    int count(String table) {
+        return jdbc.queryForObject("SELECT count(*) FROM " + table, Integer.class);
+    }
+
     int orderCount() {
-        return jdbc.queryForObject("SELECT count(*) FROM donation_orders", Integer.class);
+        return count("donation_orders");
     }
 
     Map<String, Object> row(UUID orderId) {

@@ -23,6 +23,9 @@ import java.util.UUID;
 @Table(name = "donation_orders")
 public class DonationOrder extends BaseTimeEntity {
 
+    /** PG가 주는 {@code paymentKey}의 최대 길이. */
+    public static final int PAYMENT_KEY_MAX_LENGTH = 200;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -54,6 +57,14 @@ public class DonationOrder extends BaseTimeEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 20, nullable = false)
     private DonationOrderStatus status;
+
+    /** 승인 선점 때 저장한다(DN-D006 (1)). 이 객체로 쓰지 않고 저장소의 조건부 UPDATE만 쓴다. */
+    @Column(name = "payment_key", length = PAYMENT_KEY_MAX_LENGTH, insertable = false, updatable = false)
+    private String paymentKey;
+
+    /** PG가 명확하게 거절한 오류 코드. 저장소의 조건부 UPDATE로만 쓰고 응답에 넣지 않는다(DN-D029). */
+    @Column(name = "failure_code", length = 100, insertable = false)
+    private String failureCode;
 
     @Column(name = "expires_at", nullable = false, updatable = false)
     private Instant expiresAt;
@@ -91,6 +102,11 @@ public class DonationOrder extends BaseTimeEntity {
                 && Objects.equals(this.message, message.value());
     }
 
+    /** 내부 PK. 외부에 내보내지 않는다. */
+    public Long getId() {
+        return id;
+    }
+
     public UUID getOrderId() {
         return orderId;
     }
@@ -122,6 +138,11 @@ public class DonationOrder extends BaseTimeEntity {
     /** 저장된 상태. 응답과 판정에는 만료를 반영한 {@link #statusAt}을 쓴다. */
     public DonationOrderStatus getStatus() {
         return status;
+    }
+
+    /** 선점 전이면 null이다. 응답과 로그에 넣지 않는다. */
+    public String getPaymentKey() {
+        return paymentKey;
     }
 
     public Instant getExpiresAt() {

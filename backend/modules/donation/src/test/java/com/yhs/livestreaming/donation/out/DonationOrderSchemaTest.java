@@ -75,6 +75,7 @@ class DonationOrderSchemaTest {
                 Map.entry("message", "character varying YES"),
                 Map.entry("status", "character varying NO"),
                 Map.entry("payment_key", "character varying YES"),
+                Map.entry("failure_code", "character varying YES"),
                 Map.entry("expires_at", "timestamp with time zone NO"),
                 Map.entry("created_at", "timestamp with time zone NO"),
                 Map.entry("updated_at", "timestamp with time zone NO")));

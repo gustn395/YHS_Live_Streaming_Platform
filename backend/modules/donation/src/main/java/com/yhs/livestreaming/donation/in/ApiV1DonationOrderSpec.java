@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.donation.in;
 
+import com.yhs.livestreaming.donation.in.dto.DonationConfirmRequest;
 import com.yhs.livestreaming.donation.in.dto.DonationOrderCreateRequest;
 import com.yhs.livestreaming.donation.in.dto.DonationOrderResponse;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
@@ -107,4 +108,40 @@ public interface ApiV1DonationOrderSpec {
     })
     DonationOrderResponse cancelOrder(@Parameter(description = "주문 ID", schema = @Schema(type = "string", format = "uuid"))
                                       String orderId, @Parameter(hidden = true) AuthenticatedMember me);
+
+    @Operation(summary = "결제 승인",
+            description = "결제창에서 인증을 마친 후원자가 자신의 주문을 결제하고 후원을 확정한다. 결제 금액은 서버에 저장된 주문 금액이다. 같은 요청을 다시 "
+                    + "보내도 결제와 후원은 한 번만 일어난다. 결제사 응답을 기다리므로 1분 넘게 걸릴 수 있다. 주문을 만든 뒤 방송이 끝났어도 승인한다.",
+            security = {@SecurityRequirement(name = OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME),
+                    @SecurityRequirement(name = OpenApiConfig.CSRF_HEADER_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "후원 확정(COMPLETED). 이미 확정된 주문의 재요청 포함",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = DonationOrderResponse.class))),
+            @ApiResponse(responseCode = "202", description = "결제 결과를 아직 확정하지 못했다(APPROVING·UNKNOWN). 이미 결제됐을 수 있으므로 새 주문을 "
+                    + "만들거나 승인을 다시 요청하지 말고 기존 주문 조회로 결과를 확인한다. APPROVING은 마지막으로 확인된 상태이며, 결과 저장에 실패한 "
+                    + "경우 실제 상태와 다를 수 있다",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = DonationOrderResponse.class))),
+            @ApiResponse(responseCode = "400", description = "paymentKey나 amount가 없음·paymentKey 형식 위반(code=COMMON_INVALID_INPUT, "
+                    + "errors[]) 또는 본문 없음·JSON 오류·정수가 아닌 amount(code=COMMON_BAD_REQUEST)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "CSRF 실패. code=AUTH_CSRF_INVALID",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없는 주문·다른 회원의 주문·형식이 틀린 주문 ID. code=DONATION_ORDER_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "주문과 다른 금액(DONATION_AMOUNT_MISMATCH), 주문에 저장된 것과 다른 "
+                    + "paymentKey(DONATION_PAYMENT_KEY_MISMATCH), 결제 거절(DONATION_PAYMENT_REJECTED), 취소·만료·환불된 주문"
+                    + "(DONATION_ORDER_NOT_CONFIRMABLE), 다른 주문에 이미 쓴 paymentKey(DONATION_PAYMENT_KEY_MISMATCH). 적은 순서대로 판정한다",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "500", description = "결제를 요청하기 전의 저장 장애 등 서버 오류. code=COMMON_INTERNAL_ERROR",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    ResponseEntity<DonationOrderResponse> confirmOrder(
+            @Parameter(description = "주문 ID", schema = @Schema(type = "string", format = "uuid")) String orderId,
+            @Parameter(hidden = true) AuthenticatedMember me, DonationConfirmRequest request);
 }

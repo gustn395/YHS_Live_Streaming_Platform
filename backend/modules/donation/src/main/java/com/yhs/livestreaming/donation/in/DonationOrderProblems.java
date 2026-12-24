@@ -29,6 +29,8 @@ final class DonationOrderProblems {
             case MESSAGE_CONTROL_CHARACTER -> error("message", "메시지에 줄바꿈이나 제어 문자를 쓸 수 없습니다.");
             case MESSAGE_MALFORMED -> error("message", "메시지에 올바르지 않은 문자가 있습니다.");
             case MESSAGE_TOO_LONG -> error("message", "메시지는 " + DonationMessage.MAX_CODE_POINTS + "자 이하여야 합니다.");
+            case PAYMENT_KEY_MISSING -> error("paymentKey", "결제 정보가 필요합니다.");
+            case PAYMENT_KEY_MALFORMED -> error("paymentKey", "결제 정보의 형식이 올바르지 않습니다.");
         };
     }
 

@@ -27,4 +27,25 @@ public interface DonationOrderRepository {
      * @return 이 호출이 바꿨으면 true
      */
     boolean cancelPending(UUID orderId, long donorId, Instant now);
+
+    /** 후원자를 확인하지 않는 조회. 이미 선점한 주문의 결과를 저장할 때만 쓴다. */
+    Optional<DonationOrder> findByOrderId(UUID orderId);
+
+    /**
+     * 후원자 자신의 만료 전 PENDING 주문을 APPROVING으로 바꾸고 {@code paymentKey}를 저장한다(DN-D006 (1)). 호출자 트랜잭션 안에서 부른다.
+     *
+     * @return 이 호출이 선점했으면 true
+     * @throws DuplicatePaymentKeyException 다른 주문이 이미 쓴 {@code paymentKey}일 때만. 트랜잭션은 롤백해야 한다. 다른 DB 오류는 이 예외로
+     *                                      바꾸지 않는다(DN-D026 (3))
+     */
+    boolean claimApproval(UUID orderId, long donorId, String paymentKey, Instant now);
+
+    /** APPROVING·UNKNOWN 주문만 COMPLETED로 바꾼다(DN-D027 (3)). 호출자 트랜잭션 안에서 부른다. */
+    boolean complete(UUID orderId, Instant now);
+
+    /** APPROVING 주문만 FAILED로 바꾸고 PG 거절 코드를 저장한다(DN-D029). 호출자 트랜잭션 안에서 부른다. */
+    boolean failApproving(UUID orderId, String failureCode, Instant now);
+
+    /** APPROVING 주문만 UNKNOWN으로 바꾼다. 호출자 트랜잭션 안에서 부른다. */
+    boolean markApprovingUnknown(UUID orderId, Instant now);
 }

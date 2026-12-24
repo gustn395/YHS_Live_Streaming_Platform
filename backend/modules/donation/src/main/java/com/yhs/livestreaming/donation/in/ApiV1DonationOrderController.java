@@ -1,10 +1,14 @@
 package com.yhs.livestreaming.donation.in;
 
+import com.yhs.livestreaming.donation.app.DonationConfirmService;
 import com.yhs.livestreaming.donation.app.DonationErrorCode;
 import com.yhs.livestreaming.donation.app.DonationOrderCreateService;
 import com.yhs.livestreaming.donation.app.DonationOrderPlacement;
 import com.yhs.livestreaming.donation.app.DonationOrderService;
+import com.yhs.livestreaming.donation.app.DonationOrderView;
 import com.yhs.livestreaming.donation.app.InvalidDonationOrderException;
+import com.yhs.livestreaming.donation.domain.DonationOrderStatus;
+import com.yhs.livestreaming.donation.in.dto.DonationConfirmRequest;
 import com.yhs.livestreaming.donation.in.dto.DonationOrderCreateRequest;
 import com.yhs.livestreaming.donation.in.dto.DonationOrderResponse;
 import com.yhs.livestreaming.global.auth.AuthenticatedMember;
@@ -22,17 +26,20 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 후원 주문 REST(DN-W03, DN-D024). global 보안 체인이 인증·CSRF를 먼저 검사하고(G-D004, G-D014), 후원자는 인증 주체에서만 꺼낸다. */
+/** 후원 주문·결제 승인 REST(DN-W03·DN-W04, DN-D024·DN-D026). global 보안 체인이 인증·CSRF를 먼저 검사하고(G-D004, G-D014), 후원자는 인증 주체에서만 꺼낸다. */
 @RestController
 @RequestMapping("/api/v1/donations/orders")
 public class ApiV1DonationOrderController implements ApiV1DonationOrderSpec {
 
     private final DonationOrderCreateService creation;
     private final DonationOrderService orders;
+    private final DonationConfirmService confirmation;
 
-    ApiV1DonationOrderController(DonationOrderCreateService creation, DonationOrderService orders) {
+    ApiV1DonationOrderController(DonationOrderCreateService creation, DonationOrderService orders,
+                                 DonationConfirmService confirmation) {
         this.creation = creation;
         this.orders = orders;
+        this.confirmation = confirmation;
     }
 
     /** 새로 만들면 201, 같은 요청의 기존 주문이면 200이다(DN-D023 (2)). */
@@ -55,6 +62,17 @@ public class ApiV1DonationOrderController implements ApiV1DonationOrderSpec {
     @PostMapping("/{orderId}/cancel")
     public DonationOrderResponse cancelOrder(@PathVariable String orderId, @CurrentMember AuthenticatedMember me) {
         return DonationOrderResponse.from(orders.cancel(parse(orderId), me.memberId()));
+    }
+
+    /** 확정됐으면 200, 아직 처리 중이면 202다(DN-D026 (1)). */
+    @Override
+    @PostMapping("/{orderId}/confirm")
+    public ResponseEntity<DonationOrderResponse> confirmOrder(@PathVariable String orderId,
+                                                              @CurrentMember AuthenticatedMember me,
+                                                              @RequestBody DonationConfirmRequest request) {
+        DonationOrderView order = confirmation.confirm(request.toCommand(parse(orderId), me.memberId()));
+        return ResponseEntity.status(order.status() == DonationOrderStatus.COMPLETED ? HttpStatus.OK : HttpStatus.ACCEPTED)
+                .body(DonationOrderResponse.from(order));
     }
 
     @ExceptionHandler(InvalidDonationOrderException.class)

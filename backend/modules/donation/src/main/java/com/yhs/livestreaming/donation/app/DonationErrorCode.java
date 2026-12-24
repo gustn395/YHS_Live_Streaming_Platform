@@ -10,6 +10,14 @@ public enum DonationErrorCode implements ErrorCode {
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "DONATION_ORDER_NOT_FOUND", "후원 주문을 찾을 수 없습니다."),
     /** 만료됐거나 이미 결제가 진행·종결된 주문의 결제 포기. */
     ORDER_NOT_CANCELABLE(HttpStatus.CONFLICT, "DONATION_ORDER_NOT_CANCELABLE", "지금은 취소할 수 없는 후원 주문입니다."),
+    /** 요청 금액이 주문 금액과 다르다(DN-D026 (2)). */
+    AMOUNT_MISMATCH(HttpStatus.CONFLICT, "DONATION_AMOUNT_MISMATCH", "결제 금액이 후원 주문과 다릅니다."),
+    /** 저장된 것과 다르거나 다른 주문이 이미 쓴 paymentKey다(DN-D026 (2)·(3)). */
+    PAYMENT_KEY_MISMATCH(HttpStatus.CONFLICT, "DONATION_PAYMENT_KEY_MISMATCH", "결제 정보가 후원 주문과 맞지 않습니다."),
+    /** 결제가 명확하게 거절된 주문. PG 오류 코드는 드러내지 않는다(DN-D029). */
+    PAYMENT_REJECTED(HttpStatus.CONFLICT, "DONATION_PAYMENT_REJECTED", "결제가 거절되었습니다. 다른 결제 수단으로 다시 후원해 주세요."),
+    /** 취소·만료·환불된 주문의 승인 요청(DN-D026 (5)). */
+    ORDER_NOT_CONFIRMABLE(HttpStatus.CONFLICT, "DONATION_ORDER_NOT_CONFIRMABLE", "결제를 진행할 수 없는 후원 주문입니다."),
     /** 같은 clientRequestId로 다른 내용을 보냈다(DN-D023 (2)). */
     REQUEST_ID_CONFLICT(HttpStatus.CONFLICT, "DONATION_REQUEST_ID_CONFLICT",
             "같은 요청 ID로 다른 내용의 후원 주문이 이미 있습니다."),
