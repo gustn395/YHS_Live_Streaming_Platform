@@ -136,6 +136,7 @@
 구현 전의 확정 규칙이다. 기획안 원문([source-plan.md](donation/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([DN-D001](donation/decisions.md#1-확정-결정)). 이유·이력은 [donation decisions.md](donation/decisions.md#1-확정-결정)에 둔다.
 
 - 로그인 회원만 LIVE 방송에 후원 주문을 만든다. 수신자는 방송 소유자로 서버가 정하고, 본인 방송에는 후원하지 않으며, 주문 생성 때 후원자·수신자가 모두 ACTIVE여야 한다. 금액은 KRW 정수 1,000~1,000,000원, 메시지는 300자 이하다([DN-D004](donation/decisions.md#1-확정-결정)).
+- 주문은 생성 뒤 30분(설정값)이 지나면 만료이고, DB 상태가 아직 PENDING이어도 결제 포기와 승인을 받지 않는다([DN-D020](donation/decisions.md#1-확정-결정)). 주문 생성은 회원당 10분에 10회로 제한하며 Redis 장애 때는 503으로 거부한다([DN-D022](donation/decisions.md#1-확정-결정)). 같은 후원자가 같은 `clientRequestId`로 같은 내용을 다시 보내면 새 주문을 만들지 않고 기존 주문을 돌려주며, 내용이 다르면 409로 거부한다([DN-D023](donation/decisions.md#1-확정-결정)). 다른 회원의 주문은 없는 주문과 구분하지 않는다([DN-D024](donation/decisions.md#1-확정-결정)).
 - 이미 만든 유효 주문의 승인은 방송 상태를 다시 판정하지 않는다. 방송이 삭제돼도 후원 거래는 보존하되 공개 후원 내역·합계는 노출하지 않는다([DN-D007](donation/decisions.md#1-확정-결정)).
 - 주문 상태는 PENDING·APPROVING·COMPLETED·FAILED·CANCELED·EXPIRED·UNKNOWN·REFUNDED 8개다([DN-D005](donation/decisions.md#1-확정-결정)). 결제 승인은 DB 트랜잭션 밖에서 서버 금액으로 호출하고, 결과를 판단할 수 없으면 UNKNOWN으로 두어 PG 조회로 확정한다. 정상 승인과 복구는 같은 확정 로직을 쓰며 같은 주문은 한 번만 확정된다([DN-D006](donation/decisions.md#1-확정-결정), [DN-D008](donation/decisions.md#1-확정-결정)).
 - Webhook 입력은 신뢰하지 않고 서버 주문과 PG 조회 결과로만 판단한다([DN-D009](donation/decisions.md#1-확정-결정)). 환불·부분 취소 기능은 없고, Toss 쪽 전액 취소가 감지되면 REFUNDED로 바꿔 거래 행은 남기고 합계에서 뺀다. 외부 부분 취소의 처리는 미결이다([DN-D010](donation/decisions.md#1-확정-결정), [DN-U05](donation/decisions.md#2-미결)).

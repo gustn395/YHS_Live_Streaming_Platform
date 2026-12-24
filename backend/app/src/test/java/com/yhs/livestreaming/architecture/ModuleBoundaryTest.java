@@ -22,6 +22,7 @@ import com.yhs.livestreaming.architecture.fixture.AllowedChatConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenBroadcastConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenChatConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenCommentConsumer;
+import com.yhs.livestreaming.architecture.fixture.ForbiddenDonationConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenMemberConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenStreamingConsumer;
 import com.yhs.livestreaming.broadcast.app.BroadcastRepository;
@@ -47,6 +48,7 @@ import com.yhs.livestreaming.comment.in.archfixture.CommentReadingEntry;
 import com.yhs.livestreaming.comment.in.archfixture.OutAccessingEntry;
 import com.yhs.livestreaming.comment.in.dto.CommentResponse;
 import com.yhs.livestreaming.comment.out.CommentRepositoryAdapter;
+import com.yhs.livestreaming.donation.domain.DonationOrder;
 import com.yhs.livestreaming.member.app.limit.RequestRateLimiter;
 import com.yhs.livestreaming.member.app.profile.MemberStatusLockStore;
 import com.yhs.livestreaming.member.in.archfixture.RateLimiterUsingEntry;
@@ -141,6 +143,13 @@ class ModuleBoundaryTest {
             .should().dependOnClassesThat(resideInAPackage(BASE + ".comment..")
                     .and(not(resideInAPackage(BASE + ".comment.app.api.."))))
             .as("comment 밖의 코드는 comment.app.api 패키지만 참조한다(G-D015)");
+
+    /** donation 밖의 코드는 공개 패키지만 참조한다(G-D015, DN-W03). 지금은 공개 계약이 없다. */
+    static final ArchRule ONLY_DONATION_PUBLIC_API = noClasses()
+            .that().resideOutsideOfPackage(BASE + ".donation..")
+            .should().dependOnClassesThat(resideInAPackage(BASE + ".donation..")
+                    .and(not(resideInAPackage(BASE + ".donation.app.api.."))))
+            .as("donation 밖의 코드는 donation.app.api 패키지만 참조한다(G-D015)");
 
     /** G-D025 (1): 계층 의존 방향. 다른 모듈 참조는 공개 API 규칙이 따로 막는다. */
     static final ArchRule IN_DOES_NOT_USE_OUT = noClasses()
@@ -402,6 +411,21 @@ class ModuleBoundaryTest {
     }
 
     @Test
+    void otherModulesUseOnlyTheDonationPublicApi() { // DN-W03(G-D015)
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(DonationOrder.class)).isTrue();
+        ONLY_DONATION_PUBLIC_API.check(PRODUCTION);
+    }
+
+    @Test
+    void ruleCatchesAReferenceToDonationInternals() {
+        JavaClasses donation = new ClassFileImporter()
+                .importClasses(ForbiddenDonationConsumer.class, DonationOrder.class);
+
+        assertThatThrownBy(() -> ONLY_DONATION_PUBLIC_API.check(donation)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(ForbiddenDonationConsumer.class.getName());
+    }
+
+    @Test
     void layersDependInwardOnly() { // G-D025 (1)
         IN_DOES_NOT_USE_OUT.check(PRODUCTION);
         APP_DOES_NOT_USE_IN_OR_OUT.check(PRODUCTION);
@@ -436,7 +460,7 @@ class ModuleBoundaryTest {
                 .doesNotThrowAnyException();
     }
 
-    /** RF-02 ④ 조건: 영속 저장소 Port 판정은 현재 확인된 11개를 모두 찾고, DB가 아닌 Port는 넣지 않는다. */
+    /** RF-02 ④ 조건: 영속 저장소 Port 판정은 현재 확인된 12개를 모두 찾고, DB가 아닌 Port는 넣지 않는다. */
     @Test
     void persistencePortPredicateFindsExactlyTheDatabasePorts() {
         Set<String> found = PRODUCTION.stream().filter(PERSISTENCE_PORT).map(JavaClass::getSimpleName)
@@ -445,7 +469,8 @@ class ModuleBoundaryTest {
         org.assertj.core.api.Assertions.assertThat(found).containsExactlyInAnyOrder(
                 "MemberRepository", "GoogleAccountRepository", "WithdrawalRepository", "AdminMemberChangeRepository",
                 "AdminMemberQueryRepository", "MemberStatusLockStore", "ExpiredPendingMemberStore",
-                "BroadcastRepository", "StreamSessionRepository", "ChatMessageRepository", "CommentRepository");
+                "BroadcastRepository", "StreamSessionRepository", "ChatMessageRepository", "CommentRepository",
+                "DonationOrderRepository");
         org.assertj.core.api.Assertions.assertThat(found).doesNotContain( // in이 정상적으로 쓰는 DB 밖 Port 포함
                 "RequestRateLimiter", "OAuthStateStore", "ChatBroadcastNoticePublisher", "LoginSessionStore",
                 "OtpChallengeStore", "ChatPresenceStore", "MediaSessionReader", "OtpMailSender");

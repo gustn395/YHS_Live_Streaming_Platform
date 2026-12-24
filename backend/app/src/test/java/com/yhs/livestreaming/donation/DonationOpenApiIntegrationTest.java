@@ -1,0 +1,120 @@
+package com.yhs.livestreaming.donation;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.yhs.livestreaming.global.openapi.OpenApiConfig;
+import org.hamcrest.Matchers;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import testsupport.AppIntegrationTest;
+
+/** DN-T032(DN-W03 몫): 주문 API 세 개의 Spec이 실제 응답({@link DonationOrderApiIntegrationTest})과 같은 상태·코드·보안 요구사항을 문서화한다(G-D008). */
+@SpringBootTest(properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
+@AutoConfigureMockMvc
+@AppIntegrationTest
+class DonationOpenApiIntegrationTest {
+
+    private static final String CREATE = "$.paths['/api/v1/donations/orders'].post";
+    private static final String READ = "$.paths['/api/v1/donations/orders/{orderId}'].get";
+    private static final String CANCEL = "$.paths['/api/v1/donations/orders/{orderId}/cancel'].post";
+    private static final String SCHEMAS = "$.components.schemas.";
+    private static final String ORDER_REF = "#/components/schemas/DonationOrderResponse";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    private ResultActions docs;
+
+    @BeforeEach
+    void readDocs() throws Exception {
+        docs = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk());
+    }
+
+    private void expectProblem(String operation, String status, String... codes) throws Exception {
+        String response = operation + ".responses['" + status + "']";
+        docs.andExpect(jsonPath(response + ".content['application/problem+json'].schema['$ref']")
+                .value("#/components/schemas/ProblemDetail"));
+        for (String code : codes) {
+            docs.andExpect(jsonPath(response + ".description", Matchers.containsString(code)));
+        }
+    }
+
+    private void expectOrder(String operation, String status) throws Exception {
+        docs.andExpect(jsonPath(operation + ".responses['" + status + "'].content['application/json'].schema['$ref']")
+                .value(ORDER_REF));
+    }
+
+    private void expectCookieAndCsrf(String operation) throws Exception {
+        docs.andExpect(jsonPath(operation + ".tags[0]").value("Donation"))
+                .andExpect(jsonPath(operation + ".security", Matchers.hasSize(1))) // 원소 하나 = "쿠키 그리고 CSRF"
+                .andExpect(jsonPath(operation + ".security[0].keys()", Matchers.containsInAnyOrder(
+                        OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME, OpenApiConfig.CSRF_HEADER_SCHEME)));
+    }
+
+    @Test
+    void createSpecDocumentsEveryResponse() throws Exception {
+        expectCookieAndCsrf(CREATE);
+        docs.andExpect(jsonPath(CREATE + ".responses.keys()", Matchers.containsInAnyOrder("200", "201", "400", "401",
+                "403", "404", "409", "429", "500", "503")))
+                .andExpect(jsonPath(CREATE + ".responses['429'].headers.keys()", Matchers.contains("Retry-After")));
+        expectOrder(CREATE, "200");
+        expectOrder(CREATE, "201");
+        expectProblem(CREATE, "400", "COMMON_INVALID_INPUT", "COMMON_BAD_REQUEST");
+        expectProblem(CREATE, "401", "AUTH_UNAUTHENTICATED");
+        expectProblem(CREATE, "403", "AUTH_ACCESS_DENIED", "AUTH_CSRF_INVALID");
+        expectProblem(CREATE, "404", "BROADCAST_NOT_FOUND");
+        expectProblem(CREATE, "409", "MEMBER_EXPECTED_MEMBER_MISMATCH", "DONATION_REQUEST_ID_CONFLICT",
+                "DONATION_BROADCAST_NOT_LIVE", "DONATION_SELF_NOT_ALLOWED", "DONATION_RECIPIENT_UNAVAILABLE");
+        expectProblem(CREATE, "429", "COMMON_TOO_MANY_REQUESTS");
+        expectProblem(CREATE, "500", "COMMON_INTERNAL_ERROR");
+        expectProblem(CREATE, "503", "COMMON_RATE_LIMIT_UNAVAILABLE", "AUTH_SESSION_STORE_UNAVAILABLE");
+    }
+
+    @Test
+    void readSpecNeedsOnlyTheCookie() throws Exception {
+        docs.andExpect(jsonPath(READ + ".security", Matchers.hasSize(1)))
+                .andExpect(jsonPath(READ + ".security[0].keys()",
+                        Matchers.contains(OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME)))
+                .andExpect(jsonPath(READ + ".parameters[*].name", Matchers.contains("orderId")))
+                .andExpect(jsonPath(READ + ".parameters[0].schema.format").value("uuid"))
+                .andExpect(jsonPath(READ + ".responses.keys()",
+                        Matchers.containsInAnyOrder("200", "401", "404", "500", "503")));
+        expectOrder(READ, "200");
+        expectProblem(READ, "404", "DONATION_ORDER_NOT_FOUND");
+    }
+
+    @Test
+    void cancelSpecDocumentsEveryResponse() throws Exception {
+        expectCookieAndCsrf(CANCEL);
+        docs.andExpect(jsonPath(CANCEL + ".requestBody").doesNotExist())
+                .andExpect(jsonPath(CANCEL + ".responses.keys()",
+                        Matchers.containsInAnyOrder("200", "401", "403", "404", "409", "500", "503")));
+        expectOrder(CANCEL, "200");
+        expectProblem(CANCEL, "403", "AUTH_CSRF_INVALID");
+        expectProblem(CANCEL, "404", "DONATION_ORDER_NOT_FOUND");
+        expectProblem(CANCEL, "409", "DONATION_ORDER_NOT_CANCELABLE");
+    }
+
+    @Test
+    void schemasMatchTheActualFields() throws Exception {
+        String request = SCHEMAS + "DonationOrderCreateRequest";
+        String response = SCHEMAS + "DonationOrderResponse";
+        docs.andExpect(jsonPath(request + ".properties.keys()", Matchers.containsInAnyOrder("broadcastId", "amount",
+                        "message", "clientRequestId", "expectedMemberId")))
+                .andExpect(jsonPath(request + ".required", Matchers.containsInAnyOrder("broadcastId", "amount",
+                        "clientRequestId", "expectedMemberId")))
+                .andExpect(jsonPath(request + ".properties.amount.type").value("integer"))
+                .andExpect(jsonPath(request + ".properties.clientRequestId.format").value("uuid"))
+                .andExpect(jsonPath(response + ".properties.keys()", Matchers.containsInAnyOrder("orderId",
+                        "broadcastId", "amount", "message", "status", "expiresAt", "createdAt")))
+                .andExpect(jsonPath(response + ".required", Matchers.hasSize(7)))
+                .andExpect(jsonPath(response + ".properties.status.enum", Matchers.hasSize(8)));
+    }
+}
