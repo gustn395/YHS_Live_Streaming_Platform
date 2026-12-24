@@ -46,6 +46,10 @@
 | 주문 만료 | 현재 시각이 주문의 `expiresAt`과 같거나 지난 것. DB 상태가 아직 PENDING이어도 만료다([DN-D020](decisions.md#1-확정-결정)) |
 | `clientRequestId` | 화면이 후원 시도마다 만드는 UUID. 같은 시도의 재요청을 알아보는 주문 생성 멱등 키이며 Toss 승인의 Idempotency-Key와 다르다([DN-D023](decisions.md#1-확정-결정)) |
 | 승인 선점 | PENDING → APPROVING 조건부 전이. 선점한 요청만 Toss 승인을 호출한다([DN-D006](decisions.md#1-확정-결정)) |
+| 승인 결과 | Toss 승인 호출 한 번의 판정: 성공·명확한 실패·불확실([DN-D017](decisions.md#1-확정-결정)). 주문 상태가 아니다 |
+| 명확한 실패 | 결제가 승인되지 않았음을 Toss 오류 코드로 확인한 승인 결과. 주문을 FAILED로 끝낼 수 있다 |
+| 불확실 | 결제됐는지 판단할 수 없는 승인·조회 결과. 승인에서 나오면 주문은 UNKNOWN이 된다. UNKNOWN은 주문 상태이고 불확실은 호출 결과다 |
+| `paymentKey` | Toss가 결제마다 만드는 식별자. 승인 전에 서버에 저장하고 승인·조회에 쓴다([DN-D006](decisions.md#1-확정-결정)) |
 | 후원 확정 로직 | 주문 COMPLETED·후원 저장·Outbox 저장을 한 트랜잭션에서 하는 단일 로직. 정상 승인과 대사가 함께 쓴다 |
 | 대사 | PG 조회 결과로 서버 주문 상태를 맞추는 작업. 상태 이름이 아니다(원문 RECONCILING, [DN-D005](decisions.md#1-확정-결정)) |
 | Outbox 행 상태 | PENDING(전달 대기·재시도)·SENT(Chat 저장 또는 기존 처리 확인)·FAILED(재시도 종결, 사유로 기한 초과·영구 거부 구분)([DN-D012](decisions.md#1-확정-결정), [DN-D014](decisions.md#1-확정-결정)) |

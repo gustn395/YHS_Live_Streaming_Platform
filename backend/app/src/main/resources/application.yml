@@ -51,6 +51,11 @@ logging:
     # 이 상세에는 이메일·비밀번호 해시 같은 개인정보가 들어 있다. 위반은 어댑터가 제약 이름만 남기고 처리한다(명세 5장 민감 정보 로깅 금지).
     # Hibernate 7은 SqlExceptionHelper의 SQL 오류 로그를 이 카테고리로 남긴다. 예외 자체는 그대로 전파된다.
     org.hibernate.orm.jdbc.error: OFF
+    # JDK HttpClient의 요청 로그(JVM 옵션 -Djdk.httpclient.HttpClient.log로 켠다)와 내부 디버그 로그는
+    # Authorization 헤더와 URL을 그대로 남긴다.
+    # 외부 호출의 비밀 키가 로그에 남지 않게 끈다(DN-D019).
+    jdk.httpclient.HttpClient: OFF
+    jdk.internal.httpclient: OFF
 
 # 비밀 키는 용도별로 분리하고 환경변수로만 받는다. 기본값이 없어 없으면 애플리케이션이 뜨지 않는다(MB-D007).
 # - 비밀번호 pepper: MEMBER_PASSWORD_PEPPER_KEY(Base64 256bit)·MEMBER_PASSWORD_PEPPER_KEY_ID
@@ -89,6 +94,13 @@ streaming:
     auth-secret: ${STREAMING_MEDIAMTX_AUTH_SECRET}
     api-secret: ${STREAMING_MEDIAMTX_API_SECRET}
     media-public-base-url: ${STREAMING_MEDIA_PUBLIC_BASE_URL:https://localhost:8443}
+
+# Toss Payments 결제위젯 시크릿 키(DN-D019). 기본값 없는 필수 값이고 test_gsk_로 시작하지 않으면 기동하지 않는다.
+# 타임아웃(DN-D018, 연결 3초·승인 응답 60초·조회 응답 10초)은 코드 기본값(TossPaymentsProperties)을 쓴다. 바꿀 때는
+# toss.payments.connect-timeout·confirm-read-timeout·lookup-read-timeout을 쓴다(재시작 반영).
+toss:
+  payments:
+    secret-key: ${TOSS_PAYMENTS_SECRET_KEY}
 
 # 채팅 WebSocket 핸드셰이크 허용 출처(CH-D015 (3)). 기본값 없는 필수 값이고 없으면 기동하지 않는다. 쉼표로 구분한
 # http·https 출처(scheme + host + 선택적 port, 경로·와일드카드 없음). 브라우저가 화면을 여는 출처와 같아야 한다.

@@ -52,9 +52,9 @@
 ### 1.5 승인 흐름
 
 1. TX1: 주문 소유자·금액 확인 → 만료 전(`expiresAt`, [DN-D020](decisions.md#1-확정-결정) (4)) PENDING → APPROVING 조건부 선점, paymentKey 저장.
-2. 트랜잭션 밖: Toss 승인(서버 금액, 고정 Idempotency-Key).
+2. 트랜잭션 밖: Toss 승인(서버 금액, 고정 Idempotency-Key). 결과 분류는 [DN-D017](decisions.md#1-확정-결정), 타임아웃은 [DN-D018](decisions.md#1-확정-결정).
 3. 결과 성공 → 후원 확정 로직(TX2), 명확한 실패 → FAILED, 판단 불가 → UNKNOWN.
-4. 확정 실패·UNKNOWN·오래된 APPROVING은 대사가 PG 조회로 같은 확정 로직을 불러 복구한다.
+4. 확정 실패·UNKNOWN·오래된 APPROVING은 대사가 PG 조회(저장된 `paymentKey`)로 같은 확정 로직을 불러 복구한다.
 
 원본: [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정). 응답 코드는 [DN-U03](decisions.md#2-미결).
 
@@ -81,7 +81,7 @@
 
 ## 2. As-Is
 
-2026-12-24 코드 기준(DN-W03 Issue #242). 후원 주문의 저장·생성·조회·결제 포기가 있다. 승인·확정·대사·공개 내역은 없다.
+2026-12-24 코드 기준(DN-W02 #240, DN-W03 #242). Toss 클라이언트와 후원 주문의 저장·생성·조회·결제 포기가 있다. 둘은 아직 이어지지 않았고 승인·확정·대사·공개 내역은 없다.
 
 - 빌드: [modules/donation/build.gradle.kts](../../backend/modules/donation/build.gradle.kts) — global·broadcast·member 의존, Swagger 어노테이션(springdoc), Redis, 영속성·Redis 테스트 의존.
 - `domain`: `DonationMessage`(메시지 규칙, [DN-D021](decisions.md#1-확정-결정)), `InvalidDonationMessageException`(거부 사유), `DonationAmount`(허용 금액), `DonationOrderStatus`(8개), `DonationOrder`(Entity, setter 없음).
@@ -101,6 +101,17 @@
 - 테스트: 모듈의 `DonationMessageTest`, `DonationOrderTest`, `DonationOrderCreateServiceTest`, `DonationOrderServiceTest`, `DonationOrderPropertiesTest`, `DonationOrderSchemaTest`, `DonationOrderRepositoryAdapterTest`(둘은 Testcontainers PostgreSQL),
   `RedisDonationOrderRateLimiterTest`(Testcontainers Redis)와 app의 `DonationOrderApiIntegrationTest`, `DonationOrderConcurrencyIntegrationTest`(겹친 트랜잭션을 실제 DB 잠금으로 만든다), `DonationOrderRedisUnavailableIntegrationTest`,
   `DonationOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
+
+Toss 클라이언트(DN-W02):
+
+- `app`: 결제 포트 `PaymentGateway`(`approve`, `findPayment(paymentKey)`), 승인 결과 `PaymentApprovalResult`(Approved·Rejected·Uncertain), 조회 결과
+  `PaymentLookupResult`(Found·Uncertain), 결제 `GatewayPayment`(`toString`에 `paymentKey` 없음). 아직 이 포트를 부르는 코드는 없다.
+- `out`: `TossPaymentsClient`(승인 `POST /v1/payments/confirm`, 조회 `GET /v1/payments/{paymentKey}`, 멱등키 `donation-confirm-{orderId}`, 결과 분류
+  [DN-D017](decisions.md#1-확정-결정)), `TossPaymentsProperties`(`toss.payments.*`, [DN-D018](decisions.md#1-확정-결정)·[DN-D019](decisions.md#1-확정-결정)). 통신·응답 오류는 예외가 아니라
+  Uncertain으로 돌려준다. 환경변수는 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수).
+- 키 노출 방지: 로그에는 HTTP 상태·형식을 확인한 오류 코드·예외 클래스 이름만 남긴다. JDK HttpClient 요청·내부 디버그 로거는 app `application.yml`에서 끈다.
+  로거를 거치지 않고 요청 정보를 출력하는 JVM 옵션이 켜져 있으면 기동에 실패한다([DN-D025](decisions.md#1-확정-결정)).
+- 테스트: `TossPaymentsClientTest`(로컬 HTTP 서버 대역), `TossPaymentsPropertiesTest`, app `TossHttpDebugOutputTest`(별도 JVM의 실제 출력).
 
 ### 2.1 주문 REST
 
