@@ -4,8 +4,10 @@ import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { forbidTestModules } from './scripts/forbidTestModules.ts';
 import { mediaProxy } from './scripts/mediaProxy.ts';
+import { tossClientKey } from './scripts/tossClientKey.ts';
 
 // .env·.env.example은 저장소 루트에 있다. FRONTEND_ 접두어 변수만 읽고 번들에는 넣지 않는다(FE-D002).
+// 예외는 검사를 통과한 Toss 클라이언트 키 하나다(FE-D212).
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const DEFAULT_API_PROXY_TARGET = 'http://localhost:8080';
 
@@ -13,7 +15,9 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, repoRoot, 'FRONTEND_');
   return {
     // forbidTestModules는 build에만 적용된다(FE-T015).
-    plugins: [react(), forbidTestModules()],
+    // 테스트는 개발자의 .env 값과 관계없이 같은 결과를 내도록 키를 넣지 않는다.
+    plugins: [react(), forbidTestModules(), ...(process.env.VITEST === undefined ? [tossClientKey(env.FRONTEND_TOSS_CLIENT_KEY)] : [])],
+    ...(process.env.VITEST === undefined ? {} : { define: { __TOSS_CLIENT_KEY__: 'null' } }),
     server: {
       port: 5173,
       strictPort: true,

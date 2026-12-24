@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PROVISIONAL_MARKER, PROVISIONAL_ME_PATH } from '../src/test/provisionalAuthAdapter.ts';
-import { DIST_FORBIDDEN_STRINGS, findForbiddenStrings } from './checkDist';
+import { DIST_FORBIDDEN_STRINGS, findForbiddenStrings, findSecretKeys } from './checkDist';
 
 const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -35,5 +35,22 @@ describe('findForbiddenStrings', () => {
       `assets/c.js: ${PROVISIONAL_ME_PATH}`,
       `assets/deep/b.js: ${PROVISIONAL_MARKER}`,
     ]);
+  });
+});
+
+// FE-T115 (8): 빌드 결과에 Toss 시크릿 키 형식의 값이 있으면 빌드를 실패시킨다(FE-D212 (4)). 값은 가짜이고 나눠 적는다.
+describe('findSecretKeys', () => {
+  it.each([
+    ['test', 'gsk'],
+    ['live', 'gsk'],
+    ['test', 'sk'],
+    ['live', 'sk'],
+  ])('%s_%s_ 형식의 값이 든 파일 이름만 돌려준다. 값은 내보내지 않는다', (mode, kind) => {
+    const dir = distWith({ 'assets/a.js': `const k="${mode}_${kind}_fake0000"`, 'assets/b.js': 'const k="test_gck_fake0000"' });
+    expect(findSecretKeys(dir)).toEqual(['assets/a.js']);
+  });
+
+  it('접두어만 있는 문자열은 키가 아니다', () => {
+    expect(findSecretKeys(distWith({ 'a.js': 'x.startsWith("test_gsk_")' }))).toEqual([]);
   });
 });
