@@ -120,7 +120,7 @@
   `AUTH_ACCESS_DENIED`, 그 밖은 `COMMON_INTERNAL_ERROR`. Spring 7 `StompSubProtocolHandler`는 CONNECT 전 프레임을 채널에 넘기기 전에
   `IllegalStateException`으로 막으므로(S4 확인), "CONNECT 통과 표시가 없는 세션의 CONNECT 아닌 프레임"이면 `AUTH_ACCESS_DENIED`로 바꾼다(예외 메시지는 보지 않는다).
   브로커·서버가 만든 ERROR(`handleErrorMessageToClient`)도 다시 만든다: 알려진 공통 code면 그 code만, 아니면 `COMMON_INTERNAL_ERROR`, 본문·다른 헤더는 버린다.
-  ERROR 프레임을 보낸 뒤 연결 종료(1002)는 Spring이 한다.
+  ERROR 프레임을 보낸 뒤의 종료는 `ErrorThenCloseSession`이 한다(아래 "ERROR 전송 뒤 종료").
 
 **구독 등록 확인([CH-D041](decisions.md#1-확정-결정), CH-BE-08)**
 
@@ -208,7 +208,7 @@
   `AuthenticatedMember`에서만 정한다. 요청이 비었거나 clientMessageId가 없으면 개인 `COMMON_INVALID_INPUT`(id null). 본문 변환 실패
   (`MessageConversionException`, JSON 오류·UUID 아님)도 개인 `COMMON_INVALID_INPUT`(id null)이고 본문을 다시 해석하지 않는다. 업무 실패
   (`ChatSendRejectedException`)는 개인 오류(code, clientMessageId). 그 밖의 예외는 `ChatStompErrorHandler.codeFromCause`로 code를 정해
-  ERROR 프레임을 `clientOutboundChannel`로 보내고(연결 종료는 Spring), 내부 오류면 예외 종류만 ERROR 로그로 남긴다.
+  ERROR 프레임을 `clientOutboundChannel`로 보내고(연결 종료는 `ErrorThenCloseSession`), 내부 오류면 예외 종류만 ERROR 로그로 남긴다.
 - `ChatSendRequest`: `{clientMessageId(UUID), content}`, `@JsonIgnoreProperties(ignoreUnknown = true)`(이 DTO만).
 - `ChatPersonalErrorSender`: `convertAndSendToUser(sessionId, "/queue/errors", {code, clientMessageId}, simpSessionId=sessionId)`. 사용자 이름 인자와
   `simpSessionId`가 같으면 `DefaultUserDestinationResolver`가 그 세션 하나(`/queue/errors-user{sessionId}`)로 보낸다(DQ1, spring-messaging 7.0.11
@@ -333,8 +333,32 @@
 - 기동 검증: Spring Boot는 공용 `applicationTaskExecutor`가 있으면 채널 실행기를 그것으로 바꾸고, 그때 `taskExecutor()`로 준 상한은 오류 없이 무시된다. 그래서 실행기를 직접 등록하고,
   `OutboundChannelBacklog`(out)가 기동할 때 자신이 읽는 실행기가 채널의 실행기인지, 대기열 용량이 설정과 같은지, 최대 스레드 수가 기본 수와 같은지 확인한다. 다르면 기동 실패.
 - 느린 연결: 버퍼 한도나 전송 시간 10초(내부 상수)를 넘으면 Spring이 4500으로 닫는다. 한도는 앞 전송이 끝나지 않은 연결에 다음 프레임을 보내려 할 때만 검사한다(`ConcurrentWebSocketSessionDecorator`). 타이머가 없어 그 뒤 보낼 것이 없으면
-  이 한도로는 끊기지 않고, 10초 안의 종료를 보장하지 않는다([CH-D064](decisions.md#1-확정-결정) (1)).
+  이 한도로는 끊기지 않고, 10초 안의 종료를 보장하지 않는다([CH-D064](decisions.md#1-확정-결정) (1)). ERROR를 보내고 닫는 연결만 마감 타이머가 있다(아래).
 - 한계: 거부 판정과 저장 사이에 다른 작업이 들어올 수 있어 거부 기준은 대기 수의 엄격한 상한이 아니다. 최종 상한에서는 직접 보낸 프레임이 대기열의 앞선 프레임보다 먼저 도착할 수 있다.
+
+**ERROR 전송 뒤 종료([CH-D070](decisions.md#1-확정-결정), CH-BE-16)**
+
+- 구성: `ChatWebSocketConfig`의 `BeanPostProcessor`가 Spring의 `SubProtocolWebSocketHandler` 빈을 `ChatSubProtocolWebSocketHandler`로 바꾼다. 이 처리기는 `decorateSession`에서 연결마다
+  `ErrorThenCloseSession`(Spring `ConcurrentWebSocketSessionDecorator` 확장)을 만든다. Spring이 ERROR 전송 직후 부르는 1002 종료는 받아들이지 않고, ERROR를 실제로 쓴 스레드가 닫는다.
+- 프레임 순서: 연결 버퍼는 넣은 순서대로 보낸다. ERROR 요청 확인과 겹쳐 ERROR 뒤에 들어간 프레임은 실제로 쓰는 곳(전송 잠금 안)에서 막는다.
+- 요청 차단: 새 WebSocket 메시지는 `ChatSubProtocolWebSocketHandler`가 STOMP 처리 전에 버려 인가 검사(세션·방송 조회)도 하지 않는다. `ClosingSessionFilter`는 거부된 프레임과 한 메시지에
+  묶여 온 나머지 프레임(`preSend`, 인가 검사 뒤)과 대기열에 있던 요청(`beforeHandle`)을 막는다. 연결이 끝날 때 서버가 만드는 DISCONNECT는 통과시킨다.
+- ERROR 요청 시점: `ErrorThenCloseSession`이 ERROR를 받은 때다. 인증·인가 거부는 거부한 HTTP 스레드가 바로 넘긴다. SEND 처리 중의 예상하지 못한 오류는 outbound 채널을 거치므로,
+  대기열이 밀린 동안에는 마감과 요청 차단이 아직 시작되지 않는다.
+- 쓰기 실패: 일반 프레임이라도 한 번 실패한 연결에 ERROR가 요청되면 보내지 않고 바로 4500으로 닫는다. `Error`도 실패로 보며, 닫다가 다른 오류가 나도 원래 오류를 그대로 던진다.
+- 마감 뒤의 시점과 확인한 범위(CH-T054, 같은 PC의 실제 Tomcat):
+
+  | 시점 | 하는 곳 | 확인한 것 |
+  | --- | --- | --- |
+  | 타이머 만료 | 브로커 스케줄러 | 종료를 직접 하지 않아 다른 타이머를 막지 않는다. 스케줄러가 밀리면 만료도 늦어진다 |
+  | 종료 작업 제출 | `ChatSessionCloser`(`chat-session-closer-`) | 대기열이 가득 차면 연결당 예약 하나로 최대 100번 다시 넘기고 그친다 |
+  | 종료 시작 | 전용 스레드 4개 | 스레드가 비어 있을 때 시작한다. 앞에 밀린 종료가 있으면 그만큼 늦다 |
+  | 정리 완료(`afterConnectionClosed`) | 닫은 스레드 | 막힌 연결 1건은 마감 뒤 0.1초 안, 동시 만료 40건은 약 0.5초에 끝났다. 수치 원본은 [regression-log.md](regression-log.md) 1장(CH-W17)이고 상한 보장이 아니다 |
+
+- 종료 실행기를 쓰지 못할 때: 쓰던 스레드가 다음 프레임을 쓰기 전에 닫는다. 쓰는 중에 막혀 있으면 Tomcat이 그 쓰기를 시작한 지 약 20초에 끝낸다(실측 결과이며 엄격한 상한 보장이 아니다. 이때 종료 코드는 1006).
+- 클라이언트가 먼저 끊으면 `afterConnectionClosed`에서 타이머와 대기 중인 종료 작업을 없앤다(둘 다 실제 Tomcat의 비정상 단절로 확인). 이미 시작한 종료는 멈추지 않지만 소켓은 한 번만 닫는다.
+- 접속자 정리는 로컬 상태만 바꾸고 Redis 반영은 다른 스레드가 하므로, Redis 장애가 종료 스레드를 붙잡지 않는다(코드로 확인, 장애 상태의 실측은 하지 않음).
+- 한계: 진행 중인 앞 전송이 없어도 소켓 버퍼가 가득 차 있으면 ERROR를 쓰는 요청 스레드가 막힐 수 있다. 마감에 연결은 닫히지만 막힌 스레드는 약 20초 잡혀 있을 수 있다.
 
 **알려진 결함(CH-BE-11 측정, 수정 전)**
 

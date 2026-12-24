@@ -483,6 +483,53 @@ class ChatOutboundOverloadIntegrationTest {
         assertChatMessage(healthy, broadcast, "복구 뒤");
     }
 
+    // ---- ERROR를 보낸 뒤 종료(CH-T054) ----
+
+    @Test
+    void errorIsSentAfterThePrecedingFrameAndOnlyThenTheConnectionIsClosed() throws Exception {
+        long broadcast = f.liveBroadcast();
+        RawStompClient sender = f.memberReady(f.accessToken(f.member("ov05")), broadcast);
+        RawStompClient rejected = f.memberReady(f.accessToken(f.member("ov06")), broadcast);
+        sessionHold.hold(sessionHold.lastSessionId);
+        send(sender, broadcast, body(UUID.randomUUID(), "앞 전송"));
+        assertChatMessage(sender, broadcast, "앞 전송");
+        sessionHold.awaitEntered();
+        long stored = f.totalMessages();
+
+        rejected.subscribe("over", "/topic/unknown"); // 거부된다. ERROR는 앞 전송이 끝나야 보낼 수 있다
+        assertThat(rejected.poll(Duration.ofMillis(500))).isNull();
+        assertThat(rejected.isClosed()).as("ERROR를 보내기 전 종료").isFalse();
+        send(rejected, broadcast, body(UUID.randomUUID(), "종료가 정해진 뒤의 요청"));
+        send(sender, broadcast, body(UUID.randomUUID(), "종료가 정해진 뒤의 메시지"));
+        assertChatMessage(sender, broadcast, "종료가 정해진 뒤의 메시지"); // 다른 연결에는 영향이 없다
+        sessionHold.release();
+
+        assertChatMessage(rejected, broadcast, "앞 전송");
+        ChatSendFixtures.assertErrorAndClosed(rejected, "AUTH_ACCESS_DENIED");
+        assertThat(rejected.poll(Duration.ZERO)).isNull();
+        assertThat(f.totalMessages()).isEqualTo(stored + 1);
+    }
+
+    @Test
+    void connectionIsClosedWithoutTheErrorWhenThePrecedingFrameStaysBlocked() throws Exception {
+        long broadcast = f.liveBroadcast();
+        RawStompClient sender = f.memberReady(f.accessToken(f.member("ov07")), broadcast);
+        RawStompClient rejected = f.anonymousReady(broadcast);
+        sessionHold.hold(sessionHold.lastSessionId);
+        long sendStarted = System.nanoTime();
+        send(sender, broadcast, body(UUID.randomUUID(), "막힌 전송"));
+        sessionHold.awaitEntered();
+        Thread.sleep(2_000); // 마감은 ERROR 요청이 아니라 앞 전송의 시작부터 잰다
+
+        rejected.subscribe("over", "/topic/unknown");
+
+        awaitUntil("마감 뒤 종료", rejected::isClosed);
+        assertThat(Duration.ofNanos(System.nanoTime() - sendStarted))
+                .isBetween(Duration.ofMillis(9_900), Duration.ofMillis(11_500));
+        assertThat(rejected.awaitClose()).isEqualTo(CloseStatus.SESSION_NOT_RELIABLE.getCode());
+        assertThat(rejected.poll(Duration.ZERO)).isNull();
+    }
+
     // ---- 실행기 ----
 
     @Test

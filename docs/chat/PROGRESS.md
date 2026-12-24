@@ -4,7 +4,7 @@
 
 ## 1. 작업 상태
 
-작업 ID 구성은 [CH-D003](decisions.md#1-확정-결정), Issue 구성은 [CH-D004](decisions.md#1-확정-결정)·[CH-D033](decisions.md#1-확정-결정)·[CH-D056](decisions.md#1-확정-결정)·[CH-D061](decisions.md#1-확정-결정)(문서 1·BE 15·FE 8, 합계 24개, 아래 기존 작업 CH-W01 제외),
+작업 ID 구성은 [CH-D003](decisions.md#1-확정-결정), Issue 구성은 [CH-D004](decisions.md#1-확정-결정)·[CH-D033](decisions.md#1-확정-결정)·[CH-D056](decisions.md#1-확정-결정)·[CH-D061](decisions.md#1-확정-결정)·[CH-D070](decisions.md#1-확정-결정)(문서 1·BE 16·FE 8, 합계 25개, 아래 기존 작업 CH-W01 제외),
 경계 보정은 [CH-D005](decisions.md#1-확정-결정)다. "선행"은 그 Issue를 Merge하기 전에 main에 있어야 하는 작업이다. "원안"은
 [source-plan.md](source-plan.md) "구현 우선순위 및 순서" 표의 별칭이고, 완료 기준의 "원안 기준"은 그 표의 같은 별칭 행 완료 기준이다. 합격 기준은
 [test-spec.md](test-spec.md)의 CH-T(FE 화면은 [FE chat test-spec](../frontend/chat/test-spec.md)의 FE-T)이고, 각 작업의 미결은 [decisions.md](decisions.md) 2장의
@@ -31,6 +31,7 @@
 | CH-W14 | CH-BE-13 | — | WebSocket 구독·연결 제한([CH-D056](decisions.md#1-확정-결정)) | CH-W04, CH-W09, CH-W10, Member(IP 판정 구현됨) | 연결당 누적 구독 제한 [CH-D054](decisions.md#1-확정-결정), IP별 동시 연결 제한 [CH-D055](decisions.md#1-확정-결정), member 공개 계약 [MB-D053](../member/decisions.md#1-확정-결정). 합격 기준 CH-T050·CH-T051·MB-T144, 기존 연결·구독·전송·집계 회귀 없음, 보안 리뷰. 결정: CH-U20 확정 | #180 | 완료(PR #183) |
 | CH-W15 | CH-BE-14 | — | outbound 과부하 보호와 복구 검증([CH-D061](decisions.md#1-확정-결정)) | CH-W12 | 처리가 밀려도 outbound 대기열이 정한 상한 안에 머물고 힙 고갈로 이어지지 않는다. 넘쳤을 때의 처리와 과부하가 끝난 뒤의 복구(연결·전송·저장된 메시지의 누락 조회)를 검증한다. 변경 영향에 따른 부하 재측정: 기준 부하와 과부하(캐시 비교 제외, 부하 크기와 반복 횟수는 ④에서 정함). 확정 규칙 [CH-D062](decisions.md#1-확정-결정)~[CH-D065](decisions.md#1-확정-결정)(2단계 보호, 판정 위치, 느린 연결·설정, 검증 판정), 합격 기준 CH-T052. 결정: CH-U21 확정 | #197 | 완료(PR #199) |
 | CH-W16 | CH-BE-15 | — | 접속자 수 집계 정합성과 최종 부하 회귀 검증([CH-D061](decisions.md#1-확정-결정)) | CH-W12, CH-W15 | 구독 등록·해제가 경쟁한 뒤에도 집계가 실제 등록과 같고, 메시지 전달 대상에 회귀가 없다. 변경 영향에 따른 부하 재측정: 최종 코드로 기준 부하 회귀와 CH-W15 과부하 보호 유지 확인(캐시 비교 제외). 확정 규칙 [CH-D066](decisions.md#1-확정-결정)(등록 판정)·[CH-D067](decisions.md#1-확정-결정)(종료 뒤 늦은 SUBSCRIBE), 합격 기준 CH-T053. 결정: CH-U22 확정 | #205 | 완료(PR #207) |
+| CH-W17 | CH-BE-16 | — | ERROR 프레임 전송과 연결 종료의 경쟁 수정([CH-D070](decisions.md#1-확정-결정)) | CH-W04, CH-W15 | 전송할 수 있는 연결에서 ERROR를 쓴 뒤에 닫는다. 앞 전송이 막혀도 한도 뒤 종료를 시작하고, 타이머·종료 작업이 남거나 상한 없이 쌓이지 않는다. 합격 기준 CH-T054 | #238 | 진행 중 |
 
 기존 작업(broadcast 계획에서 넘어온 행, [broadcast PROGRESS](../broadcast/PROGRESS.md), [CH-D003](decisions.md#1-확정-결정)):
 

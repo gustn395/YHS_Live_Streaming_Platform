@@ -23,7 +23,9 @@ final class ChatLimitWarnings {
         /** IP별 동시 연결 상한 초과(CH-D055). */
         CONNECTION_LIMIT,
         /** 연결 성립 대기를 예약하지 못해 자리를 바로 반환했다. */
-        SLOT_TIMER_REJECTED
+        SLOT_TIMER_REJECTED,
+        /** 종료 대기열이 가득 차 마감이 지난 연결을 바로 닫지 못했다(CH-D070). */
+        CLOSE_QUEUE_FULL
     }
 
     private record Window(Instant until, long suppressed) {
