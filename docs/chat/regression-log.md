@@ -225,6 +225,8 @@ CH-W02(CH-BE-01)부터 기능 테스트를 실행한다. 실행하지 않은 CH-
 | 2026-12-24 13:3x | (#238 CH-W17, 코드 리뷰 반영) `:modules:chat:test`의 새 테스트를 수정 전 코드와 변이로 확인 | RED: 앞 프레임이 시간을 쓴 뒤 마감 후에 ERROR를 다 쓰면 1002로 닫힘. 종료 권리를 얻기 전에 마감을 확인하는 구현은 권리를 기다리는 동안 지난 마감을 놓침. 재시도 취소 확인을 없애면 새 취소 테스트가 실패 | 권리를 얻은 뒤 마감을 확인하도록 고침. 이전 재시도 취소 테스트는 첫 타이머를 500ms로 늦춰 재시도 전에 취소돼도 통과했다. ERROR 순서 통합 테스트는 서버의 거부 처리를 1.5초 늦추면 실패했다(저장소 밖 복사본) |
 | 2026-12-24 13:36~13:45 | (#238 CH-W17, 위 수정 뒤) `./gradlew --parallel --continue :modules:chat:cleanTest :modules:chat:test :app:cleanTest :app:test --tests 'com.yhs.livestreaming.chat.*' --tests '*ModuleBoundaryTest'` | 성공(exit 0, BUILD SUCCESSFUL in 8m 53s). chat 609건, app 220건 통과, 실패·건너뜀 0 | 저장소 밖 300회 반복, 부하 측정, E2E는 다시 하지 않았다(사용자 결정) |
 | 2026-12-24 14:02~14:26 | (#238 CH-W17, 자체 리뷰의 테스트 보강 뒤 최종 코드, Commit 직전) `./gradlew --parallel --continue :modules:chat:cleanTest :modules:chat:test :app:build` | 성공(exit 0, BUILD SUCCESSFUL in 24m 8s, 44 actionable tasks: 4 실행·40 up-to-date). chat 610건, app 1,389건 통과, 실패·건너뜀 0 | 보강: 뒤늦은 마감 종료의 순서, 마감 테스트의 시간 여유(3초), 거부 뒤 요청의 도착 확인. clean·전체 build는 하지 않았다 |
+| 2026-12-24 14:4x | (#238 CH-W17, 코드 리뷰 2차, 저장소 밖 복사본) SEND 처리를 2초 늦추고 `ChatOutboundOverloadIntegrationTest`의 마감 종료 테스트 비교 | SEND 전부터 재던 기존 테스트는 12.25초로 실패, 막힌 쓰기의 시작부터 재면 10.02초로 통과 | 테스트의 측정 시작을 막힌 쓰기의 시작으로 바꿈. 운영 코드와 판정 범위(9.9~11.5초)는 그대로 |
+| 2026-12-24 14:44~15:06 | (#238 CH-W17, 위 테스트 수정 뒤, Commit 직전) `./gradlew --parallel :app:build` | 성공(exit 0, BUILD SUCCESSFUL in 21m 57s, 41 actionable tasks: 2 실행·39 up-to-date). app 1,389건(채팅·모듈 경계 220건 포함) 통과, 실패·건너뜀 0 | app 테스트 코드만 바뀌어 chat 모듈 테스트는 다시 실행하지 않았다. clean·전체 build는 하지 않았다 |
 
 ## 2. 부하 측정 결과 (CH-T034, Issue #186)
 

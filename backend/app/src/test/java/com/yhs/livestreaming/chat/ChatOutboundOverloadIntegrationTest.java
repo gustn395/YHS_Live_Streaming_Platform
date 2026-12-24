@@ -184,9 +184,14 @@ class ChatOutboundOverloadIntegrationTest {
 
     /** 고른 연결 하나의 실제 소켓 쓰기를 멈춘다. 버퍼 한도 검사는 이 바깥의 운영 코드가 그대로 한다. */
     static final class SessionHold {
+        /** 멈춘 쓰기. 시작 시각은 운영 코드가 전송 시작을 기록한 바로 뒤다. */
+        record HeldWrite(String frame, long startedNanos) {
+        }
+
         private volatile String lastSessionId;
         private volatile String heldSessionId;
         private volatile CountDownLatch entered = new CountDownLatch(1);
+        private volatile HeldWrite firstHeld;
         private volatile CountDownLatch released = new CountDownLatch(1);
         private volatile CountDownLatch errorRequested = new CountDownLatch(1);
         private volatile CountDownLatch requestAfterRejection = new CountDownLatch(1);
@@ -216,6 +221,9 @@ class ChatOutboundOverloadIntegrationTest {
                         @Override
                         public void sendMessage(WebSocketMessage<?> message) throws IOException {
                             if (getId().equals(heldSessionId)) {
+                                if (entered.getCount() > 0) { // 뒤의 프레임이 덮어쓰지 않는다
+                                    firstHeld = new HeldWrite(String.valueOf(message.getPayload()), System.nanoTime());
+                                }
                                 entered.countDown();
                                 awaitRelease(released);
                             }
@@ -245,8 +253,9 @@ class ChatOutboundOverloadIntegrationTest {
             assertThat(requestAfterRejection.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("종료가 정해진 뒤의 요청 도착").isTrue();
         }
 
-        void awaitEntered() throws InterruptedException {
+        HeldWrite awaitEntered() throws InterruptedException {
             assertThat(entered.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("느린 연결의 쓰기 시작").isTrue();
+            return firstHeld;
         }
 
         void release() {
@@ -548,15 +557,15 @@ class ChatOutboundOverloadIntegrationTest {
         RawStompClient sender = f.memberReady(f.accessToken(f.member("ov07")), broadcast);
         RawStompClient rejected = f.anonymousReady(broadcast);
         sessionHold.hold(sessionHold.lastSessionId);
-        long sendStarted = System.nanoTime();
         send(sender, broadcast, body(UUID.randomUUID(), "막힌 전송"));
-        sessionHold.awaitEntered();
-        Thread.sleep(2_000); // 마감은 ERROR 요청이 아니라 앞 전송의 시작부터 잰다
+        SessionHold.HeldWrite blocked = sessionHold.awaitEntered();
+        assertThat(blocked.frame()).as("멈춘 프레임").contains("막힌 전송");
+        Thread.sleep(2_000); // 마감은 ERROR 요청이 아니라 앞 전송의 쓰기 시작부터 잰다
 
         rejected.subscribe("over", "/topic/unknown");
 
         awaitUntil("마감 뒤 종료", rejected::isClosed);
-        assertThat(Duration.ofNanos(System.nanoTime() - sendStarted))
+        assertThat(Duration.ofNanos(System.nanoTime() - blocked.startedNanos()))
                 .isBetween(Duration.ofMillis(9_900), Duration.ofMillis(11_500));
         assertThat(rejected.awaitClose()).isEqualTo(CloseStatus.SESSION_NOT_RELIABLE.getCode());
         assertThat(rejected.poll(Duration.ZERO)).isNull();
