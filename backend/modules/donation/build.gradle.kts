@@ -3,3 +3,8 @@
 plugins {
     id("yhs.domain-module-conventions")
 }
+
+dependencies {
+    // 공통 기반: Spring Web(RestClient)·Boot 설정 바인딩을 다른 도메인 모듈과 같은 경로로 받는다
+    implementation(project(":modules:global"))
+}

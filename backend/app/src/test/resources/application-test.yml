@@ -77,3 +77,8 @@ streaming:
     # 테스트 전용 MediaMTX 인증 비밀 두 개(ST-D019 (2)). 비밀 값이 아니며 운영 값으로 쓰면 안 된다.
     auth-secret: test-auth-secret-0123456789abcdefghij
     api-secret: test-api-secret-0123456789abcdefghijk
+toss:
+  payments:
+    # 테스트는 실제 Toss를 부르지 않는다(DN-D016, DN-D019). 형식만 맞는 가짜 키와 닿지 않는 주소다.
+    secret-key: test_gsk_fake0000000000000000test
+    base-url: http://127.0.0.1:9

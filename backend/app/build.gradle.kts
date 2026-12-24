@@ -84,6 +84,8 @@ tasks.named<Jar>("jar") {
 // 별도 프로세스로 띄우는 서버의 클래스패스. 테스트 클래스를 뺀 운영 코드 + 서버 실행기다.
 val loadTestClasspath = loadTest.runtimeClasspath
 tasks.test {
+    // 기본 512MB로는 캐시된 Spring 컨텍스트가 힙을 채워 Full GC가 반복된다(GC 뒤 사용량 최대 766MB, 2026-12-24 측정)
+    maxHeapSize = "1536m"
     inputs.files(loadTestClasspath).withNormalizer(ClasspathNormalizer::class)
     doFirst { systemProperty("chatload.server-classpath", loadTestClasspath.asPath) }
 }

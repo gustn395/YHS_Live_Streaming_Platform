@@ -86,6 +86,8 @@ public final class LoadEnvironment implements AutoCloseable {
                 "STREAMING_MEDIAMTX_API_SECRET"}) {
             secrets.put(key, hex());
         }
+        // 형식만 맞는 가짜 키. 부하 도구는 Toss를 부르지 않는다(DN-D019)
+        secrets.put("TOSS_PAYMENTS_SECRET_KEY", "test_gsk_" + hex());
     }
 
     private void mark() {

@@ -14,13 +14,13 @@ main에 있어야 하는 작업이다. 구현 Issue(DN-W02~DN-W09, DN-FE-01~04)�
 | ID | 별칭 | 원안 | 작업 | 선행 | 완료 기준 | Issue | 상태 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | DN-W00 | DN-DOC-01 | — | 초기 기획·결정 문서화 | CM-FE-03 병합 | 원문 보관·정정표·대조표, DN-D001~D016·DN-U01~U09·[G-D024](../policy.md#3-공통-결정-이력), DON-01~20·D-01~D-12·10장 완료 기준 DN-T·FE-T 추적, 13개 계획, FE 최소 문서([FE-D197](../frontend/decisions.md#1-확정-결정)), 정합성 검증. 코드·빌드 변경 없음 | #213 | 완료(PR #214) |
-| DN-W02 | DN-BE-01 | D-01 | Toss 클라이언트: 승인·조회, 고정 Idempotency-Key, 타임아웃, 결과 분류(성공·명확한 실패·불확실) | DN-W00, RF-09 | 대역으로 분류 테스트 통과, 실제 테스트 키 실측 기록([DN-D002](decisions.md#1-확정-결정), [DN-D016](decisions.md#1-확정-결정)). 결정: DN-U01 | — | 대기 |
+| DN-W02 | DN-BE-01 | D-01 | Toss 클라이언트: 승인·조회(`paymentKey`), 고정 Idempotency-Key, 타임아웃, 결과 분류(성공·명확한 실패·불확실) | DN-W00, RF-09 | 대역으로 분류 테스트 통과, 실제 테스트 키 실측 기록([DN-D002](decisions.md#1-확정-결정), [DN-D016](decisions.md#1-확정-결정)). 결정: DN-U01 → [DN-D017](decisions.md#1-확정-결정)~[DN-D019](decisions.md#1-확정-결정), [DN-D025](decisions.md#1-확정-결정) | #240 | 진행 중 |
 | DN-W03 | DN-BE-02 | D-02, D-04 | 주문 스키마·생성·조회·결제 포기(CANCELED), 자격·금액 검증 | DN-W00, RF-09 | 생성·거부 규칙과 상태 전이 테스트, API 계약 일치([DN-D003](decisions.md#1-확정-결정)~[DN-D005](decisions.md#1-확정-결정)). 결정: DN-U02 | — | 대기 |
 | DN-W04 | DN-BE-03 | D-03, D-06, D-07, D-10 | donations·Outbox 스키마, 승인(선점 → Toss → 확정), 공통 후원 확정 로직, 이벤트 페이로드 계약 | DN-W02, DN-W03 | 동시·중복 승인이 1건만 확정, 확정과 Outbox가 원자적, 금액 변조 거부([DN-D006](decisions.md#1-확정-결정), [DN-D013](decisions.md#1-확정-결정) (3)). 결정: DN-U03 | — | 대기 |
-| DN-W05 | DN-BE-04 | D-08 | 대사 스케줄러: 만료, 고착 → UNKNOWN, 조회로 확정(공통 확정 로직 재사용), 전액 취소 → REFUNDED, 부분 취소 정책 확정 | DN-W04 | 승인 후 DB 실패·타임아웃·재시작에서 중복 확정 없이 복구, 부분 취소 오판정 없음([DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정)). 결정: DN-U04·DN-U05 | — | 대기 |
+| DN-W05 | DN-BE-04 | D-08 | 대사 스케줄러: 만료, 고착 → UNKNOWN, 저장된 `paymentKey` 조회로 확정(공통 확정 로직 재사용), 전액 취소 → REFUNDED, 부분 취소 정책 확정 | DN-W04 | 승인 후 DB 실패·타임아웃·재시작에서 중복 확정 없이 복구, 부분 취소 오판정 없음([DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정)). 결정: DN-U04·DN-U05 | — | 대기 |
 | DN-W06 | DN-BE-05 | D-10, D-11 | 소비 포트(`donation.app.api`), Outbox 전달기(백오프·24시간 기한·SENT·FAILED), 모듈 경계 검사 규칙 | DN-W04 | 소비자 대역으로 SENT 정의·재전달("이미 있음") 처리·기한·영구 거부 검증(실제 채팅 메시지 1건은 CH-W13·DN-FE-04, DN-T027. [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정)). 병합하면 chat CH-W13(CH-BE-12) 차단 해제. 결정: DN-U06 | — | 대기 |
 | DN-W07 | DN-BE-06 | D-09 | 방송별 후원 목록·합계 공개 API | DN-W04 | 원본 거래와 일치, REFUNDED·삭제 방송 제외, 계약 일치([DN-D015](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정)). 결정: DN-U07 | — | 대기 |
-| DN-W08 | DN-BE-07 | — | Webhook: 전용 보안 체인, 재조회 트리거로 대사 로직 재사용 | DN-W05 | 위조·중복 Webhook이 PG 조회 결과대로만 반영, 다른 경로의 보안 영향 없음([DN-D009](decisions.md#1-확정-결정)). 결정: DN-U08 | — | 대기 |
+| DN-W08 | DN-BE-07 | — | Webhook: 전용 보안 체인, 저장된 `paymentKey` 재조회 트리거로 대사 로직 재사용 | DN-W05 | 위조·중복 Webhook이 PG 조회 결과대로만 반영, 다른 경로의 보안 영향 없음([DN-D009](decisions.md#1-확정-결정)). 결정: DN-U08 | — | 대기 |
 | DN-W09 | DN-BE-08 | D-12 | BE 통합 검증: 승인·대사·Webhook 경합, 재시작 복구, 보안, Swagger 일치 | DN-W05~DN-W08 | 교차 시나리오 통과, regression-log 기록 | — | 대기 |
 
 기존 작업(broadcast 계획에서 넘어온 행, [broadcast PROGRESS](../broadcast/PROGRESS.md)):
@@ -43,5 +43,5 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 ## 2. 차단 요소
 
-- 구현 Issue는 Refactoring RF-01~RF-09가 끝난 뒤 시작한다([DN-D001](decisions.md#1-확정-결정) (4)). RF 계획과 상태는 [refactoring PROGRESS](../refactoring/PROGRESS.md)다.
+- 구현 Issue는 Refactoring RF-01~RF-09가 끝난 뒤 시작한다([DN-D001](decisions.md#1-확정-결정) (4)). RF-W09 완료로 충족했다(2026-12-24). RF 계획과 상태는 [refactoring PROGRESS](../refactoring/PROGRESS.md)다.
 - Chat 쪽 선행: DN-W06(DN-BE-05) → chat CH-W13(CH-BE-12) → CH-FE-06 → DN-FE-04. Chat 구현은 Chat Issue가 맡는다([chat PROGRESS](../chat/PROGRESS.md) 2장).

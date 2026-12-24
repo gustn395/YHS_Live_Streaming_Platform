@@ -139,7 +139,11 @@ jobs:
             echo "::add-mask::${value}"
             echo "${name}=${value}" >> "$GITHUB_ENV"
           done
-          echo "run-scoped secrets generated (7 values, masked)"
+          # Toss 시크릿 키는 형식만 맞는 가짜 값이다(DN-D019). E2E는 Toss를 부르지 않지만 Backend 기동에 필요하다.
+          toss="test_gsk_$(openssl rand -hex 24)"
+          echo "::add-mask::${toss}"
+          echo "TOSS_PAYMENTS_SECRET_KEY=${toss}" >> "$GITHUB_ENV"
+          echo "run-scoped secrets generated (8 values, masked)"
 
       - name: Set up JDK 17 (Temurin)
         id: java
