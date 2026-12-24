@@ -59,14 +59,29 @@ public class TossPaymentsClient implements PaymentGateway {
     private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     private static final String CONFIRM = "Toss 결제 승인";
     private static final String LOOKUP = "Toss 결제 조회";
+    /** 로거를 거치지 않고 요청 URI(paymentKey 포함)를 바로 출력하는 JDK 옵션. */
+    private static final String JDK_DEBUG = "jdk.internal.httpclient.debug";
+    /** 로거를 거치지 않고 HTTP/2 요청 헤더(시크릿 키 포함)를 바로 출력하는 JDK 옵션. */
+    private static final String JDK_HPACK_LOG = "jdk.internal.httpclient.hpack.log.level";
 
     private final RestClient confirmClient;
     private final RestClient lookupClient;
 
     public TossPaymentsClient(TossPaymentsProperties properties) {
+        requireOff(JDK_DEBUG, "false");
+        requireOff(JDK_HPACK_LOG, "NONE");
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout()).build();
         this.confirmClient = restClient(properties, httpClient, properties.confirmReadTimeout());
         this.lookupClient = restClient(properties, httpClient, properties.lookupReadTimeout());
+    }
+
+    /** 이 출력은 로그 설정으로 막을 수 없어 기동을 거부한다(DN-D025). */
+    private static void requireOff(String option, String off) {
+        String value = System.getProperty(option);
+        if (value != null && !value.equalsIgnoreCase(off)) {
+            throw new IllegalStateException(
+                    "-D" + option + "를 켜면 결제 요청 정보가 그대로 출력되므로 이 옵션을 빼고 실행해야 한다");
+        }
     }
 
     private static RestClient restClient(TossPaymentsProperties properties, HttpClient httpClient, Duration readTimeout) {

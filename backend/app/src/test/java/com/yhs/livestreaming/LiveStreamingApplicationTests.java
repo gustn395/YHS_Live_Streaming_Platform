@@ -7,8 +7,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import testsupport.AppIntegrationTest;
@@ -45,17 +43,6 @@ class LiveStreamingApplicationTests {
         // SecurityChainIntegrationTest에서 확인한다.
         assertThat(get("/actuator/env").statusCode()).isEqualTo(401);
         assertThat(get("/actuator/beans").statusCode()).isEqualTo(401);
-    }
-
-    /**
-     * JVM 옵션으로 JDK HttpClient의 요청 로그나 내부 디버그 로그를 켜도 외부 호출의 Authorization 헤더(Toss 시크릿 키 등)가 로그에 남지 않게 JDK 로거를
-     * 끈다(DN-D019 (3)). JDK가 쓰는 System.Logger로 확인한다.
-     */
-    @ParameterizedTest
-    @ValueSource(strings = {"jdk.httpclient.HttpClient", "jdk.internal.httpclient.debug",
-            "jdk.internal.httpclient.hpack.debug"})
-    void jdkHttpClientLogsAreOff(String logger) {
-        assertThat(System.getLogger(logger).isLoggable(System.Logger.Level.ERROR)).isFalse();
     }
 
     private HttpResponse<String> get(String path) throws Exception {

@@ -90,8 +90,9 @@
   [DN-D017](decisions.md#1-확정-결정)), `TossPaymentsProperties`(`toss.payments.*`, [DN-D018](decisions.md#1-확정-결정)·[DN-D019](decisions.md#1-확정-결정)). 통신·응답 오류는 예외가 아니라
   Uncertain으로 돌려준다. 환경변수는 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수).
 - 키 노출 방지: 로그에는 HTTP 상태·형식을 확인한 오류 코드·예외 클래스 이름만 남긴다. JDK HttpClient 요청·내부 디버그 로거는 app `application.yml`에서 끈다.
+  로거를 거치지 않고 요청 정보를 출력하는 JVM 옵션이 켜져 있으면 기동에 실패한다([DN-D025](decisions.md#1-확정-결정)).
 - 계층 패키지 `in`·`domain`은 아직 없다.
-- 테스트: `TossPaymentsClientTest`(로컬 HTTP 서버 대역), `TossPaymentsPropertiesTest`, app `LiveStreamingApplicationTests`의 JDK 로거 확인.
+- 테스트: `TossPaymentsClientTest`(로컬 HTTP 서버 대역), `TossPaymentsPropertiesTest`, app `TossHttpDebugOutputTest`(별도 JVM의 실제 출력).
 
 ## 3. 공개 API
 
