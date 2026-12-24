@@ -1,7 +1,6 @@
 package com.yhs.livestreaming.member;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -14,6 +13,7 @@ import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -24,8 +24,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import testsupport.CapturingOtpMailSenderConfiguration;
 import testsupport.PostgresTestcontainersConfiguration;
+import testsupport.RealCsrf;
 import testsupport.SecurityTestEndpoints;
 import testsupport.StubBreachedPasswordCheckerConfiguration;
 
@@ -54,6 +56,18 @@ class RedisUnavailableIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    /** 실제 초기 발급 API로 받은 CSRF 토큰(G-D014). spring-security-test의 csrf()는 공유 컨텍스트의 저장소를 바꿔 쓰지 않는다. */
+    private String csrfToken;
+
+    @BeforeEach
+    void issueCsrf() throws Exception {
+        csrfToken = RealCsrf.issue(mockMvc);
+    }
+
+    private RequestPostProcessor csrf() {
+        return RealCsrf.token(csrfToken);
+    }
 
     @AfterEach
     void cleanUp() {
