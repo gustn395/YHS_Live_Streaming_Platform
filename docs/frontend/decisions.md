@@ -79,7 +79,7 @@ frontend 결정 이력·이유·미결의 원본이다. 현재 유효한 업무 
 
 | ID | 미결 | 상태 | 출처·결정 시점 |
 | --- | --- | --- | --- |
-| FE-U01 | 운영 환경에서 React 정적 파일을 누가 어떻게 제공할지(예: Caddy, Spring) | 미결 | FE 1차 Q2. 결정 시점: 운영 배포 구성 작업 |
+| FE-U01 | 운영 환경에서 React 정적 파일을 누가 어떻게 제공할지(예: Caddy, Spring) | 미결. 함께 정할 것: 별도 디렉터리에 빌드하고 `checkDist`를 통과한 산출물만 제공 폴더와 바꾸는 절차(지금은 제공 폴더에 먼저 쓴 뒤 검사한다, [donation module](donation/module.md) 2.3) | FE 1차 Q2, Issue #246 CodeRabbit 리뷰. 결정 시점: 운영 배포 구성 작업 |
 | FE-U02 | 실제 Auth Adapter 교체: 인증 쿠키, 현재 회원 조회 API, 401 만료 구분, Refresh, Google OIDC 콜백 계약에 맞춘 구현 | 확정 ([FE-D045](#1-확정-결정)~[FE-D052](#1-확정-결정). 로그인 성공 전환은 [FE-D034](#1-확정-결정). 정책 확정이며 구현 상태는 [PROGRESS.md](PROGRESS.md) FE-W05와 [module.md](module.md) As-Is) | FE 4차 Q2. 결정 주체: FE(Backend 조회 API는 BE-07로 제공됨). 결정 시점: 후속 FE 인증 복원 작업 |
 | FE-U03 | 로그인 성공 뒤 이동 처리와 Open Redirect 방어 후속 | 확정 ([FE-D036](#1-확정-결정)) | FE 4차 보완. 결정 시점: 로그인 화면 FE 작업 |
 | FE-U04 | XSRF 자동 처리 활성화 방식 | 확정 ([FE-D020](#1-확정-결정): 자동 처리는 끈 채 공통 Client가 직접 부착) | FE 3차 Q1. 결정 시점: [G-U02](../policy.md#4-공통-미결) 확정 뒤 |

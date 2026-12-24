@@ -7,6 +7,7 @@ import { listPathFromState } from '../../features/broadcast/listQuery';
 import { useBroadcastDetail } from '../../features/broadcast/useBroadcastDetail';
 import { ChatPanel } from '../../features/chat/ChatPanel';
 import { CommentSection } from '../../features/comment/CommentSection';
+import { DonationEntryLink } from '../../features/donation/DonationEntryLink';
 import { MemberProfileProvider } from '../../features/profile/MemberProfileProvider';
 import { ViewerCount } from '../../features/streaming/ViewerCount';
 import { WatchPlayer } from '../../features/streaming/WatchPlayer';
@@ -89,6 +90,7 @@ function DetailSection({ id }: { id: number }) {
           <WatchPlayer client={apiClient} broadcastId={id} status={view.broadcast.status} checking={checking} onConnectionLost={checkStatus} />
           {/* 시청자 수는 상세 갱신과 따로 조회한다. stale이어도 마지막 상태가 LIVE·INTERRUPTED면 계속한다(FE-D134 (4)) */}
           <ViewerCount client={apiClient} broadcastId={id} status={view.broadcast.status} />
+          <DonationEntryLink broadcastId={id} ownerId={view.broadcast.ownerId} status={view.broadcast.status} />
           {/* ENDED가 아니면 구독하고 상세 갱신과 무관하게 연결을 유지한다(FE-D147, FE-D163). 채팅은 상태를 다시 볼 때만 알린다(FE-D162) */}
           {/* 로그인 상태면 이 Provider가 회원을 확인한 뒤 채팅이 연결한다(FE-D159). 실패 처리와 인증 종료도 이 Provider의 것을 그대로 쓴다 */}
           <MemberProfileProvider client={apiClient}>

@@ -9,7 +9,7 @@ FE donation 모듈 화면의 역할·유스케이스다. 액터와 공통 용어
 
 ## 2. 유스케이스
 
-화면 세부는 각 DN-FE 작업에서 정한다([DN-D001](../../donation/decisions.md#1-확정-결정) (5), [DN-U09](../../donation/decisions.md#2-미결)).
+DN-FE-01의 화면 세부는 [FE-D206~FE-D214](decisions.md#1-확정-결정)이고, 나머지는 각 DN-FE 작업에서 정한다([DN-D001](../../donation/decisions.md#1-확정-결정) (5), [DN-U09](../../donation/decisions.md#2-미결)).
 
 | 유스케이스 | 원문 | 작업 |
 | --- | --- | --- |

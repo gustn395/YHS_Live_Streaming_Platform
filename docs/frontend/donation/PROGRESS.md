@@ -5,8 +5,10 @@ FE donation 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획
 
 ## 1. 작업 상태
 
-- 해당 없음 (구현 전)
+| ID | 작업 | Issue | 상태 |
+| --- | --- | --- | --- |
+| FE-W36 | DN-FE-01 후원 폼·주문 생성, 결제위젯 결제 요청, 결제 포기 보고(FE-D206~FE-D214) | #246 | 진행 중 |
 
 ## 2. 차단 요소
 
-- 구현은 Refactoring RF-09 뒤에 시작한다. 각 작업의 Backend·Chat 선행과 차단 요소는 [donation PROGRESS](../../donation/PROGRESS.md)를 따른다.
+- 각 작업의 Backend·Chat 선행과 차단 요소는 [donation PROGRESS](../../donation/PROGRESS.md)를 따른다.
