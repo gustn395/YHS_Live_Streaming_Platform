@@ -52,9 +52,9 @@
 ### 1.5 승인 흐름
 
 1. TX1: 주문 소유자·금액 확인 → PENDING → APPROVING 조건부 선점, paymentKey 저장.
-2. 트랜잭션 밖: Toss 승인(서버 금액, 고정 Idempotency-Key).
+2. 트랜잭션 밖: Toss 승인(서버 금액, 고정 Idempotency-Key). 결과 분류는 [DN-D017](decisions.md#1-확정-결정), 타임아웃은 [DN-D018](decisions.md#1-확정-결정).
 3. 결과 성공 → 후원 확정 로직(TX2), 명확한 실패 → FAILED, 판단 불가 → UNKNOWN.
-4. 확정 실패·UNKNOWN·오래된 APPROVING은 대사가 PG 조회로 같은 확정 로직을 불러 복구한다.
+4. 확정 실패·UNKNOWN·오래된 APPROVING은 대사가 PG 조회(저장된 `paymentKey`)로 같은 확정 로직을 불러 복구한다.
 
 원본: [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정). 응답 코드는 [DN-U03](decisions.md#2-미결).
 
@@ -81,11 +81,17 @@
 
 ## 2. As-Is
 
-2026-12-19 저장소 기준(DN-W00 문서 작업, 코드 변경 없음).
+2026-12-24 기준(DN-W02 Toss 클라이언트, #240).
 
-- 빌드: [modules/donation/build.gradle.kts](../../backend/modules/donation/build.gradle.kts) — `yhs.domain-module-conventions`만 적용, 추가 의존성 없음.
-- 코드: `com.yhs.livestreaming.donation` 기본 패키지의 `package-info.java`만 있다. 계층 패키지(`in`·`app`·`domain`·`out`)는 아직 없다.
-- 테스트: 없음.
+- 빌드: [modules/donation/build.gradle.kts](../../backend/modules/donation/build.gradle.kts) — `yhs.domain-module-conventions`, `:modules:global`(Spring Web·설정 바인딩). 새 라이브러리 없음.
+- `app`: 결제 포트 `PaymentGateway`(`approve`, `findPayment(paymentKey)`), 승인 결과 `PaymentApprovalResult`(Approved·Rejected·Uncertain), 조회 결과
+  `PaymentLookupResult`(Found·Uncertain), 결제 `GatewayPayment`(`toString`에 `paymentKey` 없음). 아직 이 포트를 부르는 코드는 없다.
+- `out`: `TossPaymentsClient`(승인 `POST /v1/payments/confirm`, 조회 `GET /v1/payments/{paymentKey}`, 멱등키 `donation-confirm-{orderId}`, 결과 분류
+  [DN-D017](decisions.md#1-확정-결정)), `TossPaymentsProperties`(`toss.payments.*`, [DN-D018](decisions.md#1-확정-결정)·[DN-D019](decisions.md#1-확정-결정)). 통신·응답 오류는 예외가 아니라
+  Uncertain으로 돌려준다. 환경변수는 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수).
+- 키 노출 방지: 로그에는 HTTP 상태·형식을 확인한 오류 코드·예외 클래스 이름만 남긴다. JDK HttpClient 요청·내부 디버그 로거는 app `application.yml`에서 끈다.
+- 계층 패키지 `in`·`domain`은 아직 없다.
+- 테스트: `TossPaymentsClientTest`(로컬 HTTP 서버 대역), `TossPaymentsPropertiesTest`, app `LiveStreamingApplicationTests`의 JDK 로거 확인.
 
 ## 3. 공개 API
 
@@ -93,7 +99,7 @@
 
 ## 4. 다른 모듈 의존
 
-- 해당 없음 (구현 전)
+- `global`(빌드 의존만, 쓰는 타입 없음)
 
 ## 5. 데이터 모델
 
