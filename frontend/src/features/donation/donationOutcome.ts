@@ -80,18 +80,9 @@ export function classifyOrderFailure(error: unknown): OrderFailure {
   return REFUSALS[`${failure.status} ${failure.problem?.code ?? ''}`] ?? 'unknown';
 }
 
-/** 자동으로 포기 보고하는 Toss 오류 코드 전부다(FE-D210). 정책 결정 없이 늘리지 않는다. */
-const REPORTED_CODES: ReadonlySet<string> = new Set(['PAY_PROCESS_CANCELED', 'PAY_PROCESS_ABORTED', 'REJECT_CARD_COMPANY']);
-
-/**
- * 결제 실패를 받았을 때 할 일. report는 자동 포기 보고, ask는 보고하지 않고 사용자가 고르게 하는 것, mismatch는 Toss가 준 주문 ID가
- * 이 화면의 주문과 달라 보고하지 않는 것이다. 빈 주문 ID는 없는 것으로 본다.
- */
-export type FailReport = 'report' | 'ask' | 'mismatch';
-
-export function decideFailReport(code: string | null, orderId: string, tossOrderIds: readonly string[]): FailReport {
-  if (tossOrderIds.some((id) => id !== '' && !isSameOrderId(id, orderId))) return 'mismatch';
-  return code !== null && REPORTED_CODES.has(code) ? 'report' : 'ask';
+/** Toss가 준 주문 ID가 이 화면의 주문과 다른지(FE-D210). 빈 주문 ID는 없는 것으로 본다. */
+export function isOrderMismatch(orderId: string, tossOrderIds: readonly string[]): boolean {
+  return tossOrderIds.some((id) => id !== '' && !isSameOrderId(id, orderId));
 }
 
 /** SDK 오류에서 판정에 쓰는 값만 읽는다. message는 화면에도 로그에도 쓰지 않는다. */

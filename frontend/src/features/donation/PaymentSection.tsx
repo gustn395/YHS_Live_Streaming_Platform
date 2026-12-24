@@ -3,7 +3,7 @@ import type { ApiClient } from '../../shared/api/apiClient';
 import formStyles from '../../shared/ui/AuthForm.module.css';
 import { RetryableError } from '../../shared/ui/RetryableError';
 import { fetchDonationOrder, type DonationOrder } from './donationApi';
-import { decideFailReport, orderPhase, readPaymentError } from './donationOutcome';
+import { isOrderMismatch, orderPhase, readPaymentError } from './donationOutcome';
 import { DONATION_TEXT, orderCheckFailureText } from './donationText';
 import { mountPaymentWidget, type PaymentWidget } from './tossWidget';
 import { useCancelReport } from './useCancelReport';
@@ -29,7 +29,7 @@ interface Props {
 }
 
 /**
- * 주문 한 건의 결제위젯과 결제 요청(FE-D209, FE-D210). 결제 요청과 위젯 다시 그리기 직전에 주문을 조회해, 서버가 결제할 수 있다고
+ * 주문 한 건의 결제위젯과 결제 요청(FE-D209, FE-D214). 결제 요청과 위젯 다시 그리기 직전에 주문을 조회해, 서버가 결제할 수 있다고
  * 한 주문만 쓴다. 위젯은 이 화면이 없어질 때 지운다.
  */
 export function PaymentSection({ client, clientKey, order, onFinished, onEdit }: Props) {
@@ -135,9 +135,8 @@ export function PaymentSection({ client, clientKey, order, onFinished, onEdit }:
         if (!isCurrent()) return;
         paying.current = false;
         const { code, orderIds } = readPaymentError(failed);
-        const decision = decideFailReport(code, orderId, orderIds);
-        if (decision === 'report') await reportThen('finish');
-        else setError(decision === 'mismatch' ? DONATION_TEXT.mismatch : (PAY_ERROR_TEXT[code ?? ''] ?? DONATION_TEXT.payError.other));
+        // 어떤 오류여도 취소는 사용자가 누를 때만 한다(FE-D214)
+        setError(isOrderMismatch(orderId, orderIds) ? DONATION_TEXT.mismatch : (PAY_ERROR_TEXT[code ?? ''] ?? DONATION_TEXT.payError.other));
       }
     });
 

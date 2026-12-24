@@ -32,7 +32,7 @@ async function reportCancel(client: ApiClient, orderId: string): Promise<ReportS
   return { kind: 'failed', text: DONATION_TEXT.cancelFailed };
 }
 
-/** 결제 포기 보고(FE-D210). 진행 중이면 겹쳐 보내지 않고, 실패해도 자동으로 반복하지 않는다. 화면을 떠난 뒤의 결과는 버린다. */
+/** 결제 포기 보고(FE-D210 (6), FE-D214). 사용자가 취소나 금액 수정을 누를 때만 부른다. 진행 중이면 겹쳐 보내지 않고, 실패해도 자동으로 반복하지 않는다. 화면을 떠난 뒤의 결과는 버린다. */
 export function useCancelReport(client: ApiClient, orderId: string) {
   const [state, setState] = useState<ReportState>({ kind: 'idle' });
   const pending = useRef(false);

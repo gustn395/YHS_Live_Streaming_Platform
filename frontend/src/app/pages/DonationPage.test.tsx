@@ -15,7 +15,7 @@ import { apiClient } from '../apiClient';
 import { AppProviders } from '../AppProviders';
 import { appRoutes } from '../router';
 
-// FE-T115: 후원 폼·결제 요청·결제 포기 보고(FE-D206~FE-D212). 실제 라우터·인증·공통 Client로 띄우고 Toss SDK만 대역이다.
+// FE-T115: 후원 폼·결제 요청·결제 포기 보고(FE-D206~FE-D214). 실제 라우터·인증·공통 Client로 띄우고 Toss SDK만 대역이다.
 vi.mock('@tosspayments/tosspayments-sdk', async () => (await import('../../test/fakeTossSdk')).tossSdkModule);
 const config = vi.hoisted(() => ({ TOSS_CLIENT_KEY: 'test_gck_fake' as string | null }));
 vi.mock('../../features/donation/donationConfig', () => config);
@@ -161,10 +161,12 @@ describe('주문 생성', () => {
     await fill(user, '999', '');
     await user.click(button(T.next));
     expect(screen.getByText(T.amountProblem.range)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(T.fieldSummary);
     expect(screen.getByLabelText(T.amountLabel)).toHaveFocus();
     expect(bodies).toEqual([]);
 
     await fill(user, '1,000', '');
+    expect(screen.queryByText(T.fieldSummary)).toBeNull(); // 고치면 칸 오류와 함께 사라진다
     await user.click(button(T.next));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ amount: 1000, message: null });
@@ -177,6 +179,8 @@ describe('주문 생성', () => {
     await user.paste('가'.repeat(301));
     await user.click(button(T.next));
     expect(screen.getByText(T.messageProblem.tooLong)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(T.fieldSummary);
+    expect(screen.getByLabelText(T.messageLabel)).toHaveFocus();
     expect(bodies).toEqual([]);
   });
 
@@ -396,6 +400,9 @@ describe('결제위젯', () => {
     ['NOT_SELECTED_PAYMENT_METHOD', T.payError.method],
     ['NEED_CARD_PAYMENT_DETAIL', T.payError.card],
     ['USER_CANCEL', T.payError.canceled],
+    ['PAY_PROCESS_CANCELED', T.payError.other],
+    ['PAY_PROCESS_ABORTED', T.payError.other],
+    ['REJECT_CARD_COMPANY', T.payError.other],
     ['SOMETHING_NEW', T.payError.other],
   ])('%s는 보고하지 않고 주문을 유지한다', async (code, text) => {
     toss.requestPayment.mockRejectedValueOnce(sdkError(code));
@@ -404,15 +411,6 @@ describe('결제위젯', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(text);
     expect(count(CANCEL)).toBe(0);
     expect(button(T.pay)).toBeEnabled();
-  });
-
-  it.each(['PAY_PROCESS_CANCELED', 'PAY_PROCESS_ABORTED', 'REJECT_CARD_COMPANY'])('SDK 오류 %s는 한 번 보고하고 다시 후원하게 한다', async (code) => {
-    toss.requestPayment.mockRejectedValueOnce(sdkError(code));
-    const { user } = await toPayment();
-    await user.click(button(T.pay));
-    await user.click(await screen.findByRole('button', { name: T.restart }));
-    expect(count(CANCEL)).toBe(1);
-    expect(screen.getByLabelText(T.amountLabel)).toHaveValue('5000');
   });
 
   it('결제 화면에서 뒤로 돌아와 복원된 화면에서는 다시 결제할 수 있다', async () => {
@@ -547,8 +545,14 @@ describe('결제위젯', () => {
 describe('실패 화면', () => {
   const fail = (query: string, id = ORDER_ID) => `/app/donations/${id}/fail${query}`;
 
-  it.each(['PAY_PROCESS_CANCELED', 'PAY_PROCESS_ABORTED', 'REJECT_CARD_COMPANY'])('%s는 한 번 자동 보고하고, 다시 후원하면 서버 응답으로 폼을 채운다', async (code) => {
-    const { user, router } = open(fail(`?code=${code}&message=x`));
+  const CODES = ['', '?code=USER_CANCEL', '?code=NEW_CODE', `?code=UNKNOWN&orderId=${ORDER_ID}`, '?code=PAY_PROCESS_CANCELED', '?code=PAY_PROCESS_ABORTED', '?code=REJECT_CARD_COMPANY'];
+
+  it.each(CODES)('주소 %j에 들어와도 취소하지 않고, 취소를 누르면 한 번 보고한 뒤 서버 응답으로 폼을 채운다', async (query) => {
+    const { user, router } = open(fail(query));
+    const cancel = await screen.findByRole('button', { name: T.cancel });
+    expect(button(T.resume)).toBeInTheDocument();
+    expect(count(CANCEL)).toBe(0);
+    await user.click(cancel);
     await user.click(await screen.findByRole('button', { name: T.restart }));
     expect(count(CANCEL)).toBe(1);
     expect(router.state.location.pathname).toBe('/app/broadcasts/5/donation');
@@ -558,13 +562,21 @@ describe('실패 화면', () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
   });
 
-  it.each(['', '?code=USER_CANCEL', '?code=NEW_CODE', `?code=UNKNOWN&orderId=${ORDER_ID}`])('주소 %j는 자동으로 보고하지 않고, 취소를 누르면 보고한다', async (query) => {
-    const { user } = open(fail(query));
-    const cancel = await screen.findByRole('button', { name: T.cancel });
+  it('같은 주문으로 다시 결제하는 중에 이전 실패 화면을 다시 열어도 주문을 취소하지 않는다', async () => {
+    toss.requestPayment.mockReturnValue(new Promise(() => undefined));
+    const url = fail('?code=PAY_PROCESS_CANCELED');
+    const { user, router } = open(url);
+    await user.click(await screen.findByRole('button', { name: T.resume }));
+    await waitFor(() => expect(button(T.pay)).toBeEnabled());
+    await user.click(button(T.pay));
+    await waitFor(() => expect(toss.requestPayment).toHaveBeenCalledTimes(1));
+
+    await act(() => router.navigate('/app/broadcasts/5/donation'));
+    await screen.findByLabelText(T.amountLabel);
+    await act(() => router.navigate(url));
+    expect(await screen.findByRole('button', { name: T.resume })).toBeInTheDocument();
     expect(count(CANCEL)).toBe(0);
-    await user.click(cancel);
-    expect(await screen.findByRole('button', { name: T.restart })).toBeInTheDocument();
-    expect(count(CANCEL)).toBe(1);
+    expect(order.status).toBe('PENDING');
   });
 
   it.each([`?code=PAY_PROCESS_CANCELED&orderId=${OTHER_ID}`, `?code=PAY_PROCESS_CANCELED&orderId=${ORDER_ID}&orderId=${OTHER_ID}`])(
@@ -578,7 +590,7 @@ describe('실패 화면', () => {
   );
 
   describe('이어서 결제하기', () => {
-    it.each(['', '?code=USER_CANCEL', '?code=NEW_CODE'])('주소 %j에서 결제할 수 있는 주문이면 새 주문·포기 보고 없이 같은 주문으로 결제한다', async (query) => {
+    it.each(CODES)('주소 %j에서 결제할 수 있는 주문이면 새 주문·포기 보고 없이 같은 주문으로 결제한다', async (query) => {
       const { user } = open(fail(query));
       await user.click(await screen.findByRole('button', { name: T.resume }));
       await waitFor(() => expect(button(T.pay)).toBeEnabled());
@@ -659,23 +671,10 @@ describe('실패 화면', () => {
       expect(count(CANCEL)).toBe(1);
     });
 
-    it('자동 취소에 실패한 주문은 이어서 결제하게 하지 않는다', async () => {
-      respondCancel = () => new HttpResponse(null, { status: 502 });
-      open(fail('?code=PAY_PROCESS_CANCELED'));
-      await screen.findByRole('button', { name: T.retry });
-      expect(screen.queryByRole('button', { name: T.resume })).toBeNull();
-    });
-
     it('클라이언트 키가 없으면 취소만 할 수 있다', async () => {
       config.TOSS_CLIENT_KEY = null;
       open(fail(''));
       await screen.findByRole('button', { name: T.cancel });
-      expect(screen.queryByRole('button', { name: T.resume })).toBeNull();
-    });
-
-    it.each(['PAY_PROCESS_CANCELED', 'PAY_PROCESS_ABORTED', 'REJECT_CARD_COMPANY'])('자동으로 취소하는 %s에는 보이지 않는다', async (code) => {
-      open(fail(`?code=${code}`));
-      await screen.findByRole('button', { name: T.restart });
       expect(screen.queryByRole('button', { name: T.resume })).toBeNull();
     });
   });
@@ -684,6 +683,7 @@ describe('실패 화면', () => {
     const normal = respondCancel;
     respondCancel = () => new HttpResponse(null, { status: 502 });
     const { user } = open(fail('?code=PAY_PROCESS_CANCELED'));
+    await user.click(await screen.findByRole('button', { name: T.cancel }));
     const retry = await screen.findByRole('button', { name: T.retry });
     expect(count(CANCEL)).toBe(1);
     respondCancel = normal;
@@ -696,6 +696,7 @@ describe('실패 화면', () => {
     respondCancel = () => problem(409, 'DONATION_ORDER_NOT_CANCELABLE');
     order.status = 'EXPIRED';
     const first = open(fail('?code=PAY_PROCESS_CANCELED'));
+    await first.user.click(await screen.findByRole('button', { name: T.cancel }));
     expect(await screen.findByText(T.ended.EXPIRED)).toBeInTheDocument();
     expect(button(T.restart)).toBeInTheDocument();
     order.status = 'COMPLETED';
@@ -708,7 +709,8 @@ describe('실패 화면', () => {
 
   it('없는 주문과 형식이 틀린 주문 ID는 찾을 수 없다고 보인다', async () => {
     respondCancel = () => problem(404, 'DONATION_ORDER_NOT_FOUND');
-    const { router } = open(fail('?code=PAY_PROCESS_CANCELED'));
+    const { user, router } = open(fail('?code=PAY_PROCESS_CANCELED'));
+    await user.click(await screen.findByRole('button', { name: T.cancel }));
     expect(await screen.findByText(T.orderNotFound)).toBeInTheDocument();
     seen = [];
     await act(() => router.navigate(fail('?code=PAY_PROCESS_CANCELED', 'abc')));

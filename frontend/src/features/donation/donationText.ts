@@ -28,6 +28,7 @@ export const DONATION_TEXT = {
     tooLong: '메시지는 300자까지 쓸 수 있습니다.',
     invalidCharacter: '메시지에 줄바꿈이나 사용할 수 없는 문자가 있습니다.',
   },
+  fieldSummary: '입력값을 확인해 주세요. 표시된 항목을 고친 뒤 다시 시도해 주세요.',
   next: '다음',
 
   orderName: '방송 후원',

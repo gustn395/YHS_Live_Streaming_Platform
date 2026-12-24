@@ -9,7 +9,7 @@ import { apiClient } from '../apiClient';
 import styles from './BroadcastListPage.module.css';
 import { donationSubject, useDonationFlow } from './donationFlowState';
 
-/** 결제 실패 Redirect 화면 `/app/donations/:orderId/fail`(FE-D210). 같은 주문이라도 쿼리가 바뀌면 새로 판정한다. */
+/** 결제 실패 Redirect 화면 `/app/donations/:orderId/fail`(FE-D214). 같은 주문이라도 쿼리가 바뀌면 새로 판정한다. */
 export function DonationFailPage() {
   const { orderId = '' } = useParams();
   const [query] = useSearchParams();
@@ -32,7 +32,6 @@ export function DonationFailPage() {
           client={apiClient}
           clientKey={TOSS_CLIENT_KEY}
           orderId={orderId}
-          code={query.get('code')}
           tossOrderIds={query.getAll('orderId')}
           onRestart={restart}
         />

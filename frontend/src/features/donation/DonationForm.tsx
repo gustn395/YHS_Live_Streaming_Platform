@@ -54,6 +54,8 @@ export function DonationForm({ client, broadcastId, memberId, draft, onOrder, on
   const message = checkDonationMessage(messageText);
   const amountError = submitted && amount.problem !== null ? DONATION_TEXT.amountProblem[amount.problem] : null;
   const messageError = submitted && message.problem !== null ? DONATION_TEXT.messageProblem[message.problem] : null;
+  /** 칸 오류를 모두 고치면 오류 요약도 숨긴다. 서버 오류와 대기 안내는 남긴다. */
+  const summaryDone = banner?.text === DONATION_TEXT.fieldSummary && amountError === null && messageError === null;
 
   const fail = (error: unknown) => {
     const failure = classifyOrderFailure(error);
@@ -74,8 +76,10 @@ export function DonationForm({ client, broadcastId, memberId, draft, onOrder, on
     if (pending.current || retry.isBlocked()) return;
     setSubmitted(true);
     clear();
-    if (amount.problem !== null) return amountRef.current?.focus();
-    if (message.problem !== null) return messageRef.current?.focus();
+    if (amount.problem !== null || message.problem !== null) {
+      show(errorBanner(DONATION_TEXT.fieldSummary));
+      return (amount.problem !== null ? amountRef : messageRef).current?.focus();
+    }
 
     const content = JSON.stringify([amount.amount, message.message]);
     if (attempt.current?.content !== content) attempt.current = { content, clientRequestId: crypto.randomUUID() };
@@ -100,7 +104,7 @@ export function DonationForm({ client, broadcastId, memberId, draft, onOrder, on
 
   return (
     <form className={formStyles.form} noValidate onSubmit={(event) => void submit(event)}>
-      <FormBanner banner={banner} bannerKey={bannerKey} />
+      <FormBanner banner={summaryDone ? null : banner} bannerKey={bannerKey} />
       <div className={formStyles.field}>
         <label className={formStyles.label} htmlFor={`${id}-amount`}>
           {DONATION_TEXT.amountLabel}

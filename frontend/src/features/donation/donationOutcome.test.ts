@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, type ApiFailure } from '../../shared/api/apiError';
-import { classifyOrderFailure, decideFailReport, orderPhase, readPaymentError } from './donationOutcome';
+import { classifyOrderFailure, isOrderMismatch, orderPhase, readPaymentError } from './donationOutcome';
 
 const http = (status: number, code?: string): ApiFailure => ({ kind: 'http', status, problem: code === undefined ? null : { code, fieldErrors: [] } });
 
@@ -57,34 +57,11 @@ describe('classifyOrderFailure (DN-D024)', () => {
   });
 });
 
-describe('decideFailReport (FE-D210)', () => {
+it('Toss 주문 ID가 하나라도 다르면 불일치다. 없거나 빈 값은 불일치가 아니다', () => {
   const PATH = '7d3c2f0e-5b1a-4c8d-9e6f-0a1b2c3d4e5f';
   const OTHER = '0b9f8a1e-7c55-4d0e-9a8f-1c2d3e4f5a6b';
-
-  it.each(['PAY_PROCESS_CANCELED', 'PAY_PROCESS_ABORTED', 'REJECT_CARD_COMPANY'])('%s는 자동으로 보고한다. Toss 주문 ID가 없어도 같다', (code) => {
-    expect(decideFailReport(code, PATH, [])).toBe('report');
-    expect(decideFailReport(code, PATH, [PATH])).toBe('report');
-    expect(decideFailReport(code, PATH, [PATH.toUpperCase()])).toBe('report');
-  });
-
-  it.each(['USER_CANCEL', 'NEED_AGREEMENT_WITH_REQUIRED_TERMS', 'NOT_SELECTED_PAYMENT_METHOD', 'UNKNOWN', 'NETWORK_ERROR', 'NEW_CODE', 'pay_process_canceled', '', null])(
-    '그 밖의 코드 %j는 자동으로 보고하지 않는다',
-    (code) => {
-      expect(decideFailReport(code, PATH, [])).toBe('ask');
-    },
-  );
-
-  it('주문 ID가 하나라도 다르면 3개 코드여도 보고하지 않는다', () => {
-    expect(decideFailReport('PAY_PROCESS_CANCELED', PATH, [OTHER])).toBe('mismatch');
-    expect(decideFailReport('PAY_PROCESS_CANCELED', PATH, [PATH, OTHER])).toBe('mismatch');
-    expect(decideFailReport(null, PATH, [OTHER])).toBe('mismatch');
-  });
-
-  it('빈 주문 ID는 없는 것으로 본다', () => {
-    expect(decideFailReport('PAY_PROCESS_CANCELED', PATH, [''])).toBe('report');
-    expect(decideFailReport(null, PATH, [''])).toBe('ask');
-    expect(decideFailReport('PAY_PROCESS_CANCELED', PATH, ['', OTHER])).toBe('mismatch');
-  });
+  for (const ids of [[], [''], [PATH], [PATH.toUpperCase()]]) expect(isOrderMismatch(PATH, ids)).toBe(false);
+  for (const ids of [[OTHER], [PATH, OTHER], ['', OTHER]]) expect(isOrderMismatch(PATH, ids)).toBe(true);
 });
 
 it('SDK 오류에서 code와 orderId만 읽는다', () => {
