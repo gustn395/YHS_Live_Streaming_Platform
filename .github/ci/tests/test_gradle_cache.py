@@ -1,4 +1,4 @@
-"""gradle_cache 테스트. 원본: docs/testing/ci-gradle-cache.md 1장 Q3(키)·Q4(저장 직전 검사)·Q6(기존 basic 보조 키).
+"""gradle_cache 테스트. 원본: docs/testing/ci-gradle-cache.md 1장 Q3(키)·Q4(저장 직전 검사).
 
 키 계산은 OS·아키텍처·Gradle 버전이 다르면 복원 범위가 섞이지 않아야 하고, 저장 직전 검사는 예상하지 못한 항목이 있으면
 저장만 막을 수 있게 발견 항목을 돌려줘야 한다. 심볼릭 링크·FIFO 테스트는 만들 수 없는 환경(Windows 권한)에서 건너뛴다.
@@ -103,25 +103,25 @@ class ComputeTest(RepoFixture):
         r = gc.compute(self.root, ENV)
         prefix = "gradle-v1-Linux-X64-g9.9.2-"
         self.assertEqual(r["key"], prefix + gc.build_files_hash(self.root))
-        self.assertEqual(r["restore_keys"][0], prefix)
 
     def test_paths_are_exactly_caches_then_wrapper(self):
-        # 기존 basic 항목과 cache version이 같으려면 경로 문자열·순서가 같아야 한다(Q6).
+        # 경로 문자열·순서가 바뀌면 cache version이 달라져 이미 저장한 캐시를 복원하지 못한다.
         self.assertEqual(gc.compute(self.root, ENV)["paths"],
                          ["/home/runner/.gradle/caches", "/home/runner/.gradle/wrapper"])
 
-    def test_legacy_basic_key_only_on_linux_x64_and_same_gradle(self):
-        self.assertEqual(gc.compute(self.root, ENV)["restore_keys"][1:], [gc.LEGACY_BASIC_KEY])
-        for env in ({**ENV, "RUNNER_ARCH": "ARM64"}, {**ENV, "RUNNER_OS": "macOS"}):
-            self.assertEqual(gc.compute(self.root, env)["restore_keys"][1:], [])
-        write(os.path.join(self.root, "backend/gradle/wrapper/gradle-wrapper.properties"),
-              PROPS.replace("9.9.2", "9.10.0"))
-        self.assertEqual(gc.compute(self.root, ENV)["restore_keys"][1:], [])
+    def test_only_restore_key_is_own_prefix(self):
+        # 특정 항목을 가리키는 후보를 함께 두면 최근 캐시 대신 그 항목이 복원될 수 있다(2장 2026-12-24 관찰).
+        self.assertEqual(gc.compute(self.root, ENV)["restore_keys"], ["gradle-v1-Linux-X64-g9.9.2-"])
 
     def test_different_arch_has_different_prefix(self):
         a = gc.compute(self.root, ENV)["restore_keys"][0]
         b = gc.compute(self.root, {**ENV, "RUNNER_ARCH": "ARM64"})["restore_keys"][0]
         self.assertNotEqual(a, b)
+
+    def test_different_gradle_version_has_different_prefix(self):
+        write(os.path.join(self.root, "backend/gradle/wrapper/gradle-wrapper.properties"),
+              PROPS.replace("9.9.2", "9.10.0"))
+        self.assertEqual(gc.compute(self.root, ENV)["restore_keys"], ["gradle-v1-Linux-X64-g9.10.0-"])
 
     def test_bad_environment_is_error(self):
         bad = [

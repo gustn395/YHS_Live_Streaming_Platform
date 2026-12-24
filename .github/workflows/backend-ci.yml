@@ -87,7 +87,7 @@ jobs:
 
       - name: Restore Gradle cache
         id: gradle-restore
-        # 복원 실패·미스·보조 항목 만료여도 새로 내려받아 진행한다(Q6).
+        # 복원 실패·미스여도 새로 내려받아 진행한다(Q6).
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
