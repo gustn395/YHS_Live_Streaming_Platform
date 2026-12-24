@@ -23,4 +23,28 @@ interface DonationOrderJpaRepository extends JpaRepository<DonationOrder, Long> 
               and o.status = DonationOrderStatus.PENDING and o.expiresAt > :now
             """)
     int cancelPending(@Param("orderId") UUID orderId, @Param("donorId") long donorId, @Param("now") Instant now);
+
+    Optional<DonationOrder> findByOrderId(UUID orderId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update DonationOrder o set o.status = DonationOrderStatus.COMPLETED, o.updatedAt = :now
+            where o.orderId = :orderId and o.status in (DonationOrderStatus.APPROVING, DonationOrderStatus.UNKNOWN)
+            """)
+    int complete(@Param("orderId") UUID orderId, @Param("now") Instant now);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update DonationOrder o set o.status = DonationOrderStatus.FAILED, o.failureCode = :failureCode,
+                o.updatedAt = :now
+            where o.orderId = :orderId and o.status = DonationOrderStatus.APPROVING
+            """)
+    int failApproving(@Param("orderId") UUID orderId, @Param("failureCode") String failureCode, @Param("now") Instant now);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update DonationOrder o set o.status = DonationOrderStatus.UNKNOWN, o.updatedAt = :now
+            where o.orderId = :orderId and o.status = DonationOrderStatus.APPROVING
+            """)
+    int markApprovingUnknown(@Param("orderId") UUID orderId, @Param("now") Instant now);
 }

@@ -23,6 +23,9 @@ import java.util.UUID;
 @Table(name = "donation_orders")
 public class DonationOrder extends BaseTimeEntity {
 
+    /** PG가 주는 {@code paymentKey}의 최대 길이. */
+    public static final int PAYMENT_KEY_MAX_LENGTH = 200;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -55,6 +58,14 @@ public class DonationOrder extends BaseTimeEntity {
     @Column(name = "status", length = 20, nullable = false)
     private DonationOrderStatus status;
 
+    /** 승인 선점 때 저장한다(DN-D006 (1)). 이 객체로 쓰지 않고 저장소의 조건부 UPDATE만 쓴다. */
+    @Column(name = "payment_key", length = PAYMENT_KEY_MAX_LENGTH, insertable = false, updatable = false)
+    private String paymentKey;
+
+    /** PG가 명확하게 거절한 오류 코드. 저장소의 조건부 UPDATE로만 쓰고 응답에 넣지 않는다(DN-D029). */
+    @Column(name = "failure_code", length = 100, insertable = false)
+    private String failureCode;
+
     @Column(name = "expires_at", nullable = false, updatable = false)
     private Instant expiresAt;
 
@@ -82,13 +93,23 @@ public class DonationOrder extends BaseTimeEntity {
 
     /** 그 시각에 유효한 상태. 만료 시각과 같거나 지난 PENDING은 DB 값이 그대로여도 EXPIRED다(DN-D020 (2)·(3)). */
     public DonationOrderStatus statusAt(Instant now) {
-        return status == DonationOrderStatus.PENDING && !now.isBefore(expiresAt) ? DonationOrderStatus.EXPIRED : status;
+        return status == DonationOrderStatus.PENDING && isExpiredAt(now) ? DonationOrderStatus.EXPIRED : status;
+    }
+
+    /** 상태와 관계없이 만료 시각과 같거나 지났는지(DN-D020 (2)). */
+    public boolean isExpiredAt(Instant now) {
+        return !now.isBefore(expiresAt);
     }
 
     /** 같은 멱등 키로 다시 온 요청이 처음 요청과 같은 내용인지(DN-D023 (2)). */
     public boolean isSameRequest(long broadcastId, DonationAmount amount, DonationMessage message) {
         return this.broadcastId == broadcastId && this.amount == amount.won()
                 && Objects.equals(this.message, message.value());
+    }
+
+    /** 내부 PK. 외부에 내보내지 않는다. */
+    public Long getId() {
+        return id;
     }
 
     public UUID getOrderId() {
@@ -122,6 +143,11 @@ public class DonationOrder extends BaseTimeEntity {
     /** 저장된 상태. 응답과 판정에는 만료를 반영한 {@link #statusAt}을 쓴다. */
     public DonationOrderStatus getStatus() {
         return status;
+    }
+
+    /** 선점 전이면 null이다. 응답과 로그에 넣지 않는다. */
+    public String getPaymentKey() {
+        return paymentKey;
     }
 
     public Instant getExpiresAt() {

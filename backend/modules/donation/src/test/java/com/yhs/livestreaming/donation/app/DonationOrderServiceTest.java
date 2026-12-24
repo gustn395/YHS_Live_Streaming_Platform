@@ -85,6 +85,15 @@ class DonationOrderServiceTest {
         assertThat(service.cancel(orderId, DONOR).status()).isEqualTo(DonationOrderStatus.CANCELED);
     }
 
+    /** UPDATE가 잠금을 기다리는 동안 만료 시각이 된 경우. */
+    @Test
+    void anOrderThatExpiresDuringTheUpdateCannotBeCanceled() {
+        UUID orderId = stored(DonationOrderStatus.CANCELED, NOW);
+        given(orders.cancelPending(orderId, DONOR, NOW)).willReturn(true);
+
+        assertCode(catchThrowable(() -> service.cancel(orderId, DONOR)), DonationErrorCode.ORDER_NOT_CANCELABLE);
+    }
+
     @Test
     void cancellingAgainSucceedsEvenAfterTheExpiry() {
         assertThat(service.cancel(stored(DonationOrderStatus.CANCELED, NOW.plusSeconds(60)), DONOR).status())
