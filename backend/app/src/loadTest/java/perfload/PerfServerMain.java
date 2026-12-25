@@ -48,7 +48,8 @@ public final class PerfServerMain {
      */
     static final List<String> SCHEDULERS_OFF = List.of("--broadcast.auto-end.enabled=false",
             "--broadcast.reconciliation.enabled=false", "--streaming.reconciliation.enabled=false",
-            "--donation.reconciliation.enabled=false", "--chat.presence.enabled=false",
+            "--donation.reconciliation.enabled=false", "--donation.outbox.enabled=false",
+            "--chat.presence.enabled=false",
             "--chat.retention.cleanup.enabled=false", "--member.cleanup.enabled=false");
 
     /**
@@ -102,7 +103,7 @@ public final class PerfServerMain {
             // 공용 스케줄러(taskScheduler)를 쓰는 세 작업만 켠다. 대사는 MediaMTX·Toss가 없어 끈다
             return List.of("--broadcast.auto-end.enabled=true", "--broadcast.reconciliation.enabled=false",
                     "--streaming.reconciliation.enabled=false", "--donation.reconciliation.enabled=false",
-                    "--chat.presence.enabled=true",
+                    "--donation.outbox.enabled=false", "--chat.presence.enabled=true",
                     "--chat.retention.cleanup.enabled=false", "--member.cleanup.enabled=true",
                     "--member.cleanup.interval=" + SCHEDULER_CLEANUP_INTERVAL,
                     "--spring.task.scheduling.pool.size=" + scenario.substring("scheduler-".length()));

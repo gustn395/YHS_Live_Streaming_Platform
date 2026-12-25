@@ -124,6 +124,8 @@ chat:
 # 바꿀 때는 donation.order.ttl·donation.order.rate-limit.limit·window를 쓴다(재시작 반영).
 # 결제 대사(DN-D031, 기본 30초 간격·고착 2분·작업별 50건)도 코드 기본값(DonationReconciliationProperties)을 쓴다. 바꿀 때는
 # donation.reconciliation.enabled·interval·stuck-after·batch-size를 쓴다(재시작 반영). stuck-after는 승인 연결·응답 타임아웃의 합보다 길어야 한다.
+# 후원 확정 이벤트 전달(DN-D044·DN-D045, 기본 2초 간격·주기당 50건·10초, 재시도 5초~10분)도 코드 기본값(DonationOutboxProperties)을 쓴다. 바꿀 때는
+# donation.outbox.enabled·interval·batch-size·max-cycle-time·initial-backoff·max-backoff를 쓴다(재시작 반영).
 
 server:
   port: ${BACKEND_PORT:8080}

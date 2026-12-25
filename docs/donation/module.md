@@ -26,7 +26,7 @@
 | 비로그인 허용 경로 | global `PublicEndpointContributor` | [G-D004](../policy.md#3-공통-결정-이력), [G-D018](../policy.md#3-공통-결정-이력) | 후원 목록·합계 |
 | 오류 응답 | global ProblemDetail | [G-D003](../policy.md#3-공통-결정-이력) | REST |
 | 상태 변경 보호 | CSRF 이중 제출 | [G-D014](../policy.md#3-공통-결정-이력) | 주문 생성·승인·결제 포기 |
-| 스케줄 작업 | global `@EnableScheduling`, 모듈 설정값으로 끔 | [G-D016](../policy.md#3-공통-결정-이력) | Outbox 전달기. 대사는 전용 스레드를 쓴다([DN-D031](decisions.md#1-확정-결정)) |
+| 스케줄 작업 | global `@EnableScheduling`, 모듈 설정값으로 끔 | [G-D016](../policy.md#3-공통-결정-이력) | 대사와 Outbox 전달기는 공용 스케줄러가 아니라 각자 전용 스레드를 쓴다([DN-D031](decisions.md#1-확정-결정), [DN-D045](decisions.md#1-확정-결정)) |
 | 모듈 전용 보안 체인 | 경로 한정 `SecurityFilterChain` 선례 | [ST-D019](../streaming/decisions.md#1-확정-결정) | Webhook([DN-D009](decisions.md#1-확정-결정)) |
 
 ### 1.3 다른 모듈 계약 부족·변경 필요
@@ -45,7 +45,7 @@
 | --- | --- | --- | --- |
 | `donation_orders` | 후원 주문과 PG 상태 | 내부 BIGINT PK, 외부 `orderId`(UUID 문자열) UNIQUE, paymentKey UNIQUE(NULL 허용), 방송·후원자·수신자 ID, `clientRequestId`(후원자 ID와 복합 UNIQUE), 금액, 메시지(NULL 허용), 상태 8개, 만료 시각 `expiresAt`([DN-D003](decisions.md#1-확정-결정), [DN-D005](decisions.md#1-확정-결정), [DN-D006](decisions.md#1-확정-결정) (6), [DN-D020](decisions.md#1-확정-결정), [DN-D021](decisions.md#1-확정-결정), [DN-D023](decisions.md#1-확정-결정)). 대사용 최초 UNKNOWN 시각·다음 조회 시각·조회 횟수·부분 취소 감지 시각·조회로 확인한 실패 상태([DN-D032](decisions.md#1-확정-결정)~[DN-D035](decisions.md#1-확정-결정)) | DN-BE-02, DN-BE-04 확정(5장) |
 | `donations` | 확정 후원 | 주문 FK UNIQUE(주문당 최대 1건), 외부 취소 시각([DN-D010](decisions.md#1-확정-결정)), 후원 확정 시각([DN-D030](decisions.md#1-확정-결정) (2)) | DN-BE-03 확정(5장) |
-| `donation_outbox` | 후원 확정 이벤트 전달 | 확정 트랜잭션에서 저장, 상태 PENDING·SENT·FAILED, 시도 횟수, 다음 시도 시각, 실패 사유, 최초 생성 시각 기준 기한([DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정)) | DN-BE-03 확정(스키마·페이로드, 5장), DN-BE-05(전달) |
+| `donation_outbox` | 후원 확정 이벤트 전달 | 확정 트랜잭션에서 저장, 상태 PENDING·SENT·FAILED, 시도 횟수, 다음 시도 시각, 실패 사유, 최초 생성 시각 기준 기한([DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정)) | DN-BE-03 확정(스키마·페이로드, 5장), DN-BE-05 확정(전달, [DN-D042](decisions.md#1-확정-결정)~[DN-D047](decisions.md#1-확정-결정)) |
 
 거래 행은 물리 삭제하지 않고 민감 결제정보를 저장하지 않는다([DN-D003](decisions.md#1-확정-결정) (5)).
 
@@ -78,12 +78,12 @@
 ### 1.7 소비 포트와 이벤트 페이로드
 
 - 소비 포트: Donation이 `donation.app.api`에 정의하고 Chat이 구현한다. 전달기는 결과(생성됨·이미 있음·영구 거부)로 Outbox 상태를 정한다
-  ([DN-D012](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정), 결과 타입은 [DN-U06](decisions.md#2-미결)).
+  ([DN-D012](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정), 호출 계약은 [DN-D043](decisions.md#1-확정-결정)).
 - 페이로드 `DonationCompletedEvent`: 필드 목록은 [DN-D013](decisions.md#1-확정-결정) (2). 직렬화·버전·시각은 [DN-D030](decisions.md#1-확정-결정).
 
 ## 2. As-Is
 
-2026-12-25 코드 기준(DN-W02 #240, DN-W03 #242, DN-W04 #245, DN-W05 #249). 후원 주문의 생성·조회·결제 포기와 Toss 승인·후원 확정·Outbox 저장, 결제 대사가 있다. Outbox 전달·공개 내역·Webhook은 없다.
+2026-12-25 코드 기준(DN-W02 #240, DN-W03 #242, DN-W04 #245, DN-W05 #249, DN-W06 #253). 후원 주문의 생성·조회·결제 포기와 Toss 승인·후원 확정·Outbox 저장, 결제 대사, Outbox 전달기가 있다. 소비 포트 구현체(Chat, CH-BE-12)가 아직 없어 앱에서는 전달이 보류된다([DN-D042](decisions.md#1-확정-결정)). 공개 내역·Webhook은 없다.
 
 - 빌드: [modules/donation/build.gradle.kts](../../backend/modules/donation/build.gradle.kts) — global·broadcast·member 의존, Swagger 어노테이션(springdoc), Redis, 영속성·Redis 테스트 의존.
 - `domain`: `DonationMessage`(메시지 규칙, [DN-D021](decisions.md#1-확정-결정)), `InvalidDonationMessageException`(거부 사유), `DonationAmount`(허용 금액), `DonationOrderStatus`(8개), `DonationOrder`(Entity, setter 없음. `paymentKey`·거절 코드는 읽기만 하고 저장소의 조건부 UPDATE로만 쓴다),
@@ -101,22 +101,25 @@
     `settleRejected`, `settleUncertain`, `settleLookup`(조회 결과. 주문 행을 잠근 뒤 그 시점의 상태로 판정한다. 조회하는 동안 승인 요청이 주문을 먼저 COMPLETED로 끝내도 취소 결과를 잃지 않는다. UNKNOWN 주문의 결제가 다른 주문의 것으로 확인되면 상태는 두고 자동 조회만 멈춘다, [DN-D041](decisions.md#1-확정-결정)). 어느 것이든 반영 뒤 다시 읽은 주문을 돌려주므로 호출자는 돌려받은 상태로 판단한다.
   - `DonationReconciliationService`: 대사 한 주기([DN-D031](decisions.md#1-확정-결정)). 만료·고착·장기 미해결 기록은 작업마다 트랜잭션 하나이고, PG 조회는 트랜잭션 밖이다. 조회하기 **전에** 다음 조회 시각을 미뤄 커밋하므로 조회·반영이 실패하거나 서버가 꺼져도 같은 주문이 대상을 계속 차지하지 않는다.
     완료 거래는 일정을 커밋한 뒤의 시각으로 기한을 다시 보고, 지났으면 PG를 호출하지 않고 일정을 끝낸다. 장기 미해결 로그는 기록했다는 표시를 커밋하기 전에 남긴다([DN-D039](decisions.md#1-확정-결정)). 간격 계산은 `LookupSchedule`(완료 거래는 기한 전 마지막 1시간에 간격을 줄인다. 근거와 남은 한계는 [DN-D038](decisions.md#1-확정-결정)), 설정은 `DonationReconciliationProperties`(`donation.reconciliation.*`)다.
-  - `app.api.DonationCompletedEvent`: 이벤트 페이로드 계약과 형식 버전(1.7).
+  - `DonationOutboxDispatchService`: Outbox 전달 한 주기([DN-D045](decisions.md#1-확정-결정)). 기한이 지난 행을 먼저 끝내고, 신규와 재시도를 섞어 전달한다. 한 건은 취소·기한 확인과 시도 기록(횟수·다음 시각)을 한 트랜잭션으로 커밋한 뒤, 페이로드를 읽고 기한을 다시 확인하고 트랜잭션 밖에서 소비자를 부르고, 결과를 별도 트랜잭션에서 저장한다.
+    시도를 먼저 커밋하므로 읽기 실패·소비자 실패·결과 저장 실패·서버 종료 뒤에는 PENDING인 채로 다음 시각에 다시 전달된다. 상태는 PENDING·SENT·FAILED 셋뿐이다([DN-D043](decisions.md#1-확정-결정)). FAILED는 메시지가 만들어지지 않았다는 뜻이 아니다([DN-D046](decisions.md#1-확정-결정) (5)). 신규 4건마다 재시도 1건의 순번은 메모리에 있어 재시작하면 처음부터 센다.
+    간격 계산은 `OutboxBackoff`, 설정은 `DonationOutboxProperties`(`donation.outbox.*`), 실패 사유는 `OutboxFailureReason`이다.
+  - `app.api`: 이벤트 페이로드 계약과 형식 버전(`DonationCompletedEvent`), 소비 포트(`DonationCompletedConsumer`), 결과(`DonationDeliveryResult`)(1.7).
   - `DonationErrorCode`(400·401·403·429·503은 global 코드를 쓴다), `InvalidDonationOrderException`(어긴 입력 규칙 전부), `DonationOrderProperties`(`donation.order.*`, 설정은 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수)).
-  - 포트: `DonationOrderRepository`(`append`, `findByDonorAndClientRequestId`, `findByOrderIdAndDonor`, `findByOrderId`, `cancelPending`, `claimApproval`, `markClaimedAt`, `complete`, `failApproving`, `markApprovingUnknown`과 대사용 `findByOrderIdForUpdate`, `failUnknown`, `refund`, `markPartiallyCanceled`, `expirePending`, `markStuckUnknown`, `markUnresolvedLogged`, `findDueLookups`, `scheduleNextLookup`, `stopLookup`), `DonationRepository`(`append`, `markCanceled`), `DonationOutboxRepository`(`append`), `DonationOrderRateLimiter`(`acquire`).
+  - 포트: `DonationOrderRepository`(`append`, `findByDonorAndClientRequestId`, `findByOrderIdAndDonor`, `findByOrderId`, `cancelPending`, `claimApproval`, `markClaimedAt`, `complete`, `failApproving`, `markApprovingUnknown`과 대사용 `findByOrderIdForUpdate`, `failUnknown`, `refund`, `markPartiallyCanceled`, `expirePending`, `markStuckUnknown`, `markUnresolvedLogged`, `findDueLookups`, `scheduleNextLookup`, `stopLookup`), `DonationRepository`(`append`, `markCanceled`), `DonationOutboxRepository`(`append`와 전달용 `endExpired`, `findDueFirstAttempts`, `findDueRetries`, `failIfCanceled`, `reserveAttempt`, `read`, `markSent`, `markFailed`), `DonationOrderRateLimiter`(`acquire`).
 - `out`: `DonationOrderJpaRepository`, `DonationOrderRepositoryAdapter`(저장은 flush 뒤 refresh. UNIQUE 위반 가운데 제약 이름이 `uk_donation_orders_donor_client_request`인 것만 멱등 키 충돌로 바꾼다.
   승인 선점은 JDBC로 실행한다. 제약 위반 상세에 든 `paymentKey`가 Hibernate 오류 로그와 예외 원인으로 남지 않게 하기 위해서다. `uk_donation_orders_payment_key` 위반만 `DuplicatePaymentKeyException`으로 바꾼다. 대사용 컬럼은 Entity에 두지 않고 JDBC로만 읽고 쓴다. 묶음 전이는 `FOR UPDATE SKIP LOCKED`로 다른 트랜잭션이 잠근 주문을 건너뛴다),
-  `DonationRepositoryAdapter`, `DonationOutboxRepositoryAdapter`(페이로드 JSON을 PostgreSQL `jsonb_build_object`로 만든다),
+  `DonationRepositoryAdapter`, `DonationOutboxRepositoryAdapter`(페이로드 JSON을 PostgreSQL `jsonb_build_object`로 만든다. 읽을 때는 필드를 문자열로 꺼내 Java에서 바꾸고, 실패하면 이벤트 ID·형식 버전·필드 이름만 담은 `UnreadableDonationEventException`을 던진다, [DN-D047](decisions.md#1-확정-결정)),
   `RedisDonationOrderRateLimiter`(키 `donation:order-rate:{memberId}`, [order_rate_limit.lua](../../backend/modules/donation/src/main/resources/redis/donation/order_rate_limit.lua)로 증가와 최초 만료 설정을 함께 한다. Redis 장애는 503).
-- `in`: `DonationReconciliationRunner`(전용 단일 스레드 `donation-reconcile-`, 기동이 끝난 뒤 시작, 종료 때 최대 5초 대기. `donation.reconciliation.enabled=false`면 만들지 않는다. 자동 테스트 프로필과 부하 측정 서버는 false), `ApiV1DonationOrderController`·`ApiV1DonationOrderSpec`, `DonationOrderProblems`(입력 규칙 위반 → `errors[]`), `DonationOpenApiConfig`(보안 요구사항을 "쿠키 그리고 CSRF"로 합침), `in/dto`의 요청·응답.
+- `in`: `DonationReconciliationRunner`(전용 단일 스레드 `donation-reconcile-`, 기동이 끝난 뒤 시작, 종료 때 최대 5초 대기. `donation.reconciliation.enabled=false`면 만들지 않는다. 자동 테스트 프로필과 부하 측정 서버는 false), `DonationOutboxDispatchRunner`(전용 단일 스레드 `donation-outbox-`, 시작·종료 방식과 끄는 방법은 대사와 같고 속성은 `donation.outbox.enabled`다. 소비 포트 구현체가 없으면 WARN을 한 번 남기고 돌지 않는다), `ApiV1DonationOrderController`·`ApiV1DonationOrderSpec`, `DonationOrderProblems`(입력 규칙 위반 → `errors[]`), `DonationOpenApiConfig`(보안 요구사항을 "쿠키 그리고 CSRF"로 합침), `in/dto`의 요청·응답.
   `DonationOrderCreateRequest`는 ID·금액을 JSON 정수, `message`를 JSON 문자열(또는 null), `clientRequestId`를 36자 표준 표기 UUID로만 받고, Bean Validation은 `expectedMemberId`에만 붙인다(판정 순서 유지).
   `DonationConfirmRequest`도 같은 방식이며(공통 변환 `StrictJson`) `toString`에 `paymentKey`가 없다.
   주문 ID 경로 값이 표준 표기 UUID가 아니면 없는 주문과 같은 404다.
 - 테스트: 모듈의 `DonationMessageTest`, `DonationOrderTest`, `DonationOrderCreateServiceTest`, `DonationOrderServiceTest`, `DonationConfirmServiceTest`, `DonationSettlementServiceTest`, `DonationOrderPropertiesTest`,
-  `DonationOrderSchemaTest`, `DonationOrderRepositoryAdapterTest`, `DonationSettlementPersistenceTest`, `DonationReconciliationPersistenceTest`, `DonationReconciliationMigrationTest`(다섯은 Testcontainers PostgreSQL), `LookupScheduleTest`, `DonationReconciliationPropertiesTest`, `DonationReconciliationRunnerTest`,
+  `DonationOrderSchemaTest`, `DonationOrderRepositoryAdapterTest`, `DonationSettlementPersistenceTest`, `DonationReconciliationPersistenceTest`, `DonationReconciliationMigrationTest`, `DonationOutboxDispatchPersistenceTest`(여섯은 Testcontainers PostgreSQL), `LookupScheduleTest`, `DonationReconciliationPropertiesTest`, `DonationReconciliationRunnerTest`, `OutboxBackoffTest`, `DonationOutboxPropertiesTest`, `DonationOutboxDispatchRunnerTest`,
   `RedisDonationOrderRateLimiterTest`(Testcontainers Redis)와 app의 `DonationOrderApiIntegrationTest`, `DonationOrderConcurrencyIntegrationTest`(겹친 트랜잭션을 실제 DB 잠금으로 만든다), `DonationOrderRedisUnavailableIntegrationTest`,
   `DonationConfirmIntegrationTest`(결제는 `StubPaymentGateway` 대역, 경합·저장 실패·대사 복구 포함),
-  `DonationOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
+  `DonationOutboxDispatchIntegrationTest`(소비자는 대역), `DonationOutboxHeldIntegrationTest`(소비자 없음), `DonationOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
 
 Toss 클라이언트(DN-W02):
 
@@ -143,7 +146,8 @@ Toss 클라이언트(DN-W02):
 
 ## 3. 공개 API
 
-- `donation.app.api.DonationCompletedEvent`: Outbox에 저장하는 페이로드 계약(1.7). 아직 참조하는 모듈은 없고, 소비 포트와 결과 타입은 DN-BE-05에서 만든다.
+- `donation.app.api.DonationCompletedEvent`: Outbox에 저장하는 페이로드 계약(1.7).
+- `donation.app.api.DonationCompletedConsumer`·`DonationDeliveryResult`: 후원 확정 이벤트의 소비 포트와 결과([DN-D043](decisions.md#1-확정-결정)). 구현체가 지킬 조건은 인터페이스 Javadoc에 있다. 아직 구현한 모듈은 없다(Chat CH-BE-12 예정).
 
 ## 4. 다른 모듈 의존
 
@@ -158,7 +162,8 @@ Toss 클라이언트(DN-W02):
 스키마 원본은 Flyway
 [V20261224_1__donation_create_donation_orders.sql](../../backend/modules/donation/src/main/resources/db/migration/V20261224_1__donation_create_donation_orders.sql)(`donation_orders`)과
 [V20261224_2__donation_create_donations_and_outbox.sql](../../backend/modules/donation/src/main/resources/db/migration/V20261224_2__donation_create_donations_and_outbox.sql)(거절 코드 열, `donations`, `donation_outbox`),
-[V20261225_1__donation_add_reconciliation_columns.sql](../../backend/modules/donation/src/main/resources/db/migration/V20261225_1__donation_add_reconciliation_columns.sql)(대사 열·인덱스, 기존 주문 이전)이다. 방송·회원 ID는 다른 모듈 데이터의 ID 참조이고 물리 FK를 두지 않는다([DN-D003](decisions.md#1-확정-결정) (4)).
+[V20261225_1__donation_add_reconciliation_columns.sql](../../backend/modules/donation/src/main/resources/db/migration/V20261225_1__donation_add_reconciliation_columns.sql)(대사 열·인덱스, 기존 주문 이전),
+[V20261225_2__donation_add_outbox_delivery_rules.sql](../../backend/modules/donation/src/main/resources/db/migration/V20261225_2__donation_add_outbox_delivery_rules.sql)(Outbox 전달 제약·인덱스)이다. 방송·회원 ID는 다른 모듈 데이터의 ID 참조이고 물리 FK를 두지 않는다([DN-D003](decisions.md#1-확정-결정) (4)).
 `donation_orders`의 UNIQUE는 `order_id`, (`donor_id`, `client_request_id`), `payment_key`다. 대사 대상을 찾는 부분 인덱스가 4개 있다(PENDING `expires_at`, APPROVING `updated_at`, UNKNOWN·COMPLETED `next_lookup_at`).
 
 | 컬럼 | 타입 | 비고 |
@@ -190,13 +195,13 @@ Toss 클라이언트(DN-W02):
 | `completed_at` | TIMESTAMPTZ NOT NULL | 서비스의 후원 확정 시각. PG 승인 시각이 아니다([DN-D030](decisions.md#1-확정-결정) (2)) |
 | `canceled_at` | TIMESTAMPTZ | 외부 전액 취소 감지 시각. 대사가 쓴다([DN-D010](decisions.md#1-확정-결정)) |
 
-`donation_outbox`(UNIQUE `donation_id`):
+`donation_outbox`(UNIQUE `donation_id`, PENDING 행의 `next_attempt_at`·`created_at` 부분 인덱스):
 
 | 컬럼 | 타입 | 비고 |
 | --- | --- | --- |
 | `id` | UUID | PK. 이벤트의 `eventId` |
 | `event_type`, `payload_version`, `payload` | VARCHAR(100), INTEGER, JSONB | 이벤트 이름, 형식 버전, 페이로드([DN-D030](decisions.md#1-확정-결정) (1)) |
 | `donation_id` | BIGINT NOT NULL | `donations.id` FK |
-| `status` | VARCHAR(20) NOT NULL | PENDING·SENT·FAILED(CHECK). 지금 앱은 PENDING만 저장한다 |
-| `attempt_count`, `next_attempt_at`, `failure_reason`, `sent_at` | INTEGER, TIMESTAMPTZ, VARCHAR(50), TIMESTAMPTZ | 전달 상태. 실패 사유 값과 전달용 인덱스는 DN-BE-05가 정한다 |
-| `created_at` | TIMESTAMPTZ NOT NULL | 후원 확정 시각과 같다. 재시도 기한의 기준([DN-D014](decisions.md#1-확정-결정) (2)) |
+| `status` | VARCHAR(20) NOT NULL | PENDING·SENT·FAILED(CHECK). SENT·FAILED는 다시 바뀌지 않는다 |
+| `attempt_count`, `next_attempt_at`, `failure_reason`, `sent_at` | INTEGER, TIMESTAMPTZ, VARCHAR(50), TIMESTAMPTZ | 시작한 시도 수, 다음 시도 시각, 실패 사유(EXPIRED·REJECTED·CANCELED, FAILED에만 있고 반드시 있다, CHECK), 전달 확인 시각(SENT에만 있고 반드시 있다, CHECK). [DN-D043](decisions.md#1-확정-결정)~[DN-D046](decisions.md#1-확정-결정) |
+| `created_at` | TIMESTAMPTZ NOT NULL | 후원 확정 시각과 같다. 전달 기한의 기준([DN-D044](decisions.md#1-확정-결정)) |

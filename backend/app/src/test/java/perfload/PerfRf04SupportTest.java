@@ -101,7 +101,8 @@ class PerfRf04SupportTest {
     @Test
     void 시나리오는_측정_격리_설정을_바꾸지_못한다() {
         Set<String> allowed = Set.of("broadcast.auto-end.enabled", "broadcast.reconciliation.enabled",
-                "streaming.reconciliation.enabled", "donation.reconciliation.enabled", "chat.presence.enabled", "chat.retention.cleanup.enabled",
+                "streaming.reconciliation.enabled", "donation.reconciliation.enabled", "donation.outbox.enabled",
+                "chat.presence.enabled", "chat.retention.cleanup.enabled",
                 "member.cleanup.enabled", "member.cleanup.interval", "spring.datasource.hikari.maximum-pool-size",
                 "spring.task.scheduling.pool.size", "streaming.mediamtx.api-base-url");
         for (String scenario : PerfServerMain.SCENARIOS) {

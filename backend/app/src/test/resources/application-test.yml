@@ -81,6 +81,9 @@ donation:
   # 테스트에서는 결제 대사를 자동으로 돌리지 않는다(DN-D031 (1)). 서비스는 테스트가 직접 호출한다.
   reconciliation:
     enabled: false
+  # Outbox 전달도 자동으로 돌리지 않는다(DN-D045 (1)). 켜서 확인하는 테스트만 켠다.
+  outbox:
+    enabled: false
 toss:
   payments:
     # 테스트는 실제 Toss를 부르지 않는다(DN-D016, DN-D019). 형식만 맞는 가짜 키와 닿지 않는 주소다.
