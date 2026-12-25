@@ -10,7 +10,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 
-/** DN-T063: 추가 조회의 최소 간격 설정(DN-D055 (4)). */
+/** DN-T063·T069: 추가 조회의 최소 간격(DN-D055 (4))과 동시 처리 한도(DN-D060) 설정. */
 class DonationWebhookPropertiesTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner().withUserConfiguration(Config.class);
@@ -22,8 +22,8 @@ class DonationWebhookPropertiesTest {
 
     @Test
     void theDefaultIsThePolicyValue() {
-        runner.run(context -> assertThat(context.getBean(DonationWebhookProperties.class).lookupInterval())
-                .isEqualTo(Duration.ofMinutes(10)));
+        runner.run(context -> assertThat(context.getBean(DonationWebhookProperties.class))
+                .isEqualTo(new DonationWebhookProperties(Duration.ofMinutes(10), 2)));
     }
 
     /** 재시도 기한(24시간) 이상이면 실패한 조회를 한 번도 다시 시도하지 못한다. */
@@ -31,6 +31,13 @@ class DonationWebhookPropertiesTest {
     @ValueSource(strings = {"0s", "-1s", "999ns", "24h"})
     void invalidValuesStopTheStartup(String interval) {
         runner.withPropertyValues("donation.webhook.lookup-interval=" + interval)
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1"})
+    void aLimitThatRejectsEverythingStopsTheStartup(String limit) {
+        runner.withPropertyValues("donation.webhook.max-concurrent=" + limit)
                 .run(context -> assertThat(context).hasFailed());
     }
 

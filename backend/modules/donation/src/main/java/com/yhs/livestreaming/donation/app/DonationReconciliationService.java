@@ -111,18 +111,33 @@ public class DonationReconciliationService {
             if (!schedule(due, status, next)) {
                 continue;
             }
-            // 일정을 저장하는 동안에도 기한이 지날 수 있어 저장한 뒤의 시각으로 본다
-            if (status == DonationOrderStatus.COMPLETED
-                    && LookupSchedule.isCompletedPeriodOver(due.completedAt(), clock.instant())) {
-                if (last || schedule(due, status, null)) { // 끝내지 못했으면 다음 주기가 끝내고 기록한다
-                    logLastLookupFailed(due, "기한 지남");
-                }
+            // DB 작업을 기다리는 동안에도 기한이 지날 수 있어 끝난 뒤의 시각으로 본다
+            if (isPeriodOver(due, status)) {
+                endRegularLookups(due, status, last);
+                continue;
+            }
+            Long receiptNo = startRequested(due, true);
+            if (receiptNo == null && isPeriodOver(due, status)) { // 예약이 있으면 기한이 지나도 조회한다(DN-D034 (5))
+                endRegularLookups(due, status, last);
                 continue;
             }
             lookedUp = true;
-            if (lookUpOne(due, last, startRequested(due, true), outages)) {
+            if (lookUpOne(due, last, receiptNo, outages)) {
                 return;
             }
+        }
+    }
+
+    /** 자동 조회 기한이 지났는지. 기한은 완료 거래에만 있다(DN-D034 (4)). */
+    private boolean isPeriodOver(DueLookup due, DonationOrderStatus status) {
+        return status == DonationOrderStatus.COMPLETED
+                && LookupSchedule.isCompletedPeriodOver(due.completedAt(), clock.instant());
+    }
+
+    /** 기한이 지난 완료 거래의 정기 조회를 끝낸다. */
+    private void endRegularLookups(DueLookup due, DonationOrderStatus status, boolean last) {
+        if (last || schedule(due, status, null)) { // 끝내지 못했으면 다음 주기가 끝내고 기록한다
+            logLastLookupFailed(due, "기한 지남");
         }
     }
 

@@ -191,6 +191,25 @@ class DonationWebhookIntegrationTest {
         assertThat(output).doesNotContain("tgen_secret").doesNotContain("01012341234");
     }
 
+    /** 쓰지 않는 필드가 깨졌어도 예약하지 않는다. 올바른 한글과 이모지는 받는다. */
+    @Test
+    void onlyValidUtf8IsAccepted() throws Exception { // DN-T061
+        Order broken = order("COMPLETED");
+        Order fine = order("COMPLETED");
+        String text = "{\"메모\":\"치킨 👍🏽\",";
+        byte[] valid = (text + body(fine, "CANCELED").substring(1)).getBytes(StandardCharsets.UTF_8);
+        byte[] invalid = (text + body(broken, "CANCELED").substring(1)).getBytes(StandardCharsets.UTF_8);
+        invalid[text.getBytes(StandardCharsets.UTF_8).length - 3] = 'x'; // 이모지의 마지막 바이트
+
+        assertEmpty(mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(invalid)).andReturn()
+                .getResponse(), 400);
+        assertEmpty(mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(valid)).andReturn()
+                .getResponse(), 200);
+
+        assertThat(requested(broken)).isFalse();
+        assertThat(requested(fine)).isTrue();
+    }
+
     /** 저장하지 못했으면 200을 보내지 않아 Toss가 다시 보내게 한다. */
     @ParameterizedTest
     @CsvSource({"BEFORE UPDATE, ''", "AFTER UPDATE, DEFERRABLE INITIALLY DEFERRED"})

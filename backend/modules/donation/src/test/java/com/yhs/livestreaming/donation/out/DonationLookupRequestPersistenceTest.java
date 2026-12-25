@@ -56,6 +56,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -67,7 +68,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-/** DN-T061·T063~T066: Webhook 조회 예약의 저장·조회·종료(DN-D054~DN-D057). 실제 PostgreSQL에서 PG 조회만 대역으로 바꿔 대사를 돌린다. */
+/** DN-T054·T061·T063~T066·T070: Webhook 조회 예약의 저장·조회·종료(DN-D054~DN-D057). 실제 PostgreSQL에서 PG 조회만 대역으로 바꿔 대사를 돌린다. */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -180,6 +181,11 @@ class DonationLookupRequestPersistenceTest {
     /** 부를 때마다 새로 만든다. 재시작처럼 메모리 상태가 이어지지 않는다. */
     private void reconcile() {
         reconcile(transactionManager);
+    }
+
+    private void reconcileWith(DonationLookupRequestService requests) {
+        new DonationReconciliationService(orders, settlement, requests, gateway,
+                new DonationReconciliationProperties(null, null, null), transactionManager, clock).reconcile();
     }
 
     private void reconcile(PlatformTransactionManager transactions) {
@@ -398,9 +404,12 @@ class DonationLookupRequestPersistenceTest {
     void simultaneousNoticesAreAllCountedAsOneRequest() throws Exception { // DN-T063
         Order order = scheduled();
         ExecutorService pool = Executors.newFixedThreadPool(8);
+        // 모두 저장되는 경합을 보려고 이 테스트만 한도를 올린다. 기본 한도는 DonationLookupRequestServiceTest가 본다
+        DonationLookupRequestService unlimited = new DonationLookupRequestService(orders,
+                new DonationWebhookProperties(null, 8), transactionManager, clock);
         try {
             List<Callable<Void>> notices = IntStream.range(0, 40).<Callable<Void>>mapToObj(i -> () -> {
-                receive(order);
+                unlimited.request(new WebhookNotice(order.id().toString(), order.key(), "CANCELED"));
                 return null;
             }).toList();
             for (Future<Void> result : pool.invokeAll(notices)) {
@@ -716,6 +725,112 @@ class DonationLookupRequestPersistenceTest {
         }
     }
 
+    /** 대사가 꺼진 동안 받은 알림은 재시도 기한(24시간)이 지난 뒤에 켜도 조회한다(DN-D057 (5), DN-D061). */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void requestsStoredWhileReconciliationWasOffAreLookedUpOnceItIsBack(boolean failing, CapturedOutput output) { // DN-T070
+        Order order = unscheduled();
+        receive(order);
+        gateway.behavior = key -> failing ? outage() : canceled(order);
+
+        reconcileAt(NOW.plus(DAY.multipliedBy(3)));
+
+        assertThat(gateway.lookups).containsExactly(order.key());
+        assertThat(firstReceivedAt(order)).isNull();
+        assertThat(row(order)).containsEntry("status", failing ? "COMPLETED" : "REFUNDED");
+        assertThat(errors(output, GAVE_UP, order)).as("기한이 지난 실패는 다시 시도하지 않고 알린다").isEqualTo(failing ? 1 : 0);
+    }
+
+    // ---- 예약을 확인하는 동안 지난 정기 조회 기한(DN-T054) ----
+
+    private static final String LAST_LOOKUP_FAILED = "마지막 자동 조회";
+
+    /** 정기 조회와 함께 처리할 예약을 확인하는 동안 {@code later}가 된다. {@code failures}번째까지는 저장에 실패한다. */
+    private DonationLookupRequestService slowToStart(Instant later, int failures) {
+        int[] starts = new int[1];
+        return new DonationLookupRequestService(orders, new DonationWebhookProperties(null, null), transactionManager,
+                clock) {
+            @Override
+            public Long start(UUID orderId, boolean regular) {
+                Long receiptNo = super.start(orderId, regular);
+                clock.now = later;
+                if (starts[0]++ < failures) {
+                    throw new QueryTimeoutException("예약 저장 실패");
+                }
+                return receiptNo;
+            }
+        };
+    }
+
+    /** 기한까지 {@code minutesLeft}분 남은, 지금 정기 조회할 완료 거래. */
+    private Order nearDeadline(int minutesLeft) {
+        return completed(NOW.minus(DAY.multipliedBy(30)).plus(Duration.ofMinutes(minutesLeft)), NOW);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {10, 20}) // 마지막 조회, 다음 일정이 남은 조회
+    void aRegularLookupWhoseDeadlinePassedMeanwhileIsNotMade(int minutesLeft, CapturedOutput output) {
+        Order order = nearDeadline(minutesLeft);
+        Instant over = NOW.plus(Duration.ofMinutes(minutesLeft)).plusMillis(1);
+
+        reconcileWith(slowToStart(over, 0));
+
+        assertThat(gateway.lookups).isEmpty();
+        assertThat(time(order, "next_lookup_at")).isNull();
+        assertThat(errors(output, LAST_LOOKUP_FAILED, order)).isOne();
+        reconcileAt(over.plus(DAY));
+        assertThat(gateway.lookups).isEmpty();
+        assertThat(errors(output, LAST_LOOKUP_FAILED, order)).as("다시 남기지 않는다").isOne();
+    }
+
+    @Test
+    void aRequestIsLookedUpEvenIfTheRegularDeadlinePassedMeanwhile(CapturedOutput output) {
+        Order order = nearDeadline(10);
+        setRequest(order, NOW, NOW);
+        gateway.behavior = key -> canceled(order);
+
+        reconcileWith(slowToStart(NOW.plus(Duration.ofMinutes(10)).plusMillis(1), 0));
+
+        assertThat(gateway.lookups).containsExactly(order.key());
+        assertThat(row(order)).containsEntry("status", "REFUNDED");
+        assertThat(errors(output, LAST_LOOKUP_FAILED, order)).isZero();
+    }
+
+    /** 저장하지 못한 예약은 이 조회의 예외 근거가 되지 못한다. 예약은 남아 뒤의 예약 조회가 한 번만 조회한다. */
+    @Test
+    void aRequestThatCouldNotBeStartedDoesNotExtendTheRegularDeadline(CapturedOutput output) {
+        Order order = nearDeadline(10);
+        setRequest(order, NOW, NOW);
+        gateway.behavior = key -> canceled(order);
+
+        reconcileWith(slowToStart(NOW.plus(Duration.ofMinutes(10)).plusMillis(1), 1));
+
+        assertThat(errors(output, LAST_LOOKUP_FAILED, order)).isOne();
+        assertThat(gateway.lookups).containsExactly(order.key());
+        assertThat(row(order)).containsEntry("status", "REFUNDED");
+    }
+
+    /** 기한 안의 완료 거래와, 기한이 없는 UNKNOWN은 예약이 없거나 저장하지 못해도 평소처럼 정기 조회한다. */
+    @ParameterizedTest
+    @CsvSource({"COMPLETED, false, 0", "COMPLETED, true, 0", "COMPLETED, true, 9", "UNKNOWN, false, 0", "UNKNOWN, true, 0",
+            "UNKNOWN, true, 9"})
+    void aRegularLookupWithinItsPeriodNeverDependsOnTheRequest(String status, boolean requested, int failures,
+                                                               CapturedOutput output) {
+        // COMPLETED는 확인이 끝난 시각이 기한과 같다(아직 지나지 않았다). UNKNOWN은 30일이 훨씬 지나도 기한이 없다
+        Order order = status.equals("UNKNOWN") ? unknown(NOW) : nearDeadline(10);
+        Instant later = status.equals("UNKNOWN") ? NOW.plus(DAY.multipliedBy(40)) : NOW.plus(Duration.ofMinutes(10));
+        if (requested) {
+            setRequest(order, NOW, NOW);
+        }
+        gateway.behavior = key -> canceled(order);
+
+        reconcileWith(slowToStart(later, failures));
+
+        assertThat(gateway.lookups).containsExactly(order.key());
+        assertThat(row(order)).containsEntry("status", "REFUNDED");
+        assertThat(errors(output, LAST_LOOKUP_FAILED, order)).isZero();
+    }
+
     // ---- 실패(DN-T066) ----
 
     private enum Failure { OUTAGE, UNCERTAIN, NO_BALANCE, CONTRADICTION, NOT_STORED }
@@ -907,7 +1022,8 @@ class DonationLookupRequestPersistenceTest {
                 });
         try {
             new DonationReconciliationService(orders, settlement,
-                    new DonationLookupRequestService(interrupted, new DonationWebhookProperties(null), clock), gateway,
+                    new DonationLookupRequestService(interrupted, new DonationWebhookProperties(null, null),
+                            transactionManager, clock), gateway,
                     new DonationReconciliationProperties(null, null, null), transactionManager, clock).reconcile();
             assertThat(racing).hasSize(1);
             racing.get(0).get();

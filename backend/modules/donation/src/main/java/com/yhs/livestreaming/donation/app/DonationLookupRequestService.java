@@ -4,11 +4,13 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Webhook 조회 예약(DN-D055, DN-D057). 알림은 예약만 저장하고, PG 조회와 반영은 대사({@link DonationReconciliationService})가 한다.
@@ -21,23 +23,34 @@ import org.springframework.transaction.annotation.Transactional;
 public class DonationLookupRequestService {
 
     private static final Logger log = LoggerFactory.getLogger(DonationLookupRequestService.class);
+    /** Toss는 10초 안에 응답을 받아야 한다. */
+    private static final int REQUEST_TIMEOUT_SECONDS = 5;
 
     private final DonationOrderRepository orders;
     private final DonationWebhookProperties properties;
+    private final Semaphore permits;
+    private final TransactionTemplate requestTransaction;
     private final Clock clock;
 
     public DonationLookupRequestService(DonationOrderRepository orders, DonationWebhookProperties properties,
-                                        Clock clock) {
+                                        PlatformTransactionManager transactions, Clock clock) {
         this.orders = orders;
         this.properties = properties;
+        this.permits = new Semaphore(properties.maxConcurrent());
+        this.requestTransaction = new TransactionTemplate(transactions);
+        this.requestTransaction.setTimeout(REQUEST_TIMEOUT_SECONDS);
         this.clock = clock;
     }
 
     /**
      * 알림이 가리키는 주문의 조회를 예약한다. 맞는 주문이 없거나 조회할 필요가 없으면 아무것도 하지 않는다. 호출자에게 어느 쪽인지 알리지 않는다(DN-D054
      * (5)). 정상으로 돌아오면 커밋된 것이다.
+     *
+     * <p>누구나 보낼 수 있는 알림이 결제와 함께 쓰는 DB 연결을 모두 차지하지 않게 동시에 저장하는 수를 제한하고, 넘으면 기다리지 않고 거부한다(DN-D060).
+     * 트랜잭션을 시작하면 연결을 쥐므로 허가를 먼저 얻는다. 그래서 이 메서드에 {@code @Transactional}을 붙이지 않고, 트랜잭션 안에서 부르지 않는다.
+     *
+     * @throws LookupRequestBusyException 동시 처리 한도 초과
      */
-    @Transactional(timeout = 5) // Toss는 10초 안에 응답을 받아야 한다
     public void request(WebhookNotice notice) {
         UUID orderId = orderIdOf(notice.orderId());
         if (orderId == null || !DonationConfirmService.isWellFormedPaymentKey(notice.paymentKey())) {
@@ -45,7 +58,15 @@ public class DonationLookupRequestService {
         }
         // 승인이 끝났다는 알림은 이미 확정한 주문에는 새 정보가 아니다(DN-D054 (4))
         boolean completedToo = !GatewayPaymentStatus.DONE.name().equals(notice.status());
-        orders.requestLookup(orderId, notice.paymentKey(), completedToo, now());
+        if (!permits.tryAcquire()) {
+            throw new LookupRequestBusyException();
+        }
+        try {
+            requestTransaction.executeWithoutResult(
+                    status -> orders.requestLookup(orderId, notice.paymentKey(), completedToo, now()));
+        } finally {
+            permits.release();
+        }
     }
 
     /**
