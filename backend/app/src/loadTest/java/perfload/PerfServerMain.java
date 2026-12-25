@@ -48,7 +48,8 @@ public final class PerfServerMain {
      */
     static final List<String> SCHEDULERS_OFF = List.of("--broadcast.auto-end.enabled=false",
             "--broadcast.reconciliation.enabled=false", "--streaming.reconciliation.enabled=false",
-            "--chat.presence.enabled=false", "--chat.retention.cleanup.enabled=false", "--member.cleanup.enabled=false");
+            "--donation.reconciliation.enabled=false", "--chat.presence.enabled=false",
+            "--chat.retention.cleanup.enabled=false", "--member.cleanup.enabled=false");
 
     /**
      * 명령줄 인자로 고정하는 측정 격리 설정(RF-D012·RF-D018 (3)). 명령줄 인자는 Spring 설정 출처 중 가장 우선하므로 환경변수·설정 파일이
@@ -98,9 +99,10 @@ public final class PerfServerMain {
             return List.copyOf(options);
         }
         if (scenario.startsWith("scheduler-")) {
-            // 공용 스케줄러(taskScheduler)를 쓰는 세 작업만 켠다. 대사는 MediaMTX가 없어 끈다
+            // 공용 스케줄러(taskScheduler)를 쓰는 세 작업만 켠다. 대사는 MediaMTX·Toss가 없어 끈다
             return List.of("--broadcast.auto-end.enabled=true", "--broadcast.reconciliation.enabled=false",
-                    "--streaming.reconciliation.enabled=false", "--chat.presence.enabled=true",
+                    "--streaming.reconciliation.enabled=false", "--donation.reconciliation.enabled=false",
+                    "--chat.presence.enabled=true",
                     "--chat.retention.cleanup.enabled=false", "--member.cleanup.enabled=true",
                     "--member.cleanup.interval=" + SCHEDULER_CLEANUP_INTERVAL,
                     "--spring.task.scheduling.pool.size=" + scenario.substring("scheduler-".length()));

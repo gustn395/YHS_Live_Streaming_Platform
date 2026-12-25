@@ -122,6 +122,8 @@ chat:
 
 # 후원 주문의 결제 가능 시간(DN-D020, 기본 30분)과 회원당 생성 요청 제한(DN-D022, 기본 10분에 10회)은 코드 기본값(DonationOrderProperties)을 쓴다.
 # 바꿀 때는 donation.order.ttl·donation.order.rate-limit.limit·window를 쓴다(재시작 반영).
+# 결제 대사(DN-D031, 기본 30초 간격·고착 2분·작업별 50건)도 코드 기본값(DonationReconciliationProperties)을 쓴다. 바꿀 때는
+# donation.reconciliation.enabled·interval·stuck-after·batch-size를 쓴다(재시작 반영). stuck-after는 승인 연결·응답 타임아웃의 합보다 길어야 한다.
 
 server:
   port: ${BACKEND_PORT:8080}

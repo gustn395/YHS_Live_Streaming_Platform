@@ -11,9 +11,14 @@ import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -34,7 +39,7 @@ import org.springframework.web.client.RestClient.RequestHeadersSpec.ConvertibleC
  * 코드가 문서의 HTTP 상태와 함께 오면 명확한 실패다. 나머지는 모두 불확실이다.
  *
  * <p>조회: {@code GET /v1/payments/{paymentKey}}. 결제위젯 연동 키로는 orderId 조회를 할 수 없다. 200과 필수 필드가 있을 때만 결제를
- * 돌려준다.
+ * 돌려준다. 연결 오류·타임아웃·5xx·요청 제한은 PG 장애로 구분한다(DN-D031 (3)).
  *
  * <p>요청이 이미 전달됐을 수 있으므로 예상하지 못한 예외도 던지지 않고 불확실로 돌려준다.
  *
@@ -55,6 +60,12 @@ public class TossPaymentsClient implements PaymentGateway {
             "INVALID_REJECT_CARD", HttpStatus.BAD_REQUEST,
             "NOT_ALLOWED_POINT_USE", HttpStatus.BAD_REQUEST);
 
+    /** 승인 즉시 결제가 끝나는 결제수단(DN-D036 (2)). 가상계좌와 모르는 값은 넣지 않는다. */
+    private static final Set<String> IMMEDIATE_METHODS =
+            Set.of("카드", "간편결제", "휴대폰", "계좌이체", "문화상품권", "도서문화상품권", "게임문화상품권");
+
+    /** 짧은 시간에 요청이 몰렸다는 오류 코드. 문서의 HTTP 상태가 429가 아니라 403이다. */
+    private static final String CONSECUTIVE_REQUEST = "FORBIDDEN_CONSECUTIVE_REQUEST";
     private static final Pattern ERROR_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,99}");
     private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     private static final String CONFIRM = "Toss 결제 승인";
@@ -66,6 +77,7 @@ public class TossPaymentsClient implements PaymentGateway {
 
     private final RestClient confirmClient;
     private final RestClient lookupClient;
+    private final Duration maxApprovalTime;
 
     public TossPaymentsClient(TossPaymentsProperties properties) {
         requireOff(JDK_DEBUG, "false");
@@ -73,6 +85,7 @@ public class TossPaymentsClient implements PaymentGateway {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(properties.connectTimeout()).build();
         this.confirmClient = restClient(properties, httpClient, properties.confirmReadTimeout());
         this.lookupClient = restClient(properties, httpClient, properties.lookupReadTimeout());
+        this.maxApprovalTime = properties.connectTimeout().plus(properties.confirmReadTimeout());
     }
 
     /** 이 출력은 로그 설정으로 막을 수 없어 기동을 거부한다(DN-D025). */
@@ -139,8 +152,14 @@ public class TossPaymentsClient implements PaymentGateway {
                     .uri("/v1/payments/{paymentKey}", paymentKey)
                     .exchange((request, response) -> judgeLookup(response));
         } catch (RuntimeException ex) {
-            return new PaymentLookupResult.Uncertain(logUncertain(LOOKUP, causeOf(ex)));
+            String reason = logUncertain(LOOKUP, causeOf(ex));
+            return isIoFailure(ex) ? new PaymentLookupResult.Unavailable(reason) : new PaymentLookupResult.Uncertain(reason);
         }
+    }
+
+    @Override
+    public Duration maxApprovalTime() {
+        return maxApprovalTime;
     }
 
     private static PaymentLookupResult judgeLookup(
@@ -150,7 +169,19 @@ public class TossPaymentsClient implements PaymentGateway {
             return readPayment(response).<PaymentLookupResult>map(PaymentLookupResult.Found::new)
                     .orElseGet(() -> new PaymentLookupResult.Uncertain(logUncertain(LOOKUP, "status=200, 읽을 수 없는 응답")));
         }
-        return new PaymentLookupResult.Uncertain(logUncertain(LOOKUP, "status=" + status + ", code=" + readErrorCode(response)));
+        // 장애 때의 본문은 Toss 형식이 아닐 수 있어 읽지 않고 상태만으로 판정한다
+        if (status >= HttpStatus.INTERNAL_SERVER_ERROR.value() || status == HttpStatus.TOO_MANY_REQUESTS.value()) {
+            return new PaymentLookupResult.Unavailable(logUncertain(LOOKUP, "status=" + status));
+        }
+        String code = readErrorCode(response);
+        String reason = logUncertain(LOOKUP, "status=" + status + ", code=" + code);
+        return CONSECUTIVE_REQUEST.equals(code) ? new PaymentLookupResult.Unavailable(reason) : new PaymentLookupResult.Uncertain(reason);
+    }
+
+    /** 연결 오류와 타임아웃은 원인 사슬에 {@link IOException}이 있다. 읽을 수 없는 JSON은 해당하지 않는다. */
+    private static boolean isIoFailure(Throwable failure) {
+        return Stream.iterate(failure, t -> t != null, t -> t.getCause() == t ? null : t.getCause())
+                .anyMatch(IOException.class::isInstance);
     }
 
     private static Optional<GatewayPayment> readPayment(
@@ -194,8 +225,12 @@ public class TossPaymentsClient implements PaymentGateway {
         }
     }
 
-    /** Payment 객체 중 쓰는 필드만. 금액은 소수점이 잘리지 않게 BigDecimal로 받는다. */
-    record PaymentResponse(String paymentKey, String orderId, String status, BigDecimal totalAmount, String currency) {
+    /**
+     * Payment 객체 중 쓰는 필드만. 금액은 소수점이 잘리지 않게 BigDecimal로 받는다. 뒤의 세 값은 취소 판정의 근거일 뿐이라, 형식이 달라도 승인
+     * 판정이 실패하지 않게 형식을 정하지 않고 받는다.
+     */
+    record PaymentResponse(String paymentKey, String orderId, String status, BigDecimal totalAmount, String currency,
+                           Object balanceAmount, Object approvedAt, Object method) {
 
         /** 필수 필드가 없거나, 모르는 상태이거나, 금액이 long 범위의 정수가 아니면 비어 있다. */
         Optional<GatewayPayment> toPayment() {
@@ -204,9 +239,28 @@ public class TossPaymentsClient implements PaymentGateway {
             }
             try {
                 return Optional.of(new GatewayPayment(paymentKey, orderId, GatewayPaymentStatus.valueOf(status),
-                        totalAmount.longValueExact(), currency));
+                        totalAmount.longValueExact(), currency, balance(), approvalTime(),
+                        method instanceof String name && IMMEDIATE_METHODS.contains(name)));
             } catch (IllegalArgumentException | ArithmeticException ex) {
                 return Optional.empty();
+            }
+        }
+
+        /** 정수가 아니면 null. */
+        private Long balance() {
+            try {
+                return balanceAmount instanceof Number number ? new BigDecimal(number.toString()).longValueExact() : null;
+            } catch (NumberFormatException | ArithmeticException ex) {
+                return null;
+            }
+        }
+
+        /** 시간대가 있는 ISO 8601 시각이 아니면 null. */
+        private Instant approvalTime() {
+            try {
+                return approvedAt instanceof String text ? OffsetDateTime.parse(text).toInstant() : null;
+            } catch (DateTimeParseException ex) {
+                return null;
             }
         }
 

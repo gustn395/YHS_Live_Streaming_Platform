@@ -2,6 +2,7 @@ package com.yhs.livestreaming.donation.out;
 
 import com.yhs.livestreaming.donation.app.DonationRepository;
 import com.yhs.livestreaming.donation.domain.Donation;
+import java.time.Instant;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,5 +22,11 @@ public class DonationRepositoryAdapter implements DonationRepository {
     @Transactional(propagation = Propagation.MANDATORY)
     public Donation append(Donation donation) {
         return jpa.saveAndFlush(donation);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markCanceled(long orderPk, Instant canceledAt) {
+        jpa.markCanceled(orderPk, canceledAt);
     }
 }
