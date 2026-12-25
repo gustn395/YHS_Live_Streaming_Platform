@@ -3480,6 +3480,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            /** @description 동시에 처리하는 합계 조회가 한도에 참. 잠시 뒤 다시 요청 가능. code=DONATION_SUMMARY_BUSY */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     getDetail: {

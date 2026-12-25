@@ -92,6 +92,9 @@
 | 2026-12-25 21:18 | (#254 DN-W07) 같은 명령에 `:app:compileLoadTestJava`와 `*LiveStreamingApplicationTests`를 더해 재실행 | 성공(2분 12초). donation 580건, app 292건, 실패·건너뜀 0 | DN-T018의 공개 조회 몫, DN-T022~T024, DN-T032의 DN-W07 몫. `:app:build`는 아직 미실행 |
 | 2026-12-25 21:35 | (#254 DN-W07, S6 반영 뒤) `cleanTest`를 더해 21:18 행의 범위를 재실행 | 성공. donation 580건, app 292건, 실패·건너뜀 0 | 공개 경로 클래스 이름, SQL 상수 접근 범위, 로그 테스트의 필터를 고친 뒤다. `:app:build`는 아직 미실행 |
 | 2026-12-25 22:17 | (#254 DN-W07, #253을 병합한 main 47bf56d 반영 뒤 최종 코드) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:build`. 앞서 21:53에 OpenAPI 스냅샷·FE 타입 재생성, 생성 테스트 4건, `typecheck`, `lint` | 성공(24분 2초). donation 25개 클래스 642건, app 151개 클래스 1,596건, 실패·건너뜀 0, war 생성. 스냅샷과 FE 타입은 재생성해도 같음 | 이 뒤 바뀐 파일은 이 기록뿐이다. FE 전체 테스트, E2E, 다른 모듈의 자체 테스트, 로컬 clean·전체 build는 미실행 |
+| 2026-12-25 22:41~22:46 | (#254 DN-W07, PR #258 리뷰 대응) 구현 전 실패 확인(RED): `DonationSummaryLimitIntegrationTest` 2건, `PublicDonationServiceTest`·`DonationSummaryPropertiesTest`·`DonationOpenApiIntegrationTest` | 의도한 실패. 제한이 없으면 합계 12건이 겹쳐도 거부 응답이 10초 안에 오지 않는다. 단위 27건 중 10건, OpenAPI 7건 중 1건 실패 | 구현 뒤 모두 통과 |
+| 2026-12-25 22:55 | (#254 DN-W07, PR #258 리뷰 대응) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:compileLoadTestJava :app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*OpenApi*' --tests '*ModuleBoundaryTest' --tests '*SecurityChainIntegrationTest' --tests '*LiveStreamingApplicationTests'`. 앞서 OpenAPI 스냅샷·FE 타입 재생성, 생성 테스트 4건, `typecheck`, `lint` | 성공. donation 654건, app 298건 | DN-T068 포함. 결제사만 대역이고 PostgreSQL·커넥션 풀은 실제다. 처리량은 재지 않았다 |
+| 2026-12-25 23:37 | (#254 DN-W07, PR #258 리뷰 대응과 자체 리뷰 반영 뒤 최종 코드) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:build` | 성공(20분 56초). donation 26개 클래스 654건, app 152개 클래스 1,598건, 실패·건너뜀 0, war 생성 | 이 뒤 바뀐 파일은 이 기록뿐이다. FE 전체 테스트, E2E, 다른 모듈의 자체 테스트, 로컬 clean·전체 build, 동시 부하 측정은 미실행 |
 
 ## 2. 공개 후원 조회의 실행 계획(DN-W07)
 

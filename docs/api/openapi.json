@@ -3445,6 +3445,16 @@
               }
             },
             "description" : "서버 오류. code=COMMON_INTERNAL_ERROR"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "동시에 처리하는 합계 조회가 한도에 참. 잠시 뒤 다시 요청 가능. code=DONATION_SUMMARY_BUSY"
           }
         },
         "summary" : "방송별 후원 합계 조회",

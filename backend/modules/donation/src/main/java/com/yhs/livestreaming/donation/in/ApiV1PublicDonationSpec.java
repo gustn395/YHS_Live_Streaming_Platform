@@ -47,6 +47,9 @@ public interface ApiV1PublicDonationSpec {
             @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "500", description = "서버 오류. code=COMMON_INTERNAL_ERROR",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "동시에 처리하는 합계 조회가 한도에 참. 잠시 뒤 다시 요청 가능. "
+                    + "code=DONATION_SUMMARY_BUSY",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
     })
     DonationSummaryResponse summarizeDonations(@Parameter(description = "방송 ID", example = "10") long broadcastId);

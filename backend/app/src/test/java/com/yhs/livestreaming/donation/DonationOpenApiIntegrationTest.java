@@ -153,11 +153,13 @@ class DonationOpenApiIntegrationTest {
             expectProblem(operation, "400", "COMMON_INVALID_INPUT");
             docs.andExpect(jsonPath(operation + ".tags[0]").value("Donation"))
                     .andExpect(jsonPath(operation + ".security").doesNotExist())
-                    .andExpect(jsonPath(operation + ".responses.keys()",
-                            Matchers.containsInAnyOrder("200", "400", "404", "500")));
+                    .andExpect(jsonPath(operation + ".responses.keys()", operation.equals(SUMMARY)
+                            ? Matchers.containsInAnyOrder("200", "400", "404", "500", "503")
+                            : Matchers.containsInAnyOrder("200", "400", "404", "500")));
             expectProblem(operation, "404", "BROADCAST_NOT_FOUND");
             expectProblem(operation, "500", "COMMON_INTERNAL_ERROR");
         }
+        expectProblem(SUMMARY, "503", "DONATION_SUMMARY_BUSY"); // DN-D059
         docs.andExpect(jsonPath(LIST + ".parameters[*].name", Matchers.contains("broadcastId", "cursor", "size")))
                 .andExpect(jsonPath(LIST + ".parameters[?(@.in == 'query')].required",
                         Matchers.everyItem(Matchers.is(false))));

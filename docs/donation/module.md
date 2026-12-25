@@ -72,7 +72,7 @@
 | POST | `/api/v1/donations/orders/{orderId}/cancel` | 주문 소유자, CSRF | DN-BE-02 확정([DN-D024](decisions.md#1-확정-결정) (4)) |
 | POST | `/api/v1/donations/orders/{orderId}/confirm` | 주문 소유자, CSRF | DN-BE-03 확정([DN-D026](decisions.md#1-확정-결정)~[DN-D029](decisions.md#1-확정-결정)) |
 | GET | `/api/v1/broadcasts/{id}/donations` | 공개 | DN-BE-06 확정([DN-D048](decisions.md#1-확정-결정), [DN-D049](decisions.md#1-확정-결정), [DN-D051](decisions.md#1-확정-결정)~[DN-D053](decisions.md#1-확정-결정)) |
-| GET | `/api/v1/broadcasts/{id}/donations/summary` | 공개 | DN-BE-06 확정([DN-D050](decisions.md#1-확정-결정), [DN-D051](decisions.md#1-확정-결정)) |
+| GET | `/api/v1/broadcasts/{id}/donations/summary` | 공개 | DN-BE-06 확정([DN-D050](decisions.md#1-확정-결정), [DN-D051](decisions.md#1-확정-결정), [DN-D059](decisions.md#1-확정-결정)) |
 | POST | Webhook 경로 | Donation 전용 보안 체인 | DN-BE-07([DN-U08](decisions.md#2-미결)) |
 
 ### 1.7 소비 포트와 이벤트 페이로드
@@ -123,16 +123,17 @@
 
 공개 후원 조회(DN-W07):
 
-- `app`: `PublicDonationService`(`list`, `summarize`. 읽기 트랜잭션에서 입력 검사 → 방송 확인 → 후원 조회 → 닉네임 일괄 조회 순서다. 닉네임은 응답할 후원의 후원자만 중복 없이 한 번에 찾고, 빈 페이지와 합계는 회원을 조회하지 않는다),
+- `app`: `PublicDonationService`(`list`, `summarize`. 읽기 트랜잭션에서 입력 검사 → 방송 확인 → 후원 조회 → 닉네임 일괄 조회 순서다. 닉네임은 응답할 후원의 후원자만 중복 없이 한 번에 찾고, 빈 페이지와 합계는 회원을 조회하지 않는다. 합계는 `Semaphore` 허가를 얻은 뒤에 트랜잭션을 시작하고 한도를 넘으면 바로 503이다, [DN-D059](decisions.md#1-확정-결정)), 설정 `DonationSummaryProperties`,
   `DonationCursor`(형식과 거부 조건은 [DN-D049](decisions.md#1-확정-결정). 최대 64자, 앞에 0이나 부호를 붙인 숫자도 거부한다), 포트 `PublicDonationRepository`.
 - `out`: `PublicDonationRepositoryAdapter`(JDBC, `donations`와 `donation_orders`만 조인. 공개 조건 SQL 하나를 목록과 합계가 함께 쓴다).
 - `in`: `ApiV1PublicDonationController`·`ApiV1PublicDonationSpec`, `DonationPublicEndpoints`(공개 경로는 아래 두 GET뿐이고 방송 ID가 숫자일 때만이다).
-- 테스트: `DonationCursorTest`, `PublicDonationServiceTest`, `PublicDonationRepositoryAdapterTest`(Testcontainers PostgreSQL, 깊은 페이지가 읽은 행 수 포함), app `PublicDonationApiIntegrationTest`.
+- 테스트: `DonationCursorTest`, `PublicDonationServiceTest`, `PublicDonationRepositoryAdapterTest`(Testcontainers PostgreSQL, 깊은 페이지가 읽은 행 수 포함), `DonationSummaryPropertiesTest`, app `PublicDonationApiIntegrationTest`,
+  `DonationSummaryLimitIntegrationTest`(실제 커넥션 풀에서 합계가 겹칠 때의 결제·목록).
 
 | Method | 경로 | 권한 | 성공 | 실패 |
 | --- | --- | --- | --- | --- |
 | GET | `/api/v1/broadcasts/{broadcastId}/donations?cursor&size` | 공개 | 200 | 400 `COMMON_INVALID_INPUT`(커서·`size`·범위 밖 방송 ID), 404 `BROADCAST_NOT_FOUND`, 500 |
-| GET | `/api/v1/broadcasts/{broadcastId}/donations/summary` | 공개 | 200 | 400 `COMMON_INVALID_INPUT`(범위 밖 방송 ID), 404 `BROADCAST_NOT_FOUND`, 500 |
+| GET | `/api/v1/broadcasts/{broadcastId}/donations/summary` | 공개 | 200 | 400 `COMMON_INVALID_INPUT`(범위 밖 방송 ID), 404 `BROADCAST_NOT_FOUND`, 500, 503 `DONATION_SUMMARY_BUSY`(동시 실행 한도) |
 
 응답 필드는 [openapi.json](../api/openapi.json)의 `PublicDonationPageResponse`·`PublicDonationResponse`·`DonationSummaryResponse`다.
 
