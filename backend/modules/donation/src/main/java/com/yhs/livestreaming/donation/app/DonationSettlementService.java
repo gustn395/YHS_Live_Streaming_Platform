@@ -84,13 +84,15 @@ public class DonationSettlementService {
      * 조회한 결제를 UNKNOWN·COMPLETED 주문에 반영한다(DN-D032, DN-D034, DN-D035, DN-D037). 조회하는 동안 승인 요청이 주문을 먼저 끝냈을 수 있으므로,
      * 주문 행을 잠근 뒤 그 시점의 상태로 판정한다. 근거가 부족하거나 모순되면 상태를 바꾸지 않는다. UNKNOWN 주문에 저장된
      * {@code paymentKey}가 다른 주문의 결제로 확인되면 상태는 두고 자동 조회만 멈춘다(DN-D041).
+     *
+     * @return 다시 조회해 볼 만한지 정하는 데 쓴다(DN-D057 (3))
      */
     @Transactional
-    public DonationOrder settleLookup(UUID orderId, GatewayPayment payment) {
+    public LookupOutcome settleLookup(UUID orderId, GatewayPayment payment) {
         DonationOrder order = orders.findByOrderIdForUpdate(orderId).orElseThrow(() -> missing(orderId));
         boolean unknown = order.getStatus() == DonationOrderStatus.UNKNOWN;
         if (!unknown && order.getStatus() != DonationOrderStatus.COMPLETED) {
-            return order;
+            return LookupOutcome.SETTLED;
         }
         List<String> mismatches = mismatches(order, payment);
         if (!mismatches.isEmpty()) {
@@ -98,24 +100,29 @@ public class DonationSettlementService {
             if (unknown && belongsToAnotherOrder(order, payment) && orders.stopLookup(orderId)) {
                 log.error("다른 주문의 결제로 확인돼 자동 조회를 멈춘다: orderId={}", orderId);
             }
-            return order;
+            return LookupOutcome.SETTLED;
         }
         Instant now = now();
         if (isFullyCanceled(payment)) {
             // COMPLETED는 서버의 확정 기록이 승인 근거다. UNKNOWN은 승인된 적이 있다는 근거가 결제에 있어야 한다
-            if (!unknown || wasApproved(payment)) {
-                refund(order, now);
+            if (unknown && !wasApproved(payment)) {
+                return LookupOutcome.INCONCLUSIVE;
             }
+            refund(order, now);
         } else if (isPartiallyCanceled(payment)) {
             if (orders.markPartiallyCanceled(orderId, now)) {
                 log.error("외부에서 부분 취소된 후원 결제를 감지했다: orderId={}, status={}", orderId, order.getStatus());
             }
-        } else if (unknown && isPaidInFull(payment)) {
-            complete(order, now);
+        } else if (isPaidInFull(payment)) {
+            if (unknown) {
+                complete(order, now);
+            }
         } else if (unknown && isNeverApproved(payment)) {
             orders.failUnknown(orderId, payment.status(), now);
+        } else {
+            return LookupOutcome.INCONCLUSIVE;
         }
-        return latest(orderId);
+        return LookupOutcome.SETTLED;
     }
 
     /** 주문을 확정하고 후원과 Outbox를 저장한다. 다른 경로가 먼저 끝냈거나 부분 취소가 감지된 주문이면 아무것도 하지 않는다. */

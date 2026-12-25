@@ -3,6 +3,7 @@ package com.yhs.livestreaming.donation.out;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.sql.SQLException;
+import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -87,6 +88,9 @@ class DonationOrderSchemaTest {
                 Map.entry("unresolved_logged_at", "timestamp with time zone YES"),
                 Map.entry("partial_canceled_at", "timestamp with time zone YES"),
                 Map.entry("lookup_failure_status", "character varying YES"),
+                Map.entry("webhook_first_received_at", "timestamp with time zone YES"),
+                Map.entry("webhook_lookup_allowed_at", "timestamp with time zone YES"),
+                Map.entry("webhook_receipt_no", "bigint NO"),
                 Map.entry("expires_at", "timestamp with time zone NO"),
                 Map.entry("created_at", "timestamp with time zone NO"),
                 Map.entry("updated_at", "timestamp with time zone NO")));
@@ -96,6 +100,17 @@ class DonationOrderSchemaTest {
     @EnumSource(DonationOrderStatus.class)
     void acceptsEveryDomainStatus(DonationOrderStatus status) {
         assertThat(insert("status", status.name())).isEqualTo("OK");
+    }
+
+    @Test
+    void aLookupRequestNeedsTheTimeItMayStart() { // DN-T063
+        assertThat(insert("webhook_first_received_at", OffsetDateTime.now()))
+                .isEqualTo("ck_donation_orders_webhook_request");
+    }
+
+    @Test
+    void theTimeALookupMayStartOutlivesTheRequest() { // DN-T063
+        assertThat(insert("webhook_lookup_allowed_at", OffsetDateTime.now())).isEqualTo("OK");
     }
 
     @Test

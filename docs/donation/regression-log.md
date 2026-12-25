@@ -86,3 +86,12 @@
 | 2026-12-25 20:31 | (#253 DN-W06 자체 리뷰) `./gradlew :modules:donation:test --tests '*DonationOutboxDispatchPersistenceTest'`(테스트 보강, 수정 전. 재시도 유무 확인과 호출 직전 기한 검사는 일부러 빼고 실행) | 의도한 실패: 45개 중 4개 | 뺀 두 검사를 새 테스트가 잡고, 소비자의 Error 격리와 조회 실패 로그 간격은 수정 전 코드에서 실패함을 확인. 뺀 검사는 되돌림 |
 | 2026-12-25 20:35 | (#253 DN-W06 자체 리뷰 반영 뒤) 20:23과 같은 범위(`:app:compileLoadTestJava` 제외) | 통과: donation 573, app 308 | 뒤에는 문서만 바뀜 |
 | 2026-12-25 21:03 | (#253 DN-W06, 자체 리뷰 반영 뒤 최종 코드) `:app:build` | 성공(18분 16초). app 150개 클래스 1,547건, 실패·건너뜀 0 | donation 모듈 테스트(573건)는 20:35 실행. E2E와 로컬 clean·전체 build는 미실행 |
+| 2026-12-25 22:03 | (#256 DN-W08) 구현 전 뼈대로 `:modules:donation:test --tests '*DonationLookupRequestPersistenceTest' --tests '*DonationWebhookPropertiesTest'` | 의도한 실패: 65개 중 59개 | red 확인. 통과한 6개는 아무것도 하지 않아야 하는 기준과 정상 설정값 |
+| 2026-12-25 22:10 | (#256 DN-W08) 수신 엔드포인트가 없는 상태로 `:app:test --tests '*DonationWebhookIntegrationTest' --tests '*SecurityFilterChainOrderIntegrationTest' --tests '*DonationOpenApiIntegrationTest'` | 의도한 실패: 36개 중 29개 | red 확인(403, 체인 3개) |
+| 2026-12-25 22:16 | (#256 DN-W08) `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests 'com.yhs.livestreaming.security.*' --tests 'com.yhs.livestreaming.openapi.*' --tests '*ModuleBoundaryTest'` | 통과: 250 | DN-T030·T031(DN-W08 몫)·T032(Webhook 제외)·T061·T062 |
+| 2026-12-25 22:18 | (#256 DN-W08) `:modules:donation:test` | 통과: 640 | DN-T061(예약 저장 몫)·T063~T066과 기존 대사 회귀. 직전 실행의 스키마 테스트 1건 실패는 중단된 트랜잭션에서 INSERT를 이어 한 테스트 오류라 둘로 나눔 |
+| 2026-12-25 22:19~22:23 | (#256 DN-W08) 보호 코드를 하나씩 뺀 변형 4개로 `DonationLookupRequestPersistenceTest`(조회 중 수신 무시, 실패 중 수신으로 기한 갱신, 결과 처리의 행 잠금, 조회 시작 때 예약 종료) | 3개는 바로 실패, 행 잠금은 처음에 통과 → 경합 테스트 보강 뒤 실패 | 되돌린 코드는 해시로 확인했고 58개 통과 |
+| 2026-12-25 22:29 | (#256 DN-W08) `:modules:donation:test :app:compileLoadTestJava :app:test --tests 'com.yhs.livestreaming.donation.*' --tests 'com.yhs.livestreaming.security.*' --tests 'com.yhs.livestreaming.openapi.*' --tests '*ModuleBoundaryTest' --tests 'perfload.*'` | 통과: donation 640, app 376 | 실제 Webhook 수신(DN-T067)은 미실행(별도 승인) |
+| 2026-12-25 22:35 | (#256 DN-W08 자체 리뷰) 수정 전 코드로 `DonationLookupRequestPersistenceTest`·`DonationWebhookIntegrationTest`(재현 테스트 추가) | 의도한 실패: 3건 | 정상 종료로 끊긴 조회가 예약을 지움(2건), boundary 없는 multipart가 500(1건) |
+| 2026-12-25 22:43 | (#256 DN-W08 자체 리뷰 반영 뒤) 22:29와 같은 범위 | 통과: donation 642, app 380 | 뒤에는 문서만 바뀜 |
+| 2026-12-25 23:16 | (#256 DN-W08 Commit 직전) `:app:build` | 통과: 종료 코드 0, app 1580(약 20분) | 로컬 E2E와 DN-T067(실제 Webhook 실측)은 미실행 |

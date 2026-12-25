@@ -126,6 +126,8 @@ chat:
 # donation.reconciliation.enabled·interval·stuck-after·batch-size를 쓴다(재시작 반영). stuck-after는 승인 연결·응답 타임아웃의 합보다 길어야 한다.
 # 후원 확정 이벤트 전달(DN-D044·DN-D045, 기본 2초 간격·주기당 50건·10초, 재시도 5초~10분)도 코드 기본값(DonationOutboxProperties)을 쓴다. 바꿀 때는
 # donation.outbox.enabled·interval·batch-size·max-cycle-time·initial-backoff·max-backoff를 쓴다(재시작 반영).
+# Toss Webhook으로 더하는 결제 조회의 주문별 최소 간격(DN-D055, 기본 10분)도 코드 기본값(DonationWebhookProperties)을 쓴다. 바꿀 때는
+# donation.webhook.lookup-interval을 쓴다(재시작 반영). 24시간보다 짧아야 한다.
 
 server:
   port: ${BACKEND_PORT:8080}

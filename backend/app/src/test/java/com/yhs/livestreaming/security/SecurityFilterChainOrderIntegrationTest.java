@@ -13,7 +13,7 @@ import testsupport.AppIntegrationTest;
 
 /**
  * GL-T027: 보안 체인 순서 회귀(RF-02 F09). 순서 숫자는 각 모듈 구성에 두고(member OAuth {@code HIGHEST_PRECEDENCE+100}, streaming
- * MediaMTX {@code +110}), global 기본 체인은 순서를 두지 않아 마지막이다. 요청은 첫 번째로 맞는 체인 하나만 지나므로, 순서가 바뀌면
+ * MediaMTX {@code +110}, donation Webhook {@code +120}), global 기본 체인은 순서를 두지 않아 마지막이다. 요청은 첫 번째로 맞는 체인 하나만 지나므로, 순서가 바뀌면
  * 모듈 전용 경로가 global 체인(쿠키 인증·CSRF)으로 가거나 일반 경로가 모듈 체인으로 간다.
  */
 @SpringBootTest
@@ -25,17 +25,20 @@ class SecurityFilterChainOrderIntegrationTest {
     private static final String MEDIAMTX_AUTH = "/internal/streaming/mediamtx/auth";
     private static final String MEDIAMTX_SIGNAL = "/internal/streaming/mediamtx/signals";
 
+    private static final String DONATION_WEBHOOK = "/api/v1/donations/webhooks/toss";
+
     @Autowired
     private FilterChainProxy filterChainProxy;
 
     @Test
-    void chainsAreOrderedMemberOAuthThenMediaMtxThenGlobal() {
+    void chainsAreOrderedMemberOAuthThenMediaMtxThenDonationWebhookThenGlobal() {
         List<SecurityFilterChain> chains = filterChainProxy.getFilterChains();
 
-        assertThat(chains).hasSize(3);
+        assertThat(chains).hasSize(4);
         assertThat(matches(chains.get(0), "GET", OAUTH_START)).isTrue();
         assertThat(matches(chains.get(1), "POST", MEDIAMTX_AUTH)).isTrue();
-        assertThat(matches(chains.get(2), "GET", "/api/v1/broadcasts")).as("global 기본 체인은 모든 요청을 받는다").isTrue();
+        assertThat(matches(chains.get(2), "POST", DONATION_WEBHOOK)).isTrue();
+        assertThat(matches(chains.get(3), "GET", "/api/v1/broadcasts")).as("global 기본 체인은 모든 요청을 받는다").isTrue();
     }
 
     @Test
@@ -46,11 +49,15 @@ class SecurityFilterChainOrderIntegrationTest {
         assertThat(firstMatch(chains, "GET", OAUTH_CALLBACK)).isZero();
         assertThat(firstMatch(chains, "POST", MEDIAMTX_AUTH)).isEqualTo(1);
         assertThat(firstMatch(chains, "POST", MEDIAMTX_SIGNAL)).isEqualTo(1);
+        assertThat(firstMatch(chains, "POST", DONATION_WEBHOOK)).isEqualTo(2);
         // 모듈 체인은 경로와 메서드가 모두 맞을 때만 받는다. 나머지는 global 체인이다
-        assertThat(firstMatch(chains, "POST", OAUTH_START)).isEqualTo(2);
-        assertThat(firstMatch(chains, "GET", MEDIAMTX_AUTH)).isEqualTo(2);
-        assertThat(firstMatch(chains, "POST", "/api/v1/auth/login")).isEqualTo(2);
-        assertThat(firstMatch(chains, "GET", "/actuator/health")).isEqualTo(2);
+        assertThat(firstMatch(chains, "POST", OAUTH_START)).isEqualTo(3);
+        assertThat(firstMatch(chains, "GET", MEDIAMTX_AUTH)).isEqualTo(3);
+        assertThat(firstMatch(chains, "GET", DONATION_WEBHOOK)).isEqualTo(3);
+        assertThat(firstMatch(chains, "POST", DONATION_WEBHOOK + "/x")).isEqualTo(3);
+        assertThat(firstMatch(chains, "POST", "/api/v1/donations/orders")).isEqualTo(3);
+        assertThat(firstMatch(chains, "POST", "/api/v1/auth/login")).isEqualTo(3);
+        assertThat(firstMatch(chains, "GET", "/actuator/health")).isEqualTo(3);
     }
 
     private static int firstMatch(List<SecurityFilterChain> chains, String method, String path) {

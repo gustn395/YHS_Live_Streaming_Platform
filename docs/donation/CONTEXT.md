@@ -32,7 +32,7 @@
 | 거래 대사(만료·UNKNOWN 확정·외부 취소 감지) | 대사 스케줄러 | [DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정), [DN-D031](decisions.md#1-확정-결정)~[DN-D041](decisions.md#1-확정-결정) | DN-BE-04 |
 | 후원 확정 이벤트 전달 | Outbox 전달기 | [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정), [DN-D042](decisions.md#1-확정-결정)~[DN-D047](decisions.md#1-확정-결정) | DN-BE-05 |
 | 방송별 후원 내역·합계 조회 | 시청자 | [DN-D015](decisions.md#1-확정-결정) | DN-BE-06 |
-| Webhook 수신(재조회 트리거) | Toss Payments | [DN-D009](decisions.md#1-확정-결정), [DN-D041](decisions.md#1-확정-결정) (4) | DN-BE-07 |
+| Webhook 수신(재조회 트리거) | Toss Payments | [DN-D009](decisions.md#1-확정-결정), [DN-D041](decisions.md#1-확정-결정) (4), [DN-D054](decisions.md#1-확정-결정)~[DN-D058](decisions.md#1-확정-결정) | DN-BE-07 |
 
 ## 4. 모듈 용어
 
@@ -53,6 +53,8 @@
 | 후원 확정 로직 | 주문 COMPLETED·후원 저장·Outbox 저장을 한 트랜잭션에서 하는 단일 로직. 정상 승인과 대사가 함께 쓴다 |
 | 후원 확정 시각 | 서비스가 후원을 확정한 시각(`completed_at`, 이벤트의 `occurredAt`). 실제 PG 승인 시각이 아니다([DN-D030](decisions.md#1-확정-결정)) |
 | 대사 | PG 조회 결과로 서버 주문 상태를 맞추는 작업. 상태 이름이 아니다(원문 RECONCILING, [DN-D005](decisions.md#1-확정-결정)) |
+| 정기 조회 | 대사가 정해진 간격으로 하는 PG 조회. 다음 시각은 주문의 `next_lookup_at`이다([DN-D033](decisions.md#1-확정-결정), [DN-D034](decisions.md#1-확정-결정)). 조회 예약과 구분한다 |
+| 조회 예약 | Webhook을 받고 대사에 맡긴 PG 조회 1건. 정기 조회의 일정·횟수와 따로 저장하고, 그사이 온 알림은 하나로 합친다([DN-D055](decisions.md#1-확정-결정)) |
 | Outbox 행 상태 | PENDING(전달 대기·재시도)·SENT(Chat 저장 또는 기존 처리 확인)·FAILED(전달 종결, 사유로 기한 초과·영구 거부·취소 감지 구분. Chat 메시지가 없다는 뜻은 아니다)([DN-D012](decisions.md#1-확정-결정), [DN-D014](decisions.md#1-확정-결정), [DN-D046](decisions.md#1-확정-결정)) |
 | 전달 기한 | 후원 확정 뒤 새 전달 시도를 시작할 수 있는 24시간. 이미 시작한 시도의 결과는 기한이 지나도 받는다([DN-D044](decisions.md#1-확정-결정)) |
 | 영구 거부 | 소비자가 다시 받아도 처리할 수 없다고 알린 전달 결과. 다시 하면 될 수 있는 일시 실패와 구분한다([DN-D043](decisions.md#1-확정-결정)) |

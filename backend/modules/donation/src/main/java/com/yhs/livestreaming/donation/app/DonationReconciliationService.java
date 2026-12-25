@@ -31,13 +31,15 @@ public class DonationReconciliationService {
 
     private final DonationOrderRepository orders;
     private final DonationSettlementService settlement;
+    private final DonationLookupRequestService requests;
     private final PaymentGateway gateway;
     private final DonationReconciliationProperties properties;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
     public DonationReconciliationService(DonationOrderRepository orders, DonationSettlementService settlement,
-                                         PaymentGateway gateway, DonationReconciliationProperties properties,
+                                         DonationLookupRequestService requests, PaymentGateway gateway,
+                                         DonationReconciliationProperties properties,
                                          PlatformTransactionManager transactions, Clock clock) {
         if (properties.stuckAfter().compareTo(gateway.maxApprovalTime()) <= 0) {
             throw new IllegalStateException("donation.reconciliation.stuck-after(" + properties.stuckAfter()
@@ -46,6 +48,7 @@ public class DonationReconciliationService {
         }
         this.orders = orders;
         this.settlement = settlement;
+        this.requests = requests;
         this.gateway = gateway;
         this.properties = properties;
         this.transaction = new TransactionTemplate(transactions);
@@ -74,6 +77,8 @@ public class DonationReconciliationService {
         Outages outages = new Outages();
         lookUpDue(DonationOrderStatus.UNKNOWN, completedBudget.multipliedBy(2), outages);
         lookUpDue(DonationOrderStatus.COMPLETED, completedBudget, outages);
+        // 누구나 보낼 수 있는 Webhook이 정기 조회를 밀어내지 않게 마지막에, 시간을 따로 두고 한다(DN-D056)
+        lookUpRequested(completedBudget, outages);
     }
 
     /** 한 주기에서 연달아 난 PG 장애 수. */
@@ -97,8 +102,7 @@ public class DonationReconciliationService {
         boolean lookedUp = false;
         for (DueLookup due : inTransaction("조회 대상 선정", List.<DueLookup>of(),
                 () -> orders.findDueLookups(status, now(), properties.batchSize()))) {
-            boolean overBudget = Duration.between(start, clock.instant()).compareTo(budget) >= 0;
-            if (Thread.currentThread().isInterrupted() || lookedUp && overBudget) {
+            if (isOutOfTurn(start, budget, lookedUp)) {
                 return;
             }
             Instant now = now();
@@ -116,12 +120,44 @@ public class DonationReconciliationService {
                 continue;
             }
             lookedUp = true;
-            outages.record(lookUpOne(due, last));
-            if (outages.shouldStop()) {
-                log.warn("PG 장애가 이어져 이번 주기의 결제 조회를 멈춘다: 연속={}", MAX_CONSECUTIVE_OUTAGES);
+            if (lookUpOne(due, last, startRequested(due, true), outages)) {
                 return;
             }
         }
+    }
+
+    /** Webhook으로 예약된 조회. 정기 조회의 일정과 횟수는 바꾸지 않는다(DN-D055 (1)). */
+    private void lookUpRequested(Duration budget, Outages outages) {
+        if (outages.shouldStop()) {
+            return;
+        }
+        Instant start = clock.instant();
+        boolean lookedUp = false;
+        for (DueLookup due : inTransaction("예약 조회 대상 선정", List.<DueLookup>of(),
+                () -> orders.findRequestedLookups(now(), properties.batchSize()))) {
+            if (isOutOfTurn(start, budget, lookedUp)) {
+                return;
+            }
+            Long receiptNo = startRequested(due, false);
+            if (receiptNo == null) {
+                continue;
+            }
+            lookedUp = true;
+            if (lookUpOne(due, false, receiptNo, outages)) {
+                return;
+            }
+        }
+    }
+
+    /** 이번 주기에 새 조회를 시작하지 않아야 하는지. 예산을 넘겨도 작업마다 1건은 조회한다(DN-D031 (4)). */
+    private boolean isOutOfTurn(Instant start, Duration budget, boolean lookedUp) {
+        boolean overBudget = Duration.between(start, clock.instant()).compareTo(budget) >= 0;
+        return Thread.currentThread().isInterrupted() || lookedUp && overBudget;
+    }
+
+    /** @return 처리할 예약의 수신 번호. 예약이 없거나 저장하지 못했으면 null이고, 있던 예약은 그대로 남는다 */
+    private Long startRequested(DueLookup due, boolean regular) {
+        return inTransaction("예약 조회 시작", null, () -> requests.start(due.orderId(), regular));
     }
 
     /**
@@ -144,22 +180,43 @@ public class DonationReconciliationService {
         log.error("완료 거래의 마지막 자동 조회에 실패했다. 외부 취소 여부를 직접 확인해야 한다: orderId={}, 원인={}", due.orderId(), cause);
     }
 
-    private PaymentLookupResult lookUpOne(DueLookup due, boolean last) {
+    /**
+     * 결제를 한 번 조회해 반영하고, 함께 처리하는 예약이 있으면 결과에 따라 끝내거나 이어 간다.
+     *
+     * @param receiptNo 함께 처리할 예약의 수신 번호. 없으면 null
+     * @return PG 장애가 이어져 이번 주기의 조회를 멈춰야 하는지
+     */
+    private boolean lookUpOne(DueLookup due, boolean last, Long receiptNo, Outages outages) {
         PaymentLookupResult result = gateway.findPayment(due.paymentKey());
-        if (last && !(result instanceof PaymentLookupResult.Found)) {
-            logLastLookupFailed(due, result.getClass().getSimpleName());
-        }
+        String failure = null;
+        boolean inconclusive = false;
         if (result instanceof PaymentLookupResult.Found found) {
             try {
-                settlement.settleLookup(due.orderId(), found.payment());
+                inconclusive = settlement.settleLookup(due.orderId(), found.payment()) == LookupOutcome.INCONCLUSIVE;
             } catch (RuntimeException ex) {
                 log.error("결제 조회 결과 반영 실패: orderId={}, type={}", due.orderId(), ex.getClass().getName());
-                if (last) {
-                    logLastLookupFailed(due, "결과 저장 실패");
-                }
+                failure = "결과 저장 실패";
             }
+        } else {
+            failure = result.getClass().getSimpleName();
         }
-        return result;
+        if (last && failure != null) {
+            logLastLookupFailed(due, failure);
+        }
+        // 서버가 종료되면서 끊긴 조회는 실패로 치지 않는다. 예약을 남겨 재시작한 뒤 다시 조회한다(DN-D055 (5))
+        boolean cutOff = failure != null && Thread.currentThread().isInterrupted();
+        if (receiptNo != null && !cutOff) {
+            String cause = inconclusive ? "판정 근거 부족" : failure;
+            inTransaction("예약 처리", null, () -> {
+                requests.finish(due.orderId(), receiptNo, cause);
+                return null;
+            });
+        }
+        outages.record(result);
+        if (outages.shouldStop()) {
+            log.warn("PG 장애가 이어져 이번 주기의 결제 조회를 멈춘다: 연속={}", MAX_CONSECUTIVE_OUTAGES);
+        }
+        return outages.shouldStop();
     }
 
     private <T> T inTransaction(String task, T fallback, Supplier<T> work) {
