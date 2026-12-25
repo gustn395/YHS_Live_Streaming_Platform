@@ -18,7 +18,7 @@ import { apiClient } from '../apiClient';
 import { AppProviders } from '../AppProviders';
 import { appRoutes } from '../router';
 
-// FE-T116: 결제 성공 Redirect의 승인 결과 화면(FE-D215~FE-D221). 실제 라우터·인증·공통 Client로 띄우고 Toss SDK만 대역이다.
+// FE-T116: 결제 성공 Redirect의 승인 결과 화면(FE-D215~FE-D222). 실제 라우터·인증·공통 Client로 띄우고 Toss SDK만 대역이다.
 vi.mock('@tosspayments/tosspayments-sdk', async () => (await import('../../test/fakeTossSdk')).tossSdkModule);
 const config = vi.hoisted(() => ({ TOSS_CLIENT_KEY: 'test_gck_fake' as string | null }));
 vi.mock('../../features/donation/donationConfig', () => config);
@@ -524,6 +524,35 @@ describe('paymentKey 없이 들어옴', () => {
     open('/app/donations/1/success?paymentKey=x&orderId=1&amount=5000');
     expect(await screen.findByText(T.orderNotFound)).toBeInTheDocument();
     expect(seen.filter((line) => line.includes('/donations'))).toEqual([]);
+  });
+});
+
+describe('후원 기능이 꺼진 빌드(클라이언트 키 없음, FE-D222)', () => {
+  beforeEach(() => {
+    config.TOSS_CLIENT_KEY = null;
+  });
+
+  it('유효한 성공 주소로 들어와도 승인하지 않고, 결제되지 않은 주문은 취소만 할 수 있다', async () => {
+    const app = open();
+    const cancel = await screen.findByRole('button', { name: T.cancel });
+    expect(screen.getAllByRole('button')).toEqual([cancel]);
+    await waitFor(() => expect(app.router.state.location.search).toBe(''));
+    expectNoSecret(app);
+    await app.user.click(cancel);
+    expect(await screen.findByText(T.ended.CANCELED)).toBeInTheDocument();
+    expect(count(CANCEL)).toBe(1);
+    expect(count(CONFIRM)).toBe(0);
+  });
+
+  it.each([
+    ['COMPLETED', T.completed],
+    ['UNKNOWN', T.processing],
+  ])('유효한 성공 주소의 주문이 이미 %s이면 승인 없이 조회한 상태를 보인다', async (current, text) => {
+    status = current;
+    open();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(count(GET)).toBeGreaterThan(0);
+    expect(count(CONFIRM)).toBe(0);
   });
 });
 

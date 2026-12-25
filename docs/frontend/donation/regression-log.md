@@ -27,6 +27,8 @@ FE donation 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | 2026-12-25 | 〃 실측 뒤 최종 검증 | `npx vitest run`, `npx vitest run --maxWorkers=4`, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 1회차 2,861건 중 2건 실패: `eslintBoundaries.test.ts`의 "shared → features"(6.1초), `SignupForm.test.tsx`의 유출 비밀번호 오류 요약(5.0초)이 5초 제한 초과. 두 파일만 실행하면 96건 통과. 작업자 4개로 전체 재실행해 통과: 136개 파일, 2,861건. 나머지 명령 통과. 두 테스트는 이번에 바꾸지 않았고 이전 작업에도 있던 간헐 실패다(원인 미확정) |
 | 2026-12-25 | 〃 재리뷰 반영과 FE-D221 결함 주입 8종(표시 합쳐 저장, 실패 화면 이동, `replace`, 최종 상태에서 불일치 유지, 겹칠 때 처리 중 조회, `history.state`·저장소 읽기, 막힌 `paymentKey` 폐기) | `npx vitest run`(표시·세션·승인 결과 화면 테스트 4개 파일) | 모두 의도대로 실패, 되돌린 뒤 후원 관련 343건 통과 |
 | 2026-12-25 | 〃 FE-D221 뒤 전체 검증 | `npx vitest run --maxWorkers=4` 2회, `--maxWorkers=2` 1회, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 작업자 4개에서는 2회 모두 2,877건 중 1건 실패: `eslintBoundaries.test.ts`의 "shared → features"가 5초 제한 초과(18.0초, 5.0초). 이 파일만 실행하면 38건 통과, 작업자 2개로 전체 재실행하면 136개 파일 2,877건 통과. 나머지 명령 통과. 이번에 이 테스트와 ESLint 설정은 바꾸지 않았다(원인 미확정) |
+| 2026-12-25 | 〃 CodeRabbit 대응(FE-D222: 클라이언트 키가 없으면 승인하지 않음)의 새 테스트 5건 | `npx vitest run`(세션·승인 결과 화면 테스트 2개 파일) | 수정 전 5건 모두 승인이 먼저 전송돼 실패(기존 74건 통과), 수정 뒤 후원 관련 10개 파일 348건 통과 |
+| 2026-12-25 | 〃 main 6c10ae7(DN-BE-04) 반영과 FE-D222 뒤 전체 검증 | `npx vitest run --maxWorkers=2` 2회, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 1회차 2,882건 중 1건 실패: `eslintBoundaries.test.ts`의 "shared → features"가 5초 제한 초과(13.6초). 이 파일만 실행하면 38건 통과, 2회차 통과: 136개 파일, 2,882건. 나머지 명령 통과. 이 테스트와 ESLint 설정은 바꾸지 않았다(원인 미확정). Backend 코드는 main과 같고 Backend 테스트와 실제 Toss 대사는 실행하지 않았다 |
 
 ### Toss 실측 (2026-12-24)
 

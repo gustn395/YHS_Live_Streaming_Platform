@@ -12,7 +12,7 @@ import { UnpaidOrder } from './UnpaidOrder';
 
 interface Props {
   client: ApiClient;
-  /** null이면 후원 기능이 꺼져 있어 이어서 결제할 수 없다. */
+  /** null이면 후원 기능이 꺼져 있어 승인하거나 이어서 결제할 수 없다(FE-D222). 조회와 취소는 할 수 있다. */
   clientKey: string | null;
   /** 경로의 주문 ID. 형식은 호출자가 확인했다. */
   orderId: string;
@@ -23,12 +23,13 @@ interface Props {
   onRestart: (order: DonationOrder) => void;
 }
 
-/** 결제 성공 Redirect의 승인 결과 화면(FE-D215~FE-D219). 회원이나 주문이 바뀌면 호출자가 key로 새로 마운트한다. */
+/** 결제 성공 Redirect의 승인 결과 화면(FE-D215~FE-D222). 회원이나 주문이 바뀌면 호출자가 key로 새로 마운트한다. */
 export function DonationConfirm({ client, clientKey, orderId, payment, marks, onMarks, onPaymentDiscard, onRestart }: Props) {
   const [session] = useState(() =>
     createConfirmSession({
       payment,
       marks,
+      canConfirm: clientKey !== null,
       confirm: (value) => confirmDonationOrder(client, orderId, value),
       check: () => fetchDonationOrder(client, orderId),
       onMarks,

@@ -57,12 +57,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function start(payment: DonationPayment | null = PAYMENT, marks: OrderMarks = NONE) {
+function start(payment: DonationPayment | null = PAYMENT, marks: OrderMarks = NONE, canConfirm = true) {
   const confirm = deferred<[DonationPayment]>();
   const check = deferred<[]>();
   const onMarks = vi.fn<(marks: OrderMarks) => void>();
   const onPaymentDiscard = vi.fn();
-  const session = createConfirmSession({ payment, marks, confirm: confirm.call, check: check.call, onMarks, onPaymentDiscard });
+  const session = createConfirmSession({ payment, marks, canConfirm, confirm: confirm.call, check: check.call, onMarks, onPaymentDiscard });
   const stop = session.subscribe(() => undefined);
   cleanups.push(stop);
   return { session, confirm, check, onMarks, onPaymentDiscard, stop, view: (): ConfirmView => session.getView() };
@@ -95,6 +95,28 @@ describe('승인 요청 (FE-D215)', () => {
     expect(s.view()).toEqual({ kind: 'checking' });
     await s.check.settle(status);
     expect(s.view()).toEqual({ kind: 'order', order: order(status), mismatch: false });
+  });
+
+  it('승인할 수 없는 빌드면 값을 버리고 조회만 하며, 재승인을 불러도 보내지 않는다 (FE-D222)', async () => {
+    const s = start(PAYMENT, NONE, false);
+    expect(s.onPaymentDiscard).toHaveBeenCalledOnce();
+    await s.check.settle(TIMEOUT);
+    expect(s.view()).toEqual({ kind: 'unchecked', signedOut: false, mismatch: false });
+    s.session.recheck();
+    await s.check.settle('PENDING');
+    expect(s.view()).toEqual({ kind: 'unpaid' });
+    s.session.confirm();
+    expect(s.confirm.call).not.toHaveBeenCalled();
+  });
+
+  it('승인할 수 없는 빌드여도 처리 중이면 최종 상태까지 조회한다 (FE-D222)', async () => {
+    const s = start(PAYMENT, NONE, false);
+    await s.check.settle('UNKNOWN');
+    expect(s.view()).toMatchObject({ kind: 'processing', auto: true });
+    await wait(CHECK_INTERVAL_MS);
+    await s.check.settle('COMPLETED');
+    expect(s.view()).toEqual({ kind: 'order', order: order('COMPLETED'), mismatch: false });
+    expect(s.confirm.call).not.toHaveBeenCalled();
   });
 
   it('없는 주문이면 조회하지 않고 끝낸다', async () => {

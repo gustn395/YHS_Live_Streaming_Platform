@@ -17,7 +17,7 @@ Backend 계약은 [donation module](../../donation/module.md) 2.1의 주문 REST
 | 결제위젯 | 주문 응답의 금액으로 표시, Redirect 방식 요청, 기존 주문으로 초기화 재시도, 만료 확인 | [FE-D209](decisions.md#1-확정-결정) |
 | 실패 화면 | 사용자가 이어서 결제하거나 취소. 자동 결제 포기 보고 없음 | [FE-D213](decisions.md#1-확정-결정), [FE-D214](decisions.md#1-확정-결정) |
 | 다시 후원하기 | 결제 포기 응답으로 입력 복원, 새 주문 | [FE-D211](decisions.md#1-확정-결정) |
-| 클라이언트 키 | 빌드 단계 검증과 명시적 주입, 문제가 있으면 후원만 끔 | [FE-D212](decisions.md#1-확정-결정) |
+| 클라이언트 키 | 빌드 단계 검증과 명시적 주입, 문제가 있으면 후원만 끔(승인 포함) | [FE-D212](decisions.md#1-확정-결정), [FE-D222](decisions.md#1-확정-결정) |
 
 ### 1.2 승인 결과 (DN-FE-02)
 
@@ -26,7 +26,7 @@ Backend 계약은 [donation module](../../donation/module.md) 2.1의 승인·조
 | 구성 | 설계 | 근거 |
 | --- | --- | --- |
 | 값 받기 | 로그인 확인보다 바깥에서 주소의 값을 메모리로 옮기고 지움, 회원 변경 때 폐기 | [FE-D215](decisions.md#1-확정-결정) |
-| 승인 | 들어올 때 한 번, 60초. 결과 불명이면 주문 조회 뒤 수동 재승인만 | [FE-D215](decisions.md#1-확정-결정) |
+| 승인 | 들어올 때 한 번, 60초. 결과 불명이면 주문 조회 뒤 수동 재승인만. 클라이언트 키가 없으면 승인하지 않고 조회만 | [FE-D215](decisions.md#1-확정-결정), [FE-D222](decisions.md#1-확정-결정) |
 | 처리 중 | 5초 간격 3분 자동 조회, 그 뒤 "다시 확인" | [FE-D216](decisions.md#1-확정-결정) |
 | `paymentKey` 없는 PENDING | 같은 주문으로 이어서 결제하거나 취소 | [FE-D217](decisions.md#1-확정-결정) |
 | 불일치 | 실제 상태만 표시, 결제·취소 없음 | [FE-D218](decisions.md#1-확정-결정) |
@@ -66,7 +66,7 @@ DN-FE-01(Issue #246)·DN-FE-02(Issue #250) 구현 상태다. 코드는 `frontend
 
 ### 2.3 클라이언트 키
 
-- `frontend/scripts/tossClientKey.ts`(Vite 플러그인)가 `FRONTEND_TOSS_CLIENT_KEY`를 검사해 통과한 값만 `__TOSS_CLIENT_KEY__`로 넣는다. 아니면 null을 넣고 변수 이름과 이유만 경고하며, 화면은 링크를 숨기고 후원 화면에 사용할 수 없음을 보인다.
+- `frontend/scripts/tossClientKey.ts`(Vite 플러그인)가 `FRONTEND_TOSS_CLIENT_KEY`를 검사해 통과한 값만 `__TOSS_CLIENT_KEY__`로 넣는다. 아니면 null을 넣고 변수 이름과 이유만 경고하며, 화면은 링크를 숨기고 후원 화면에 사용할 수 없음을 보인다. 승인 결과 화면은 승인하지 않고 조회와 취소만 한다(2.4).
 - `scripts/checkDist.ts`가 빌드 결과의 시크릿 키 형식 값을 찾으면 파일 이름만 출력하고 빌드를 실패시킨다. `dist`에 쓴 뒤의 검사라 제공 중인 `dist`의 공개는 막지 못한다. 실기기 재빌드 절차는 [media-protocol 5.1.2](../../streaming/media-protocol.md#512-화면-다시-빌드), 배포 단계의 교체 방식은 [FE-U01](../decisions.md#2-미결)이다.
 - 테스트에는 개발자의 `.env`와 관계없이 키를 넣지 않는다.
 
@@ -75,7 +75,7 @@ DN-FE-01(Issue #246)·DN-FE-02(Issue #250) 구현 상태다. 코드는 `frontend
 - `paymentReturn.ts`: 성공 주소의 값을 결제 정보·없음·불일치로 나누고, 새로고침 뒤에도 남길 두 표시(`accepted`·`mismatch`, 각각 boolean)를 주문 ID와 함께 `history.state`에 적고 읽는다. `paymentKey`는 넣지 않는다.
 - `DonationReturn`은 주소를 지우면서 불일치 표시를 남기고, 결제 정보는 처음 확인한 인증 세대·회원에게만 준다. 다른 회원이 요청하거나 성공 화면을 떠나면 버리고, 승인 결과가 확인되면 화면이 버린다.
 - `orderMarkStore.ts`(FE-D220): 같은 표시를 `sessionStorage` `yhs.donation.orderMarks`에 `{ 주문 ID: { memberId, accepted, mismatch } }`로 둔다. 저장할 때 넘긴 표시만 바꾸고, 화면(`useOrderMarks`)은 두 곳의 표시를 각각 합쳐 읽는다(FE-D221). 회원이 정해질 때마다 `DonationMarkOwner`(`AppProviders`)가 이전 회원의 표시를 지운다. Google 로그인은 `/app`으로 돌아와 결과 화면을 거치지 않을 수 있어 앱 전체에 둔다. 읽기·쓰기 실패나 깨진 값은 표시가 없는 것으로 본다.
-- `confirmSession.ts`: React 밖의 상태 기계다. 구독하면 승인(값이 있을 때)이나 조회를 시작하고, 구독이 끝나면 예약한 조회와 늦은 응답을 버린다. 승인과 조회를 합쳐 요청은 한 번에 하나다.
+- `confirmSession.ts`: React 밖의 상태 기계다. 구독하면 승인(값이 있을 때)이나 조회를 시작하고, 구독이 끝나면 예약한 조회와 늦은 응답을 버린다. 승인과 조회를 합쳐 요청은 한 번에 하나다. 클라이언트 키가 없으면(`canConfirm` 거짓) 받은 값을 바로 버리고 조회로 시작한다([FE-D222](decisions.md#1-확정-결정)).
 - 승인 실패(`classifyConfirmFailure`): 금액·`paymentKey` 불일치와 입력 형식 400은 불일치, 거절·승인 불가 409는 조회, 401(인증 갱신 최종 실패)은 자동 조회 없이 "다시 확인", 나머지는 결과 불명으로 조회한다.
 - 조회 실패(`classifyCheckFailure`): 네트워크·타임아웃·5xx만 자동 조회를 계속한다. 형식이 틀린 응답이나 그 밖의 4xx는 처리 중을 유지한 채 자동 조회를 끝낸다.
 - 자동 조회 3분은 처리 중을 처음 확인한 시각부터 벽시계로 잰다. 새로고침하면 새로 잰다. 숨은 동안에는 3분이 지나도 끝내지 않고, 돌아올 때 한 번 조회한 뒤 끝낸다.
