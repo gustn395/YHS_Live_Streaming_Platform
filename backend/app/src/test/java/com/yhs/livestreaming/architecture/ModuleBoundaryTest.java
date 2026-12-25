@@ -19,6 +19,7 @@ import com.tngtech.archunit.lang.ArchRule;
 import com.yhs.livestreaming.architecture.fixture.AllowedMemberConsumer;
 import com.yhs.livestreaming.architecture.fixture.AllowedBroadcastConsumer;
 import com.yhs.livestreaming.architecture.fixture.AllowedChatConsumer;
+import com.yhs.livestreaming.architecture.fixture.AllowedDonationConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenBroadcastConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenChatConsumer;
 import com.yhs.livestreaming.architecture.fixture.ForbiddenCommentConsumer;
@@ -48,7 +49,11 @@ import com.yhs.livestreaming.comment.in.archfixture.CommentReadingEntry;
 import com.yhs.livestreaming.comment.in.archfixture.OutAccessingEntry;
 import com.yhs.livestreaming.comment.in.dto.CommentResponse;
 import com.yhs.livestreaming.comment.out.CommentRepositoryAdapter;
+import com.yhs.livestreaming.donation.app.api.DonationCompletedConsumer;
+import com.yhs.livestreaming.donation.app.api.archfixture.LeakyDonationContract;
+import com.yhs.livestreaming.donation.app.archfixture.ChatReferencingDonation;
 import com.yhs.livestreaming.donation.domain.DonationOrder;
+import com.yhs.livestreaming.donation.domain.DonationOrderStatus;
 import com.yhs.livestreaming.member.app.limit.RequestRateLimiter;
 import com.yhs.livestreaming.member.app.profile.MemberStatusLockStore;
 import com.yhs.livestreaming.member.in.archfixture.RateLimiterUsingEntry;
@@ -144,12 +149,24 @@ class ModuleBoundaryTest {
                     .and(not(resideInAPackage(BASE + ".comment.app.api.."))))
             .as("comment 밖의 코드는 comment.app.api 패키지만 참조한다(G-D015)");
 
-    /** donation 밖의 코드는 공개 패키지만 참조한다(G-D015, DN-W03). 지금은 이벤트 페이로드 계약만 있고 참조하는 모듈은 없다. */
+    /** donation 밖의 코드는 공개 패키지만 참조한다(G-D015, DN-W03). 소비 포트는 Chat이 구현한다(CH-W13). */
     static final ArchRule ONLY_DONATION_PUBLIC_API = noClasses()
             .that().resideOutsideOfPackage(BASE + ".donation..")
             .should().dependOnClassesThat(resideInAPackage(BASE + ".donation..")
                     .and(not(resideInAPackage(BASE + ".donation.app.api.."))))
             .as("donation 밖의 코드는 donation.app.api 패키지만 참조한다(G-D015)");
+
+    static final ArchRule DONATION_PUBLIC_API_IS_SELF_CONTAINED = noClasses()
+            .that().resideInAPackage(BASE + ".donation.app.api..")
+            .should().dependOnClassesThat(resideInAPackage(BASE + "..")
+                    .and(not(resideInAPackage(BASE + ".donation.app.api.."))))
+            .as("donation.app.api는 donation 내부·다른 모듈 타입을 드러내지 않는다(G-D015, DN-D013)");
+
+    /** 알림 방향은 Chat이 donation의 소비 포트를 구현하는 쪽뿐이다. chat의 공개 계약도 참조하지 않는다. */
+    static final ArchRule DONATION_DOES_NOT_USE_CHAT = noClasses()
+            .that().resideInAPackage(BASE + ".donation..")
+            .should().dependOnClassesThat().resideInAPackage(BASE + ".chat..")
+            .as("donation은 chat을 참조하지 않는다(DN-D013)");
 
     /** G-D025 (1): 계층 의존 방향. 다른 모듈 참조는 공개 API 규칙이 따로 막는다. */
     static final ArchRule IN_DOES_NOT_USE_OUT = noClasses()
@@ -423,6 +440,29 @@ class ModuleBoundaryTest {
 
         assertThatThrownBy(() -> ONLY_DONATION_PUBLIC_API.check(donation)).isInstanceOf(AssertionError.class)
                 .hasMessageContaining(ForbiddenDonationConsumer.class.getName());
+        JavaClasses allowed = new ClassFileImporter()
+                .importClasses(AllowedDonationConsumer.class, DonationCompletedConsumer.class);
+        assertThatCode(() -> ONLY_DONATION_PUBLIC_API.check(allowed)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void donationPublicApiExposesNoInternalTypesAndDonationDoesNotUseChat() { // DN-T029(DN-W06)
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(DonationCompletedConsumer.class)).isTrue();
+        DONATION_PUBLIC_API_IS_SELF_CONTAINED.check(PRODUCTION);
+        DONATION_DOES_NOT_USE_CHAT.check(PRODUCTION);
+    }
+
+    @Test
+    void rulesCatchALeakyDonationContractAndAReferenceToChat() {
+        JavaClasses leaky = new ClassFileImporter()
+                .importClasses(LeakyDonationContract.class, DonationOrderStatus.class);
+        JavaClasses chat = new ClassFileImporter()
+                .importClasses(ChatReferencingDonation.class, PublicChatContract.class);
+
+        assertThatThrownBy(() -> DONATION_PUBLIC_API_IS_SELF_CONTAINED.check(leaky)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(LeakyDonationContract.class.getName());
+        assertThatThrownBy(() -> DONATION_DOES_NOT_USE_CHAT.check(chat)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(ChatReferencingDonation.class.getName());
     }
 
     @Test
