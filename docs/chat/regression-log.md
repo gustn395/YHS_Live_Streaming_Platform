@@ -233,6 +233,11 @@ CH-W02(CH-BE-01)부터 기능 테스트를 실행한다. 실행하지 않은 CH-
 | 2026-12-25 23:06~23:07 | (#257 CH-W13, 자체 리뷰 반영 뒤) `./gradlew :app:test --rerun --tests 'com.yhs.livestreaming.chat.ChatDonation*' --tests '…ChatHistoryApi*' --tests '…ChatMessageDelete*' --tests '*ModuleBoundaryTest' --tests '*OpenApi*'` | 통과: app 131. 실패·건너뜀 0 | 후원자 ID 검사(수정 전 2건 실패 확인), 동시 전달의 대기 2건 확인, 후원이 섞인 양방향 커서(CH-T055 (4)) 추가 |
 | 2026-12-25 23:38~23:59 | (#257 CH-W13, Commit 직전) `./gradlew :app:build` | 성공(21분 10초). app 150개 클래스 1,557건, 실패·건너뜀 0. 42 tasks(2 실행·40 up-to-date) | 뒤에는 이 기록만 추가. clean·전체 build와 로컬 E2E는 미실행 |
 | 2026-12-26 00:04~00:07 | (#257 CH-W13, #254를 병합한 main bd62d32와 합친 사본) `:app:test --tests '*OpenApi*' --tests '*ModuleBoundaryTest' --tests '*ChatDonationIntegrationTest' --tests '*ChatHistoryApiIntegrationTest' --tests '*PublicDonationApiIntegrationTest' --tests '*DonationSummaryLimitIntegrationTest' --tests '*LiveStreamingApplicationTests'`. OpenAPI 스냅샷에서 FE 타입을 다시 생성해 비교 | 성공(3분 7초). app 17개 클래스 172건, 실패·건너뜀 0. FE 타입 일치 | 충돌은 donation 문서 3개뿐이고 코드는 자동으로 합쳐졌다. 합친 코드의 `:app:build`와 FE 테스트·타입 검사는 미실행(CI에서 확인) |
+| 2026-12-26 00:46 | (#257 CH-W13, CodeRabbit 리뷰 대응) 구현 전 실패 확인(RED): `:modules:chat:test --tests '*ChatDonationServiceTest'` | 의도한 실패. 24건 중 3건(저장·커밋 실패와 잠금 초과의 로그 없음) | 구현 뒤 통과 |
+| 2026-12-26 00:51~00:56 | (#257 CH-W13, CodeRabbit 리뷰 대응) `:modules:chat:test :app:test --tests '*ChatDonation*'` | 성공(4분 35초). chat 57개 클래스 649건, app 10건, 실패·건너뜀 0 | CH-T056. `:app:build`는 미실행 |
+| 2026-12-26 01:03 | (#257 CH-W13, CH-D077) 구현 전 실패 확인(RED): `:app:test --tests '*ChatDonationIntegrationTest' --tests '*ChatOpenApi*' --tests '*ChatHistoryApi*'` | 의도한 실패. 43건 중 4건(`senderId`에 회원 ID가 나감, 명세가 null을 허용하지 않음) | 구현 뒤 통과 |
+| 2026-12-26 01:15~01:27 | (#257 CH-W13, CodeRabbit 리뷰 대응 뒤) `:modules:chat:test :app:test --tests '*chat*' --tests '*OpenApi*' --tests '*ModuleBoundaryTest'` | 성공(12분 35초). chat 57개 클래스 649건, app 65개 클래스 461건, 실패·건너뜀 0 | CH-T055·CH-T056·CH-T058. #256 병합과 마이그레이션 번호 변경 전 코드 |
+| 2026-12-26 01:29~01:53 | (#257 CH-W13, Commit 직전. CodeRabbit 리뷰 대응 코드와 #256을 병합한 main 709ffe5를 합친 사본, 마이그레이션 `V20261227_2`) `:modules:chat:test :app:build` | 성공(23분 31초). chat 57개 클래스 649건, app 154개 클래스 1,645건, 실패·건너뜀 0, war 생성 | 이 뒤 바뀐 파일은 문서뿐이다. 로컬 E2E는 미실행 |
 
 ## 2. 부하 측정 결과 (CH-T034, Issue #186)
 

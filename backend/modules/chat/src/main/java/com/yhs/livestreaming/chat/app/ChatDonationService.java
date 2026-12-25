@@ -66,7 +66,14 @@ public class ChatDonationService implements DonationCompletedConsumer {
                     event.eventId(), event.donationId(), event.broadcastId(), invalid.reason());
             throw invalid;
         }
-        Outcome outcome = transaction.execute(status -> save(event, content));
+        Outcome outcome;
+        try {
+            outcome = transaction.execute(status -> save(event, content));
+        } catch (RuntimeException failure) { // 예외 메시지·스택에 본문이 섞일 수 있어 종류만 남긴다
+            log.warn("donation message not stored: eventId={}, donationId={}, broadcastId={}, type={}", event.eventId(),
+                    event.donationId(), event.broadcastId(), failure.getClass().getName());
+            throw failure;
+        }
         if (outcome.saved() != null) {
             propagator.propagate(outcome.saved());
         }

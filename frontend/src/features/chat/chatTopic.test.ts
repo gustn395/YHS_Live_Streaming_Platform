@@ -20,7 +20,7 @@ describe('parseTopicEvent', () => {
   });
 
   it('본문 없는 후원 메시지를 읽고, 금액이 잘못되면 그 메시지만 버린다(FE-T127)', () => {
-    const donation = { ...DATA, messageType: 'DONATION', content: null, donationAmount: 5000 };
+    const donation = { ...DATA, senderId: null, messageType: 'DONATION', content: null, donationAmount: 5000 };
     expect(parseTopicEvent(body({ type: 'CHAT_MESSAGE', data: donation }), 10)).toEqual({ type: 'CHAT_MESSAGE', message: donation });
     expect(parseTopicEvent(body({ type: 'CHAT_MESSAGE', data: { ...donation, donationAmount: -1 } }), 10)).toBeNull();
   });

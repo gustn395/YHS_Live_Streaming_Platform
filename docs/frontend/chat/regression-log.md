@@ -249,3 +249,10 @@ GitHub 공개 API로 조회한 push 실행 결과다. Full E2E 23건의 첫 main
 | 전체 Vitest(2회차, 22:51~22:53) | 같은 명령을 단독으로 실행 | 136파일 2899건 통과. FE-T127 |
 | 자체 리뷰 반영 뒤(23:03~23:05) | `npx eslint .`, `npx tsc -b --noEmit`, `npm run build`, `npx vitest run` | 0 / 0 / 0 / 136파일 2900건 통과. `endLiveSession` 수정은 새 테스트의 실패(1건)를 먼저 확인 |
 | 미실행 | — | 로컬 E2E, GitHub CI(PR 이후) |
+| CodeRabbit 리뷰 대응, 구현 전(2026-12-26 00:46) | `npx vitest run src/features/chat/chatLog.test.ts src/features/chat/useChatLog.test.ts` | 의도한 실패 8건(커서가 옛 값이나 null에 머묾), 90건 통과. FE-T128 |
+| CodeRabbit 리뷰 대응, 구현 뒤(00:50~00:51) | `npx vitest run`, `npx tsc -b --noEmit`, `npx eslint .`, `npm run build` | Vitest 2907건 통과, **1건 실패**: `src/test/eslintBoundaries.test.ts`의 `shared → features`(6,320ms, 기본 시간 제한 5초). 바꾸지 않은 파일이고 단독 38건은 통과. 나머지 명령은 모두 종료 코드 0 |
+| 전체 Vitest 재실행(00:56~00:57) | `npx vitest run` | 136파일 2908건 통과 |
+| [CH-D077](../../chat/decisions.md#1-확정-결정) 반영, 구현 전(01:02) | `npx vitest run src/features/chat` | 의도한 실패 2건(회원 ID가 null인 DONATION을 거부, 회원 ID가 있는 DONATION을 받음), 385건 통과 |
+| CH-D077 반영 뒤(01:13~01:15) | `npx vitest run`, `npm run build` | 136파일 2911건 통과, build 종료 코드 0 |
+| 자체 리뷰 뒤 재연결 테스트 1건 추가(01:18) | `npx vitest run src/features/chat`, `npx tsc -b --noEmit`, `npx eslint src/features/chat` | 388건 통과, 0 / 0. FE-T128 |
+| 최종 코드(01:53~01:56) | `npx vitest run`, `npx tsc -b --noEmit`, `npx eslint .`, `npm run build` | 136파일 2912건 통과, 나머지는 모두 종료 코드 0. 로컬 E2E는 미실행 |

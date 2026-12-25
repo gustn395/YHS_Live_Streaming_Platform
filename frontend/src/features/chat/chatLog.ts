@@ -13,6 +13,11 @@ export interface ChatLog {
   loaded: boolean;
   /** 최신 페이지·복구 조회로 받은 가장 새로운 messageId. 다음 최신 페이지가 이어지는지 판단한다(FE-D148 (6)). */
   historyNewest: number | null;
+  /**
+   * 복구를 마친 연결이 끝날 때까지 본 가장 큰 messageId. 실시간 전달은 빠질 수 있어 여기까지 이어졌다는 뜻이 아니다. 마지막 페이지가 여기에
+   * 닿으면 보던 기록을 내리지 않는다(FE-D224).
+   */
+  receivedUpTo: number | null;
   /** 실시간으로 받은 새 메시지 수. ID가 뒤바뀌어 도착해도 새 메시지가 왔음을 알 수 있다. */
   liveCount: number;
   /** `messages` 중 현재(끊겼으면 마지막) 연결에서 실시간으로 받은 것의 ID(기록으로도 받았을 수 있다). 기록을 내릴 때 남길 메시지를 고른다(FE-D148 (6)). */
@@ -28,6 +33,7 @@ export const EMPTY_CHAT_LOG: ChatLog = {
   cursor: null,
   loaded: false,
   historyNewest: null,
+  receivedUpTo: null,
   liveCount: 0,
   liveIds: new Set(),
   deletedIds: new Set(),
@@ -87,7 +93,8 @@ export function removeMessage(log: ChatLog, messageId: number): ChatLog {
 
 /**
  * 최신 페이지를 합친다. 더 오래된 기록이 남아 있는데(nextCursor = 페이지의 가장 오래된 ID) 그 페이지가 먼저 받은 기록에 닿지 않으면
- * 이어짐을 보장할 수 없으므로, 먼저 받은 기록을 내리고 커서를 새 페이지로 바꾼다. ID 간격은 보지 않는다(FE-D148 (6)).
+ * 이어짐을 보장할 수 없으므로, 먼저 받은 기록을 내리고 커서를 새 페이지로 바꾼다. ID 간격은 보지 않는다(FE-D148 (6)). 실시간으로 받은 위치에만
+ * 닿으면 기록은 두고 커서만 바꿔, 그 사이 놓친 메시지를 이전 기록으로 다시 조회할 수 있게 한다(FE-D224).
  * 커서와 이어짐은 삭제 ID로 거르기 전 응답으로 정한다(FE-D160 (5)).
  */
 export function mergeLatestPage(log: ChatLog, page: ChatHistoryPage): ChatLog {
@@ -98,6 +105,9 @@ export function mergeLatestPage(log: ChatLog, page: ChatHistoryPage): ChatLog {
     return { ...log, messages: union(log, log.messages, page.items), cursor: page.nextCursor, loaded: true, historyNewest, maxSeen };
   }
   if (page.nextCursor <= before) return { ...log, messages: union(log, log.messages, page.items), historyNewest, maxSeen };
+  if (page.nextCursor <= (log.receivedUpTo ?? 0)) {
+    return { ...log, messages: union(log, log.messages, page.items), cursor: page.nextCursor, historyNewest, maxSeen };
+  }
   // 늦게 전파된 실시간 메시지는 ID가 before보다 작을 수 있어 ID 범위로 고르지 않는다. 커서는 새 페이지 값이라 그 사이 기록도 이어서 조회한다
   // 새 페이지보다 새로운 메시지(전송 결과 확인으로 넣은 것)도 남긴다. 새 커서로는 다시 조회되지 않는다
   const pageNewest = maxId(page.items);
@@ -110,10 +120,9 @@ export function startLiveSession(log: ChatLog): ChatLog {
   return log.liveIds.size === 0 ? log : { ...log, liveIds: new Set() };
 }
 
-/** 복구를 마친 연결이 끝났다. 그때까지 받은 메시지는 기록과 이어져 있으므로 다음 최신 페이지를 여기에 이어 본다(FE-D148 (6)). 표시하지
- * 않는 후원 메시지도 받은 것이므로 목록이 아니라 maxSeen으로 정한다. */
+/** 복구를 마친 연결이 끝났다. 어디까지 받았는지만 남기고, 조회로 확인한 위치(historyNewest)는 올리지 않는다(FE-D224). */
 export function endLiveSession(log: ChatLog): ChatLog {
-  return log.maxSeen === null ? log : { ...log, historyNewest: Math.max(log.maxSeen, log.historyNewest ?? 0) };
+  return { ...log, receivedUpTo: log.maxSeen };
 }
 
 /**

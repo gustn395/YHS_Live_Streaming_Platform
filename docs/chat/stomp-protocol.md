@@ -86,7 +86,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 
 | type | data | 구현 Issue |
 | --- | --- | --- |
-| `CHAT_MESSAGE` | messageId·broadcastId·senderId·senderNickname·messageType(`TEXT`·`DONATION`)·content·donationAmount·createdAt(원문 4.4, 기록 조회 항목과 같음 [CH-D012](decisions.md#1-확정-결정) (4)). `donationAmount`는 TEXT면 null이고 `content`는 메시지 없는 후원이면 null이다([CH-D072](decisions.md#1-확정-결정)) | CH-BE-04, 후원 CH-BE-12 |
+| `CHAT_MESSAGE` | messageId·broadcastId·senderId·senderNickname·messageType(`TEXT`·`DONATION`)·content·donationAmount·createdAt(원문 4.4, 기록 조회 항목과 같음 [CH-D012](decisions.md#1-확정-결정) (4)). `donationAmount`는 TEXT면 null이고 `content`는 메시지 없는 후원이면 null이다([CH-D072](decisions.md#1-확정-결정)). DONATION의 `senderId`는 생략하지 않고 항상 null로 보낸다([CH-D077](decisions.md#1-확정-결정)) | CH-BE-04, 후원 CH-BE-12 |
 | `MESSAGE_DELETED` | broadcastId·messageId(원문 4.5의 `type` 밖 필드) | CH-BE-07 |
 | `BROADCAST_STATUS_CHANGED` | broadcastId·status(`LIVE`·`INTERRUPTED`·`ENDED`)·occurredAt([CH-D028](decisions.md#1-확정-결정)) | CH-BE-06 |
 | `BROADCAST_DELETED` | broadcastId·occurredAt([CH-D030](decisions.md#1-확정-결정)) | CH-BE-06 |
@@ -97,7 +97,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 방송 상태·삭제 알림의 계약:
 
 - 순서: 서버는 전파 순서를 보장하지 않는다. 클라이언트는 이미 반영한 것보다 `occurredAt`이 오래된 상태 알림을 무시한다. `occurredAt`은 순서 판정의 보조 정보이고 커밋 순서·단조 증가를 보장하지 않으며, 최종 상태 기준은 서버의 현재 상태다([CH-D029](decisions.md#1-확정-결정)). 이 저장소의 화면은 알림 값을 반영하지 않고 REST 재조회 신호로만 쓰므로 순서·동일 시각을 판정하지 않는다([FE-D162](../frontend/chat/decisions.md#1-확정-결정)).
-- 삭제: `BROADCAST_DELETED`는 최종이다. 반영한 뒤 도착한 `BROADCAST_STATUS_CHANGED`는 `occurredAt`과 관계없이 무시한다. 서버는 연결·구독을 끊지 않는다([CH-D030](decisions.md#1-확정-결정)).
+- 삭제: `BROADCAST_DELETED`는 최종이다. 반영한 뒤 도착한 `BROADCAST_STATUS_CHANGED`는 `occurredAt`과 관계없이 무시한다. 서버는 연결·구독을 끊지 않는다([CH-D030](decisions.md#1-확정-결정)). 삭제 전에 처리를 시작한 `CHAT_MESSAGE`가 이 알림 뒤에 올 수 있고 그 시간의 한도는 없다([CH-D078](decisions.md#1-확정-결정)).
 - 전달: 유실될 수 있고 재전송하지 않는다. 종료 뒤의 삭제 알림이 유실되면 새로고침이나 이후 상세 조회 전까지 화면에 반영되지 않을 수 있다([CH-D032](decisions.md#1-확정-결정)).
 
 메시지 삭제 알림(`MESSAGE_DELETED`)의 계약:

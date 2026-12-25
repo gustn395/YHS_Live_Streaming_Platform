@@ -16,7 +16,7 @@ const ITEM = {
   donationAmount: null,
   createdAt: '2026-11-17T01:00:00Z',
 };
-const DONATION = { ...ITEM, messageId: 1002, messageType: 'DONATION', content: null, donationAmount: 5000 };
+const DONATION = { ...ITEM, messageId: 1002, senderId: null, messageType: 'DONATION', content: null, donationAmount: 5000 };
 const CHATS = '*/api/v1/broadcasts/10/chats';
 
 async function failureOf(promise: Promise<unknown>) {
@@ -104,6 +104,9 @@ describe('fetchChatHistory', () => {
 
   it.each<[string, Record<string, unknown>]>([
     ['본문이 null인 TEXT', { ...ITEM, content: null }],
+    ['회원 ID가 null인 TEXT', { ...ITEM, senderId: null }],
+    ['회원 ID가 있는 DONATION', { ...DONATION, senderId: 3 }],
+    ['회원 ID 필드가 없는 DONATION', { ...DONATION, senderId: undefined }],
     ['금액이 있는 TEXT', { ...ITEM, donationAmount: 5000 }],
     ['금액이 없는 DONATION', { ...DONATION, donationAmount: null }],
     ['금액이 0인 DONATION', { ...DONATION, donationAmount: 0 }],

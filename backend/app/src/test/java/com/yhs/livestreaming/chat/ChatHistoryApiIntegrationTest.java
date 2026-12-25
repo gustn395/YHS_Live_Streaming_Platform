@@ -393,6 +393,8 @@ class ChatHistoryApiIntegrationTest {
 
         assertThat(JsonPath.<List<String>>read(okBody(broadcast, ""), "$.items[*].senderNickname"))
                 .containsExactly("후원자", "후원자", "방송자", "후원자", "후원자", "방송자");
+        assertThat(JsonPath.<List<Number>>read(okBody(broadcast, ""), "$.items[*].senderId"))
+                .containsExactly(null, null, (int) owner, null, null, (int) owner); // CH-D077
     }
 
     @Test

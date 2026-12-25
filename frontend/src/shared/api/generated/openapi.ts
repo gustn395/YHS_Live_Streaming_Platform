@@ -1061,10 +1061,10 @@ export interface components {
             messageType: "TEXT" | "DONATION";
             /**
              * Format: int64
-             * @description 작성자 회원 ID
+             * @description 작성자 회원 ID. 후원 메시지는 공개하지 않아 null이다
              * @example 3
              */
-            senderId: number;
+            senderId: number | null;
             /**
              * @description 작성자 닉네임(조회 시점의 현재 닉네임, CH-D009)
              * @example 시청자01

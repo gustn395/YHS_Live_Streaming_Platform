@@ -54,7 +54,7 @@
 | DELETE | `/api/v1/broadcasts/{id}/chats/{messageId}` | 작성자·방송 소유자, Access 쿠키 + CSRF | 확정(CH-BE-07): 성공 204(본문 없음). 반복·동시 삭제 [CH-D034](decisions.md#1-확정-결정), 판정 순서·404·403 [CH-D035](decisions.md#1-확정-결정), 유형 범위 [CH-D036](decisions.md#1-확정-결정), 삭제 알림 [CH-D037](decisions.md#1-확정-결정)·[CH-D038](decisions.md#1-확정-결정), 삭제자 미기록 [CH-D039](decisions.md#1-확정-결정) |
 | GET | `/api/v1/broadcasts/{id}/chats/connections` | 공개 | 확정(CH-BE-09, 원안에 없는 추가 경로): 집계 단위 [CH-D044](decisions.md#1-확정-결정), 응답·상태별 값·방송 삭제 [CH-D047](decisions.md#1-확정-결정), 집계 불가 [CH-D048](decisions.md#1-확정-결정) |
 
-기록 조회 항목의 후원 필드는 [CH-D072](decisions.md#1-확정-결정), 후원 메시지의 삭제 권한은 [CH-D076](decisions.md#1-확정-결정)(CH-BE-12)이다.
+기록 조회 항목의 후원 필드는 [CH-D072](decisions.md#1-확정-결정), 후원자 회원 ID 비공개는 [CH-D077](decisions.md#1-확정-결정), 후원 메시지의 삭제 권한은 [CH-D076](decisions.md#1-확정-결정)(CH-BE-12)이다.
 
 ### 1.5 WebSocket/STOMP
 
@@ -73,7 +73,7 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 | 항목 | 설계 | 근거 |
 | --- | --- | --- |
 | 데이터 | `chat_messages`에 후원 ID·금액 컬럼, 유형별 CHECK | [CH-D071](decisions.md#1-확정-결정) |
-| 응답·전파 | 기록 조회와 `CHAT_MESSAGE`가 같은 필드를 쓴다 | [CH-D072](decisions.md#1-확정-결정) |
+| 응답·전파 | 기록 조회와 `CHAT_MESSAGE`가 같은 필드를 쓴다. 후원자의 회원 ID는 null로 보낸다 | [CH-D072](decisions.md#1-확정-결정), [CH-D077](decisions.md#1-확정-결정) |
 | 방송 상태 | 삭제되지 않은 방송이면 저장 | [CH-D073](decisions.md#1-확정-결정) |
 | 처리 순서·멱등·만료 | 잠금 → 후원 ID 조회 → 시각 읽기 → 만료 판정 → 방송 확인 → 저장 → 커밋 뒤 전파 | [CH-D074](decisions.md#1-확정-결정) |
 | 실패 | 예외로 알리고 재시도는 Outbox에 맡긴다 | [CH-D075](decisions.md#1-확정-결정) |
@@ -82,8 +82,8 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 
 - 순서: **새 Frontend를 먼저(또는 함께) 배포하고 그다음 Backend를 배포한다.** 새 Frontend는 `donationAmount`가 없는 이전 Backend의 TEXT 응답도 null로 읽는다.
   이전 Frontend는 DONATION을 형식 오류로 보므로, Backend를 먼저 배포하면 후원 메시지가 섞인 기록 페이지 전체가 조회 실패로 보인다(실시간 메시지는 그 한 건만 버린다). 배포 전에 열어 둔 화면도 새로고침할 때까지 같다.
-- 마이그레이션 적용 순서: 번호가 낮은 파일이 나중에 들어오면 이미 높은 번호를 적용한 DB에서 Flyway 검증이 실패해 기동하지 못한다(`out-of-order`를 켜지 않음). 병렬 작업의 번호는 #254 `V20261226_1`, 이 작업 `V20261226_2`, #256 `V20261227_1`이므로
-  **이 순서로 병합한다.** 순서가 바뀌면 아직 병합하지 않은 쪽이 번호를 main의 가장 큰 번호보다 크게 바꾼다. 이미 적용된 파일은 바꾸지 않는다.
+- 마이그레이션 적용 순서: 번호가 낮은 파일이 나중에 들어오면 이미 높은 번호를 적용한 DB에서 Flyway 검증이 실패해 기동하지 못한다(`out-of-order`를 켜지 않음). 먼저 병합된 #256이 `V20261227_1`이므로
+  이 작업은 `V20261227_2`다. 병합 전에 main에 더 큰 번호가 들어오면 이 파일의 번호를 그보다 크게 바꾼다. 이미 병합된 파일은 바꾸지 않는다.
 - 마이그레이션은 컬럼 추가와 제약 교체라서 이전 Backend의 TEXT 저장과 충돌하지 않는다.
 - 롤백: DONATION 행이 하나라도 저장된 뒤에 이전 Backend로 돌아가면, 이전 코드가 이 유형을 읽지 못해 그 행이 든 기록 조회와 그 메시지의 삭제가 서버 오류가 된다. 되돌리기보다 고친 버전을 다시 배포한다.
   꼭 되돌려야 하면 DONATION 행의 처리를 먼저 정해야 한다. 자동 롤백 기능과 되돌리는 마이그레이션은 만들지 않았다.
@@ -287,14 +287,14 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 - 권한: 유형별 `switch`에 `default`가 없어, 유형을 더하면 삭제 규칙을 정할 때까지 컴파일되지 않는다([CH-D036](decisions.md#1-확정-결정)).
 - 알림: `StompChatDeletionPublisher`가 `/topic/chat/{broadcastId}`에 `MESSAGE_DELETED`를 보낸다. 실패하면 broadcastId·messageId만 WARN으로 남긴다.
 
-**후원 메시지([CH-D071](decisions.md#1-확정-결정)~[CH-D076](decisions.md#1-확정-결정), CH-BE-12)**
+**후원 메시지([CH-D071](decisions.md#1-확정-결정)~[CH-D078](decisions.md#1-확정-결정), CH-BE-12)**
 
 - `ChatDonationService`가 donation의 `DonationCompletedConsumer`를 구현한다. 부르는 쪽은 donation의 Outbox 전달기뿐이다.
 - 트랜잭션은 `TransactionTemplate`으로 직접 시작하고, 커밋이 끝난 뒤에만 결과를 돌려준다. 이미 트랜잭션 안이면 `IllegalTransactionStateException`으로 거부한다.
   저장 잠금은 일반 전송과 같은 방송별 잠금이라 같은 방송의 메시지 저장과 차례로 처리된다. 전파는 커밋 뒤 트랜잭션 밖에서 한다.
 - 계약 위반은 저장소를 부르기 전에 `InvalidDonationEventException`으로 던진다. 사유: `DONATION_ID_NOT_POSITIVE`·`DONOR_ID_NOT_POSITIVE`·`AMOUNT_NOT_POSITIVE`·`OCCURRED_AT_MISSING`·`CONTENT_<본문 규칙 사유>`.
-- 로그: 계약 위반 ERROR, 거부 WARN(`EXPIRED`·`BROADCAST_NOT_FOUND`), 전파 실패 WARN. 본문·회원 ID·금액은 남기지 않는다. 계약 위반은 재전달 때마다 다시 남는다(간격은 Outbox 백오프).
-- 응답: `ChatHistoryItem`·`ChatMessageResponse`에 `donationAmount`가 있고 후원 ID는 내보내지 않는다. 기록 조회 쿼리는 바뀌지 않았다.
+- 로그: 계약 위반 ERROR, 거부 WARN(`EXPIRED`·`BROADCAST_NOT_FOUND`), 저장·커밋 실패 WARN(예외 클래스 이름만, 같은 예외를 그대로 다시 던진다), 전파 실패 WARN. 본문·예외 메시지·회원 ID·금액은 남기지 않는다. 계약 위반과 저장 실패는 재전달 때마다 다시 남는다(간격은 Outbox 백오프).
+- 응답: `ChatHistoryItem`·`ChatMessageResponse`에 `donationAmount`가 있고 후원 ID는 내보내지 않는다. DONATION의 `senderId`는 `ChatHistoryItem.of`가 null로 만든다. REST와 STOMP가 모두 이 경로를 쓰며, 닉네임 조회와 삭제 권한은 저장된 작성자를 쓴다([CH-D077](decisions.md#1-확정-결정)). 기록 조회 쿼리는 바뀌지 않았다.
 
 **기록 조회([CH-D011](decisions.md#1-확정-결정)~[CH-D014](decisions.md#1-확정-결정), CH-BE-02 ④ 설계 세부)**
 
@@ -457,7 +457,7 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 
 ### 5.1 확정 스키마
 
-원본은 [V20261213_1__chat_create_chat_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261213_1__chat_create_chat_messages.sql)과 [V20261226_2__chat_add_donation_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261226_2__chat_add_donation_messages.sql)이다.
+원본은 [V20261213_1__chat_create_chat_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261213_1__chat_create_chat_messages.sql)과 [V20261227_2__chat_add_donation_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261227_2__chat_add_donation_messages.sql)이다.
 
 | 컬럼 | 타입 | 제약 | 근거 |
 | --- | --- | --- | --- |

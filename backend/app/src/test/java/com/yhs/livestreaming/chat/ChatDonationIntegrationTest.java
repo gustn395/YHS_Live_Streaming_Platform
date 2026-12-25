@@ -173,9 +173,9 @@ class ChatDonationIntegrationTest {
         assertThat(outcome()).isEqualTo("SENT");
         assertThat(donation).containsOnlyKeys(FIELDS).containsEntry("messageType", "DONATION")
                 .containsEntry("donationAmount", 5000).containsEntry("senderNickname", "donor01")
-                .containsEntry("senderId", (int) donor);
+                .containsEntry("senderId", null);
         assertThat(text).containsOnlyKeys(FIELDS).containsEntry("messageType", "TEXT")
-                .containsEntry("donationAmount", null);
+                .containsEntry("donationAmount", null).containsEntry("senderId", (int) donor);
         assertThat(history(broadcast)).containsExactly(text, donation);
     }
 
@@ -189,6 +189,23 @@ class ChatDonationIntegrationTest {
         Map<String, Object> donation = data(assertChatMessage(viewer, broadcast, null));
         assertThat(donation).containsOnlyKeys(FIELDS).containsEntry("donationAmount", 5000);
         assertThat(history(broadcast)).containsExactly(donation);
+    }
+
+    @Test
+    void theDonorsMemberIdIsAnExplicitNullInBothChannelsWhileTheRowKeepsIt() throws Exception { // CH-D077
+        long broadcast = f.liveBroadcast();
+        long donor = f.member("donor01");
+        RawStompClient viewer = f.anonymousReady(broadcast);
+
+        donate(broadcast, donor, "응원");
+
+        Frame frame = assertChatMessage(viewer, broadcast, "응원");
+        HttpResponse<String> listed = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port
+                + "/api/v1/broadcasts/" + broadcast + "/chats")).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(frame.body()).contains("\"senderId\":null"); // 생략이 아니라 null로 직렬화된다
+        assertThat(listed.body()).contains("\"senderId\":null");
+        assertThat(jdbc.queryForObject("SELECT sender_id FROM chat_messages WHERE message_type = 'DONATION'",
+                Long.class)).isEqualTo(donor);
     }
 
     // ---- 방송 상태 (CH-D073) ----

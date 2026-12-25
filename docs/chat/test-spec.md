@@ -73,25 +73,26 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | CH-T053 | 접속자 수 집계 동시성과 최종 부하 회귀 | (1) 같은 구독의 등록과 해제가 경쟁한 뒤에도 집계가 브로커의 실제 등록과 같다(정상 순서, 쓰고 있는 구독 ID를 다시 쓴 뒤 먼저 등록된 구독이 남은 방송, 연결 종료 뒤 포함). (2) 거부·해제된 구독에 메시지가 가지 않고 등록된 구독에는 누락·중복이 없다. (3) 최종 코드에서 기준 부하가 [CH-D058](decisions.md#1-확정-결정)의 판정을 통과하고 CH-T052의 보호가 유지된다. (4) 해제·연결 종료와 경쟁하더라도 등록 여부 판정 시점에 실제 등록되지 않은 구독에는 RECEIPT를 보내지 않는다. 등록 확인 전 해제와 등록 확인 뒤 해제를 구분해 검증한다. 등록 여부 확인과 RECEIPT 발행 사이의 경쟁 및 실제 보장 범위는 [stomp-protocol.md](stomp-protocol.md)에 검증한 것만 명시한다. (5) 정상 DISCONNECT·비정상 종료와 경쟁해 늦게 처리된 SUBSCRIBE는 그 세션의 구독을 브로커 registry와 등록 기록 어디에도 남기지 않는다 | CH-BE-11 측정 | [CH-D066](decisions.md#1-확정-결정)(CH-U22 결정), [CH-D067](decisions.md#1-확정-결정), [CH-D061](decisions.md#1-확정-결정) | CH-W16 |
 | CH-T054 | ERROR 전송 뒤 종료 | (1) 앞 전송이 진행 중이어도 앞 프레임·버퍼의 프레임·ERROR 순으로 보낸 뒤 1002로 닫고, ERROR 뒤에는 아무 프레임도 보내지 않는다. (2) 앞 전송이나 ERROR 자체가 막히면 앞 전송 시작부터 10초에 4500 종료를 요청한다(종료 실행기에 여유가 있으면 바로 닫힌다). 중간 프레임의 완료나 새 ERROR로 늦어지지 않고, 이미 지났으면 바로 닫는다. ERROR를 마감 뒤에야 다 썼으면 1002가 아니라 4500으로 닫는다. (3) 완료·마감·전송 실패·버퍼 초과·클라이언트 단절이 경쟁해도 한 번만 닫고, 타이머와 대기 중인 종료 작업이 남지 않는다. (4) 막힌 종료가 타이머를 붙잡지 않고, 실행기가 가득 차도 예약은 연결당 하나이며 재시도가 끝난다. 재시도가 끝나도 연결은 닫힌다. (5) 거부 뒤의 새 요청(인가 검사 포함)과 대기열의 요청은 처리하지 않고, 연결이 끝날 때의 정리용 DISCONNECT는 처리한다. 다른 연결에는 영향이 없다 | Issue #238(RF-08 병합 뒤 CI 실패 분석) | [CH-D070](decisions.md#1-확정-결정), [CH-D016](decisions.md#1-확정-결정) (3), [CH-D064](decisions.md#1-확정-결정) (1) | CH-W17 |
 | CH-T055 | 후원 메시지의 저장 제약과 응답 계약 | (1) DB가 유형별 필수 값을 강제한다. TEXT는 `client_message_id`나 본문이 없거나 빈 본문이거나 후원 값이 있으면, DONATION은 후원 ID나 0보다 큰 금액이 없거나 `client_message_id`가 있으면 저장되지 않는다. 기존 TEXT 행과 멱등 제약은 그대로다. (2) 본문 없는 후원은 저장되고 REST와 STOMP 모두 `content`가 null이다. (3) 두 응답의 필드 구성이 같다. TEXT는 `donationAmount`가 null, DONATION은 금액이다. 후원 ID는 없다. (4) 후원 메시지가 섞여도 기록 조회의 커서·정렬·닉네임 일괄 조회가 그대로다 | C-09, 4.4 | [CH-D071](decisions.md#1-확정-결정), [CH-D072](decisions.md#1-확정-결정) | CH-W13 |
-| CH-T056 | 후원 메시지의 삭제 권한과 실패 처리 | (1) 후원자와 방송 소유자는 후원 메시지를 지우고 삭제 알림이 간다. 그 밖의 회원은 403이고 메시지가 그대로다. (2) 계약에 맞지 않는 이벤트와 잠금 대기 한도 초과는 저장하지 않고 예외로 알리며 Chat이 다시 시도하지 않는다. (3) 로그에 이벤트·후원 ID와 원인 종류가 있고 후원 메시지 본문은 없다 | C-06, C-09 | [CH-D075](decisions.md#1-확정-결정), [CH-D076](decisions.md#1-확정-결정) | CH-W13 |
-| CH-T057 | 표시 전 화면 호환(FE 추적) | [FE-T127](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-09 | [FE-D223](../frontend/chat/decisions.md#1-확정-결정) | CH-W13 |
+| CH-T056 | 후원 메시지의 삭제 권한과 실패 처리 | (1) 후원자와 방송 소유자는 후원 메시지를 지우고 삭제 알림이 간다. 그 밖의 회원은 403이고 메시지가 그대로다. (2) 계약에 맞지 않는 이벤트와 잠금 대기 한도 초과는 저장하지 않고 예외로 알리며 Chat이 다시 시도하지 않는다. (3) 로그에 이벤트·후원·방송 ID와 원인 종류가 있고 후원 메시지 본문과 예외 메시지는 없다. 저장·커밋 실패는 기록한 뒤 같은 예외를 그대로 던진다 | C-06, C-09 | [CH-D075](decisions.md#1-확정-결정), [CH-D076](decisions.md#1-확정-결정) | CH-W13 |
+| CH-T057 | 표시 전 화면 호환과 종료 뒤 놓친 메시지 조회(FE 추적) | [FE-T127](../frontend/chat/test-spec.md#1-요구사항과-합격-기준), [FE-T128](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) | C-09, C-10 | [FE-D223](../frontend/chat/decisions.md#1-확정-결정), [FE-D224](../frontend/chat/decisions.md#1-확정-결정) | CH-W13 |
+| CH-T058 | 후원 메시지의 회원 ID 비공개 | (1) DONATION의 `senderId`는 기록 조회와 `CHAT_MESSAGE`에서 생략 없이 null이고 TEXT의 `senderId`는 그대로다. (2) OpenAPI에서 `senderId`는 필수이면서 null을 허용한다. (3) 저장된 작성자는 후원자이고 닉네임·삭제 권한은 그대로다. (4) 화면은 회원 ID가 있거나 필드가 없는 DONATION, 회원 ID가 null인 TEXT를 형식 오류로 다룬다 | C-09 | [CH-D077](decisions.md#1-확정-결정) | CH-W13 |
 
 ## 2. 집계
 
-2026-12-25 CH-BE-12(Issue #257) 실행 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-26 CH-BE-12(Issue #257) 실행 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| CH-T 전체 | 57 (BE 합격 기준 49, FE 추적 8) |
-| 정책 확정(근거의 미결이 CH-BE-12까지 모두 결정됨) | 41 (CH-T001·CH-T002·CH-T003·CH-T005~CH-T017·CH-T019~CH-T029·CH-T033·CH-T034·CH-T038·CH-T046·CH-T047·CH-T048·CH-T049·CH-T050·CH-T051·CH-T052·CH-T030·CH-T031·CH-T055·CH-T056) |
-| 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음. CH-T034는 측정·기록 완료이며 찾은 결함은 CH-T052(검증 완료)·CH-T053) | 49 (CH-T001·CH-T002·CH-T003·CH-T004·CH-T005·CH-T006·CH-T007·CH-T008·CH-T009·CH-T010·CH-T011·CH-T012·CH-T013·CH-T014·CH-T015·CH-T016·CH-T017·CH-T018·CH-T019·CH-T020·CH-T021·CH-T022·CH-T023·CH-T024·CH-T025·CH-T026·CH-T027·CH-T028·CH-T029·CH-T032·CH-T033·CH-T034·CH-T035·CH-T036·CH-T037·CH-T038·CH-T046·CH-T047·CH-T048·CH-T049·CH-T050·CH-T051·CH-T052·CH-T054·CH-T030·CH-T031·CH-T055·CH-T056·CH-T057) |
+| CH-T 전체 | 58 (BE 합격 기준 50, FE 추적 8) |
+| 정책 확정(근거의 미결이 CH-BE-12까지 모두 결정됨) | 42 (CH-T001·CH-T002·CH-T003·CH-T005~CH-T017·CH-T019~CH-T029·CH-T033·CH-T034·CH-T038·CH-T046·CH-T047·CH-T048·CH-T049·CH-T050·CH-T051·CH-T052·CH-T030·CH-T031·CH-T055·CH-T056·CH-T058) |
+| 검증 완료(모든 담당 작업의 실행·통과 기록이 regression-log에 있음. CH-T034는 측정·기록 완료이며 찾은 결함은 CH-T052(검증 완료)·CH-T053) | 50 (CH-T001·CH-T002·CH-T003·CH-T004·CH-T005·CH-T006·CH-T007·CH-T008·CH-T009·CH-T010·CH-T011·CH-T012·CH-T013·CH-T014·CH-T015·CH-T016·CH-T017·CH-T018·CH-T019·CH-T020·CH-T021·CH-T022·CH-T023·CH-T024·CH-T025·CH-T026·CH-T027·CH-T028·CH-T029·CH-T032·CH-T033·CH-T034·CH-T035·CH-T036·CH-T037·CH-T038·CH-T046·CH-T047·CH-T048·CH-T049·CH-T050·CH-T051·CH-T052·CH-T054·CH-T030·CH-T031·CH-T055·CH-T056·CH-T057·CH-T058) |
 | 일부 담당 몫만 통과(최종 검증 작업 남음) | 0 (CH-T012는 CH-FE-05 호스트 Caddy·Android 실측으로 검증 완료, 2026-12-19. [CH-D068](decisions.md#1-확정-결정) (3)의 정리(기기 루트 CA 제거 포함) 완료) |
 | 미실행 | 8 |
 | 원문 기능 요구사항 C-01~C-12 | 12/12 추적 |
 | 원문 테스트 명세 CHAT-01~CHAT-22 | 22/22 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |
-| 연결한 FE-T | 8 (FE-T104~FE-T110, FE-T127) |
-| 후속 연동(Donation 선행, CH-D004) | CH-T030·CH-T031·CH-T045·CH-T055~CH-T057 |
+| 연결한 FE-T | 9 (FE-T104~FE-T110, FE-T127, FE-T128) |
+| 후속 연동(Donation 선행, CH-D004) | CH-T030·CH-T031·CH-T045·CH-T055~CH-T058 |
 
 ## 3. 테스트 클래스
 
@@ -145,5 +146,6 @@ CH-W05 몫(CH-T004·CH-T007·CH-T008·CH-T012~CH-T019·CH-T022·CH-T032·CH-T049
 | [CH-T030](#1-요구사항과-합격-기준) | `chat.app.ChatDonationServiceTest`(순서·상태·거부·전파 실패), `chat.app.ChatDonationPersistenceTest`(커밋이 끝나기 전에는 성공을 돌려주거나 전파하지 않음, 커밋 실패는 예외), app `chat.ChatDonationIntegrationTest`(실제 Outbox → 저장 → STOMP·REST, READY·INTERRUPTED·ENDED, 삭제된 방송) |
 | [CH-T031](#1-요구사항과-합격-기준) | `chat.app.ChatDonationServiceTest`(만료 경계·처리 기록), `chat.app.ChatDonationPersistenceTest`(동시 전달, 논리 삭제, 조회 직전 만료 삭제), app `chat.ChatDonationIntegrationTest#aFailedBroadcastKeepsTheMessageAndRedeliveryNeitherStoresNorPublishesAgain` |
 | [CH-T055](#1-요구사항과-합격-기준) | `chat.out.ChatMessageSchemaConstraintTest`, `chat.domain.ChatMessageTest`, `chat.app.ChatHistoryServiceTest`, app `chat.ChatDonationIntegrationTest`(두 응답의 필드 비교, 본문 없는 후원), `chat.ChatHistoryApiIntegrationTest`, `chat.ChatOpenApiIntegrationTest` |
-| [CH-T056](#1-요구사항과-합격-기준) | `chat.domain.ChatMessageTest#onlyDonorAndBroadcastOwnerCanDeleteDonation`, `chat.app.ChatDonationServiceTest`(계약 위반·잠금 초과·로그), app `chat.ChatDonationIntegrationTest#theDonorAndTheBroadcastOwnerCanDeleteButOthersCannot` |
-| [CH-T057](#1-요구사항과-합격-기준) | [FE-T127](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) |
+| [CH-T056](#1-요구사항과-합격-기준) | `chat.domain.ChatMessageTest#onlyDonorAndBroadcastOwnerCanDeleteDonation`, `chat.app.ChatDonationServiceTest`(계약 위반·잠금 초과·저장과 커밋 실패의 로그와 같은 예외), app `chat.ChatDonationIntegrationTest#theDonorAndTheBroadcastOwnerCanDeleteButOthersCannot` |
+| [CH-T057](#1-요구사항과-합격-기준) | [FE-T127](../frontend/chat/test-spec.md#1-요구사항과-합격-기준), [FE-T128](../frontend/chat/test-spec.md#1-요구사항과-합격-기준) |
+| [CH-T058](#1-요구사항과-합격-기준) | app `chat.ChatDonationIntegrationTest#theDonorsMemberIdIsAnExplicitNullInBothChannelsWhileTheRowKeepsIt`, `chat.ChatHistoryApiIntegrationTest`(섞인 페이지), `chat.ChatOpenApiIntegrationTest`, 삭제 권한은 [CH-T056](#1-요구사항과-합격-기준), 화면 `chatApi.test.ts`·`chatTopic.test.ts` |

@@ -98,7 +98,7 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
 아래 통신 계층은 2.2의 채팅 패널이 쓴다.
 
 - 기록 조회(`src/features/chat/chatApi.ts`): `fetchChatHistory(client, broadcastId, query?, signal?)`가 `GET /api/v1/broadcasts/{id}/chats`를
-  인증 범위 `none`으로 부른다(쿼리 `before`·`after`·`size`는 준 것만). 응답 파서는 `items` 배열, 항목마다 `messageId`·`senderId` 양의 정수, `broadcastId`가 요청 방송과 같음,
+  인증 범위 `none`으로 부른다(쿼리 `before`·`after`·`size`는 준 것만). 응답 파서는 `items` 배열, 항목마다 `messageId` 양의 정수, `senderId`는 TEXT면 양의 정수·DONATION이면 `null`([CH-D077](../../chat/decisions.md#1-확정-결정), 필드가 없으면 형식 오류), `broadcastId`가 요청 방송과 같음,
   `messageType` `TEXT`·`DONATION`, `senderNickname` 문자열, `content` 문자열(DONATION은 `null`도 가능), `donationAmount`는 DONATION이면 양의 정수·TEXT면 `null`(필드가 없어도 `null`로 읽음, [chat module](../../chat/module.md) 1.6), `createdAt` ISO-8601 UTC, `hasNext` boolean, `nextCursor`는 `hasNext`면 양의 정수·아니면 `null`인지 확인하고,
   어긋나면 공통 오류 `invalid-response`로 던진다. 항목 파서 `parseChatMessage`는 Topic 메시지와 같이 쓴다.
 - CSRF 토큰(`src/shared/api/apiClient.ts`, [FE-D140](../decisions.md#1-확정-결정)): `ApiClient.obtainCsrfToken(signal?)`가 상태 변경 요청과 같은 토큰 획득기(쿠키를 매번 다시 읽고,
@@ -124,14 +124,14 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
 
 - 화면 연결(`src/app/pages/BroadcastDetailPage.tsx`): 시청자 수와 방송 정보 사이에 `ChatPanel`을 둔다. 방송 ID가 바뀌면 상세 영역과 함께 새로 마운트되고, 상세 갱신·상태 변화에는
   연결을 유지하며(ENDED는 2.4), 404면 사라지면서 연결을 정리한다([FE-D147](decisions.md#1-확정-결정)).
-- 메시지 묶음(`chatLog.ts`, 순수 함수): `messages`(`messageId` 오름차순), `cursor`(다음 이전 기록 조회의 `before`, `null`이면 더 없음), `historyNewest`(최신 조회로 받은 가장 새로운 ID)를 둔다.
+- 메시지 묶음(`chatLog.ts`, 순수 함수): `messages`(`messageId` 오름차순), `cursor`(다음 이전 기록 조회의 `before`, `null`이면 더 없음), `historyNewest`(최신 조회로 받은 가장 새로운 ID), `receivedUpTo`(복구를 마친 연결이 끝날 때까지 본 가장 큰 ID)를 둔다.
   커서는 화면의 가장 오래된 메시지가 아니라 REST 응답에서 온다. 늦게 전파된 작은 ID가 맨 앞에 있어도 그 사이 기록을 건너뛰지 않는다.
   - 병합은 이미 있는 메시지를 우선한다. 최신 페이지의 `nextCursor`가 `historyNewest`보다 크면 이어짐을 보장할 수 없으므로 먼저 받은 기록을 내리고 커서를 새 페이지 값으로 바꾼다
-    ([FE-D148](decisions.md#1-확정-결정) (6)). 새 페이지보다 새로운 메시지(2.3의 확인 조회로 넣은 것)와 실시간으로 받은 메시지는 남긴다(실시간은 ID 크기와 관계없이, `liveIds`로 구분, 기록과 실시간 양쪽에서 받은 것 포함). 보관 제한으로 지운 메시지는 `liveIds`에서도 지운다.
+    ([FE-D148](decisions.md#1-확정-결정) (6)). 다만 `receivedUpTo`에는 닿으면 기록은 두고 커서만 바꾼다([FE-D224](decisions.md#1-확정-결정)). 새 페이지보다 새로운 메시지(2.3의 확인 조회로 넣은 것)와 실시간으로 받은 메시지는 남긴다(실시간은 ID 크기와 관계없이, `liveIds`로 구분, 기록과 실시간 양쪽에서 받은 것 포함). 보관 제한으로 지운 메시지는 `liveIds`에서도 지운다.
   - 이전 기록 응답은 요청 때의 커서가 지금 커서와 같을 때만 합친다(조회 중 보관 제한·교체로 커서가 바뀌면 버린다).
   - 보관 제한(`trimChatLog`, 500건)은 오래된 것부터 지우고 커서를 남은 가장 오래된 ID로 바꾼다([FE-D150](decisions.md#1-확정-결정)).
     단, 커서보다 오래된 실시간 메시지(늦은 전파)가 남았으면 기존 커서를 지킨다([FE-D150](decisions.md#1-확정-결정) (4)).
-- 후원 메시지([FE-D223](decisions.md#1-확정-결정)): 메시지를 합치는 `union`과 `addLiveMessage`가 DONATION을 목록에 넣지 않는다. 커서·`historyNewest`·`maxSeen`·복구 구간은 거르기 전 응답으로 정하고, 연결이 끝날 때의 `historyNewest`는 `maxSeen`을 쓴다(후원만 이어진 뒤 끝나도 먼저 받은 기록을 내리지 않게).
+- 후원 메시지([FE-D223](decisions.md#1-확정-결정)): 메시지를 합치는 `union`과 `addLiveMessage`가 DONATION을 목록에 넣지 않는다. 커서·`historyNewest`·`maxSeen`·복구 구간은 거르기 전 응답으로 정한다.
 - 조회 순서(`useChatLog.ts`): 연결 중이면 3초(`HISTORY_WAIT_MS`) 타이머만 둔다. `connected`가 되면 타이머와 진행 중이던 최신 조회를 취소하고 새로 조회한다(2.4). 조회를 시작하기 전에 연결이 실패하면 바로 조회한다.
   요청은 최신(복구 포함)·이전 기록마다 하나이고, 응답 때 그 요청의 `AbortController`가 아직 현재 요청인지 확인해 취소·교체된 요청의 늦은 응답과 실패를 버린다([FE-D148](decisions.md#1-확정-결정) (7)).
   `MESSAGE_DELETED`는 2.3의 삭제 처리로 넘긴다.
@@ -169,7 +169,7 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
   복구는 이전 기록 커서를 바꾸지 않고(재구성은 새 페이지 값), 이전 기록 조회는 커서와 맨 앞만 바꾼다. 구독 확인 전에 시작한 이전 기록 조회는 그 사이의 삭제를 모를 수 있어 같은 커서로 다시 시작한다.
 - `connected`(구독 확인)와 `synced`(그 연결의 복구가 끝나거나 멈춤)는 다르다. 입력 영역은 둘 다일 때만 보낸다.
 - 보내던 메시지(`useChatComposer.ts`, [FE-D166](decisions.md#1-확정-결정)): 끊기면 타이머와 확인 조회를 멈추고(`Flight.interrupted`), 복구·재구성·ENDED의 마지막 조회가 받은 페이지에서 찾는다. 복구가 실패하거나 재연결이 멈췄을 때만 따로 한 번 조회한다. 인증·방송 변경, 방송 삭제, 화면 이탈이면 입력 영역이 사라져 결과를 반영하지 않는다.
-- 방송 상태: 상태 알림과 권한 거부는 0~1초 안에 한 번의 `checkStatus()`로 합친다. 진행 중이던 상세 조회가 실패해도 후속 조회를 한 번 한다(`keepOnFailure`, [FE-D162](decisions.md#1-확정-결정)). `BROADCAST_DELETED`는 바로 `useBroadcastDetail`의 `confirmDeleted()`를 부른다. ENDED로 바뀌면 연결을 닫고 0~1초 뒤 최신 30건을 한 번 합치며, 처음부터 ENDED면 연결하지 않고 기록만 조회한다. 복구를 마친 연결이 끝나면 그때까지 받은 메시지를 기록과 이어진 것으로 보므로(`endLiveSession`) 보던 기록을 내리지 않는다([FE-D163](decisions.md#1-확정-결정)).
+- 방송 상태: 상태 알림과 권한 거부는 0~1초 안에 한 번의 `checkStatus()`로 합친다. 진행 중이던 상세 조회가 실패해도 후속 조회를 한 번 한다(`keepOnFailure`, [FE-D162](decisions.md#1-확정-결정)). `BROADCAST_DELETED`는 바로 `useBroadcastDetail`의 `confirmDeleted()`를 부른다. ENDED로 바뀌면 연결을 닫고 0~1초 뒤 최신 30건을 한 번 합치며, 처음부터 ENDED면 연결하지 않고 기록만 조회한다. 복구를 마친 연결이 끝나면 `endLiveSession`이 그때까지 본 위치(`receivedUpTo`)를 남긴다. 마지막 페이지가 거기에 닿으면 보던 기록을 내리지 않지만, 조회로 확인한 위치에 닿지 않으면 커서는 새 페이지부터 다시 시작한다([FE-D163](decisions.md#1-확정-결정), [FE-D224](decisions.md#1-확정-결정)).
 - 안내: 재연결 중·중단만 알리고 대기 시간과 횟수는 보이지 않는다([FE-D164](decisions.md#1-확정-결정) (5)).
 - 한계: CONNECTED 전에 실패한 시도의 라이브러리 내부 타이머는 최대 10초 남지만 이미 버린 연결에만 작용한다.
 

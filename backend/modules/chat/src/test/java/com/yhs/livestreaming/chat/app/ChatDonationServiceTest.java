@@ -42,6 +42,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
@@ -139,7 +140,7 @@ class ChatDonationServiceTest {
         assertThat(service.consume(event("응원합니다"))).isEqualTo(DonationDeliveryResult.CREATED);
 
         assertThat(events).containsExactly("begin", "lock", "find", "clock", "status", "append", "commit", "publish");
-        assertThat(published).containsExactly(new ChatHistoryItem(1001L, BROADCAST, DONOR, "후원자01",
+        assertThat(published).containsExactly(new ChatHistoryItem(1001L, BROADCAST, null, "후원자01",
                 MessageType.DONATION, "응원합니다", 5_000L, NOW));
     }
 
@@ -188,11 +189,30 @@ class ChatDonationServiceTest {
     }
 
     @Test
-    void storageFailureIsThrownWithoutPublishing() {
-        willThrow(new IllegalStateException("db down")).given(repository).append(any());
+    void storageFailureIsLoggedSafelyAndTheSameExceptionIsRethrown() { // CH-D075 (2)·(4)
+        RuntimeException failure = new IllegalStateException("Failing row contains (비밀본문)",
+                new IllegalArgumentException("원인의 비밀본문"));
+        willThrow(failure).given(repository).append(any());
 
-        assertThatThrownBy(() -> service.consume(event("응원"))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.consume(event("비밀본문"))).isSameAs(failure);
         assertThat(events).endsWith("rollback").doesNotContain("publish");
+        assertStorageFailureLogged("java.lang.IllegalStateException");
+    }
+
+    @Test
+    void commitFailureIsLoggedAndRethrownWithoutPublishing() {
+        RuntimeException failure = new IllegalStateException("commit failed for 비밀본문");
+        ChatDonationService failing = new ChatDonationService(repository, broadcasts, members, item -> events.add("publish"),
+                new ChatRetentionProperties(PERIOD), new RecordingTransactionManager(events) {
+                    @Override
+                    public void commit(TransactionStatus status) {
+                        throw failure;
+                    }
+                }, clock);
+
+        assertThatThrownBy(() -> failing.consume(event("비밀본문"))).isSameAs(failure);
+        assertThat(events).contains("append").doesNotContain("publish");
+        assertStorageFailureLogged("java.lang.IllegalStateException");
     }
 
     @Test
@@ -204,6 +224,7 @@ class ChatDonationServiceTest {
 
         assertThatThrownBy(() -> service.consume(event("응원"))).isInstanceOf(ChatMessageLockTimeoutException.class);
         assertThat(events).containsExactly("begin", "lock", "rollback");
+        assertStorageFailureLogged(ChatMessageLockTimeoutException.class.getName());
     }
 
     @Test
@@ -289,6 +310,14 @@ class ChatDonationServiceTest {
                 .satisfies(ex -> assertThat(ex.getMessage()).doesNotContain("비밀", "본문", "가가"));
         assertThat(events).isEmpty();
         assertLogged(Level.ERROR, reason);
+    }
+
+    private void assertStorageFailureLogged(String type) {
+        assertThat(logs.list).singleElement().satisfies(log -> {
+            assertThat(log.getLevel()).isEqualTo(Level.WARN);
+            assertThat(log.getFormattedMessage()).endsWith("eventId=" + EVENT + ", donationId=500, broadcastId=7, type=" + type);
+            assertThat(log.getThrowableProxy()).isNull();
+        });
     }
 
     private void assertLogged(Level level, String reason) {

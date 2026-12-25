@@ -12,7 +12,8 @@ export type ChatMessageType = 'TEXT' | 'DONATION';
 export interface ChatMessage {
   messageId: number;
   broadcastId: number;
-  senderId: number;
+  /** 작성자 회원 ID. 후원 메시지는 null이다(CH-D077). */
+  senderId: number | null;
   senderNickname: string;
   messageType: ChatMessageType;
   /** 사용자가 쓴 본문. 화면은 HTML로 해석하지 않는다. 메시지 없는 후원만 null이다(CH-D072). */
@@ -46,14 +47,14 @@ export function parseChatMessage(value: unknown, broadcastId: number): ChatMessa
   const { messageId, broadcastId: owner, senderId, senderNickname, messageType, content, donationAmount = null, createdAt } = value as Record<string, unknown>;
   if (!isPositiveId(messageId)) throw new Error('messageId 형식 오류');
   if (owner !== broadcastId) throw new Error('방송 ID 불일치');
-  if (!isPositiveId(senderId)) throw new Error('senderId 형식 오류');
   if (typeof senderNickname !== 'string') throw new Error('senderNickname 형식 오류');
   if (messageType !== 'TEXT' && messageType !== 'DONATION') throw new Error('messageType 형식 오류');
+  if (messageType === 'TEXT' ? !isPositiveId(senderId) : senderId !== null) throw new Error('senderId 형식 오류');
   if (typeof content !== 'string' && (messageType === 'TEXT' || content !== null)) throw new Error('content 형식 오류');
   // 후원 이전 Backend의 TEXT에는 donationAmount가 없다. 화면을 먼저 배포해도 채팅이 끊기지 않게 null로 읽는다(docs/chat/module.md 1.6 배포 순서)
   if (messageType === 'TEXT' ? donationAmount !== null : !isPositiveId(donationAmount)) throw new Error('donationAmount 형식 오류');
   parseIsoInstant(createdAt, 'createdAt');
-  return { messageId, broadcastId, senderId, senderNickname, messageType, content: content as string | null, donationAmount: donationAmount as number | null, createdAt: createdAt as string };
+  return { messageId, broadcastId, senderId: senderId as number | null, senderNickname, messageType, content: content as string | null, donationAmount: donationAmount as number | null, createdAt: createdAt as string };
 }
 
 function parseHistory(data: unknown, status: number, broadcastId: number): ChatHistoryPage {
