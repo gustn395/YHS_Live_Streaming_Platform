@@ -25,6 +25,8 @@ public enum DonationErrorCode implements ErrorCode {
     SELF_NOT_ALLOWED(HttpStatus.CONFLICT, "DONATION_SELF_NOT_ALLOWED", "본인 방송에는 후원할 수 없습니다."),
     /** 수신자의 회원 상태나 사유를 드러내지 않는다(DN-D024 (6)). */
     RECIPIENT_UNAVAILABLE(HttpStatus.CONFLICT, "DONATION_RECIPIENT_UNAVAILABLE", "지금은 이 방송에 후원할 수 없습니다."),
+    /** 동시에 실행하는 합계 조회가 한도에 찼다. 기다리지 않고 거부한다(DN-D059). */
+    SUMMARY_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "DONATION_SUMMARY_BUSY", "지금은 후원 합계를 조회할 수 없습니다. 잠시 뒤 다시 시도해 주세요."),
     /** 없는 방송과 삭제된 방송을 구분하지 않는다. 문자열만 Broadcast와 같고 그 Enum은 참조하지 않는다. */
     BROADCAST_NOT_FOUND(HttpStatus.NOT_FOUND, "BROADCAST_NOT_FOUND", "방송을 찾을 수 없습니다."),
     /** 화면이 보여 준 회원과 인증된 회원이 다르다. 문자열만 Member와 같고 그 Enum은 참조하지 않는다(G-D026). */
