@@ -86,7 +86,11 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
             """;
     private static final String SCHEDULE_NEXT_LOOKUP = """
             UPDATE donation_orders SET next_lookup_at = ?, lookup_count = lookup_count + 1
-            WHERE order_id = ? AND status = ?
+            WHERE order_id = ? AND status = ? AND next_lookup_at IS NOT NULL
+            """;
+    private static final String STOP_LOOKUP = """
+            UPDATE donation_orders SET next_lookup_at = NULL
+            WHERE order_id = ? AND status = 'UNKNOWN' AND next_lookup_at IS NOT NULL
             """;
 
     private final DonationOrderJpaRepository jpa;
@@ -240,6 +244,12 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean scheduleNextLookup(UUID orderId, DonationOrderStatus status, Instant nextLookupAt) {
         return update(SCHEDULE_NEXT_LOOKUP, at(nextLookupAt), orderId, status.name()) == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean stopLookup(UUID orderId) {
+        return update(STOP_LOOKUP, orderId) == 1;
     }
 
     /** 대사 컬럼은 엔티티에 두지 않고 JDBC로만 다룬다. 바꾼 값을 같은 트랜잭션의 다음 조회가 읽게 1차 캐시를 비운다. */

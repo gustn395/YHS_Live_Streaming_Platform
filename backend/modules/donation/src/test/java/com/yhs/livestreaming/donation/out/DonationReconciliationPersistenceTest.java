@@ -35,6 +35,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -72,6 +73,8 @@ class DonationReconciliationPersistenceTest {
     private static final Instant NOW = Instant.parse("2026-12-25T00:00:00.123456Z");
     private static final Duration DAY = Duration.ofDays(1);
     private static final String LAST_LOOKUP_FAILED = "마지막 자동 조회";
+    private static final String LOOKUP_STOPPED = "자동 조회를 멈춘다";
+    private static final String SIXTY_FOUR_CHARACTERS = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     static class MovableClock extends Clock {
         private volatile Instant now = NOW;
@@ -677,6 +680,110 @@ class DonationReconciliationPersistenceTest {
 
         assertThat(errors(output, "24시간 넘게", order)).isEqualTo(reports);
         assertThat(time(order, "unresolved_logged_at")).isEqualTo(clock.now);
+    }
+
+    // ---- 다른 주문의 결제(DN-D041) ----
+
+    private static GatewayPayment withOrderId(Order order, String orderId) {
+        return new GatewayPayment(order.key(), orderId, GatewayPaymentStatus.DONE, 5_000, "KRW", 5_000L, NOW, true);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"5a0f6a0e-6f0c-4b57-9d5b-0c5d1b0a7e11", "abc=12", "Order_No-1=", SIXTY_FOUR_CHARACTERS})
+    void anotherOrdersPaymentStopsTheLookupButKeepsTheOrder(String otherOrderId, CapturedOutput output) { // DN-T055
+        Order order = unknown();
+        lookupReturns(withOrderId(order, otherOrderId));
+
+        for (int day = 0; day < 4; day++) {
+            clock.now = NOW.plus(DAY.multipliedBy(day));
+            reconcile();
+        }
+
+        assertThat(gateway.lookups).containsExactly(order.key());
+        assertThat(row(order)).containsEntry("status", "UNKNOWN").containsEntry("payment_key", order.key())
+                .containsEntry("next_lookup_at", null);
+        assertThat(time(order, "unknown_since")).isEqualTo(NOW);
+        assertThat(count("donations")).isZero();
+        assertThat(errors(output, LOOKUP_STOPPED, order)).isOne();
+        assertThat(errors(output, "24시간 넘게", order)).as("장기 미해결 알림은 유지한다").isOne();
+        assertThat(output).doesNotContain(order.key()).doesNotContain(otherOrderId);
+    }
+
+    static Stream<Function<Order, PaymentLookupResult>> notProvenToBeAnotherOrders() {
+        return Stream.concat(
+                Stream.of("ab=12", SIXTY_FOUR_CHARACTERS + "0", "주문번호-1234", "order 1234", "")
+                        .map(orderId -> o -> new PaymentLookupResult.Found(withOrderId(o, orderId))),
+                Stream.<Function<Order, PaymentLookupResult>>of(
+                        o -> new PaymentLookupResult.Found(withOrderId(o, o.id().toString().toUpperCase())),
+                        o -> new PaymentLookupResult.Found(new GatewayPayment("other-key", UUID.randomUUID().toString(),
+                                GatewayPaymentStatus.DONE, 5_000, "KRW", 5_000L, NOW, true)),
+                        o -> new PaymentLookupResult.Found(new GatewayPayment(o.key(), o.id().toString(),
+                                GatewayPaymentStatus.DONE, 5_001, "KRW", 5_001L, NOW, true)),
+                        o -> new PaymentLookupResult.Found(new GatewayPayment(o.key(), o.id().toString(),
+                                GatewayPaymentStatus.DONE, 5_000, "USD", 5_000L, NOW, true)),
+                        o -> new PaymentLookupResult.Uncertain("status=404"),
+                        o -> new PaymentLookupResult.Unavailable("timeout")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("notProvenToBeAnotherOrders")
+    void theLookupContinuesUnlessThePaymentIsProvenToBeAnotherOrders(Function<Order, PaymentLookupResult> result,
+                                                                     CapturedOutput output) { // DN-T055
+        Order order = unknown();
+        gateway.behavior = key -> result.apply(order);
+
+        reconcile();
+
+        assertStatus(order, "UNKNOWN");
+        assertThat(time(order, "next_lookup_at")).isEqualTo(NOW.plusSeconds(30));
+        assertThat(errors(output, LOOKUP_STOPPED, order)).isZero();
+    }
+
+    /** 확정된 거래는 확정할 때 이미 주문과 대조했으므로 이 규칙을 적용하지 않는다. */
+    @Test
+    void aCompletedOrderKeepsItsScheduleWhenThePaymentDiffers() { // DN-T055
+        Order order = completed();
+        lookupReturns(withOrderId(order, UUID.randomUUID().toString()));
+
+        reconcile();
+
+        assertStatus(order, "COMPLETED");
+        assertThat(time(order, "next_lookup_at")).isEqualTo(NOW.plus(DAY));
+    }
+
+    /** 대상을 고른 뒤나 조회하는 도중에 다른 경로가 조회를 멈춰도, 대사가 일정을 되살리지 않는다. */
+    @Test
+    void aLookupStoppedAfterSelectionIsNotScheduledAgain() { // DN-T055
+        Order looking = unknownDueAt(NOW.minusSeconds(1));
+        Order waiting = unknown();
+        gateway.behavior = key -> {
+            settlement.settleLookup(looking.id(), withOrderId(looking, UUID.randomUUID().toString()));
+            settlement.settleLookup(waiting.id(), withOrderId(waiting, UUID.randomUUID().toString()));
+            return new PaymentLookupResult.Uncertain("status=404");
+        };
+
+        reconcile();
+        clock.now = NOW.plus(DAY);
+        reconcile();
+
+        assertThat(gateway.lookups).containsExactly(looking.key());
+        assertThat(time(looking, "next_lookup_at")).isNull();
+        assertThat(time(waiting, "next_lookup_at")).isNull();
+        assertStatus(waiting, "UNKNOWN");
+    }
+
+    /** UNKNOWN에서 두 컬럼의 조합이 뜻하는 것(DN-D041 (3)): 재조회 중, 의도한 중단, 구버전이 남긴 누락. */
+    @ParameterizedTest
+    @CsvSource({"true, true, 1, 1", "true, false, 0, 1", "false, false, 0, 0", "false, true, 1, 0"})
+    void unknownSinceAndNextLookupTellTheOrdersApart(boolean since, boolean next, int lookups, int reports,
+                                                     CapturedOutput output) { // DN-T055
+        Order order = insert("UNKNOWN", NOW, NOW.plus(DAY), since ? NOW : null, next ? NOW : null);
+        clock.now = NOW.plus(DAY);
+
+        reconcile();
+
+        assertThat(gateway.lookups).hasSize(lookups);
+        assertThat(errors(output, "24시간 넘게", order)).isEqualTo(reports);
     }
 
     /** 정상 승인과 대사 복구가 같은 일정을 쓰고, UNKNOWN 때의 횟수를 물려받지 않는다(DN-D034 (4)). */

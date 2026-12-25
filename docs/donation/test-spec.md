@@ -43,7 +43,7 @@
 | DN-T027 | Chat 중복 이벤트 | 같은 후원 이벤트가 여러 번 전달돼도 실제 채팅 후원 메시지는 1건이다. Chat 소비자 구현 뒤 검증하며 Chat 쪽 합격 기준은 [CH-T031](../chat/test-spec.md#1-요구사항과-합격-기준) | D-10, DON-17 | [DN-D012](decisions.md#1-확정-결정), [CH-U14](../chat/decisions.md#2-미결) | CH-W13, DN-FE-04 |
 | DN-T028 | 알림 실패 격리 | 전달 실패·FAILED가 주문·후원 상태를 바꾸지 않는다 | D-10 | [DN-D011](decisions.md#1-확정-결정) | DN-W06 |
 | DN-T029 | 모듈 경계 | Donation은 Chat을 참조하지 않고, 다른 모듈은 `donation.app.api`만 참조한다(모듈 경계 검사) | 6장 | [DN-D013](decisions.md#1-확정-결정), [G-D015](../policy.md#3-공통-결정-이력) | DN-W03, DN-W06 |
-| DN-T030 | Webhook 처리 | Webhook 입력값을 그대로 반영하지 않고 저장된 `paymentKey`의 PG 조회 결과로만 상태를 바꾼다. 위조·중복·순서 역전 수신에도 결과가 같다 | 4.6, D-06, D-11 | [DN-D009](decisions.md#1-확정-결정), [DN-D017](decisions.md#1-확정-결정) | DN-W08 |
+| DN-T030 | Webhook 처리 | Webhook 입력값을 그대로 반영하지 않고 저장된 `paymentKey`의 PG 조회 결과로만 상태를 바꾼다. 위조·중복·순서 역전 수신에도 결과가 같다. 자동 조회가 중단된 주문은 PG를 조회하지 않는다 | 4.6, D-06, D-11 | [DN-D009](decisions.md#1-확정-결정), [DN-D017](decisions.md#1-확정-결정), [DN-D041](decisions.md#1-확정-결정) | DN-W08 |
 | DN-T031 | Webhook 보안 범위 | Donation 전용 보안 체인은 Webhook 경로 POST에만 적용되고 다른 경로의 인증·CSRF 규칙은 바뀌지 않는다 | 4.6 | [DN-D009](decisions.md#1-확정-결정) | DN-W08, DN-W09 |
 | DN-T032 | Swagger 계약 | 문서화된 결제 REST API가 실제 요청·응답·오류와 일치하고, Webhook은 공개 문서에 없다 | 4.6, DON-20, 10장-5 | [DN-D001](decisions.md#1-확정-결정) | DN-W03, DN-W04, DN-W07, DN-W09 |
 | DN-T033 | 승인·대사·Webhook 경합 | 같은 주문에 승인·대사·Webhook이 겹쳐도 후원은 1건만 확정된다 | 10장-2 | [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정) | DN-W09 |
@@ -59,7 +59,7 @@
 | DN-T043 | 승인 결과 저장 실패 | 선점이 커밋된 뒤 성공·거절·불확실 결과의 저장이나 커밋이 실패하면 202와 APPROVING 주문, ERROR 로그다. 주문을 강제로 되돌리지 않는다. 선점 단계의 DB 오류는 202가 되지 않고 Toss도 호출하지 않는다 | — | [DN-D028](decisions.md#1-확정-결정) | DN-W04 |
 | DN-T044 | `paymentKey` 충돌 변환 | `payment_key` UNIQUE 위반만 409 `DONATION_PAYMENT_KEY_MISMATCH`로 바꾸고 다른 DB 오류는 바꾸지 않는다. 위반이 나도 로그와 응답에 `paymentKey`가 없다 | — | [DN-D026](decisions.md#1-확정-결정) (3), [DN-D027](decisions.md#1-확정-결정) (2) | DN-W04 |
 | DN-T045 | Outbox 페이로드와 확정 시각 | 저장된 페이로드는 [DN-D013](decisions.md#1-확정-결정) (2)의 필드 9개이고 버전 컬럼은 1이다. 실제 PostgreSQL에 저장한 뒤 다시 읽어도 `completed_at`과 `occurredAt`이 같다 | — | [DN-D030](decisions.md#1-확정-결정) | DN-W04 |
-| DN-T046 | UNKNOWN 조회 판정 | UNKNOWN 주문은 네 값(`paymentKey`·`orderId`·원래 금액·통화)이 맞을 때만 판정한다. DONE(잔액이 원래 금액)은 후원 확정, ABORTED·EXPIRED는 FAILED, 전액 취소와 승인 근거가 확인되면 REFUNDED(DN-T018·DN-T053), 나머지와 누락·불일치·조회 오류는 UNKNOWN 유지다. 부분 취소가 감지된 주문은 예외로, 뒤이은 DONE·ABORTED·EXPIRED로 확정하거나 FAILED로 끝내지 않는다(DN-T019). 실패 상태는 거절 코드와 다른 컬럼에 저장되고 DB 제약이 동시 저장을 막는다 | — | [DN-D032](decisions.md#1-확정-결정), [DN-D034](decisions.md#1-확정-결정), [DN-D035](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T046 | UNKNOWN 조회 판정 | UNKNOWN 주문은 네 값(`paymentKey`·`orderId`·원래 금액·통화)이 맞을 때만 판정한다. DONE(잔액이 원래 금액)은 후원 확정, ABORTED·EXPIRED는 FAILED, 전액 취소와 승인 근거가 확인되면 REFUNDED(DN-T018·DN-T053), 나머지와 누락·불일치·조회 오류는 UNKNOWN 유지다(다른 주문의 결제면 조회만 멈춘다, DN-T055). 부분 취소가 감지된 주문은 예외로, 뒤이은 DONE·ABORTED·EXPIRED로 확정하거나 FAILED로 끝내지 않는다(DN-T019). 실패 상태는 거절 코드와 다른 컬럼에 저장되고 DB 제약이 동시 저장을 막는다 | — | [DN-D032](decisions.md#1-확정-결정), [DN-D034](decisions.md#1-확정-결정), [DN-D035](decisions.md#1-확정-결정) | DN-W05 |
 | DN-T047 | 완료 주문 보호 | COMPLETED 주문은 조회 오류·결제 없음·DONE·ABORTED·EXPIRED·불일치 결과로 상태가 바뀌지 않는다 | — | [DN-D032](decisions.md#1-확정-결정), [DN-D034](decisions.md#1-확정-결정) | DN-W05 |
 | DN-T048 | 결과 도착 순서 | 조회하는 동안 승인 요청이 먼저 COMPLETED로 끝내도 전액·부분 취소 결과를 잃지 않고, 늦은 승인 결과가 REFUNDED나 부분 취소 감지를 덮지 않는다. 후원과 Outbox는 각각 최대 1건이다 | — | [DN-D027](decisions.md#1-확정-결정), [DN-D034](decisions.md#1-확정-결정), [DN-D035](decisions.md#1-확정-결정) | DN-W05 |
 | DN-T049 | 재조회 일정 | UNKNOWN은 다음 주기에 처음 조회하고 그 뒤 30초부터 2배씩 최대 24시간이다. 재시작 뒤에도 일정과 최초 진입 시각이 유지되고, 24시간 넘은 주문의 ERROR 로그는 정상 실행에서 주문마다 한 번이다. 기록 표시를 커밋하는 앞뒤에서 서버가 꺼져도 로그 호출이 빠지지 않고, 커밋 전에 꺼지거나 커밋이 실패한 경우에만 다음 주기에 다시 호출한다 | — | [DN-D033](decisions.md#1-확정-결정), [DN-D039](decisions.md#1-확정-결정) | DN-W05 |
@@ -68,6 +68,7 @@
 | DN-T052 | 기존 주문 이전 | 마이그레이션 전의 APPROVING·UNKNOWN·COMPLETED 주문이 복구·취소 감지 대상에 들어간다. 기존 UNKNOWN의 최초 진입 시각은 `updated_at`이다 | — | [DN-D033](decisions.md#1-확정-결정) (5) | DN-W05 |
 | DN-T053 | 나눠서 모두 취소된 결제 | PARTIAL_CANCELED이고 잔액이 0이면 CANCELED와 같은 판정으로 REFUNDED가 된다. 부분 취소를 먼저 감지한 경우와 처음부터 잔액 0으로 조회된 경우 모두 같고, 이미 있는 최초 감지 시각은 보존한다. UNKNOWN은 후원·Outbox 없이, COMPLETED는 후원에 취소 시각을 남기고 끝난다. UNKNOWN에 승인 시각이나 Allowlist 결제수단이 없으면 유지한다 | — | [DN-D037](decisions.md#1-확정-결정) | DN-W05 |
 | DN-T054 | 완료 거래의 마지막 구간 | 기한 1시간 전부터 15분 간격으로 조회하고, 다음 예정 시각이 기한 이상이면 예약하지 않는다. 다음 일정이 남아 있는 조회(마지막 조회 전)는 일정 저장 직후 서버가 꺼지거나 PG 조회·결과 저장이 실패해도 15분 뒤 다시 조회해 취소를 반영한다. 일정을 저장하는 동안 기한이 지나면 마지막 조회인지와 관계없이 PG를 호출하지 않고 일정을 끝낸다. 마지막 조회가 실패하거나 기한이 지나 못 했으면 `paymentKey` 없이 ERROR 로그를 한 번 남기고 다시 조회하지 않는다. 예외: 마지막 조회의 일정(NULL)을 저장한 직후 서버가 꺼지면 다시 조회하지 않고 로그도 남지 않는다([DN-D038](decisions.md#1-확정-결정) (4)) | — | [DN-D038](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T055 | 다른 주문의 결제로 확인된 주문 | UNKNOWN 주문을 조회한 결제의 `paymentKey`가 저장된 값과 같고 유효한 `orderId`(영문·숫자·`-`·`_`·`=`, 6~64자)가 다른 주문이면 조회를 한 번으로 끝낸다. 상태·`paymentKey`·`unknown_since`는 그대로고 장기 미해결 로그도 한 번 남으며, 로그에 `paymentKey`와 다른 주문의 값이 없다. 조회 오류·404·금액·통화만 다름·`paymentKey` 다름·형식이 틀리거나 대소문자만 다른 `orderId`는 기존 일정으로 다시 조회하고, COMPLETED의 일정은 바뀌지 않는다. 대사가 대상을 고른 뒤나 조회하는 도중에 중단돼도 일정이 되살아나지 않는다. `unknown_since`와 `next_lookup_at`의 조합으로 재조회 중·의도한 중단·구버전 누락이 구분된다 | — | [DN-D041](decisions.md#1-확정-결정) | DN-W05 |
 
 ## 2. 집계
 
@@ -75,8 +76,8 @@
 
 | 구분 | 수 |
 | --- | --- |
-| DN-T 전체 | 54 (BE 합격 기준 50, FE 추적 4. DN-T039~DN-T042는 DN-W03(Issue #242), DN-T043~DN-T045는 DN-W04(Issue #245), DN-T046~DN-T054는 DN-W05(Issue #249)에서 추가) |
-| 실행 | 32 전체(DN-T001~T010·T013·T014·T015·T017·T019·T020·T039~T054), 8 일부(DN-T011·T012의 DN-W04 몫, DN-T016의 APPROVING·UNKNOWN 복구, DN-T018의 공개 조회 제외 전부, DN-T021의 DN-W02 몫, DN-T029의 DN-W03 몫, DN-T032·T034의 DN-W03·DN-W04 몫. T034는 민감 결제정보 열이 없는 것만 테스트로 확인). 나머지는 미실행 |
+| DN-T 전체 | 55 (BE 합격 기준 51, FE 추적 4. DN-T039~DN-T042는 DN-W03(Issue #242), DN-T043~DN-T045는 DN-W04(Issue #245), DN-T046~DN-T055는 DN-W05(Issue #249)에서 추가) |
+| 실행 | 33 전체(DN-T001~T010·T013·T014·T015·T017·T019·T020·T039~T055), 8 일부(DN-T011·T012의 DN-W04 몫, DN-T016의 APPROVING·UNKNOWN 복구, DN-T018의 공개 조회 제외 전부, DN-T021의 DN-W02 몫, DN-T029의 DN-W03 몫, DN-T032·T034의 DN-W03·DN-W04 몫. T034는 민감 결제정보 열이 없는 것만 테스트로 확인). 나머지는 미실행 |
 | 원문 기능 요구사항 D-01~D-12 | 12/12 추적 |
 | 원문 테스트 명세 DON-01~DON-20 | 20/20 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |

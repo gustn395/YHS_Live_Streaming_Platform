@@ -99,9 +99,17 @@ public interface DonationOrderRepository {
     List<DueLookup> findDueLookups(DonationOrderStatus status, Instant now, int limit);
 
     /**
-     * 주문이 아직 {@code status}일 때만 다음 조회 시각을 정하고 조회 횟수를 1 늘린다. 호출자 트랜잭션 안에서 부른다.
+     * 주문이 아직 {@code status}이고 조회 일정이 남아 있을 때만 다음 조회 시각을 정하고 조회 횟수를 1 늘린다. 대상을 고른 뒤 끝난 조회를
+     * 되살리지 않는다(DN-D041). 호출자 트랜잭션 안에서 부른다.
      *
      * @param nextLookupAt null이면 자동 조회를 끝낸다
      */
     boolean scheduleNextLookup(UUID orderId, DonationOrderStatus status, Instant nextLookupAt);
+
+    /**
+     * UNKNOWN 주문의 자동 조회를 멈춘다(DN-D041). 상태와 {@code paymentKey}는 그대로 둔다. 호출자 트랜잭션 안에서 부른다.
+     *
+     * @return 이 호출이 멈췄으면 true. 이미 멈췄거나 UNKNOWN이 아니면 false
+     */
+    boolean stopLookup(UUID orderId);
 }

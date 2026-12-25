@@ -127,7 +127,7 @@ public class DonationReconciliationService {
     /**
      * 조회하기 전에 다음 조회 시각을 먼저 미룬다. 조회나 반영이 실패하거나 도중에 서버가 꺼져도 같은 주문이 대상을 계속 차지하지 않는다(DN-D031 (5)).
      *
-     * @return 일정을 저장했는지. 그사이 상태가 바뀌었거나 저장하지 못했으면 거짓이다
+     * @return 일정을 저장했는지. 그사이 상태가 바뀌었거나 조회가 중단됐거나 저장하지 못했으면 거짓이다
      */
     private boolean schedule(DueLookup due, DonationOrderStatus status, Instant next) {
         return inTransaction("조회 일정", false, () -> orders.scheduleNextLookup(due.orderId(), status, next));

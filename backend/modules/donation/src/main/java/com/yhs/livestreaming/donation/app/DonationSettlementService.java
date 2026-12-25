@@ -10,6 +10,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -26,6 +27,8 @@ public class DonationSettlementService {
 
     private static final Logger log = LoggerFactory.getLogger(DonationSettlementService.class);
     private static final String CURRENCY = "KRW";
+    /** PG가 정한 주문번호 형식(DN-D041 (1)). 이 형식이 아닌 값은 다른 주문이라는 근거로 쓰지 않는다. */
+    private static final Pattern GATEWAY_ORDER_ID = Pattern.compile("[A-Za-z0-9\\-_=]{6,64}");
 
     private final DonationOrderRepository orders;
     private final DonationRepository donations;
@@ -79,7 +82,8 @@ public class DonationSettlementService {
 
     /**
      * 조회한 결제를 UNKNOWN·COMPLETED 주문에 반영한다(DN-D032, DN-D034, DN-D035, DN-D037). 조회하는 동안 승인 요청이 주문을 먼저 끝냈을 수 있으므로,
-     * 주문 행을 잠근 뒤 그 시점의 상태로 판정한다. 근거가 부족하거나 모순되면 아무것도 바꾸지 않는다.
+     * 주문 행을 잠근 뒤 그 시점의 상태로 판정한다. 근거가 부족하거나 모순되면 상태를 바꾸지 않는다. UNKNOWN 주문에 저장된
+     * {@code paymentKey}가 다른 주문의 결제로 확인되면 상태는 두고 자동 조회만 멈춘다(DN-D041).
      */
     @Transactional
     public DonationOrder settleLookup(UUID orderId, GatewayPayment payment) {
@@ -91,6 +95,9 @@ public class DonationSettlementService {
         List<String> mismatches = mismatches(order, payment);
         if (!mismatches.isEmpty()) {
             log.error("조회한 결제가 후원 주문과 다르다: orderId={}, 다른 항목={}", orderId, mismatches);
+            if (unknown && belongsToAnotherOrder(order, payment) && orders.stopLookup(orderId)) {
+                log.error("다른 주문의 결제로 확인돼 자동 조회를 멈춘다: orderId={}", orderId);
+            }
             return order;
         }
         Instant now = now();
@@ -168,6 +175,15 @@ public class DonationSettlementService {
             fields.add("currency");
         }
         return fields;
+    }
+
+    /**
+     * 결제의 {@code orderId}는 바뀌지 않으므로, 저장한 {@code paymentKey}가 다른 주문의 결제면 다시 조회해도 이 주문의 결제가 될 수 없다(DN-D041).
+     * 대소문자만 다르면 다른 주문이라고 단정하지 않는다. {@link #mismatches}는 반대로 정확히 같을 때만 확정을 허용한다.
+     */
+    private static boolean belongsToAnotherOrder(DonationOrder order, GatewayPayment payment) {
+        return payment.paymentKey().equals(order.getPaymentKey()) && GATEWAY_ORDER_ID.matcher(payment.orderId()).matches()
+                && !order.getOrderId().toString().equalsIgnoreCase(payment.orderId());
     }
 
     private static DonationCompletedEvent eventOf(DonationOrder order, Donation donation) {
