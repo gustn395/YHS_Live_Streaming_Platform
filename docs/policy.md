@@ -135,7 +135,7 @@
 
 ### donation
 
-확정 규칙이다. 주문 생성·조회·결제 포기(DN-W03)와 결제 승인·후원 확정·Outbox 저장(DN-W04)은 구현을 마쳤고, 대사는 DN-W05(Issue #249), Outbox 전달기는 DN-W06(Issue #253)이 구현했다. 나머지는 후속 작업이다. 구현 완료는 main 병합 완료를 뜻하지 않으며, 작업별 병합 상태는 [donation PROGRESS](donation/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](donation/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([DN-D001](donation/decisions.md#1-확정-결정)). 이유·이력은 [donation decisions.md](donation/decisions.md#1-확정-결정)에 둔다.
+확정 규칙이다. 주문 생성·조회·결제 포기(DN-W03)와 결제 승인·후원 확정·Outbox 저장(DN-W04)은 구현을 마쳤고, 대사는 DN-W05(Issue #249), Outbox 전달기는 DN-W06(Issue #253), 공개 후원 내역·합계는 DN-W07(Issue #254)이 구현했다. 나머지는 후속 작업이다. 구현 완료는 main 병합 완료를 뜻하지 않으며, 작업별 병합 상태는 [donation PROGRESS](donation/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](donation/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([DN-D001](donation/decisions.md#1-확정-결정)). 이유·이력은 [donation decisions.md](donation/decisions.md#1-확정-결정)에 둔다.
 
 - 로그인 회원만 LIVE 방송에 후원 주문을 만든다. 수신자는 방송 소유자로 서버가 정하고, 본인 방송에는 후원하지 않으며, 주문 생성 때 후원자·수신자가 모두 ACTIVE여야 한다. 금액은 KRW 정수 1,000~1,000,000원, 메시지는 300자 이하다([DN-D004](donation/decisions.md#1-확정-결정)).
 - 주문은 생성 뒤 30분(설정값)이 지나면 만료이고, 만료된 PENDING 주문은 DB 상태가 아직 PENDING이어도 결제 포기와 승인을 받지 않는다([DN-D020](donation/decisions.md#1-확정-결정)). 이미 CANCELED인 주문의 결제 포기 재요청은 만료와 관계없이 200과 현재 주문을 돌려준다([DN-D024](donation/decisions.md#1-확정-결정)). 주문 생성은 회원당 횟수와 시간 창으로 제한하고(기본값 10분에 10회, 둘 다 설정으로 바꾼다) Redis 장애 때는 503으로 거부한다([DN-D022](donation/decisions.md#1-확정-결정)). 같은 후원자가 같은 `clientRequestId`로 같은 내용을 다시 보내면 새 주문을 만들지 않고 기존 주문을 돌려주며, 내용이 다르면 409로 거부한다([DN-D023](donation/decisions.md#1-확정-결정)). 다른 회원의 주문은 없는 주문과 구분하지 않는다([DN-D024](donation/decisions.md#1-확정-결정)).
@@ -146,7 +146,7 @@
 - 대사는 만료된 PENDING을 EXPIRED로, 오래된 APPROVING을 UNKNOWN으로 바꾸고 UNKNOWN을 PG 조회로 확정한다([DN-D031](donation/decisions.md#1-확정-결정)). UNKNOWN 주문은 조회한 결제가 주문과 일치하고 결제 상태가 ABORTED·EXPIRED일 때만 FAILED가 되고, 시간이 지났다고 자동으로 종결하지 않는다([DN-D032](donation/decisions.md#1-확정-결정), [DN-D033](donation/decisions.md#1-확정-결정)). 다른 주문의 결제로 확인된 UNKNOWN 주문은 상태를 그대로 두고 PG 조회만 멈추며, Webhook으로도 다시 조회하지 않는다([DN-D041](donation/decisions.md#1-확정-결정)). COMPLETED 주문은 전액 취소가 확인될 때만 상태가 바뀌며, 자동 조회는 확정 뒤 30일 동안이다([DN-D034](donation/decisions.md#1-확정-결정)).
 - 가상계좌는 지원하지 않는다([DN-D036](donation/decisions.md#1-확정-결정)).
 - 후원 확정 이벤트는 Donation이 소유한 Outbox로 Chat에 전달한다([G-D024](#3-공통-결정-이력), [DN-D011](donation/decisions.md#1-확정-결정)~[DN-D014](donation/decisions.md#1-확정-결정)). 새 전달은 후원 확정 뒤 24시간 안에만 시작하므로([DN-D044](donation/decisions.md#1-확정-결정)) 기한을 넘기거나 영구 거부되면 알림이 전달되지 않을 수 있고, 알림 실패는 결제 상태를 바꾸지 않는다. 전달 직전에 외부 전액·부분 취소가 감지돼 있으면 보내지 않으며, 이미 보낸 알림은 회수하지 않는다([DN-D046](donation/decisions.md#1-확정-결정)). Chat의 소비 포트 구현(CH-BE-12) 전에는 전달을 보류한다([DN-D042](donation/decisions.md#1-확정-결정)).
-- 공개 후원 내역·합계는 COMPLETED 후원만 포함하고 후원자 닉네임은 조회 시점의 값을 보인다([DN-D015](donation/decisions.md#1-확정-결정)).
+- 공개 후원 내역·합계는 주문이 COMPLETED이고 부분 취소가 감지되지 않은 후원만 포함한다([DN-D015](donation/decisions.md#1-확정-결정), [DN-D050](donation/decisions.md#1-확정-결정)). 내역은 최신순 커서로 페이지를 나누고(기본 20건, 최대 100건) 전체 수는 합계가 준다([DN-D048](donation/decisions.md#1-확정-결정)). 없는 방송과 삭제된 방송은 구분하지 않고 404다([DN-D051](donation/decisions.md#1-확정-결정)). 후원자 닉네임은 조회 시점의 값을 보이고, 회원 데이터가 없으면 '알 수 없는 회원'으로 보인다([DN-D052](donation/decisions.md#1-확정-결정)). 회원 ID는 내보내지 않는다([DN-D053](donation/decisions.md#1-확정-결정)). 합계는 서버마다 동시에 실행하는 수를 제한하고(기본 2건, 모든 방송 공통) 넘으면 기다리지 않고 503으로 거부한다([DN-D059](donation/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력
 

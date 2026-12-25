@@ -232,6 +232,7 @@ CH-W02(CH-BE-01)부터 기능 테스트를 실행한다. 실행하지 않은 CH-
 | 2026-12-25 22:59~23:03 | (#257 CH-W13, 자체 리뷰 반영 뒤) `./gradlew :modules:chat:test --rerun :app:test …` | chat 648건 통과. App은 새 테스트의 컴파일 오류로 **실행되지 않음** | Java 17에 없는 `List.reversed()`를 테스트에 썼다. 고친 뒤 다음 행 |
 | 2026-12-25 23:06~23:07 | (#257 CH-W13, 자체 리뷰 반영 뒤) `./gradlew :app:test --rerun --tests 'com.yhs.livestreaming.chat.ChatDonation*' --tests '…ChatHistoryApi*' --tests '…ChatMessageDelete*' --tests '*ModuleBoundaryTest' --tests '*OpenApi*'` | 통과: app 131. 실패·건너뜀 0 | 후원자 ID 검사(수정 전 2건 실패 확인), 동시 전달의 대기 2건 확인, 후원이 섞인 양방향 커서(CH-T055 (4)) 추가 |
 | 2026-12-25 23:38~23:59 | (#257 CH-W13, Commit 직전) `./gradlew :app:build` | 성공(21분 10초). app 150개 클래스 1,557건, 실패·건너뜀 0. 42 tasks(2 실행·40 up-to-date) | 뒤에는 이 기록만 추가. clean·전체 build와 로컬 E2E는 미실행 |
+| 2026-12-26 00:04~00:07 | (#257 CH-W13, #254를 병합한 main bd62d32와 합친 사본) `:app:test --tests '*OpenApi*' --tests '*ModuleBoundaryTest' --tests '*ChatDonationIntegrationTest' --tests '*ChatHistoryApiIntegrationTest' --tests '*PublicDonationApiIntegrationTest' --tests '*DonationSummaryLimitIntegrationTest' --tests '*LiveStreamingApplicationTests'`. OpenAPI 스냅샷에서 FE 타입을 다시 생성해 비교 | 성공(3분 7초). app 17개 클래스 172건, 실패·건너뜀 0. FE 타입 일치 | 충돌은 donation 문서 3개뿐이고 코드는 자동으로 합쳐졌다. 합친 코드의 `:app:build`와 FE 테스트·타입 검사는 미실행(CI에서 확인) |
 
 ## 2. 부하 측정 결과 (CH-T034, Issue #186)
 
