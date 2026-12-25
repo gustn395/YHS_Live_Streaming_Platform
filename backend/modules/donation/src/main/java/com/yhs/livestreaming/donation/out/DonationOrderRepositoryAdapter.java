@@ -34,6 +34,9 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
             UPDATE donation_orders SET status = 'APPROVING', payment_key = ?, updated_at = ?
             WHERE order_id = ? AND donor_id = ? AND status = 'PENDING' AND expires_at > ?
             """;
+    private static final String MARK_CLAIMED_AT = """
+            UPDATE donation_orders SET updated_at = ? WHERE order_id = ? AND status = 'APPROVING'
+            """;
     private static final String COMPLETE = """
             UPDATE donation_orders SET status = 'COMPLETED', next_lookup_at = ?, lookup_count = 0, updated_at = ?
             WHERE order_id = ? AND status IN ('APPROVING', 'UNKNOWN') AND partial_canceled_at IS NULL
@@ -154,6 +157,12 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
         }
         entityManager.clear(); // JDBC로 바꾼 값을 같은 트랜잭션의 다음 조회가 읽게 한다
         return claimed == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markClaimedAt(UUID orderId, Instant claimedAt) {
+        update(MARK_CLAIMED_AT, at(claimedAt), orderId);
     }
 
     @Override

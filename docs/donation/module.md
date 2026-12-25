@@ -51,11 +51,11 @@
 
 ### 1.5 승인 흐름
 
-1. TX1: 주문 소유자·금액 확인 → 만료 전(`expiresAt`, [DN-D020](decisions.md#1-확정-결정) (4)) PENDING → APPROVING 조건부 선점, paymentKey 저장 → 현재 시각으로 만료 재검사(만료면 롤백).
+1. TX1: 주문 소유자·금액 확인 → 만료 전(`expiresAt`, [DN-D020](decisions.md#1-확정-결정) (4)) PENDING → APPROVING 조건부 선점, paymentKey 저장 → 현재 시각으로 만료 재검사(만료면 롤백) → 그 시각을 선점 시각(`updated_at`)으로 저장.
 2. 트랜잭션 밖: Toss 승인(서버 금액, 고정 Idempotency-Key). 결과 분류는 [DN-D017](decisions.md#1-확정-결정), 타임아웃은 [DN-D018](decisions.md#1-확정-결정).
 3. 결과 성공 → 후원 확정 로직(TX2), 명확한 실패 → FAILED, 판단 불가 → UNKNOWN.
 4. 확정 실패·UNKNOWN·오래된 APPROVING은 대사가 PG 조회(저장된 `paymentKey`)로 같은 확정 로직을 불러 복구한다. 실행 방식은 [DN-D031](decisions.md#1-확정-결정), 판정은
-   [DN-D032](decisions.md#1-확정-결정)~[DN-D038](decisions.md#1-확정-결정)이다.
+   [DN-D032](decisions.md#1-확정-결정)~[DN-D040](decisions.md#1-확정-결정)이다.
 
 원본: [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정). 응답과 검사 순서는 [DN-D026](decisions.md#1-확정-결정), 결과 비교와 전이 조건은 [DN-D027](decisions.md#1-확정-결정),
 결과를 저장하지 못했을 때는 [DN-D028](decisions.md#1-확정-결정).
@@ -94,16 +94,16 @@
   - `DonationOrderCreateService`: 판정 순서는 [DN-D024](decisions.md#1-확정-결정) (3)이다. 요청 제한은 DB 트랜잭션 밖에서 한 번 세고, 기존 주문 조회부터 저장까지가 쓰기 트랜잭션 하나다. 트랜잭션 경계를 `TransactionTemplate`으로 직접 가지며,
     이미 트랜잭션 안이면 `IllegalTransactionStateException`이다. 멱등 키 충돌(`DuplicateDonationRequestException`)이면 롤백한 뒤 새 트랜잭션에서 기존 주문을 읽는다. 회원·방송은 잠그지 않는다.
   - `DonationOrderService`: 자기 주문 조회와 결제 포기. 결제 포기는 조건부 UPDATE(소유자·PENDING·만료 전) 뒤 항상 소유자 조건으로 다시 읽어 없거나 다른 회원의 주문이면 404, CANCELED면 200, 나머지는 409다. 승인과 같이 UPDATE 뒤 만료를 다시 검사하고 만료면 롤백한다.
-  - `DonationConfirmService`: 결제 승인. 이미 트랜잭션 안이면 선점 전에 `IllegalTransactionStateException`이다. 트랜잭션 1에서 요청 값 검사와 선점을 하고(선점 UPDATE가 잠금·UNIQUE 검사를 기다리는 동안 만료될 수 있어, UPDATE 뒤 만료를 다시 검사하고 만료면 롤백한다), 커밋한 뒤
+  - `DonationConfirmService`: 결제 승인. 이미 트랜잭션 안이면 선점 전에 `IllegalTransactionStateException`이다. 트랜잭션 1에서 요청 값 검사와 선점을 하고(선점 UPDATE가 잠금·UNIQUE 검사를 기다리는 동안 만료될 수 있어, UPDATE 뒤 만료를 다시 검사하고 만료면 롤백한다. 아니면 그 시각을 선점 시각으로 저장해 기다린 시간이 고착 판정에 들어가지 않게 한다), 커밋한 뒤
     트랜잭션 밖에서 `PaymentGateway.approve`를 부르고, 결과 저장은 `DonationSettlementService`에 맡긴다. 선점하지 못하면 최신 주문으로 요청 값을 다시 검사한다([DN-D026](decisions.md#1-확정-결정)).
     결과 저장·커밋이 실패하면 선점 때의 APPROVING 주문으로 답하고 주문을 바꾸지 않는다([DN-D028](decisions.md#1-확정-결정)).
   - `DonationSettlementService`: 승인과 대사가 함께 쓰는 확정 로직([DN-D027](decisions.md#1-확정-결정)). `settleApproved`(주문 COMPLETED·후원·Outbox를 한 트랜잭션으로 저장, 결제가 주문과 다르면 UNKNOWN),
     `settleRejected`, `settleUncertain`, `settleLookup`(조회 결과. 주문 행을 잠근 뒤 그 시점의 상태로 판정한다. 조회하는 동안 승인 요청이 주문을 먼저 COMPLETED로 끝내도 취소 결과를 잃지 않는다). 어느 것이든 반영 뒤 다시 읽은 주문을 돌려주므로 호출자는 돌려받은 상태로 판단한다.
   - `DonationReconciliationService`: 대사 한 주기([DN-D031](decisions.md#1-확정-결정)). 만료·고착·장기 미해결 기록은 작업마다 트랜잭션 하나이고, PG 조회는 트랜잭션 밖이다. 조회하기 **전에** 다음 조회 시각을 미뤄 커밋하므로 조회·반영이 실패하거나 서버가 꺼져도 같은 주문이 대상을 계속 차지하지 않는다.
-    장기 미해결 로그는 기록했다는 표시를 커밋한 뒤 남기므로, 그 사이 서버가 꺼지면 로그가 빠질 수 있다. 간격 계산은 `LookupSchedule`(완료 거래는 기한 전 마지막 1시간에 간격을 줄인다. 근거와 남은 한계는 [DN-D038](decisions.md#1-확정-결정)), 설정은 `DonationReconciliationProperties`(`donation.reconciliation.*`)다.
+    완료 거래는 일정을 커밋한 뒤의 시각으로 기한을 다시 보고, 지났으면 PG를 호출하지 않고 일정을 끝낸다. 장기 미해결 로그는 기록했다는 표시를 커밋하기 전에 남긴다([DN-D039](decisions.md#1-확정-결정)). 간격 계산은 `LookupSchedule`(완료 거래는 기한 전 마지막 1시간에 간격을 줄인다. 근거와 남은 한계는 [DN-D038](decisions.md#1-확정-결정)), 설정은 `DonationReconciliationProperties`(`donation.reconciliation.*`)다.
   - `app.api.DonationCompletedEvent`: 이벤트 페이로드 계약과 형식 버전(1.7).
   - `DonationErrorCode`(400·401·403·429·503은 global 코드를 쓴다), `InvalidDonationOrderException`(어긴 입력 규칙 전부), `DonationOrderProperties`(`donation.order.*`, 설정은 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수)).
-  - 포트: `DonationOrderRepository`(`append`, `findByDonorAndClientRequestId`, `findByOrderIdAndDonor`, `findByOrderId`, `cancelPending`, `claimApproval`, `complete`, `failApproving`, `markApprovingUnknown`과 대사용 `findByOrderIdForUpdate`, `failUnknown`, `refund`, `markPartiallyCanceled`, `expirePending`, `markStuckUnknown`, `markUnresolvedLogged`, `findDueLookups`, `scheduleNextLookup`), `DonationRepository`(`append`, `markCanceled`), `DonationOutboxRepository`(`append`), `DonationOrderRateLimiter`(`acquire`).
+  - 포트: `DonationOrderRepository`(`append`, `findByDonorAndClientRequestId`, `findByOrderIdAndDonor`, `findByOrderId`, `cancelPending`, `claimApproval`, `markClaimedAt`, `complete`, `failApproving`, `markApprovingUnknown`과 대사용 `findByOrderIdForUpdate`, `failUnknown`, `refund`, `markPartiallyCanceled`, `expirePending`, `markStuckUnknown`, `markUnresolvedLogged`, `findDueLookups`, `scheduleNextLookup`), `DonationRepository`(`append`, `markCanceled`), `DonationOutboxRepository`(`append`), `DonationOrderRateLimiter`(`acquire`).
 - `out`: `DonationOrderJpaRepository`, `DonationOrderRepositoryAdapter`(저장은 flush 뒤 refresh. UNIQUE 위반 가운데 제약 이름이 `uk_donation_orders_donor_client_request`인 것만 멱등 키 충돌로 바꾼다.
   승인 선점은 JDBC로 실행한다. 제약 위반 상세에 든 `paymentKey`가 Hibernate 오류 로그와 예외 원인으로 남지 않게 하기 위해서다. `uk_donation_orders_payment_key` 위반만 `DuplicatePaymentKeyException`으로 바꾼다. 대사용 컬럼은 Entity에 두지 않고 JDBC로만 읽고 쓴다. 묶음 전이는 `FOR UPDATE SKIP LOCKED`로 다른 트랜잭션이 잠근 주문을 건너뛴다),
   `DonationRepositoryAdapter`, `DonationOutboxRepositoryAdapter`(페이로드 JSON을 PostgreSQL `jsonb_build_object`로 만든다),
@@ -175,7 +175,7 @@ Toss 클라이언트(DN-W02):
 | `lookup_failure_status` | VARCHAR(20) | 대사가 실패로 끝낸 근거인 결제 상태(ABORTED·EXPIRED). FAILED일 때만 있고 `failure_code`와 함께 있을 수 없다(CHECK). 응답에 내보내지 않는다([DN-D032](decisions.md#1-확정-결정) (5)) |
 | `unknown_since` | TIMESTAMPTZ | 최초로 UNKNOWN이 된 시각([DN-D033](decisions.md#1-확정-결정) (2)) |
 | `next_lookup_at`, `lookup_count` | TIMESTAMPTZ, INTEGER NOT NULL | 다음 조회 시각과 지금 상태에서의 조회 횟수. UNKNOWN과 확정 뒤 30일 안의 COMPLETED만 시각을 가진다([DN-D033](decisions.md#1-확정-결정), [DN-D034](decisions.md#1-확정-결정) (4)) |
-| `unresolved_logged_at` | TIMESTAMPTZ | 장기 미해결 ERROR 로그를 남긴 시각([DN-D033](decisions.md#1-확정-결정) (3)) |
+| `unresolved_logged_at` | TIMESTAMPTZ | 장기 미해결 ERROR 로그를 남긴 시각([DN-D033](decisions.md#1-확정-결정) (3), [DN-D039](decisions.md#1-확정-결정)) |
 | `partial_canceled_at` | TIMESTAMPTZ | 외부 부분 취소를 처음 감지한 시각. REFUNDED가 된 뒤에도 지우지 않는다([DN-D035](decisions.md#1-확정-결정) (2), [DN-D037](decisions.md#1-확정-결정) (3)) |
 | `expires_at` | TIMESTAMPTZ NOT NULL | 만료 시각([DN-D020](decisions.md#1-확정-결정)) |
 | `created_at`, `updated_at` | TIMESTAMPTZ NOT NULL | JPA 감사 |

@@ -46,6 +46,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -163,8 +165,39 @@ class DonationReconciliationPersistenceTest {
 
     /** 부를 때마다 새로 만든다. 재시작처럼 메모리 상태가 이어지지 않는다(DN-T016). */
     private void reconcile(int batchSize) {
+        reconcile(batchSize, transactionManager);
+    }
+
+    private void reconcile(int batchSize, PlatformTransactionManager transactions) {
         new DonationReconciliationService(orders, settlement, gateway,
-                new DonationReconciliationProperties(null, null, batchSize), transactionManager, clock).reconcile();
+                new DonationReconciliationProperties(null, null, batchSize), transactions, clock).reconcile();
+    }
+
+    /** 커밋 직전과 직후에 끼어든다. 프로세스 종료나 커밋이 늦어진 상황을 만든다. */
+    private PlatformTransactionManager committing(Runnable before, Runnable after) {
+        return new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return transactionManager.getTransaction(definition);
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {
+                try {
+                    before.run();
+                } catch (ProcessDied died) {
+                    transactionManager.rollback(status); // 연결이 끊긴 트랜잭션은 DB가 되돌린다
+                    throw died;
+                }
+                transactionManager.commit(status);
+                after.run();
+            }
+
+            @Override
+            public void rollback(TransactionStatus status) {
+                transactionManager.rollback(status);
+            }
+        };
     }
 
     private static OffsetDateTime at(Instant instant) {
@@ -623,6 +656,29 @@ class DonationReconciliationPersistenceTest {
         assertThat(time(order, "unresolved_logged_at")).isEqualTo(NOW.plus(DAY));
     }
 
+    /** 표시를 커밋하는 앞뒤에서 서버가 꺼져도 로그는 빠지지 않는다. 커밋 전에 꺼지면 한 번 더 남는다(DN-D039). */
+    @ParameterizedTest
+    @CsvSource({"true, 2", "false, 1"})
+    void aShutdownAroundTheMarkNeverLosesTheUnresolvedReport(boolean beforeCommit, int reports, CapturedOutput output) {
+        Order order = unknownDueAt(NOW.plus(DAY.multipliedBy(9))); // DN-T049
+        clock.now = NOW.plus(DAY);
+        int[] commits = {0};
+        Runnable dieAtTheMark = () -> {
+            if (++commits[0] == 3) { // 만료, 고착, 장기 미해결 순서(DN-D031 (2))
+                throw new ProcessDied();
+            }
+        };
+        assertThatThrownBy(() -> reconcile(50, beforeCommit ? committing(dieAtTheMark, () -> { })
+                : committing(() -> { }, dieAtTheMark))).isInstanceOf(ProcessDied.class);
+        assertThat(time(order, "unresolved_logged_at")).isEqualTo(beforeCommit ? null : clock.now);
+
+        reconcile();
+        reconcile();
+
+        assertThat(errors(output, "24시간 넘게", order)).isEqualTo(reports);
+        assertThat(time(order, "unresolved_logged_at")).isEqualTo(clock.now);
+    }
+
     /** 정상 승인과 대사 복구가 같은 일정을 쓰고, UNKNOWN 때의 횟수를 물려받지 않는다(DN-D034 (4)). */
     @Test
     void bothWaysOfCompletingStartTheSameCancellationSchedule() { // DN-T050
@@ -733,6 +789,30 @@ class DonationReconciliationPersistenceTest {
         assertThat(gateway.lookups).containsExactly(succeeded.key());
         assertThat(errors(output, LAST_LOOKUP_FAILED, succeeded)).isZero();
         assertThat(errors(output, LAST_LOOKUP_FAILED, missed)).isEqualTo(1);
+    }
+
+    /** 일정을 저장하는 동안 기한이 지나면, 다음 일정을 잡아 둔 조회라도 부르지 않고 끝낸다(DN-D034 (4)). */
+    @ParameterizedTest
+    @CsvSource({"20, false", "10, true"})
+    void aLookupWhoseDeadlinePassesWhileSchedulingIsNotMade(int minutesLeft, boolean last, CapturedOutput output) {
+        Order order = completedAt(NOW.minus(DAY.multipliedBy(30)).plus(Duration.ofMinutes(minutesLeft)), NOW); // DN-T054
+        Instant[] scheduled = {NOW};
+        reconcile(50, committing(() -> { }, () -> {
+            if (scheduled[0] == NOW && !NOW.equals(time(order, "next_lookup_at"))) {
+                scheduled[0] = time(order, "next_lookup_at");
+                clock.now = NOW.plus(Duration.ofMinutes(minutesLeft)).plusMillis(1);
+            }
+        }));
+        assertThat(scheduled[0]).as("처음 저장한 일정").isEqualTo(last ? null : NOW.plus(Duration.ofMinutes(15)));
+        assertThat(time(order, "next_lookup_at")).as("같은 주기에 끝낸다").isNull();
+        assertThat(errors(output, LAST_LOOKUP_FAILED, order)).isEqualTo(1);
+
+        clock.now = NOW.plus(DAY);
+        reconcile();
+
+        assertThat(gateway.lookups).isEmpty();
+        assertStatus(order, "COMPLETED");
+        assertThat(errors(output, LAST_LOOKUP_FAILED, order)).as("다시 남기지 않는다").isEqualTo(1);
     }
 
     // ---- 장애·느린 응답·점유 ----

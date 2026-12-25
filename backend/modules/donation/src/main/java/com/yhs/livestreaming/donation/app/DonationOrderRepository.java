@@ -39,13 +39,20 @@ public interface DonationOrderRepository {
     /**
      * 후원자 자신의 만료 전 PENDING 주문을 APPROVING으로 바꾸고 {@code paymentKey}를 저장한다(DN-D006 (1)). 호출자 트랜잭션 안에서 부른다.
      *
-     * <p>{@link #cancelPending}과 같이 호출자는 true를 받은 뒤 만료를 다시 검사해야 한다. {@code paymentKey} UNIQUE 검사에서도 기다릴 수 있다.
+     * <p>{@link #cancelPending}과 같이 호출자는 true를 받은 뒤 만료를 다시 검사하고 {@link #markClaimedAt}을 불러야 한다.
+     * {@code paymentKey} UNIQUE 검사에서도 기다릴 수 있다.
      *
      * @return 이 호출이 선점했으면 true
      * @throws DuplicatePaymentKeyException 다른 주문이 이미 쓴 {@code paymentKey}일 때만. 트랜잭션은 롤백해야 한다. 다른 DB 오류는 이 예외로
      *                                      바꾸지 않는다(DN-D026 (3))
      */
     boolean claimApproval(UUID orderId, long donorId, String paymentKey, Instant now);
+
+    /**
+     * 선점에 성공한 뒤의 시각을 선점 시각({@code updated_at})으로 저장한다. {@link #claimApproval}이 받는 시각은 잠금을 기다리기 전의 것이라, 그대로 두면
+     * {@link #markStuckUnknown}이 기다린 시간까지 승인 처리 시간으로 센다. 선점한 트랜잭션 안에서 부른다.
+     */
+    void markClaimedAt(UUID orderId, Instant claimedAt);
 
     /** 후원자를 확인하지 않고 주문 행을 잠가 읽는다. 조회 결과를 최신 상태로 판정할 때 쓴다. 호출자 트랜잭션 안에서 부른다. */
     Optional<DonationOrder> findByOrderIdForUpdate(UUID orderId);
@@ -82,7 +89,10 @@ public interface DonationOrderRepository {
     /** {@code claimedBefore}까지 선점된 APPROVING 주문을 UNKNOWN으로 바꾼다. 나머지는 {@link #markApprovingUnknown}과 같다. */
     int markStuckUnknown(Instant claimedBefore, Instant now, int limit);
 
-    /** {@code unknownBefore}까지 UNKNOWN이 된 주문 가운데 아직 기록하지 않은 것을 기록했다고 표시하고 돌려준다(DN-D033 (3)). */
+    /**
+     * {@code unknownBefore}까지 UNKNOWN이 된 주문 가운데 아직 기록하지 않은 것을 기록했다고 표시하고 돌려준다(DN-D033 (3)). 호출자는 같은
+     * 트랜잭션 안에서 로그를 남긴다(DN-D039).
+     */
     List<UUID> markUnresolvedLogged(Instant unknownBefore, Instant now, int limit);
 
     /** 조회할 때가 된 주문을 오래된 순서로 돌려준다. */

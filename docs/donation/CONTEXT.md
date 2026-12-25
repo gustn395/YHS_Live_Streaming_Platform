@@ -29,7 +29,7 @@
 | 주문 상태 조회 | 후원자(주문 소유자) | [DN-D005](decisions.md#1-확정-결정) | DN-BE-02 |
 | 결제 포기 보고(→ CANCELED) | 후원자 | [DN-D005](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정) | DN-BE-02 |
 | 결제 승인 | 후원자 | [DN-D006](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정) | DN-BE-03 |
-| 거래 대사(만료·UNKNOWN 확정·외부 취소 감지) | 대사 스케줄러 | [DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정), [DN-D031](decisions.md#1-확정-결정)~[DN-D038](decisions.md#1-확정-결정) | DN-BE-04 |
+| 거래 대사(만료·UNKNOWN 확정·외부 취소 감지) | 대사 스케줄러 | [DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정), [DN-D031](decisions.md#1-확정-결정)~[DN-D040](decisions.md#1-확정-결정) | DN-BE-04 |
 | 후원 확정 이벤트 전달 | Outbox 전달기 | [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정) | DN-BE-05 |
 | 방송별 후원 내역·합계 조회 | 시청자 | [DN-D015](decisions.md#1-확정-결정) | DN-BE-06 |
 | Webhook 수신(재조회 트리거) | Toss Payments | [DN-D009](decisions.md#1-확정-결정) | DN-BE-07 |

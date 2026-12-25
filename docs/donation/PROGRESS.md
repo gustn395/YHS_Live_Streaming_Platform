@@ -1,6 +1,6 @@
 # donation — PROGRESS
 
-작업 상태(`DN-W##`)와 차단 요소만 적는다. 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
+작업 상태(`DN-W##`), 차단 요소, 배포 전 확인만 적는다. 작성 규칙: [docs/INDEX.md 4장](../INDEX.md#4-작성-규칙)
 
 ## 1. 작업 상태
 
@@ -17,7 +17,7 @@ main에 있어야 하는 작업이다. 구현 Issue(DN-W02~DN-W09, DN-FE-01~04)�
 | DN-W02 | DN-BE-01 | D-01 | Toss 클라이언트: 승인·조회(`paymentKey`), 고정 Idempotency-Key, 타임아웃, 결과 분류(성공·명확한 실패·불확실) | DN-W00, RF-09 | 대역으로 분류 테스트 통과, 실제 테스트 키 실측 기록([DN-D002](decisions.md#1-확정-결정), [DN-D016](decisions.md#1-확정-결정)). 결정: DN-U01 → [DN-D017](decisions.md#1-확정-결정)~[DN-D019](decisions.md#1-확정-결정), [DN-D025](decisions.md#1-확정-결정) | #240 | 완료(PR #243) |
 | DN-W03 | DN-BE-02 | D-02, D-04 | 주문 스키마·생성·조회·결제 포기(CANCELED), 자격·금액 검증 | DN-W00, RF-09 | 생성·거부 규칙과 상태 전이 테스트, 멱등성·요청 제한·만료 테스트, API 계약 일치([DN-D003](decisions.md#1-확정-결정)~[DN-D005](decisions.md#1-확정-결정)). 결정: DN-U02 → [DN-D020](decisions.md#1-확정-결정)~[DN-D024](decisions.md#1-확정-결정) | #242 | 완료(PR #244) |
 | DN-W04 | DN-BE-03 | D-03, D-06, D-07, D-10 | donations·Outbox 스키마, 승인(선점 → Toss → 확정), 공통 후원 확정 로직, 이벤트 페이로드 계약 | DN-W02, DN-W03 | 동시·중복 승인이 1건만 확정, 확정과 Outbox가 원자적, 금액 변조 거부. 승인 선점 때 `expiresAt`으로 만료 검사([DN-D006](decisions.md#1-확정-결정), [DN-D013](decisions.md#1-확정-결정) (3), [DN-D020](decisions.md#1-확정-결정) (4)). 결정: DN-U03 → [DN-D026](decisions.md#1-확정-결정)~[DN-D030](decisions.md#1-확정-결정) | #245 | 완료(PR #247) |
-| DN-W05 | DN-BE-04 | D-08 | 대사 스케줄러: 만료, 고착 → UNKNOWN, 저장된 `paymentKey` 조회로 확정(공통 확정 로직 재사용), 전액 취소 → REFUNDED, 부분 취소 정책 확정 | DN-W04 | 승인 후 DB 실패·타임아웃·재시작에서 중복 확정 없이 복구, 부분 취소 오판정 없음([DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정)). 결정: DN-U04·DN-U05 → [DN-D031](decisions.md#1-확정-결정)~[DN-D038](decisions.md#1-확정-결정) | #249 | 진행 중 |
+| DN-W05 | DN-BE-04 | D-08 | 대사 스케줄러: 만료, 고착 → UNKNOWN, 저장된 `paymentKey` 조회로 확정(공통 확정 로직 재사용), 전액 취소 → REFUNDED, 부분 취소 정책 확정 | DN-W04 | 승인 후 DB 실패·타임아웃·재시작에서 중복 확정 없이 복구, 부분 취소 오판정 없음([DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정)). 결정: DN-U04·DN-U05 → [DN-D031](decisions.md#1-확정-결정)~[DN-D040](decisions.md#1-확정-결정) | #249 | 진행 중 |
 | DN-W06 | DN-BE-05 | D-10, D-11 | 소비 포트(`donation.app.api`), Outbox 전달기(백오프·24시간 기한·SENT·FAILED), 모듈 경계 검사 규칙 | DN-W04 | 소비자 대역으로 SENT 정의·재전달("이미 있음") 처리·기한·영구 거부 검증(실제 채팅 메시지 1건은 CH-W13·DN-FE-04, DN-T027. [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정)). 병합하면 chat CH-W13(CH-BE-12) 차단 해제. 결정: DN-U06 | — | 대기 |
 | DN-W07 | DN-BE-06 | D-09 | 방송별 후원 목록·합계 공개 API | DN-W04 | 원본 거래와 일치, REFUNDED·삭제 방송 제외, 계약 일치([DN-D015](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정)). 결정: DN-U07 | — | 대기 |
 | DN-W08 | DN-BE-07 | — | Webhook: 전용 보안 체인, 저장된 `paymentKey` 재조회 트리거로 대사 로직 재사용 | DN-W05 | 위조·중복 Webhook이 PG 조회 결과대로만 반영, 다른 경로의 보안 영향 없음([DN-D009](decisions.md#1-확정-결정)). 결정: DN-U08 | — | 대기 |
@@ -46,3 +46,51 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 - 구현 Issue는 Refactoring RF-01~RF-09가 끝난 뒤 시작한다([DN-D001](decisions.md#1-확정-결정) (4)). RF-W09 완료로 충족했다(2026-12-24). RF 계획과 상태는 [refactoring PROGRESS](../refactoring/PROGRESS.md)다.
 - Chat 쪽 선행: DN-W06(DN-BE-05) → chat CH-W13(CH-BE-12) → CH-FE-06 → DN-FE-04. Chat 구현은 Chat Issue가 맡는다([chat PROGRESS](../chat/PROGRESS.md) 2장).
 - Frontend 후속: 결제위젯에서 가상계좌를 뺄 수 있는지와 적용 방법을 확인한다([DN-D036](decisions.md#1-확정-결정) (1)). 차단 요소는 아니다.
+
+## 3. 배포 전 확인
+
+대사(`V20261225_1`)를 처음 넣거나, 그 전 버전(구버전)으로 되돌렸다가 다시 올릴 때 지킨다. 근거와 누락 기준은 [DN-D040](decisions.md#1-확정-결정)이다.
+
+**처음 배포**
+
+1. 외부 트래픽을 막고 구버전을 종료한다. 프로세스가 끝났고 구버전의 DB 연결이 남지 않았는지 확인한다(`pg_stat_activity`).
+2. 신버전을 기동한다. 마이그레이션이 이미 있는 주문의 일정을 채운다. 구버전이 떠 있는 동안 신버전을 기동하지 않는다.
+3. 아래 SQL ①이 0행인지 확인한 뒤 트래픽을 연다. 0행이 아니면 트래픽을 열지 않고, 구버전이 아직 쓰고 있는지부터 확인한 뒤 ② → ①을 실행해 0행을 확인한다.
+
+**롤백**
+
+1. 외부 트래픽을 막고 신버전을 종료한다. 처음 배포 1번과 같이 연결이 남지 않았는지 확인한 뒤 구버전을 기동한다.
+2. 추가된 컬럼과 Flyway 이력은 지우지 않는다. 구버전이 도는 동안에는 대사가 돌지 않는다.
+3. 확인하지 않은 점: 이 스키마에서 구버전이 실제로 기동하는지는 실행해 보지 않았다. 롤백 전에 확인한다.
+
+**롤백 뒤 다시 배포**
+
+1. 외부 트래픽을 막고 구버전을 종료한다. 연결이 남지 않았는지 확인한다.
+2. 신버전을 기동하기 전에 SQL ① → ② → ①을 실행한다. 마이그레이션은 다시 돌지 않으므로 이 단계를 빠뜨리면 누락이 남는다.
+3. 마지막 ①이 0행이면 신버전을 기동하고, ①이 여전히 0행인지 확인한 뒤 트래픽을 연다. 0행이 아니면 열지 않고 원인을 확인한다(예: `donations` 행이 없는 COMPLETED).
+
+① 대상 조회(보정 뒤에는 0행이어야 한다)
+
+```sql
+SELECT o.order_id, o.status, o.unknown_since, o.next_lookup_at, o.lookup_count, d.completed_at
+FROM donation_orders o LEFT JOIN donations d ON d.order_id = o.id
+WHERE (o.status = 'UNKNOWN' AND (o.next_lookup_at IS NULL OR o.unknown_since IS NULL))
+   OR (o.status = 'COMPLETED' AND o.next_lookup_at IS NULL AND o.lookup_count = 0)
+ORDER BY o.id;
+```
+
+② 보정(대상만 바꾸므로 다시 실행해도 결과가 같다)
+
+```sql
+BEGIN;
+UPDATE donation_orders
+SET unknown_since = COALESCE(unknown_since, updated_at), next_lookup_at = COALESCE(next_lookup_at, now())
+WHERE status = 'UNKNOWN' AND (next_lookup_at IS NULL OR unknown_since IS NULL);
+UPDATE donation_orders o SET next_lookup_at = d.completed_at + interval '1 day'
+FROM donations d
+WHERE d.order_id = o.id AND o.status = 'COMPLETED' AND o.next_lookup_at IS NULL AND o.lookup_count = 0;
+COMMIT;
+```
+
+- 기한(확정 뒤 30일)은 `completed_at`으로 계산하므로 늘어나지 않는다. 보정할 때 이미 기한이 지난 주문은 대사가 PG를 조회하지 않고 일정을 끝내며, 외부 취소를 직접 확인하라는 ERROR 로그를 남긴다([DN-D038](decisions.md#1-확정-결정) (3)).
+- 한계: DB를 직접 고쳐 `lookup_count`가 바뀐 행은 이 기준으로 구분할 수 없다.

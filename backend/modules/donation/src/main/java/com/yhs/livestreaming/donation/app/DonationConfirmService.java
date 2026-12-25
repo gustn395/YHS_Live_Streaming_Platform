@@ -86,7 +86,7 @@ public class DonationConfirmService {
     /**
      * 선점 UPDATE는 행 잠금과 {@code paymentKey} UNIQUE 검사에서 다른 트랜잭션을 기다릴 수 있다. UPDATE의 만료 조건은 기다리기 전의
      * {@code now}로 판정하므로 그사이의 만료를 잡지 못한다. 그래서 UPDATE가 끝난 뒤 현재 시각으로 다시 검사하고, 만료됐으면 예외로 선점을
-     * 롤백한다(DN-D020 (4)).
+     * 롤백한다(DN-D020 (4)). 만료되지 않았으면 그 시각을 선점 시각으로 저장해, 기다린 시간이 고착 판정(DN-D031)에 들어가지 않게 한다.
      */
     private Claim claim(DonationConfirmCommand command, Instant now) {
         try {
@@ -99,8 +99,12 @@ public class DonationConfirmService {
                 boolean won = orders.claimApproval(command.orderId(), command.donorId(), command.paymentKey(), now);
                 DonationOrder latest = requireMatchingOrder(command);
                 requireConfirmedOrInProgress(latest);
-                if (won && latest.isExpiredAt(now())) {
-                    throw DonationErrorCode.ORDER_NOT_CONFIRMABLE.toException();
+                if (won) {
+                    Instant claimedAt = now();
+                    if (latest.isExpiredAt(claimedAt)) {
+                        throw DonationErrorCode.ORDER_NOT_CONFIRMABLE.toException();
+                    }
+                    orders.markClaimedAt(command.orderId(), claimedAt);
                 }
                 return new Claim(latest, won);
             });

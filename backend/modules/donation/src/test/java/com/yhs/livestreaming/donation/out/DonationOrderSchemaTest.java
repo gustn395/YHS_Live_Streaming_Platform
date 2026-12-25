@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -50,7 +51,11 @@ class DonationOrderSchemaTest {
                     columns.stream().map(row::get).toArray());
             return "OK";
         } catch (DataAccessException e) {
-            SQLException cause = (SQLException) e.getMostSpecificCause();
+            // 가장 안쪽 원인을 쓰지 않는다. 이미 실패한 트랜잭션이면 드라이버가 앞선 위반을 원인으로 달아 그 이름을 다시 읽게 된다
+            SQLException cause = (SQLException) e.getCause();
+            if (!cause.getSQLState().startsWith("23")) {
+                return cause.getSQLState();
+            }
             java.util.regex.Matcher name = java.util.regex.Pattern.compile("constraint \"(\\w+)\"")
                     .matcher(cause.getMessage());
             return name.find() ? name.group(1) : cause.getSQLState();
@@ -166,15 +171,17 @@ class DonationOrderSchemaTest {
 
     /** 승인 거절 코드와 대사의 실패 상태는 함께 저장될 수 없다(DN-D032 (5)). */
     @Test
-    void aFailureHasOnlyOneKindOfEvidence() { // DN-T046
+    void acceptsOneKindOfFailureEvidence() { // DN-T046
         assertThat(insert("status", "FAILED", "failure_code", "REJECT_CARD_COMPANY")).isEqualTo("OK");
         assertThat(insert("status", "FAILED", "lookup_failure_status", "ABORTED")).isEqualTo("OK");
         assertThat(insert("status", "FAILED", "lookup_failure_status", "EXPIRED")).isEqualTo("OK");
-        assertThat(insert("status", "FAILED", "lookup_failure_status", "ABORTED", "failure_code", "REJECT_CARD_COMPANY"))
-                .isEqualTo("ck_donation_orders_lookup_failure_status");
-        assertThat(insert("status", "UNKNOWN", "lookup_failure_status", "ABORTED"))
-                .isEqualTo("ck_donation_orders_lookup_failure_status");
-        assertThat(insert("status", "FAILED", "lookup_failure_status", "DONE"))
+    }
+
+    /** 위반하면 트랜잭션이 중단되므로 사례마다 따로 돈다. */
+    @ParameterizedTest
+    @CsvSource({"FAILED, ABORTED, REJECT_CARD_COMPANY", "UNKNOWN, ABORTED,", "FAILED, DONE,"})
+    void rejectsContradictoryFailureEvidence(String status, String lookupFailureStatus, String failureCode) { // DN-T046
+        assertThat(insert("status", status, "lookup_failure_status", lookupFailureStatus, "failure_code", failureCode))
                 .isEqualTo("ck_donation_orders_lookup_failure_status");
     }
 }

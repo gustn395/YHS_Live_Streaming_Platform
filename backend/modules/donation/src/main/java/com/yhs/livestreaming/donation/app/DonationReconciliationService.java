@@ -62,9 +62,12 @@ public class DonationReconciliationService {
         if (expired > 0 || stuck > 0) {
             log.info("후원 주문 대사: 만료={}, 고착={}", expired, stuck);
         }
-        inTransaction("장기 미해결 기록", List.<UUID>of(),
-                () -> orders.markUnresolvedLogged(now.minus(UNRESOLVED_AFTER), now, batchSize))
-                .forEach(orderId -> log.error("결제 결과를 24시간 넘게 확인하지 못한 후원 주문: orderId={}", orderId));
+        inTransaction("장기 미해결 기록", List.<UUID>of(), () -> {
+            List<UUID> unresolved = orders.markUnresolvedLogged(now.minus(UNRESOLVED_AFTER), now, batchSize);
+            // 표시를 커밋하기 전에 남긴다. 그사이 서버가 꺼지거나 커밋이 실패하면 다음 주기에 다시 남긴다(DN-D039)
+            unresolved.forEach(orderId -> log.error("결제 결과를 24시간 넘게 확인하지 못한 후원 주문: orderId={}", orderId));
+            return unresolved;
+        });
 
         // 시간 예산을 따로 재어, UNKNOWN이 쌓이거나 PG가 느려도 완료 거래 조회가 밀리지 않게 한다(DN-D031 (4))
         Duration completedBudget = properties.interval().dividedBy(3);
@@ -104,8 +107,12 @@ public class DonationReconciliationService {
             if (!schedule(due, status, next)) {
                 continue;
             }
-            if (last && LookupSchedule.isCompletedPeriodOver(due.completedAt(), now)) {
-                logLastLookupFailed(due, "기한 지남");
+            // 일정을 저장하는 동안에도 기한이 지날 수 있어 저장한 뒤의 시각으로 본다
+            if (status == DonationOrderStatus.COMPLETED
+                    && LookupSchedule.isCompletedPeriodOver(due.completedAt(), clock.instant())) {
+                if (last || schedule(due, status, null)) { // 끝내지 못했으면 다음 주기가 끝내고 기록한다
+                    logLastLookupFailed(due, "기한 지남");
+                }
                 continue;
             }
             lookedUp = true;

@@ -14,6 +14,7 @@ import com.yhs.livestreaming.donation.app.DonationErrorCode;
 import com.yhs.livestreaming.donation.app.DonationOrderRepository;
 import com.yhs.livestreaming.donation.app.DonationOrderService;
 import com.yhs.livestreaming.donation.app.DonationOrderView;
+import com.yhs.livestreaming.donation.app.DonationReconciliationProperties;
 import com.yhs.livestreaming.donation.app.DonationReconciliationService;
 import com.yhs.livestreaming.donation.app.DonationSettlementService;
 import com.yhs.livestreaming.donation.app.GatewayPayment;
@@ -27,8 +28,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.Instant;
+import java.time.InstantSource;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +41,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
@@ -646,6 +649,44 @@ class DonationConfirmIntegrationTest {
 
         assertConflict(thrown, DonationErrorCode.ORDER_NOT_CANCELABLE);
         assertStatus("PENDING");
+    }
+
+    /** 선점이 잠금에서 고착 기준(2분)보다 오래 기다려도, 그 뒤의 정상 승인을 대사가 고착으로 보지 않는다(DN-D031 (1)·(2)). */
+    @ParameterizedTest
+    @ValueSource(strings = {"row", "paymentKey"})
+    void timeSpentWaitingToClaimIsNotCountedAsStuck(String waitsFor) throws Exception { // DN-T051, DN-T013
+        AtomicReference<Duration> waited = new AtomicReference<>(Duration.ZERO);
+        InstantSource time = () -> Instant.now().plus(waited.get());
+        Clock clock = time.withZone(ZoneOffset.UTC);
+        DonationReconciliationService scheduler = new DonationReconciliationService(orderRepository, settlement, gateway,
+                new DonationReconciliationProperties(null, null, 50), transactionManager, clock);
+        gateway.behavior = command -> {
+            scheduler.reconcile(); // 승인 응답을 기다리는 사이 대사가 돈다
+            assertStatus("APPROVING");
+            return new PaymentApprovalResult.Rejected("REJECT_CARD_COMPANY");
+        };
+        DonationConfirmService service = new DonationConfirmService(orderRepository, settlement, gateway,
+                transactionManager, clock);
+        UUID other = order("PENDING");
+
+        Future<Throwable> approval = new TransactionTemplate(transactionManager).execute(status -> {
+            if (waitsFor.equals("row")) {
+                jdbc.update("UPDATE donation_orders SET status = 'CANCELED' WHERE order_id = ?", orderId);
+            } else {
+                jdbc.update("UPDATE donation_orders SET payment_key = ? WHERE order_id = ?", key, other);
+            }
+            Future<Throwable> running = pool.submit(() -> catchThrowable(
+                    () -> service.confirm(new DonationConfirmCommand(orderId, donor, key, 5_000L))));
+            awaitLockWait();
+            waited.set(Duration.ofMinutes(3));
+            status.setRollbackOnly();
+            return running;
+        });
+
+        assertConflict(approval.get(WAIT.toSeconds(), TimeUnit.SECONDS), DonationErrorCode.PAYMENT_REJECTED);
+        assertThat(fixtures.row(orderId)).containsEntry("status", "FAILED")
+                .containsEntry("failure_code", "REJECT_CARD_COMPANY").containsEntry("unknown_since", null);
+        assertConfirmed(0);
     }
 
     private void assertNotClaimed(Throwable thrown) {
