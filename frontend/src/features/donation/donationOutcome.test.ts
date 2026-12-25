@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, type ApiFailure } from '../../shared/api/apiError';
-import { classifyOrderFailure, isOrderMismatch, orderPhase, readPaymentError } from './donationOutcome';
+import { classifyCheckFailure, classifyConfirmFailure, classifyOrderFailure, isOrderMismatch, orderPhase, readPaymentError } from './donationOutcome';
 
 const http = (status: number, code?: string): ApiFailure => ({ kind: 'http', status, problem: code === undefined ? null : { code, fieldErrors: [] } });
 
@@ -68,4 +68,48 @@ it('SDK 오류에서 code와 orderId만 읽는다', () => {
   expect(readPaymentError(Object.assign(new Error('x'), { code: 'USER_CANCEL', orderId: 'a' }))).toEqual({ code: 'USER_CANCEL', orderIds: ['a'] });
   expect(readPaymentError({ code: 3 })).toEqual({ code: null, orderIds: [] });
   expect(readPaymentError(null)).toEqual({ code: null, orderIds: [] });
+});
+
+describe('classifyConfirmFailure (DN-D026, FE-D215·FE-D218)', () => {
+  it.each<[ApiFailure, string]>([
+    [http(409, 'DONATION_AMOUNT_MISMATCH'), 'mismatch'],
+    [http(409, 'DONATION_PAYMENT_KEY_MISMATCH'), 'mismatch'],
+    [http(400, 'COMMON_INVALID_INPUT'), 'mismatch'],
+    [http(400, 'COMMON_BAD_REQUEST'), 'mismatch'],
+    [http(409, 'DONATION_PAYMENT_REJECTED'), 'refused'],
+    [http(409, 'DONATION_ORDER_NOT_CONFIRMABLE'), 'refused'],
+    [http(404, 'DONATION_ORDER_NOT_FOUND'), 'notFound'],
+    [http(401, 'AUTH_UNAUTHENTICATED'), 'signedOut'],
+    [{ kind: 'canceled' }, 'canceled'],
+    [{ kind: 'timeout' }, 'unknown'],
+    [{ kind: 'network' }, 'unknown'],
+    [{ kind: 'invalid-response', status: 200 }, 'unknown'],
+    [{ kind: 'session-renewed' }, 'unknown'],
+    [{ kind: 'csrf-unavailable' }, 'unknown'],
+    [http(403, 'AUTH_CSRF_INVALID'), 'unknown'],
+    [http(409, 'NEW_CODE'), 'unknown'],
+    [http(404), 'unknown'],
+    [http(500), 'unknown'],
+    [http(503, 'AUTH_SESSION_STORE_UNAVAILABLE'), 'unknown'],
+  ])('%j → %s', (failure, expected) => {
+    expect(classifyConfirmFailure(new ApiError(failure))).toBe(expected);
+  });
+  it('ApiError가 아니면 결과 불명이다', () => expect(classifyConfirmFailure(new Error('x'))).toBe('unknown'));
+});
+
+describe('classifyCheckFailure (FE-D216 (3)·(4))', () => {
+  it.each<[ApiFailure, string]>([
+    [{ kind: 'network' }, 'transient'],
+    [{ kind: 'timeout' }, 'transient'],
+    [http(500), 'transient'],
+    [http(503, 'AUTH_SESSION_STORE_UNAVAILABLE'), 'transient'],
+    [http(404, 'DONATION_ORDER_NOT_FOUND'), 'notFound'],
+    [http(401, 'AUTH_UNAUTHENTICATED'), 'signedOut'],
+    [{ kind: 'canceled' }, 'canceled'],
+    [http(403, 'AUTH_ACCESS_DENIED'), 'other'],
+    [http(404), 'other'],
+    [{ kind: 'invalid-response', status: 200 }, 'other'],
+  ])('%j → %s', (failure, expected) => {
+    expect(classifyCheckFailure(new ApiError(failure))).toBe(expected);
+  });
 });

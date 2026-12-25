@@ -747,24 +747,3 @@ describe('방송 상세의 진입 링크', () => {
     expect(screen.queryByRole('link', { name: T.enter })).toBeNull();
   });
 });
-
-describe('성공 임시 화면', () => {
-  const success = `/app/donations/${ORDER_ID}/success?paymentType=NORMAL&orderId=${ORDER_ID}&paymentKey=pk_secret&amount=5000`;
-
-  it('후원이 끝나지 않았다고 안내하고 donation API를 부르지 않는다', async () => {
-    const { router } = open(success);
-    expect(await screen.findByText(T.notCompleted)).toBeInTheDocument();
-    expect(seen.filter((line) => line.includes('/donations'))).toEqual([]);
-    expect(pathOf(router)).toBe(`/app/donations/${ORDER_ID}/success`);
-  });
-
-  it('로그인이 필요하면 복귀 주소에 paymentKey를 남기지 않는다', async () => {
-    server.use(
-      http.get('*/api/v1/members/me', () => problem(401, 'AUTH_UNAUTHENTICATED')),
-      http.post('*/api/v1/auth/refresh', () => problem(401, 'AUTH_REFRESH_INVALID')),
-    );
-    const { router } = open(success);
-    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
-    expect(pathOf(router)).toBe(`/login?${new URLSearchParams({ from: `/app/donations/${ORDER_ID}/success` }).toString()}`);
-  });
-});
