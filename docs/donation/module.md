@@ -21,7 +21,7 @@
 | 필요 | 쓰는 계약 | 원본 | 비고 |
 | --- | --- | --- | --- |
 | 현재 회원 | `@CurrentMember`(`AuthenticatedMember`) | [G-D006](../policy.md#3-공통-결정-이력) | 후원자 ID를 정한다 |
-| 회원 상태·닉네임 | `member.app.api.MemberQueryApi`(`isActive`, `findById`, `findAllByIds`) | [member module.md](../member/module.md) 3장 | 주문 생성 때 후원자·수신자 ACTIVE 확인([DN-D004](decisions.md#1-확정-결정)), 공개 내역 닉네임([DN-D015](decisions.md#1-확정-결정)) |
+| 회원 상태·닉네임 | `member.app.api.MemberQueryApi`(`isActive`, `findById`, `findAllByIds`) | [member module.md](../member/module.md) 3장 | 주문 생성 때 후원자·수신자 ACTIVE 확인([DN-D004](decisions.md#1-확정-결정)), 공개 내역 닉네임([DN-D015](decisions.md#1-확정-결정), [DN-D052](decisions.md#1-확정-결정)) |
 | 방송 상태·소유자 | `broadcast.app.api.BroadcastQueryApi.findStatus`(`BroadcastStatusView`: ownerId·status) | [broadcast module.md](../broadcast/module.md) 3장, [BC-D015](../broadcast/decisions.md#1-확정-결정), [BC-D056](../broadcast/decisions.md#1-확정-결정) | LIVE 판정·수신자 결정. 없거나 삭제된 방송은 빈 결과 |
 | 비로그인 허용 경로 | global `PublicEndpointContributor` | [G-D004](../policy.md#3-공통-결정-이력), [G-D018](../policy.md#3-공통-결정-이력) | 후원 목록·합계 |
 | 오류 응답 | global ProblemDetail | [G-D003](../policy.md#3-공통-결정-이력) | REST |
@@ -71,8 +71,8 @@
 | GET | `/api/v1/donations/orders/{orderId}` | 주문 소유자 | DN-BE-02 확정([DN-D024](decisions.md#1-확정-결정)) |
 | POST | `/api/v1/donations/orders/{orderId}/cancel` | 주문 소유자, CSRF | DN-BE-02 확정([DN-D024](decisions.md#1-확정-결정) (4)) |
 | POST | `/api/v1/donations/orders/{orderId}/confirm` | 주문 소유자, CSRF | DN-BE-03 확정([DN-D026](decisions.md#1-확정-결정)~[DN-D029](decisions.md#1-확정-결정)) |
-| GET | `/api/v1/broadcasts/{id}/donations` | 공개 | DN-BE-06([DN-U07](decisions.md#2-미결)) |
-| GET | `/api/v1/broadcasts/{id}/donations/summary` | 공개 | DN-BE-06([DN-U07](decisions.md#2-미결)) |
+| GET | `/api/v1/broadcasts/{id}/donations` | 공개 | DN-BE-06 확정([DN-D048](decisions.md#1-확정-결정), [DN-D049](decisions.md#1-확정-결정), [DN-D051](decisions.md#1-확정-결정)~[DN-D053](decisions.md#1-확정-결정)) |
+| GET | `/api/v1/broadcasts/{id}/donations/summary` | 공개 | DN-BE-06 확정([DN-D050](decisions.md#1-확정-결정), [DN-D051](decisions.md#1-확정-결정)) |
 | POST | Webhook 경로 | Donation 전용 보안 체인 | DN-BE-07([DN-U08](decisions.md#2-미결)) |
 
 ### 1.7 소비 포트와 이벤트 페이로드
@@ -83,7 +83,7 @@
 
 ## 2. As-Is
 
-2026-12-25 코드 기준(DN-W02 #240, DN-W03 #242, DN-W04 #245, DN-W05 #249, DN-W06 #253). 후원 주문의 생성·조회·결제 포기와 Toss 승인·후원 확정·Outbox 저장, 결제 대사, Outbox 전달기가 있다. 소비 포트 구현체(Chat, CH-BE-12)가 아직 없어 앱에서는 전달이 보류된다([DN-D042](decisions.md#1-확정-결정)). 공개 내역·Webhook은 없다.
+2026-12-25 코드 기준(DN-W02 #240, DN-W03 #242, DN-W04 #245, DN-W05 #249, DN-W06 #253, DN-W07 #254). 후원 주문의 생성·조회·결제 포기와 Toss 승인·후원 확정·Outbox 저장, 결제 대사, Outbox 전달기, 공개 후원 목록·합계가 있다. 소비 포트 구현체(Chat, CH-BE-12)가 아직 없어 앱에서는 전달이 보류된다([DN-D042](decisions.md#1-확정-결정)). Webhook은 없다.
 
 - 빌드: [modules/donation/build.gradle.kts](../../backend/modules/donation/build.gradle.kts) — global·broadcast·member 의존, Swagger 어노테이션(springdoc), Redis, 영속성·Redis 테스트 의존.
 - `domain`: `DonationMessage`(메시지 규칙, [DN-D021](decisions.md#1-확정-결정)), `InvalidDonationMessageException`(거부 사유), `DonationAmount`(허용 금액), `DonationOrderStatus`(8개), `DonationOrder`(Entity, setter 없음. `paymentKey`·거절 코드는 읽기만 하고 저장소의 조건부 UPDATE로만 쓴다),
@@ -120,6 +120,21 @@
   `RedisDonationOrderRateLimiterTest`(Testcontainers Redis)와 app의 `DonationOrderApiIntegrationTest`, `DonationOrderConcurrencyIntegrationTest`(겹친 트랜잭션을 실제 DB 잠금으로 만든다), `DonationOrderRedisUnavailableIntegrationTest`,
   `DonationConfirmIntegrationTest`(결제는 `StubPaymentGateway` 대역, 경합·저장 실패·대사 복구 포함),
   `DonationOutboxDispatchIntegrationTest`(소비자는 대역), `DonationOutboxHeldIntegrationTest`(소비자 없음), `DonationOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
+
+공개 후원 조회(DN-W07):
+
+- `app`: `PublicDonationService`(`list`, `summarize`. 읽기 트랜잭션에서 입력 검사 → 방송 확인 → 후원 조회 → 닉네임 일괄 조회 순서다. 닉네임은 응답할 후원의 후원자만 중복 없이 한 번에 찾고, 빈 페이지와 합계는 회원을 조회하지 않는다),
+  `DonationCursor`(형식과 거부 조건은 [DN-D049](decisions.md#1-확정-결정). 최대 64자, 앞에 0이나 부호를 붙인 숫자도 거부한다), 포트 `PublicDonationRepository`.
+- `out`: `PublicDonationRepositoryAdapter`(JDBC, `donations`와 `donation_orders`만 조인. 공개 조건 SQL 하나를 목록과 합계가 함께 쓴다).
+- `in`: `ApiV1PublicDonationController`·`ApiV1PublicDonationSpec`, `DonationPublicEndpoints`(공개 경로는 아래 두 GET뿐이고 방송 ID가 숫자일 때만이다).
+- 테스트: `DonationCursorTest`, `PublicDonationServiceTest`, `PublicDonationRepositoryAdapterTest`(Testcontainers PostgreSQL, 깊은 페이지가 읽은 행 수 포함), app `PublicDonationApiIntegrationTest`.
+
+| Method | 경로 | 권한 | 성공 | 실패 |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/broadcasts/{broadcastId}/donations?cursor&size` | 공개 | 200 | 400 `COMMON_INVALID_INPUT`(커서·`size`·범위 밖 방송 ID), 404 `BROADCAST_NOT_FOUND`, 500 |
+| GET | `/api/v1/broadcasts/{broadcastId}/donations/summary` | 공개 | 200 | 400 `COMMON_INVALID_INPUT`(범위 밖 방송 ID), 404 `BROADCAST_NOT_FOUND`, 500 |
+
+응답 필드는 [openapi.json](../api/openapi.json)의 `PublicDonationPageResponse`·`PublicDonationResponse`·`DonationSummaryResponse`다.
 
 Toss 클라이언트(DN-W02):
 
@@ -164,7 +179,7 @@ Toss 클라이언트(DN-W02):
 [V20261224_2__donation_create_donations_and_outbox.sql](../../backend/modules/donation/src/main/resources/db/migration/V20261224_2__donation_create_donations_and_outbox.sql)(거절 코드 열, `donations`, `donation_outbox`),
 [V20261225_1__donation_add_reconciliation_columns.sql](../../backend/modules/donation/src/main/resources/db/migration/V20261225_1__donation_add_reconciliation_columns.sql)(대사 열·인덱스, 기존 주문 이전),
 [V20261225_2__donation_add_outbox_delivery_rules.sql](../../backend/modules/donation/src/main/resources/db/migration/V20261225_2__donation_add_outbox_delivery_rules.sql)(Outbox 전달 제약·인덱스)이다. 방송·회원 ID는 다른 모듈 데이터의 ID 참조이고 물리 FK를 두지 않는다([DN-D003](decisions.md#1-확정-결정) (4)).
-`donation_orders`의 UNIQUE는 `order_id`, (`donor_id`, `client_request_id`), `payment_key`다. 대사 대상을 찾는 부분 인덱스가 4개 있다(PENDING `expires_at`, APPROVING `updated_at`, UNKNOWN·COMPLETED `next_lookup_at`).
+`donation_orders`의 UNIQUE는 `order_id`, (`donor_id`, `client_request_id`), `payment_key`다. 대사 대상을 찾는 부분 인덱스가 4개 있다(PENDING `expires_at`, APPROVING `updated_at`, UNKNOWN·COMPLETED `next_lookup_at`). `donations`에는 공개 목록용 인덱스 (`broadcast_id`, `completed_at DESC`, `id DESC`)가 있다([V20261226_1](../../backend/modules/donation/src/main/resources/db/migration/V20261226_1__donation_public_list_index.sql), 근거 수치는 [regression-log](regression-log.md) 2장).
 
 | 컬럼 | 타입 | 비고 |
 | --- | --- | --- |

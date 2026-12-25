@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
+import java.util.List;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,7 +16,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import testsupport.AppIntegrationTest;
 
-/** DN-T032(DN-W03·DN-W04 몫): 주문·승인 API의 Spec이 실제 응답({@link DonationOrderApiIntegrationTest}, {@link DonationConfirmIntegrationTest})과 같은 상태·코드·보안 요구사항을 문서화한다(G-D008). */
+/** DN-T032(DN-W03·DN-W04·DN-W07 몫): 후원 API의 Spec이 실제 응답({@link DonationOrderApiIntegrationTest}, {@link DonationConfirmIntegrationTest},
+ * {@link PublicDonationApiIntegrationTest})과 같은 상태·코드·보안 요구사항을 문서화한다(G-D008). */
 @SpringBootTest(properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true"})
 @AutoConfigureMockMvc
 @AppIntegrationTest
@@ -25,6 +27,8 @@ class DonationOpenApiIntegrationTest {
     private static final String READ = "$.paths['/api/v1/donations/orders/{orderId}'].get";
     private static final String CANCEL = "$.paths['/api/v1/donations/orders/{orderId}/cancel'].post";
     private static final String CONFIRM = "$.paths['/api/v1/donations/orders/{orderId}/confirm'].post";
+    private static final String LIST = "$.paths['/api/v1/broadcasts/{broadcastId}/donations'].get";
+    private static final String SUMMARY = "$.paths['/api/v1/broadcasts/{broadcastId}/donations/summary'].get";
     private static final String SCHEMAS = "$.components.schemas.";
     private static final String ORDER_REF = "#/components/schemas/DonationOrderResponse";
 
@@ -141,5 +145,36 @@ class DonationOpenApiIntegrationTest {
                         "broadcastId", "amount", "message", "status", "expiresAt", "createdAt")))
                 .andExpect(jsonPath(response + ".required", Matchers.hasSize(7)))
                 .andExpect(jsonPath(response + ".properties.status.enum", Matchers.hasSize(8)));
+    }
+
+    @Test
+    void publicReadsNeedNoCredentialsAndDocumentEveryResponse() throws Exception { // DN-W07
+        for (String operation : List.of(LIST, SUMMARY)) {
+            expectProblem(operation, "400", "COMMON_INVALID_INPUT");
+            docs.andExpect(jsonPath(operation + ".tags[0]").value("Donation"))
+                    .andExpect(jsonPath(operation + ".security").doesNotExist())
+                    .andExpect(jsonPath(operation + ".responses.keys()",
+                            Matchers.containsInAnyOrder("200", "400", "404", "500")));
+            expectProblem(operation, "404", "BROADCAST_NOT_FOUND");
+            expectProblem(operation, "500", "COMMON_INTERNAL_ERROR");
+        }
+        docs.andExpect(jsonPath(LIST + ".parameters[*].name", Matchers.contains("broadcastId", "cursor", "size")))
+                .andExpect(jsonPath(LIST + ".parameters[?(@.in == 'query')].required",
+                        Matchers.everyItem(Matchers.is(false))));
+    }
+
+    @Test
+    void publicSchemasExposeOnlyTheDecidedFields() throws Exception { // DN-D048, DN-D050, DN-D053
+        docs.andExpect(jsonPath(SCHEMAS + "PublicDonationPageResponse.properties.keys()",
+                        Matchers.containsInAnyOrder("items", "nextCursor", "hasNext")))
+                .andExpect(jsonPath(SCHEMAS + "PublicDonationPageResponse.properties.nextCursor.type",
+                        Matchers.containsInAnyOrder("string", "null")))
+                .andExpect(jsonPath(SCHEMAS + "PublicDonationResponse.properties.keys()", Matchers.containsInAnyOrder(
+                        "donationId", "donorNickname", "amount", "message", "completedAt")))
+                .andExpect(jsonPath(SCHEMAS + "PublicDonationResponse.properties.message.type",
+                        Matchers.containsInAnyOrder("string", "null")))
+                .andExpect(jsonPath(SCHEMAS + "DonationSummaryResponse.properties.keys()",
+                        Matchers.containsInAnyOrder("totalAmount", "donationCount")))
+                .andExpect(jsonPath(SCHEMAS + "DonationSummaryResponse.properties.totalAmount.format").value("int64"));
     }
 }

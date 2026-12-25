@@ -410,6 +410,46 @@ export interface paths {
         patch: operations["edit"];
         trace?: never;
     };
+    "/api/v1/broadcasts/{broadcastId}/donations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 방송별 후원 목록 조회
+         * @description 누구나 조회할 수 있다. 확정된 후원을 최신순으로 주고, 환불되거나 부분 취소된 후원은 뺀다. 응답의 nextCursor를 다음 요청의 cursor로 넘기면 이어지는 페이지를 받는다. 페이지마다 따로 조회하므로 그 사이의 변경이 반영된다. 새 후원이 들어와도 이미 받은 후원은 다시 나오지 않으며, 새 후원은 처음부터 다시 조회해야 보인다. 전체 건수는 합계 조회로 확인한다.
+         */
+        get: operations["listDonations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broadcasts/{broadcastId}/donations/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 방송별 후원 합계 조회
+         * @description 누구나 조회할 수 있다. 목록과 같은 기준의 후원을 모두 더한 금액과 건수다. 목록과 따로 조회하므로 그 사이의 변경으로 잠시 다를 수 있다.
+         */
+        get: operations["summarizeDonations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/broadcasts/{id}": {
         parameters: {
             query?: never;
@@ -1211,6 +1251,21 @@ export interface components {
              */
             status: "PENDING" | "APPROVING" | "COMPLETED" | "FAILED" | "CANCELED" | "EXPIRED" | "UNKNOWN" | "REFUNDED";
         };
+        /** @description 방송의 공개 후원 합계 */
+        DonationSummaryResponse: {
+            /**
+             * Format: int64
+             * @description 후원 건수. 없으면 0
+             * @example 12
+             */
+            donationCount: number;
+            /**
+             * Format: int64
+             * @description 전체 금액(원). 후원이 없으면 0
+             * @example 150000
+             */
+            totalAmount: number;
+        };
         /** @description 예상 회원 확인 요청 */
         ExpectedMemberRequest: {
             /**
@@ -1557,6 +1612,49 @@ export interface components {
              * @example 개발 라이브
              */
             title: string;
+        };
+        /** @description 공개 후원 목록 한 페이지(확정 시각 내림차순, 같으면 후원 ID 내림차순) */
+        PublicDonationPageResponse: {
+            /**
+             * @description 다음 페이지가 있는지
+             * @example true
+             */
+            hasNext: boolean;
+            /** @description 이 페이지의 후원 */
+            items: components["schemas"]["PublicDonationResponse"][];
+            /**
+             * @description 다음 페이지 요청의 cursor. 해석하지 않고 그대로 보낸다. hasNext가 거짓이면 null
+             * @example djE6MTc5ODE4NTYwMDEyMzQ1NjoxMDA
+             */
+            nextCursor: string | null;
+        };
+        /** @description 공개 후원 */
+        PublicDonationResponse: {
+            /**
+             * Format: int64
+             * @description 후원 금액(원)
+             * @example 5000
+             */
+            amount: number;
+            /**
+             * Format: date-time
+             * @description 후원이 확정된 시각(UTC)
+             * @example 2026-12-25T08:00:00.123456Z
+             */
+            completedAt: string;
+            /**
+             * Format: int64
+             * @description 후원 ID
+             * @example 100
+             */
+            donationId: number;
+            /**
+             * @description 조회 시점의 후원자 닉네임. 회원 데이터를 찾을 수 없으면 "알 수 없는 회원"
+             * @example 시청자01
+             */
+            donorNickname: string;
+            /** @description 후원 메시지(없으면 null). HTML로 해석하지 않는 일반 텍스트다 */
+            message: string | null;
         };
         /** @description 일반 회원가입 요청 */
         SignupRequest: {
@@ -3258,6 +3356,123 @@ export interface operations {
             };
             /** @description 로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listDonations: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 앞 페이지의 nextCursor(선택). 없으면 최신부터이고 빈 값은 거부한다
+                 * @example djE6MTc5ODE4NTYwMDEyMzQ1NjoxMDA
+                 */
+                cursor?: string;
+                /**
+                 * @description 페이지 크기(1~100, 기본 20)
+                 * @example 20
+                 */
+                size?: number;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 방송 ID
+                 * @example 10
+                 */
+                broadcastId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 후원 목록 한 페이지. 후원이 없으면 빈 목록 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["PublicDonationPageResponse"];
+                };
+            };
+            /** @description cursor가 빈 값이거나 올바르지 않음, size가 범위 밖·빈 값·숫자가 아님, 방송 ID가 범위 밖. code=COMMON_INVALID_INPUT */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 회원 조회 장애 등 서버 오류. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    summarizeDonations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 방송 ID
+                 * @example 10
+                 */
+                broadcastId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 후원 합계. 후원이 없으면 둘 다 0 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["DonationSummaryResponse"];
+                };
+            };
+            /** @description 방송 ID가 범위 밖. code=COMMON_INVALID_INPUT */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 서버 오류. code=COMMON_INTERNAL_ERROR */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
