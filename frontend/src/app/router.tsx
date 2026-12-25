@@ -7,7 +7,8 @@ import { BroadcastListPage } from './pages/BroadcastListPage';
 import { DonationFailPage } from './pages/DonationFailPage';
 import { DonationFlow } from './pages/DonationFlow';
 import { DonationPage } from './pages/DonationPage';
-import { DonationSuccessPage, DropPaymentQuery } from './pages/DonationSuccessPage';
+import { DonationReturn } from './pages/DonationReturn';
+import { DonationSuccessPage } from './pages/DonationSuccessPage';
 import { LoginPage } from './pages/LoginPage';
 import { MyInfoPage } from './pages/MyInfoPage';
 import { OtpPage } from './pages/OtpPage';
@@ -64,20 +65,27 @@ export const appRoutes: RouteObject[] = [
               { path: 'app/me/withdrawal', element: <WithdrawalPage /> },
             ],
           },
-          // 후원(FE-D206): 작은 창으로 여는 화면이라 앱 레이아웃을 쓰지 않는다
+        ],
+      },
+      // 후원(FE-D206): 작은 창으로 여는 화면이라 앱 레이아웃을 쓰지 않는다. 결제 성공 Redirect의 paymentKey는 로그인 확인보다 먼저
+      // 주소에서 지운다(FE-D215)
+      {
+        element: <DonationReturn />,
+        children: [
           {
-            element: <DonationFlow />,
+            element: <RequireAuth />,
             children: [
-              { path: 'app/broadcasts/:id/donation', element: <DonationPage /> },
-              { path: 'app/donations/:orderId/fail', element: <DonationFailPage /> },
+              {
+                element: <DonationFlow />,
+                children: [
+                  { path: 'app/broadcasts/:id/donation', element: <DonationPage /> },
+                  { path: 'app/donations/:orderId/fail', element: <DonationFailPage /> },
+                  { path: 'app/donations/:orderId/success', element: <DonationSuccessPage /> },
+                ],
+              },
             ],
           },
         ],
-      },
-      // 결제 성공 Redirect(FE-D211). 로그인 확인보다 먼저 주소의 paymentKey를 지운다
-      {
-        element: <DropPaymentQuery />,
-        children: [{ element: <RequireAuth />, children: [{ path: 'app/donations/:orderId/success', element: <DonationSuccessPage /> }] }],
       },
       { path: '*', element: <NotFound /> },
     ],

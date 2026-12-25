@@ -17,16 +17,30 @@ Backend 계약은 [donation module](../../donation/module.md) 2.1의 주문 REST
 | 결제위젯 | 주문 응답의 금액으로 표시, Redirect 방식 요청, 기존 주문으로 초기화 재시도, 만료 확인 | [FE-D209](decisions.md#1-확정-결정) |
 | 실패 화면 | 사용자가 이어서 결제하거나 취소. 자동 결제 포기 보고 없음 | [FE-D213](decisions.md#1-확정-결정), [FE-D214](decisions.md#1-확정-결정) |
 | 다시 후원하기 | 결제 포기 응답으로 입력 복원, 새 주문 | [FE-D211](decisions.md#1-확정-결정) |
-| 성공 화면 | 후원 미완료 임시 안내, 승인 호출 없음 | [FE-D211](decisions.md#1-확정-결정) |
 | 클라이언트 키 | 빌드 단계 검증과 명시적 주입, 문제가 있으면 후원만 끔 | [FE-D212](decisions.md#1-확정-결정) |
 
-### 1.2 승인 결과와 후원 내역 (DN-FE-02·DN-FE-03)
+### 1.2 승인 결과 (DN-FE-02)
+
+Backend 계약은 [donation module](../../donation/module.md) 2.1의 승인·조회 REST이고 바꾸지 않는다.
+
+| 구성 | 설계 | 근거 |
+| --- | --- | --- |
+| 값 받기 | 로그인 확인보다 바깥에서 주소의 값을 메모리로 옮기고 지움, 회원 변경 때 폐기 | [FE-D215](decisions.md#1-확정-결정) |
+| 승인 | 들어올 때 한 번, 60초. 결과 불명이면 주문 조회 뒤 수동 재승인만 | [FE-D215](decisions.md#1-확정-결정) |
+| 처리 중 | 5초 간격 3분 자동 조회, 그 뒤 "다시 확인" | [FE-D216](decisions.md#1-확정-결정) |
+| `paymentKey` 없는 PENDING | 같은 주문으로 이어서 결제하거나 취소 | [FE-D217](decisions.md#1-확정-결정) |
+| 불일치 | 실제 상태만 표시, 결제·취소 없음 | [FE-D218](decisions.md#1-확정-결정) |
+| 재로그인 뒤 표시 유지 | 202·불일치 표시를 주문별로 탭 저장소에도 두고 회원 변경 때 폐기 | [FE-D220](decisions.md#1-확정-결정) |
+| 두 표시의 관리, 표시가 있는 주문의 실패 화면 | 독립 플래그, 최종 상태에서 202만 삭제. 실패 화면은 결과 화면으로 바꿈 | [FE-D221](decisions.md#1-확정-결정) |
+| 완료 | 금액·메시지, 창을 닫아도 된다는 안내 | [FE-D219](decisions.md#1-확정-결정) |
+
+### 1.3 후원 내역 (DN-FE-03)
 
 세부는 [DN-U09](../../donation/decisions.md#2-미결)에서 정한다.
 
 ## 2. As-Is
 
-DN-FE-01(Issue #246) 구현 상태다. 코드는 `frontend/src/features/donation/`, 화면은 `frontend/src/app/pages/`에 있다.
+DN-FE-01(Issue #246)·DN-FE-02(Issue #250) 구현 상태다. 코드는 `frontend/src/features/donation/`, 화면은 `frontend/src/app/pages/`, 앱 전체에 두는 `DonationMarkOwner.tsx`는 `frontend/src/app/`에 있다.
 
 ### 2.1 화면과 경로
 
@@ -34,17 +48,17 @@ DN-FE-01(Issue #246) 구현 상태다. 코드는 `frontend/src/features/donation
 | --- | --- | --- |
 | `/broadcasts/:id` | `DonationEntryLink` | LIVE이고 본인 방송이 아닐 때 후원 링크. 클릭하면 `popup,noopener`(720×800, Toss PC 결제 오버레이가 650×650이라 그보다 넓게)로 한 번 열고 수동 새 탭 링크를 보인다 |
 | `/app/broadcasts/:id/donation` | `DonationPage` → `DonationScreen` | 들어올 때 방송 상세를 한 번 조회해 자격 확인 → 입력(`DonationForm`) → 결제(`PaymentSection`) → 끝난 주문 안내(`OrderResult`) |
-| `/app/donations/:orderId/fail` | `DonationFailPage` → `DonationFailure` | 사용자가 취소하거나 이어서 결제한다(2.2). 들어온 것만으로는 취소하지 않는다. Toss의 `message`는 표시하지 않는다 |
-| `/app/donations/:orderId/success` | `DonationSuccessPage` | 미완료 임시 안내. 승인을 호출하지 않는다 |
+| `/app/donations/:orderId/fail` | `DonationFailPage` → `DonationFailure` | 사용자가 취소하거나 이어서 결제한다(2.2). 들어온 것만으로는 취소하지 않는다. Toss의 `message`는 표시하지 않는다. 202·불일치 표시가 있는 주문이면 결과 화면으로 `replace` 이동한다 |
+| `/app/donations/:orderId/success` | `DonationSuccessPage` → `DonationConfirm` | 승인을 요청하고 결과를 보인다(2.4) |
 
-- 세 `/app` 경로 모두 로그인이 필요하고 공통 Header가 없다. 후원·실패 화면의 공통 부모 `DonationFlow`가 다시 후원할 입력을 메모리로만 넘긴다.
-- 성공 경로는 `DropPaymentQuery`가 `RequireAuth`보다 먼저 쿼리를 지운다. 로그인 복귀 주소에 `paymentKey`가 남지 않고 공통 인증 코드는 그대로다. 승인을 구현할 때(DN-FE-02) 값을 받는 방법과 함께 바꾼다.
+- 세 `/app` 경로 모두 로그인이 필요하고 공통 Header가 없다. 공통 부모 `DonationFlow`가 다시 후원할 입력을 메모리로만 넘긴다.
+- `RequireAuth` 바깥의 `DonationReturn`이 성공 경로의 쿼리를 메모리로 옮기고 주소를 지운다. 로그인 복귀 주소에 `paymentKey`가 남지 않고 공통 인증 코드는 그대로다. 로그인 화면으로 이동하면 값도 사라진다.
 
 ### 2.2 주문과 결제
 
 - 주문 상태 구분(`orderPhase`): PENDING은 결제 가능, CANCELED·EXPIRED·FAILED는 새 후원 안내, APPROVING·COMPLETED·UNKNOWN·REFUNDED는 재결제를 유도하지 않는 안내만 한다. 생성 응답이 기존 주문(200)일 때도 같다.
 - 만료 확인: 결제 요청과 위젯 다시 그리기 직전에 주문을 한 번 조회한다. Backend가 조회 시점의 만료를 상태에 반영하므로(`DonationOrder.statusAt`) `expiresAt`을 화면에서 따로 비교하지 않는다. 조회에 실패하면 진행하지 않는다.
-- 이어서 결제하기: 위젯 화면에서 결제창을 닫으면(`USER_CANCEL` 등) "결제하기"를 다시 누른다. 실패 화면에서는 주문을 한 번 조회해 PENDING이면 같은 주문의 위젯을 그린다. 새 주문을 만들지 않는다([FE-D213](decisions.md#1-확정-결정)). 주문 ID 불일치·클라이언트 키 없음이면 제공하지 않는다.
+- 이어서 결제하기: 위젯 화면에서 결제창을 닫으면(`USER_CANCEL` 등) "결제하기"를 다시 누른다. 실패 화면과 승인 결과 화면(`UnpaidOrder`를 함께 쓴다)에서는 주문을 한 번 조회해 PENDING이면 같은 주문의 위젯을 그린다. 새 주문을 만들지 않는다([FE-D213](decisions.md#1-확정-결정)). 주문 ID 불일치·클라이언트 키 없음이면 제공하지 않는다.
 - 결제 포기 보고: 오류 코드와 관계없이 자동으로 하지 않고, 사용자가 후원 취소나 금액·메시지 수정을 누를 때만 한다([FE-D214](decisions.md#1-확정-결정)).
 - 결제 잠금: 확인·결제·취소는 한 번에 하나다. 결제 화면으로 이동을 시작하면 잠금을 풀지 않고, 뒤로 가기로 복원된 화면(bfcache)에서만 푼다.
 - 위젯 연결부는 `tossWidget.ts` 하나다. SDK가 화면마다 위젯을 하나씩만 허용하므로 앞 위젯을 지운 뒤 다음 위젯을 그린다.
@@ -55,6 +69,18 @@ DN-FE-01(Issue #246) 구현 상태다. 코드는 `frontend/src/features/donation
 - `frontend/scripts/tossClientKey.ts`(Vite 플러그인)가 `FRONTEND_TOSS_CLIENT_KEY`를 검사해 통과한 값만 `__TOSS_CLIENT_KEY__`로 넣는다. 아니면 null을 넣고 변수 이름과 이유만 경고하며, 화면은 링크를 숨기고 후원 화면에 사용할 수 없음을 보인다.
 - `scripts/checkDist.ts`가 빌드 결과의 시크릿 키 형식 값을 찾으면 파일 이름만 출력하고 빌드를 실패시킨다. `dist`에 쓴 뒤의 검사라 제공 중인 `dist`의 공개는 막지 못한다. 실기기 재빌드 절차는 [media-protocol 5.1.2](../../streaming/media-protocol.md#512-화면-다시-빌드), 배포 단계의 교체 방식은 [FE-U01](../decisions.md#2-미결)이다.
 - 테스트에는 개발자의 `.env`와 관계없이 키를 넣지 않는다.
+
+### 2.4 승인 결과
+
+- `paymentReturn.ts`: 성공 주소의 값을 결제 정보·없음·불일치로 나누고, 새로고침 뒤에도 남길 두 표시(`accepted`·`mismatch`, 각각 boolean)를 주문 ID와 함께 `history.state`에 적고 읽는다. `paymentKey`는 넣지 않는다.
+- `DonationReturn`은 주소를 지우면서 불일치 표시를 남기고, 결제 정보는 처음 확인한 인증 세대·회원에게만 준다. 다른 회원이 요청하거나 성공 화면을 떠나면 버리고, 승인 결과가 확인되면 화면이 버린다.
+- `orderMarkStore.ts`(FE-D220): 같은 표시를 `sessionStorage` `yhs.donation.orderMarks`에 `{ 주문 ID: { memberId, accepted, mismatch } }`로 둔다. 저장할 때 넘긴 표시만 바꾸고, 화면(`useOrderMarks`)은 두 곳의 표시를 각각 합쳐 읽는다(FE-D221). 회원이 정해질 때마다 `DonationMarkOwner`(`AppProviders`)가 이전 회원의 표시를 지운다. Google 로그인은 `/app`으로 돌아와 결과 화면을 거치지 않을 수 있어 앱 전체에 둔다. 읽기·쓰기 실패나 깨진 값은 표시가 없는 것으로 본다.
+- `confirmSession.ts`: React 밖의 상태 기계다. 구독하면 승인(값이 있을 때)이나 조회를 시작하고, 구독이 끝나면 예약한 조회와 늦은 응답을 버린다. 승인과 조회를 합쳐 요청은 한 번에 하나다.
+- 승인 실패(`classifyConfirmFailure`): 금액·`paymentKey` 불일치와 입력 형식 400은 불일치, 거절·승인 불가 409는 조회, 401(인증 갱신 최종 실패)은 자동 조회 없이 "다시 확인", 나머지는 결과 불명으로 조회한다.
+- 조회 실패(`classifyCheckFailure`): 네트워크·타임아웃·5xx만 자동 조회를 계속한다. 형식이 틀린 응답이나 그 밖의 4xx는 처리 중을 유지한 채 자동 조회를 끝낸다.
+- 자동 조회 3분은 처리 중을 처음 확인한 시각부터 벽시계로 잰다. 새로고침하면 새로 잰다. 숨은 동안에는 3분이 지나도 끝내지 않고, 돌아올 때 한 번 조회한 뒤 끝낸다.
+- 불일치 화면은 끝난 주문이어도 "다시 후원하기"를 보이지 않는다. REFUNDED는 결제가 취소됐다고만 안내한다.
+- 한계: 표시는 탭별이라 새 탭에 주소를 직접 열면 없다. 202를 받기 전에 새로고침하거나 로그인이 만료돼도 없다. 이때 PENDING이면 이어서 결제할 수 있지만 같은 주문만 쓴다. 불일치 표시가 있는 탭에서는 같은 주문의 올바른 성공 주소를 열어도 승인하지 않는다.
 
 ## 3. 공개 API
 
@@ -67,4 +93,4 @@ DN-FE-01(Issue #246) 구현 상태다. 코드는 `frontend/src/features/donation
 
 ## 5. 데이터 모델
 
-- 브라우저 저장소를 쓰지 않는다. 주문·`clientRequestId`·입력은 화면 메모리에만 있다.
+- 주문·`clientRequestId`·입력·`paymentKey`는 화면 메모리에만 있다. `history.state`에는 주문 ID와 표시만, `sessionStorage`에는 여기에 회원 번호를 더해 둔다(2.4).

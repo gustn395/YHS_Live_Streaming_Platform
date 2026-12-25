@@ -17,6 +17,16 @@ FE donation 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | 2026-12-24 | 〃 결함 주입: 이전 실패 화면을 다시 열 때 자동 취소 실행 | `npx vitest run src/app/pages/DonationPage.test.tsx` | 의도대로 재방문 테스트 실패, 되돌린 뒤 통과 |
 | — | 〃 실기기 재빌드 절차([media-protocol 5.1.2](../../streaming/media-protocol.md#512-화면-다시-빌드)) 실행 | 수동 | 미실행(문서만) |
 | — | 〃 실기기, 퀵계좌이체 외 수단의 취소, `PAY_PROCESS_ABORTED`·`REJECT_CARD_COMPANY` 실제 발생 | 수동 | 미실행 |
+| 2026-12-25 | DN-FE-02(Issue #250, 미커밋 작업 트리, 기준 main 4e410d7) | `npx vitest run` | 통과: 135개 파일, 2,838건 |
+| 2026-12-25 | 〃 | `npx tsc -b --noEmit`, `npm run lint`, `npm run build`(클라이언트 키 없음) | 통과 |
+| 2026-12-25 | 〃 결함 주입 11종(202 뒤 PENDING, 불일치 PENDING, 중복 승인, 조회 겹침, 3분 초기화, 인증 실패 뒤 조회, 떠난 뒤 결과, 표시 정리, 주소·`history.state`의 `paymentKey`) | `npx vitest run`(승인 결과 테스트 2개 파일) | 10종은 의도대로 실패. 재승인의 진행 중 검사 하나만 뺀 것은 화면 상태 검사가 막아 통과했고, 둘 다 빼면 실패. 되돌린 뒤 통과 |
+| 2026-12-25 | 〃 코드 리뷰 반영(숨은 탭의 3분 판정, 로그인 확인 전 불일치 표시, 조회 실패 때 불일치 안내, 떠난 뒤 응답) | `npx vitest run`, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 통과: 135개 파일, 2,842건 |
+| 2026-12-25 | 〃 재로그인 뒤 주문 표시(FE-D220) | `npx vitest run` 2회, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 1회차 2,860건 중 1건 실패: `src/test/eslintBoundaries.test.ts`의 "shared → features"가 5초 제한 초과(6.6초). 단독 3회 통과(약 1초). 2회차 통과: 136개 파일, 2,860건. 나머지 명령 통과. 이전 작업에도 있던 간헐 실패이고 원인은 미확정이다. 사용자 결정으로 이번 수정 범위에서 제외했다 |
+| 2026-12-25 | 〃 결함 주입 6종(회원 확인, 다른 회원 표시, 로그인 전 불일치 저장, 저장소·`history.state` 읽기, 최종 상태 정리) | `npx vitest run`(표시 저장·승인 결과 화면 테스트 2개 파일) | 모두 의도대로 실패, 되돌린 뒤 통과 |
+| 2026-12-25 | 〃 Toss 테스트 키로 실제 승인 완료 확인(로컬 Backend, 카카오페이, 10,000원) | 수동 | 통과. 아래 "Toss 승인 실측" |
+| 2026-12-25 | 〃 실측 뒤 최종 검증 | `npx vitest run`, `npx vitest run --maxWorkers=4`, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 1회차 2,861건 중 2건 실패: `eslintBoundaries.test.ts`의 "shared → features"(6.1초), `SignupForm.test.tsx`의 유출 비밀번호 오류 요약(5.0초)이 5초 제한 초과. 두 파일만 실행하면 96건 통과. 작업자 4개로 전체 재실행해 통과: 136개 파일, 2,861건. 나머지 명령 통과. 두 테스트는 이번에 바꾸지 않았고 이전 작업에도 있던 간헐 실패다(원인 미확정) |
+| 2026-12-25 | 〃 재리뷰 반영과 FE-D221 결함 주입 8종(표시 합쳐 저장, 실패 화면 이동, `replace`, 최종 상태에서 불일치 유지, 겹칠 때 처리 중 조회, `history.state`·저장소 읽기, 막힌 `paymentKey` 폐기) | `npx vitest run`(표시·세션·승인 결과 화면 테스트 4개 파일) | 모두 의도대로 실패, 되돌린 뒤 후원 관련 343건 통과 |
+| 2026-12-25 | 〃 FE-D221 뒤 전체 검증 | `npx vitest run --maxWorkers=4` 2회, `--maxWorkers=2` 1회, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 작업자 4개에서는 2회 모두 2,877건 중 1건 실패: `eslintBoundaries.test.ts`의 "shared → features"가 5초 제한 초과(18.0초, 5.0초). 이 파일만 실행하면 38건 통과, 작업자 2개로 전체 재실행하면 136개 파일 2,877건 통과. 나머지 명령 통과. 이번에 이 테스트와 ESLint 설정은 바꾸지 않았다(원인 미확정) |
 
 ### Toss 실측 (2026-12-24)
 
@@ -25,6 +35,14 @@ FE donation 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 - 모바일 크기(Pixel 7 에뮬레이션, 전체 화면 이동): 결제창의 뒤로 화살표를 누르면 실패 URL `code=PAY_PROCESS_CANCELED`(주문 ID 없음)로 오고 포기 보고가 1회 나가 CANCELED가 된다. 이 자동 보고는 실측 뒤 없앴다([FE-D214](decisions.md#1-확정-결정)). 브라우저 뒤로 가기는 빈 폼으로 돌아오고 보고하지 않는다.
 - 카드사를 고르지 않으면 `NEED_CARD_PAYMENT_DETAIL`. 안내 문구를 추가했다.
 - 실패 화면에서 "이어서 결제하기"로 같은 주문의 위젯을 다시 여는 경로는 실측 뒤에 추가해 SDK 대역으로만 확인했다(실제 Toss 미실행). DN-FE-04 수동 회귀에서 확인한다([FE-T118](test-spec.md#1-요구사항과-합격-기준)).
+
+### Toss 승인 실측 (2026-12-25)
+
+- 카카오페이 테스트 결제를 인증하자 완료 화면에 금액·메시지·창을 닫아도 된다는 안내가 나왔다. 서버는 주문 1건 `COMPLETED`, 후원 1건이다.
+- 성공 화면 주소에 `paymentKey`가 없다. 새로고침해도 완료 화면이 유지되고 주문·후원은 1건 그대로다.
+- 뒤로 가면 결제 화면으로 돌아가지만 결제창은 진행되지 않고, 닫으면 카카오페이 결제창이 "이미 종료된 세션입니다."라고 안내한다. 주문·후원은 늘지 않았다.
+- 실행 로그에 테스트 키와 `paymentKey`가 없다.
+- 확인하지 못한 것: 실제 202(처리 중)·거절·재로그인, Google 로그인, 카카오페이 외 수단. 자동 테스트로만 확인했다.
 
 ### 의존성 (2026-12-24, [FE-D008](../decisions.md#1-확정-결정)·[FE-D204](../decisions.md#1-확정-결정))
 
