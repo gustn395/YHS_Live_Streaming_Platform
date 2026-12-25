@@ -86,15 +86,55 @@
 | 2026-12-25 20:31 | (#253 DN-W06 자체 리뷰) `./gradlew :modules:donation:test --tests '*DonationOutboxDispatchPersistenceTest'`(테스트 보강, 수정 전. 재시도 유무 확인과 호출 직전 기한 검사는 일부러 빼고 실행) | 의도한 실패: 45개 중 4개 | 뺀 두 검사를 새 테스트가 잡고, 소비자의 Error 격리와 조회 실패 로그 간격은 수정 전 코드에서 실패함을 확인. 뺀 검사는 되돌림 |
 | 2026-12-25 20:35 | (#253 DN-W06 자체 리뷰 반영 뒤) 20:23과 같은 범위(`:app:compileLoadTestJava` 제외) | 통과: donation 573, app 308 | 뒤에는 문서만 바뀜 |
 | 2026-12-25 21:03 | (#253 DN-W06, 자체 리뷰 반영 뒤 최종 코드) `:app:build` | 성공(18분 16초). app 150개 클래스 1,547건, 실패·건너뜀 0 | donation 모듈 테스트(573건)는 20:35 실행. E2E와 로컬 clean·전체 build는 미실행 |
+| 2026-12-25 20:45~21:08 | (#254 DN-W07) 구현 전 실패 확인(RED): 커서·서비스, 저장소(PostgreSQL), 인덱스 회귀, app REST·Swagger를 차례로 실행 | 의도한 실패. 커서·서비스 52건 중 51건(나머지 1건은 테스트의 대역 설정 오류라 고침), 저장소 16건 중 16건, 인덱스 전 읽은 행 수 1건(40,002행), app 52건 중 30건 | 단계마다 구현 뒤 통과를 확인하고 다음으로 넘어감. app에서 처음부터 통과한 22건은 기존 Swagger 5건과 인증 차단 17건 |
+| 2026-12-25 21:12 | (#254 DN-W07) `:app:openApiSnapshot`, `frontend`에서 `npm ci`·`npm run api:generate`·`npx vitest run scripts/generateApiTypes.test.ts`·`npm run typecheck` | 성공. 4건 통과, 타입 오류 0 | 스냅샷은 추가만 있고 삭제 줄이 없음. FE 전체 테스트·E2E는 미실행 |
+| 2026-12-25 21:15 | (#254 DN-W07) `:modules:donation:test`와 `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*OpenApi*' --tests '*ModuleBoundaryTest' --tests '*SecurityChainIntegrationTest'` | 실패. donation 580건 통과, app 289건 중 2건 실패 | 둘 다 테스트를 고침. DB 포트 고정 목록에 `PublicDonationRepository`가 없었고, 누락 로그 테스트가 같은 JVM에서 닫히던 다른 컨텍스트의 Netty ERROR 줄까지 셌다 |
+| 2026-12-25 21:18 | (#254 DN-W07) 같은 명령에 `:app:compileLoadTestJava`와 `*LiveStreamingApplicationTests`를 더해 재실행 | 성공(2분 12초). donation 580건, app 292건, 실패·건너뜀 0 | DN-T018의 공개 조회 몫, DN-T022~T024, DN-T032의 DN-W07 몫. `:app:build`는 아직 미실행 |
+| 2026-12-25 21:35 | (#254 DN-W07, S6 반영 뒤) `cleanTest`를 더해 21:18 행의 범위를 재실행 | 성공. donation 580건, app 292건, 실패·건너뜀 0 | 공개 경로 클래스 이름, SQL 상수 접근 범위, 로그 테스트의 필터를 고친 뒤다. `:app:build`는 아직 미실행 |
 | 2026-12-25 22:03 | (#256 DN-W08) 구현 전 뼈대로 `:modules:donation:test --tests '*DonationLookupRequestPersistenceTest' --tests '*DonationWebhookPropertiesTest'` | 의도한 실패: 65개 중 59개 | red 확인. 통과한 6개는 아무것도 하지 않아야 하는 기준과 정상 설정값 |
 | 2026-12-25 22:10 | (#256 DN-W08) 수신 엔드포인트가 없는 상태로 `:app:test --tests '*DonationWebhookIntegrationTest' --tests '*SecurityFilterChainOrderIntegrationTest' --tests '*DonationOpenApiIntegrationTest'` | 의도한 실패: 36개 중 29개 | red 확인(403, 체인 3개) |
 | 2026-12-25 22:16 | (#256 DN-W08) `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests 'com.yhs.livestreaming.security.*' --tests 'com.yhs.livestreaming.openapi.*' --tests '*ModuleBoundaryTest'` | 통과: 250 | DN-T030·T031(DN-W08 몫)·T032(Webhook 제외)·T061·T062 |
+| 2026-12-25 22:17 | (#254 DN-W07, #253을 병합한 main 47bf56d 반영 뒤 최종 코드) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:build`. 앞서 21:53에 OpenAPI 스냅샷·FE 타입 재생성, 생성 테스트 4건, `typecheck`, `lint` | 성공(24분 2초). donation 25개 클래스 642건, app 151개 클래스 1,596건, 실패·건너뜀 0, war 생성. 스냅샷과 FE 타입은 재생성해도 같음 | 이 뒤 바뀐 파일은 이 기록뿐이다. FE 전체 테스트, E2E, 다른 모듈의 자체 테스트, 로컬 clean·전체 build는 미실행 |
 | 2026-12-25 22:18 | (#256 DN-W08) `:modules:donation:test` | 통과: 640 | DN-T061(예약 저장 몫)·T063~T066과 기존 대사 회귀. 직전 실행의 스키마 테스트 1건 실패는 중단된 트랜잭션에서 INSERT를 이어 한 테스트 오류라 둘로 나눔 |
 | 2026-12-25 22:19~22:23 | (#256 DN-W08) 보호 코드를 하나씩 뺀 변형 4개로 `DonationLookupRequestPersistenceTest`(조회 중 수신 무시, 실패 중 수신으로 기한 갱신, 결과 처리의 행 잠금, 조회 시작 때 예약 종료) | 3개는 바로 실패, 행 잠금은 처음에 통과 → 경합 테스트 보강 뒤 실패 | 되돌린 코드는 해시로 확인했고 58개 통과 |
 | 2026-12-25 22:29 | (#256 DN-W08) `:modules:donation:test :app:compileLoadTestJava :app:test --tests 'com.yhs.livestreaming.donation.*' --tests 'com.yhs.livestreaming.security.*' --tests 'com.yhs.livestreaming.openapi.*' --tests '*ModuleBoundaryTest' --tests 'perfload.*'` | 통과: donation 640, app 376 | 실제 Webhook 수신(DN-T067)은 미실행(별도 승인) |
 | 2026-12-25 22:35 | (#256 DN-W08 자체 리뷰) 수정 전 코드로 `DonationLookupRequestPersistenceTest`·`DonationWebhookIntegrationTest`(재현 테스트 추가) | 의도한 실패: 3건 | 정상 종료로 끊긴 조회가 예약을 지움(2건), boundary 없는 multipart가 500(1건) |
+| 2026-12-25 22:41~22:46 | (#254 DN-W07, PR #258 리뷰 대응) 구현 전 실패 확인(RED): `DonationSummaryLimitIntegrationTest` 2건, `PublicDonationServiceTest`·`DonationSummaryPropertiesTest`·`DonationOpenApiIntegrationTest` | 의도한 실패. 제한이 없으면 합계 12건이 겹쳐도 거부 응답이 10초 안에 오지 않는다. 단위 27건 중 10건, OpenAPI 7건 중 1건 실패 | 구현 뒤 모두 통과 |
 | 2026-12-25 22:43 | (#256 DN-W08 자체 리뷰 반영 뒤) 22:29와 같은 범위 | 통과: donation 642, app 380 | 뒤에는 문서만 바뀜 |
+| 2026-12-25 22:55 | (#254 DN-W07, PR #258 리뷰 대응) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:compileLoadTestJava :app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*OpenApi*' --tests '*ModuleBoundaryTest' --tests '*SecurityChainIntegrationTest' --tests '*LiveStreamingApplicationTests'`. 앞서 OpenAPI 스냅샷·FE 타입 재생성, 생성 테스트 4건, `typecheck`, `lint` | 성공. donation 654건, app 298건 | DN-T068 포함. 결제사만 대역이고 PostgreSQL·커넥션 풀은 실제다. 처리량은 재지 않았다 |
 | 2026-12-25 23:16 | (#256 DN-W08 Commit 직전) `:app:build` | 통과: 종료 코드 0, app 1580(약 20분) | 로컬 E2E와 DN-T067(실제 Webhook 실측)은 미실행 |
+| 2026-12-25 23:37 | (#254 DN-W07, PR #258 리뷰 대응과 자체 리뷰 반영 뒤 최종 코드) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:build` | 성공(20분 56초). donation 26개 클래스 654건, app 152개 클래스 1,598건, 실패·건너뜀 0, war 생성 | 이 뒤 바뀐 파일은 이 기록뿐이다. FE 전체 테스트, E2E, 다른 모듈의 자체 테스트, 로컬 clean·전체 build, 동시 부하 측정은 미실행 |
 | 2026-12-25 23:50~23:51 | (#256 DN-W08 CodeRabbit 반영) 동작 없는 뼈대로 새 테스트 실행: donation(`DonationLookupRequest*`·`DonationWebhookPropertiesTest`·`TossWebhookControllerTest`·`DonationReconciliationOffNoticeTest`), app(`DonationWebhook*`) | 의도한 실패: 기한 재검사 3건, UTF-8 7건, 동시 처리 한도·설정 12건, WARN 2건 | 첫 실행에서는 테스트 자체의 오류(mock 예외, 설정 빈 중복)도 있어 고친 뒤 다시 실패를 확인했다 |
 | 2026-12-25 23:54 | (#256 DN-W08 CodeRabbit 반영) `:modules:donation:test`, `:app:test --tests '*DonationWebhook*'` | 통과: donation 679, app 35 | |
 | 2026-12-25 23:54~23:57 | (#256 DN-W08 CodeRabbit 반영) 보호 코드를 바꾼 변형 4개(거부 때도 허가 반환, 예약이 없으면 기한 안에도 생략, 예약이 있어도 기한이면 생략, 한도 100) | 4개 모두 테스트가 실패로 잡음 | 한도 100에서는 풀이 바닥나 `DonationWebhookPoolIntegrationTest`가 시간 초과로 실패했다. 변형은 원복해 해시를 확인했다 |
+
+## 2. 공개 후원 조회의 실행 계획(DN-W07)
+
+2026-12-25 측정. [DN-D050](decisions.md#1-확정-결정) (5)의 인덱스 채택 근거다. 저장소 밖 스크립트로 임시 PostgreSQL 17.12 컨테이너에 donation 마이그레이션을 적용하고, 운영 어댑터의 SQL을 `EXPLAIN (ANALYZE, BUFFERS)`로 실행했다.
+
+- 데이터: 후원 250,000건, 주문 325,000건(후원 없는 주문 75,000건). 방송별 후원은 100,000건 1개, 10,000건 10개, 50건 1,000개이고 여러 방송의 후원이 시간순으로 섞여 있다. 후원의 3%는 REFUNDED, 1%는 부분 취소다.
+- 조건: 각 측정 전 `VACUUM (ANALYZE)`, `jit=off`, 7회 가운데 뒤 5회의 실행 시간 중앙값. 모든 블록이 메모리에 있던 상태(디스크 읽기 0)이고 `size=20`(21행 조회)이다. 버퍼는 8KB 블록 접근 수다.
+
+| 조회 | 인덱스 전: 시간 / `donations`에서 읽은 행 / 버퍼 | 인덱스 후: 시간 / 읽은 행 / 버퍼 |
+| --- | --- | --- |
+| 100,000건 방송, 첫 페이지 | 26.61ms / 약 250,000 / 4,172 | 0.23ms / 21 / 91 |
+| 100,000건 방송, 1,000건 뒤 | 33.91ms / 약 250,000 / 4,114 | 0.21ms / 21 / 90 |
+| 100,000건 방송, 90,000건 뒤 | 14.66ms / 약 250,000 / 4,114 | 0.23ms / 21 / 89 |
+| 10,000건 방송, 첫 페이지 | 17.59ms / 약 250,000 / 4,172 | 0.18ms / 21 / 100 |
+| 10,000건 방송, 9,000건 뒤 | 13.23ms / 약 250,000 / 4,126 | 0.21ms / 24 / 110 |
+| 50건 방송, 첫 페이지 | 11.92ms / 약 250,000 / 4,176 | 0.35ms / 22 / 116 |
+| 50건 방송, 25건 뒤 | 13.59ms / 약 250,000 / 4,128 | 0.46ms / 24 / 129 |
+| 100,000건 방송, 합계 | 67.10ms / 약 250,000 / 11,329 | 104.58ms / 약 250,000 / 11,329(계획·버퍼는 같음. 방송별 계획을 강제해 12번씩 다시 재면 인덱스 전 61~73ms, 후 60~82ms로 겹친다) |
+| 10,000건 방송, 합계 | 47.79ms / 약 250,000 / 11,329 | 38.17ms / 약 10,000 / 11,019 |
+| 50건 방송, 합계 | 12.91ms / 약 250,000 / 4,202 | 0.70ms / 50 / 256 |
+
+준비된 문장을 `plan_cache_mode=auto`로 12번 반복한 합계 시간(PostgreSQL은 6번째부터 방송 크기를 모르는 범용 계획을 쓸 수 있다):
+
+| 방송 | 인덱스 전 | 인덱스 후 |
+| --- | --- | --- |
+| 100,000건 | 73~103ms | 처음 5번 58~69ms, 6번째부터 170~273ms(버퍼 404,495) |
+| 10,000건 | 처음 5번 44~73ms, 6번째부터 33~42ms | 처음 5번 36~44ms, 6번째부터 21~24ms |
+
+- **판단: 채택.** 목록은 방송 크기와 페이지 깊이에 관계없이 필요한 행만 읽는다. 인덱스 크기는 9.9MB(테이블 31MB)다.
+- **대가**: 후원이 100,000건인 방송의 합계는 반복 실행에서 범용 계획이 주문을 한 건씩 찾아 약 2~3배 느려진다. 10,000건 이하에서는 빨라지거나 같다. 합계는 공개 후원 전체를 읽는 설계라 방송의 후원 수에 비례한다.
+- 범용 계획의 목록 조회도 같은 인덱스를 쓴다(첫 페이지 0.15ms, 90,000건 뒤 0.21ms). 쓰기 비용은 재지 않았다.

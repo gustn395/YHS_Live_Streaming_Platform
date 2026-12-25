@@ -16,7 +16,7 @@
 | --- | --- |
 | 후원자 | 로그인한 ACTIVE 회원. LIVE 방송에 후원 주문을 만들고 결제한다([DN-D004](decisions.md#1-확정-결정)) |
 | 수신자 | 방송 소유자. 주문 생성 때 서버가 정한다 |
-| 시청자 | 비로그인 포함. 방송별 공개 후원 내역·합계를 본다([DN-D015](decisions.md#1-확정-결정)) |
+| 시청자 | 비로그인 포함. 방송별 공개 후원의 내역·합계를 본다([DN-D015](decisions.md#1-확정-결정)) |
 | Toss Payments | 외부 PG. 결제위젯 인증, 승인·조회 API, Webhook 발신([DN-D002](decisions.md#1-확정-결정)) |
 | 대사 스케줄러 | 불확실·미완료 거래를 PG 조회로 확정하는 서버 작업([DN-D008](decisions.md#1-확정-결정)) |
 | Outbox 전달기 | 후원 확정 이벤트를 Chat 소비 포트로 전달하는 서버 작업([DN-D011](decisions.md#1-확정-결정)) |
@@ -31,7 +31,7 @@
 | 결제 승인 | 후원자 | [DN-D006](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정) | DN-BE-03 |
 | 거래 대사(만료·UNKNOWN 확정·외부 취소 감지) | 대사 스케줄러 | [DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정), [DN-D031](decisions.md#1-확정-결정)~[DN-D041](decisions.md#1-확정-결정) | DN-BE-04 |
 | 후원 확정 이벤트 전달 | Outbox 전달기 | [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정), [DN-D042](decisions.md#1-확정-결정)~[DN-D047](decisions.md#1-확정-결정) | DN-BE-05 |
-| 방송별 후원 내역·합계 조회 | 시청자 | [DN-D015](decisions.md#1-확정-결정) | DN-BE-06 |
+| 방송별 후원 내역·합계 조회 | 시청자 | [DN-D015](decisions.md#1-확정-결정), [DN-D048](decisions.md#1-확정-결정)~[DN-D053](decisions.md#1-확정-결정) | DN-BE-06 |
 | Webhook 수신(재조회 트리거) | Toss Payments | [DN-D009](decisions.md#1-확정-결정), [DN-D041](decisions.md#1-확정-결정) (4), [DN-D054](decisions.md#1-확정-결정)~[DN-D058](decisions.md#1-확정-결정) | DN-BE-07 |
 
 ## 4. 모듈 용어
@@ -42,6 +42,7 @@
 | --- | --- |
 | 후원 주문 (`donation_orders`) | 결제 전에 서버가 금액·수신자·방송을 확정해 둔 주문. 외부 식별자는 `orderId`([DN-D003](decisions.md#1-확정-결정)) |
 | 후원 (`donations`) | 승인이 확정된 후원. 주문당 최대 1건 |
+| 공개 후원 | 누구나 볼 수 있는 내역·합계에 들어가는 후원. 주문이 COMPLETED이고 부분 취소가 감지되지 않은 것이다. COMPLETED여도 부분 취소가 감지됐으면 아니다([DN-D050](decisions.md#1-확정-결정)) |
 | 주문 상태 | PENDING·APPROVING·COMPLETED·FAILED·CANCELED·EXPIRED·UNKNOWN·REFUNDED([DN-D005](decisions.md#1-확정-결정)) |
 | 주문 만료 | 현재 시각이 주문의 `expiresAt`과 같거나 지난 것. DB 상태가 아직 PENDING이어도 만료다([DN-D020](decisions.md#1-확정-결정)) |
 | `clientRequestId` | 화면이 후원 시도마다 만드는 UUID. 같은 시도의 재요청을 알아보는 주문 생성 멱등 키이며 Toss 승인의 Idempotency-Key와 다르다([DN-D023](decisions.md#1-확정-결정)) |
