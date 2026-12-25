@@ -124,7 +124,7 @@
   `DonationOrderSchemaTest`, `DonationOrderRepositoryAdapterTest`, `DonationSettlementPersistenceTest`, `DonationReconciliationPersistenceTest`, `DonationReconciliationMigrationTest`, `DonationOutboxDispatchPersistenceTest`, `DonationLookupRequestPersistenceTest`(일곱은 Testcontainers PostgreSQL), `LookupScheduleTest`, `DonationReconciliationPropertiesTest`, `DonationWebhookPropertiesTest`, `DonationLookupRequestServiceTest`, `TossWebhookControllerTest`, `DonationReconciliationOffNoticeTest`, `DonationReconciliationRunnerTest`, `OutboxBackoffTest`, `DonationOutboxPropertiesTest`, `DonationOutboxDispatchRunnerTest`,
   `RedisDonationOrderRateLimiterTest`(Testcontainers Redis)와 app의 `DonationOrderApiIntegrationTest`, `DonationOrderConcurrencyIntegrationTest`(겹친 트랜잭션을 실제 DB 잠금으로 만든다), `DonationOrderRedisUnavailableIntegrationTest`,
   `DonationConfirmIntegrationTest`(결제는 `StubPaymentGateway` 대역, 경합·저장 실패·대사 복구 포함),
-  `DonationOutboxDispatchIntegrationTest`(소비자는 대역), `DonationOutboxHeldIntegrationTest`(소비자 없음), `DonationWebhookIntegrationTest`(수신·보안 체인, 본문 상한은 실제 HTTP 서버), `DonationWebhookPoolIntegrationTest`(실제 커넥션 풀에서 Webhook 점유 중의 결제), `DonationOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
+  `DonationOutboxDispatchIntegrationTest`(소비자는 대역), `DonationOutboxHeldIntegrationTest`(소비자 없음), `DonationWebhookIntegrationTest`(수신·보안 체인, 본문 상한은 실제 HTTP 서버), `DonationWebhookPoolIntegrationTest`(실제 커넥션 풀에서 Webhook 점유 중, 합계와 Webhook이 함께 점유 중의 결제), `DonationOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
 
 공개 후원 조회(DN-W07):
 

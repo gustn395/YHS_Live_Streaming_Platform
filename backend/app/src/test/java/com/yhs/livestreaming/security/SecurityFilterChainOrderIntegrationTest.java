@@ -56,6 +56,9 @@ class SecurityFilterChainOrderIntegrationTest {
         assertThat(firstMatch(chains, "GET", DONATION_WEBHOOK)).isEqualTo(3);
         assertThat(firstMatch(chains, "POST", DONATION_WEBHOOK + "/x")).isEqualTo(3);
         assertThat(firstMatch(chains, "POST", "/api/v1/donations/orders")).isEqualTo(3);
+        // 공개 후원 조회(DN-D015)는 Webhook 체인이 아니라 global 체인의 공개 경로다
+        assertThat(firstMatch(chains, "GET", "/api/v1/broadcasts/1/donations")).isEqualTo(3);
+        assertThat(firstMatch(chains, "GET", "/api/v1/broadcasts/1/donations/summary")).isEqualTo(3);
         assertThat(firstMatch(chains, "POST", "/api/v1/auth/login")).isEqualTo(3);
         assertThat(firstMatch(chains, "GET", "/actuator/health")).isEqualTo(3);
     }

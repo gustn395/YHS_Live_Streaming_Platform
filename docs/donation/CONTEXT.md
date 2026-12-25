@@ -32,7 +32,7 @@
 | 거래 대사(만료·UNKNOWN 확정·외부 취소 감지) | 대사 스케줄러 | [DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정), [DN-D031](decisions.md#1-확정-결정)~[DN-D041](decisions.md#1-확정-결정) | DN-BE-04 |
 | 후원 확정 이벤트 전달 | Outbox 전달기 | [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정), [DN-D042](decisions.md#1-확정-결정)~[DN-D047](decisions.md#1-확정-결정) | DN-BE-05 |
 | 방송별 후원 내역·합계 조회 | 시청자 | [DN-D015](decisions.md#1-확정-결정), [DN-D048](decisions.md#1-확정-결정)~[DN-D053](decisions.md#1-확정-결정) | DN-BE-06 |
-| Webhook 수신(재조회 트리거) | Toss Payments | [DN-D009](decisions.md#1-확정-결정), [DN-D041](decisions.md#1-확정-결정) (4), [DN-D054](decisions.md#1-확정-결정)~[DN-D058](decisions.md#1-확정-결정) | DN-BE-07 |
+| Webhook 수신(재조회 트리거) | Toss Payments | [DN-D009](decisions.md#1-확정-결정), [DN-D041](decisions.md#1-확정-결정) (4), [DN-D054](decisions.md#1-확정-결정)~[DN-D058](decisions.md#1-확정-결정), [DN-D060](decisions.md#1-확정-결정), [DN-D061](decisions.md#1-확정-결정) | DN-BE-07 |
 
 ## 4. 모듈 용어
 

@@ -107,6 +107,10 @@
 | 2026-12-25 23:50~23:51 | (#256 DN-W08 CodeRabbit 반영) 동작 없는 뼈대로 새 테스트 실행: donation(`DonationLookupRequest*`·`DonationWebhookPropertiesTest`·`TossWebhookControllerTest`·`DonationReconciliationOffNoticeTest`), app(`DonationWebhook*`) | 의도한 실패: 기한 재검사 3건, UTF-8 7건, 동시 처리 한도·설정 12건, WARN 2건 | 첫 실행에서는 테스트 자체의 오류(mock 예외, 설정 빈 중복)도 있어 고친 뒤 다시 실패를 확인했다 |
 | 2026-12-25 23:54 | (#256 DN-W08 CodeRabbit 반영) `:modules:donation:test`, `:app:test --tests '*DonationWebhook*'` | 통과: donation 679, app 35 | |
 | 2026-12-25 23:54~23:57 | (#256 DN-W08 CodeRabbit 반영) 보호 코드를 바꾼 변형 4개(거부 때도 허가 반환, 예약이 없으면 기한 안에도 생략, 예약이 있어도 기한이면 생략, 한도 100) | 4개 모두 테스트가 실패로 잡음 | 한도 100에서는 풀이 바닥나 `DonationWebhookPoolIntegrationTest`가 시간 초과로 실패했다. 변형은 원복해 해시를 확인했다 |
+| 2026-12-26 00:10 | (#256 DN-W08, #254를 병합한 main bd62d32 반영 뒤) `:app:test --tests '*DonationWebhookPool*' --tests '*SecurityFilterChainOrder*'` | 통과: 4 | 합계 2건과 Webhook 2건이 함께 연결을 쥔 상황(DN-T069)을 추가했다. 기존 코드가 이미 만족하는 동작이라 아래 변형으로 검출력을 확인했다 |
+| 2026-12-26 00:11~00:13 | (#256 DN-W08) 합계·Webhook 한도를 하나씩 100으로 바꾼 변형 2개로 `DonationWebhookPoolIntegrationTest` | 2개 모두 실패로 잡음 | 되돌린 코드는 해시로 확인했다 |
+| 2026-12-26 00:18 | (#256 DN-W08) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:compileLoadTestJava :app:test --tests 'com.yhs.livestreaming.donation.*' --tests 'com.yhs.livestreaming.security.*' --tests 'com.yhs.livestreaming.openapi.*' --tests '*ModuleBoundaryTest' --tests '*SecurityChainIntegrationTest'` | 통과(4분 50초): donation 760, app 308 | 공개 GET 2개·Webhook 전용 체인·OpenAPI 제외 회귀 포함 |
+| 2026-12-26 00:44 | (#256 DN-W08 Commit 직전, 자체 리뷰 반영 뒤 최종 코드) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:build` | 통과(21분 57초): donation 760, app 1,634, 실패·건너뜀 0, war 생성 | 이 뒤 바뀐 파일은 이 기록뿐이다. 로컬 E2E와 DN-T067(실제 Webhook 실측)은 미실행 |
 
 ## 2. 공개 후원 조회의 실행 계획(DN-W07)
 
