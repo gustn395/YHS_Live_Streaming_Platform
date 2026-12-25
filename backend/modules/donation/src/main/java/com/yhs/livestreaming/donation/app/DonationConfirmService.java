@@ -154,8 +154,7 @@ public class DonationConfirmService {
         List<Violation> violations = new ArrayList<>();
         if (command.paymentKey() == null || command.paymentKey().isEmpty()) {
             violations.add(Violation.PAYMENT_KEY_MISSING);
-        } else if (command.paymentKey().length() > DonationOrder.PAYMENT_KEY_MAX_LENGTH
-                || command.paymentKey().codePoints().anyMatch(DonationConfirmService::isNotAllowedInPaymentKey)) {
+        } else if (!isWellFormedPaymentKey(command.paymentKey())) {
             violations.add(Violation.PAYMENT_KEY_MALFORMED);
         }
         if (command.amount() == null) {
@@ -164,6 +163,12 @@ public class DonationConfirmService {
         if (!violations.isEmpty()) {
             throw new InvalidDonationOrderException(violations);
         }
+    }
+
+    /** 주문에 저장할 수 있는 {@code paymentKey} 형식인지(DN-D026 (7)). */
+    static boolean isWellFormedPaymentKey(String paymentKey) {
+        return paymentKey.length() <= DonationOrder.PAYMENT_KEY_MAX_LENGTH
+                && paymentKey.codePoints().noneMatch(DonationConfirmService::isNotAllowedInPaymentKey);
     }
 
     /** 공백, 제어 문자, 짝이 없는 surrogate(DN-D026 (7)). */

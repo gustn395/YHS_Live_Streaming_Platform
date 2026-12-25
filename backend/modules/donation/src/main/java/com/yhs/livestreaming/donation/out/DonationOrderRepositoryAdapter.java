@@ -5,9 +5,11 @@ import com.yhs.livestreaming.donation.app.DueLookup;
 import com.yhs.livestreaming.donation.app.DuplicateDonationRequestException;
 import com.yhs.livestreaming.donation.app.DuplicatePaymentKeyException;
 import com.yhs.livestreaming.donation.app.GatewayPaymentStatus;
+import com.yhs.livestreaming.donation.app.LookupRequest;
 import com.yhs.livestreaming.donation.domain.DonationOrder;
 import com.yhs.livestreaming.donation.domain.DonationOrderStatus;
 import jakarta.persistence.EntityManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -19,6 +21,7 @@ import java.util.stream.Stream;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,11 +49,13 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
             WHERE order_id = ? AND status = 'APPROVING'
             """;
     private static final String FAIL_UNKNOWN = """
-            UPDATE donation_orders SET status = 'FAILED', lookup_failure_status = ?, next_lookup_at = NULL, updated_at = ?
+            UPDATE donation_orders SET status = 'FAILED', lookup_failure_status = ?, next_lookup_at = NULL,
+                webhook_first_received_at = NULL, updated_at = ?
             WHERE order_id = ? AND status = 'UNKNOWN' AND partial_canceled_at IS NULL
             """;
     private static final String REFUND = """
-            UPDATE donation_orders SET status = 'REFUNDED', next_lookup_at = NULL, updated_at = ?
+            UPDATE donation_orders SET status = 'REFUNDED', next_lookup_at = NULL, webhook_first_received_at = NULL,
+                updated_at = ?
             WHERE order_id = ? AND status IN ('UNKNOWN', 'COMPLETED')
             """;
     private static final String MARK_PARTIALLY_CANCELED = """
@@ -89,9 +94,41 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
             WHERE order_id = ? AND status = ? AND next_lookup_at IS NOT NULL
             """;
     private static final String STOP_LOOKUP = """
-            UPDATE donation_orders SET next_lookup_at = NULL
+            UPDATE donation_orders SET next_lookup_at = NULL, webhook_first_received_at = NULL
             WHERE order_id = ? AND status = 'UNKNOWN' AND next_lookup_at IS NOT NULL
             """;
+    /** PG를 조회해도 되는 주문(DN-D055 (7)). UNKNOWN은 정기 일정이 없으면 조회를 멈춘 주문이다(DN-D041). */
+    private static final String LOOKUP_ALLOWED =
+            "(status = 'COMPLETED' OR status = 'UNKNOWN' AND next_lookup_at IS NOT NULL)";
+    private static final String REQUEST_LOOKUP = """
+            UPDATE donation_orders SET webhook_receipt_no = webhook_receipt_no + 1,
+                webhook_first_received_at = COALESCE(webhook_first_received_at, ?),
+                webhook_lookup_allowed_at = CASE WHEN webhook_first_received_at IS NULL
+                    THEN GREATEST(webhook_lookup_allowed_at, ?) ELSE webhook_lookup_allowed_at END
+            WHERE order_id = ? AND payment_key = ? AND (status = 'UNKNOWN' OR ?) AND\s""" + LOOKUP_ALLOWED;
+    private static final String FIND_REQUESTED_LOOKUPS = """
+            SELECT o.order_id, o.payment_key, o.lookup_count, d.completed_at
+            FROM donation_orders o LEFT JOIN donations d ON d.order_id = o.id
+            WHERE o.webhook_first_received_at IS NOT NULL AND o.webhook_lookup_allowed_at <= ? AND\s"""
+            + LOOKUP_ALLOWED + " ORDER BY o.webhook_lookup_allowed_at, o.id LIMIT ?";
+    private static final String START_REQUESTED_LOOKUP = """
+            UPDATE donation_orders SET webhook_lookup_allowed_at = ?
+            WHERE order_id = ? AND webhook_first_received_at IS NOT NULL
+                AND webhook_lookup_allowed_at <= COALESCE(CAST(? AS TIMESTAMPTZ), 'infinity') AND\s"""
+            + LOOKUP_ALLOWED + " RETURNING webhook_receipt_no";
+    private static final String FIND_LOOKUP_REQUEST = """
+            SELECT o.webhook_first_received_at, o.webhook_lookup_allowed_at, o.webhook_receipt_no, o.next_lookup_at,
+                d.completed_at
+            FROM donation_orders o LEFT JOIN donations d ON d.order_id = o.id
+            WHERE o.order_id = ? AND o.webhook_first_received_at IS NOT NULL FOR UPDATE OF o
+            """;
+    private static final String REPLACE_LOOKUP_REQUEST = """
+            UPDATE donation_orders SET webhook_first_received_at = ? WHERE order_id = ?
+            """;
+
+    private static final RowMapper<DueLookup> DUE_LOOKUP = (row, index) -> new DueLookup(
+            row.getObject("order_id", UUID.class), row.getString("payment_key"), row.getInt("lookup_count"),
+            instant(row, "completed_at"));
 
     private final DonationOrderJpaRepository jpa;
     private final EntityManager entityManager;
@@ -233,11 +270,7 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
 
     @Override
     public List<DueLookup> findDueLookups(DonationOrderStatus status, Instant now, int limit) {
-        return jdbc.query(FIND_DUE_LOOKUPS, (row, index) -> {
-            OffsetDateTime completedAt = row.getObject("completed_at", OffsetDateTime.class);
-            return new DueLookup(row.getObject("order_id", UUID.class), row.getString("payment_key"),
-                    row.getInt("lookup_count"), completedAt == null ? null : completedAt.toInstant());
-        }, status.name(), at(now), limit);
+        return jdbc.query(FIND_DUE_LOOKUPS, DUE_LOOKUP, status.name(), at(now), limit);
     }
 
     @Override
@@ -252,11 +285,51 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
         return update(STOP_LOOKUP, orderId) == 1;
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void requestLookup(UUID orderId, String paymentKey, boolean completedToo, Instant now) {
+        update(REQUEST_LOOKUP, at(now), at(now), orderId, paymentKey, completedToo);
+    }
+
+    @Override
+    public List<DueLookup> findRequestedLookups(Instant now, int limit) {
+        return jdbc.query(FIND_REQUESTED_LOOKUPS, DUE_LOOKUP, at(now), limit);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Long> startRequestedLookup(UUID orderId, Instant allowedBy, Instant nextAllowedAt) {
+        List<Long> receiptNo = jdbc.queryForList(START_REQUESTED_LOOKUP, Long.class, at(nextAllowedAt), orderId,
+                at(allowedBy));
+        entityManager.clear();
+        return receiptNo.stream().findFirst();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<LookupRequest> findLookupRequestForUpdate(UUID orderId) {
+        return jdbc.query(FIND_LOOKUP_REQUEST, (row, index) -> new LookupRequest(
+                instant(row, "webhook_first_received_at"), instant(row, "webhook_lookup_allowed_at"),
+                row.getLong("webhook_receipt_no"), instant(row, "next_lookup_at"), instant(row, "completed_at")),
+                orderId).stream().findFirst();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void replaceLookupRequest(UUID orderId, Instant firstReceivedAt) {
+        update(REPLACE_LOOKUP_REQUEST, at(firstReceivedAt), orderId);
+    }
+
     /** 대사 컬럼은 엔티티에 두지 않고 JDBC로만 다룬다. 바꾼 값을 같은 트랜잭션의 다음 조회가 읽게 1차 캐시를 비운다. */
     private int update(String sql, Object... parameters) {
         int updated = jdbc.update(sql, parameters);
         entityManager.clear();
         return updated;
+    }
+
+    private static Instant instant(ResultSet row, String column) throws SQLException {
+        OffsetDateTime value = row.getObject(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
     }
 
     private static OffsetDateTime at(Instant instant) {

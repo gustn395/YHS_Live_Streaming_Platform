@@ -11,6 +11,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.yhs.livestreaming.donation.app.DonationConfirmCommand;
 import com.yhs.livestreaming.donation.app.DonationConfirmService;
 import com.yhs.livestreaming.donation.app.DonationErrorCode;
+import com.yhs.livestreaming.donation.app.DonationLookupRequestService;
 import com.yhs.livestreaming.donation.app.DonationOrderRepository;
 import com.yhs.livestreaming.donation.app.DonationOrderService;
 import com.yhs.livestreaming.donation.app.DonationOrderView;
@@ -104,6 +105,9 @@ class DonationConfirmIntegrationTest {
 
     @Autowired
     private DonationSettlementService settlement;
+
+    @Autowired
+    private DonationLookupRequestService requests;
 
     @Autowired
     private DonationReconciliationService reconciliation;
@@ -658,8 +662,8 @@ class DonationConfirmIntegrationTest {
         AtomicReference<Duration> waited = new AtomicReference<>(Duration.ZERO);
         InstantSource time = () -> Instant.now().plus(waited.get());
         Clock clock = time.withZone(ZoneOffset.UTC);
-        DonationReconciliationService scheduler = new DonationReconciliationService(orderRepository, settlement, gateway,
-                new DonationReconciliationProperties(null, null, 50), transactionManager, clock);
+        DonationReconciliationService scheduler = new DonationReconciliationService(orderRepository, settlement,
+                requests, gateway, new DonationReconciliationProperties(null, null, 50), transactionManager, clock);
         gateway.behavior = command -> {
             scheduler.reconcile(); // 승인 응답을 기다리는 사이 대사가 돈다
             assertStatus("APPROVING");
