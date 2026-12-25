@@ -3,6 +3,7 @@ package com.yhs.livestreaming.donation.out;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.yhs.livestreaming.donation.app.DonationLookupRequestService;
 import com.yhs.livestreaming.donation.app.DonationOrderRepository;
 import com.yhs.livestreaming.donation.app.DonationReconciliationProperties;
 import com.yhs.livestreaming.donation.app.DonationReconciliationService;
@@ -61,7 +62,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({DonationOrderRepositoryAdapter.class, DonationRepositoryAdapter.class, DonationOutboxRepositoryAdapter.class,
-        DonationSettlementService.class, GlobalJpaConfig.class, DonationReconciliationPersistenceTest.ClockConfig.class})
+        DonationSettlementService.class, DonationLookupRequestService.class, GlobalJpaConfig.class,
+        DonationReconciliationPersistenceTest.ClockConfig.class})
 @Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
 class DonationReconciliationPersistenceTest {
@@ -138,6 +140,9 @@ class DonationReconciliationPersistenceTest {
     private DonationSettlementService settlement;
 
     @Autowired
+    private DonationLookupRequestService requests;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     @Autowired
@@ -172,7 +177,7 @@ class DonationReconciliationPersistenceTest {
     }
 
     private void reconcile(int batchSize, PlatformTransactionManager transactions) {
-        new DonationReconciliationService(orders, settlement, gateway,
+        new DonationReconciliationService(orders, settlement, requests, gateway,
                 new DonationReconciliationProperties(null, null, batchSize), transactions, clock).reconcile();
     }
 

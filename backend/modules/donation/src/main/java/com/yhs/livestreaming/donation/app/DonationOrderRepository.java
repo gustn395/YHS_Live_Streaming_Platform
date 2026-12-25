@@ -112,4 +112,29 @@ public interface DonationOrderRepository {
      * @return 이 호출이 멈췄으면 true. 이미 멈췄거나 UNKNOWN이 아니면 false
      */
     boolean stopLookup(UUID orderId);
+
+    /**
+     * 저장된 {@code paymentKey}까지 같은 주문의 조회를 예약한다(DN-D054 (3), DN-D055). 조회가 중단되지 않은 UNKNOWN과 COMPLETED만 대상이다. 이미
+     * 예약이 있으면 수신 번호만 늘린다. 주문 상태와 정기 조회 일정은 바꾸지 않는다. 호출자 트랜잭션 안에서 부른다.
+     *
+     * @param completedToo false면 COMPLETED 주문은 예약하지 않는다
+     */
+    void requestLookup(UUID orderId, String paymentKey, boolean completedToo, Instant now);
+
+    /** 지금 조회할 수 있는 예약을 가능 시각이 이른 순서로 돌려준다. 조회하지 않는 상태가 된 주문은 뺀다. */
+    List<DueLookup> findRequestedLookups(Instant now, int limit);
+
+    /**
+     * 예약이 있으면 다음 예약 조회 가능 시각을 정한다. 예약은 끝내지 않는다(DN-D055 (5)). 호출자 트랜잭션 안에서 부른다.
+     *
+     * @param allowedBy 가능 시각이 이 시각까지인 예약만 시작한다. null이면 가능 시각을 보지 않는다
+     * @return 지금 수신 번호. 시작할 예약이 없으면 비어 있다
+     */
+    Optional<Long> startRequestedLookup(UUID orderId, Instant allowedBy, Instant nextAllowedAt);
+
+    /** 주문 행을 잠그고 예약을 읽는다. 예약이 없으면 비어 있다. 호출자 트랜잭션 안에서 부른다. */
+    Optional<LookupRequest> findLookupRequestForUpdate(UUID orderId);
+
+    /** 예약을 끝내거나(null) 새 첫 수신 시각으로 바꾼다. 조회 가능 시각은 그대로 둔다. 호출자 트랜잭션 안에서 부른다. */
+    void replaceLookupRequest(UUID orderId, Instant firstReceivedAt);
 }
