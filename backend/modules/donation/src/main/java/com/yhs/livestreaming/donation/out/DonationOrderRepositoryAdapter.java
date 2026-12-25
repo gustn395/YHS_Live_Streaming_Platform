@@ -1,14 +1,18 @@
 package com.yhs.livestreaming.donation.out;
 
 import com.yhs.livestreaming.donation.app.DonationOrderRepository;
+import com.yhs.livestreaming.donation.app.DueLookup;
 import com.yhs.livestreaming.donation.app.DuplicateDonationRequestException;
 import com.yhs.livestreaming.donation.app.DuplicatePaymentKeyException;
+import com.yhs.livestreaming.donation.app.GatewayPaymentStatus;
 import com.yhs.livestreaming.donation.domain.DonationOrder;
+import com.yhs.livestreaming.donation.domain.DonationOrderStatus;
 import jakarta.persistence.EntityManager;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -29,6 +33,57 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
     private static final String CLAIM = """
             UPDATE donation_orders SET status = 'APPROVING', payment_key = ?, updated_at = ?
             WHERE order_id = ? AND donor_id = ? AND status = 'PENDING' AND expires_at > ?
+            """;
+    private static final String COMPLETE = """
+            UPDATE donation_orders SET status = 'COMPLETED', next_lookup_at = ?, lookup_count = 0, updated_at = ?
+            WHERE order_id = ? AND status IN ('APPROVING', 'UNKNOWN') AND partial_canceled_at IS NULL
+            """;
+    private static final String MARK_APPROVING_UNKNOWN = """
+            UPDATE donation_orders SET status = 'UNKNOWN', unknown_since = ?, next_lookup_at = ?, updated_at = ?
+            WHERE order_id = ? AND status = 'APPROVING'
+            """;
+    private static final String FAIL_UNKNOWN = """
+            UPDATE donation_orders SET status = 'FAILED', lookup_failure_status = ?, next_lookup_at = NULL, updated_at = ?
+            WHERE order_id = ? AND status = 'UNKNOWN' AND partial_canceled_at IS NULL
+            """;
+    private static final String REFUND = """
+            UPDATE donation_orders SET status = 'REFUNDED', next_lookup_at = NULL, updated_at = ?
+            WHERE order_id = ? AND status IN ('UNKNOWN', 'COMPLETED')
+            """;
+    private static final String MARK_PARTIALLY_CANCELED = """
+            UPDATE donation_orders SET partial_canceled_at = ?
+            WHERE order_id = ? AND status IN ('UNKNOWN', 'COMPLETED') AND partial_canceled_at IS NULL
+            """;
+    /** 처리할 행을 먼저 잠그고 개수를 제한한다. 승인 요청이 잠근 행은 기다리지 않고 다음 주기로 넘긴다. */
+    private static final String EXPIRE_PENDING = """
+            WITH due AS MATERIALIZED (
+                SELECT id FROM donation_orders WHERE status = 'PENDING' AND expires_at <= ?
+                ORDER BY expires_at LIMIT ? FOR UPDATE SKIP LOCKED)
+            UPDATE donation_orders o SET status = 'EXPIRED', updated_at = ? FROM due WHERE o.id = due.id
+            """;
+    private static final String MARK_STUCK_UNKNOWN = """
+            WITH due AS MATERIALIZED (
+                SELECT id FROM donation_orders WHERE status = 'APPROVING' AND updated_at <= ?
+                ORDER BY updated_at LIMIT ? FOR UPDATE SKIP LOCKED)
+            UPDATE donation_orders o SET status = 'UNKNOWN', unknown_since = ?, next_lookup_at = ?, updated_at = ?
+            FROM due WHERE o.id = due.id
+            """;
+    private static final String MARK_UNRESOLVED_LOGGED = """
+            WITH due AS MATERIALIZED (
+                SELECT id FROM donation_orders
+                WHERE status = 'UNKNOWN' AND unresolved_logged_at IS NULL AND unknown_since <= ?
+                ORDER BY unknown_since LIMIT ? FOR UPDATE SKIP LOCKED)
+            UPDATE donation_orders o SET unresolved_logged_at = ? FROM due WHERE o.id = due.id RETURNING o.order_id
+            """;
+    private static final String FIND_DUE_LOOKUPS = """
+            SELECT o.order_id, o.payment_key, o.lookup_count, d.completed_at
+            FROM donation_orders o LEFT JOIN donations d ON d.order_id = o.id
+            WHERE o.status = ? AND o.next_lookup_at <= ? AND o.payment_key IS NOT NULL
+            ORDER BY o.next_lookup_at, o.id LIMIT ?
+            """;
+    private static final String SCHEDULE_NEXT_LOOKUP = """
+            UPDATE donation_orders SET next_lookup_at = ?, lookup_count = lookup_count + 1
+            WHERE order_id = ? AND status = ?
             """;
 
     private final DonationOrderJpaRepository jpa;
@@ -80,7 +135,7 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
     }
 
     /**
-     * 다른 UPDATE와 달리 JDBC로 실행한다. PostgreSQL의 제약 위반 상세에는 {@code paymentKey} 값이 들어 있어, Hibernate의 SQL 오류 로그 설정과
+     * JPQL이 아니라 JDBC로 실행한다. PostgreSQL의 제약 위반 상세에는 {@code paymentKey} 값이 들어 있어, Hibernate의 SQL 오류 로그 설정과
      * 관계없이 로그에 남지 않게 한다. 같은 이유로 위반 예외를 원인으로 달지 않는다(DN-D027 (2)).
      */
     @Override
@@ -103,8 +158,8 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public boolean complete(UUID orderId, Instant now) {
-        return jpa.complete(orderId, now) == 1;
+    public boolean complete(UUID orderId, Instant nextLookupAt, Instant now) {
+        return update(COMPLETE, at(nextLookupAt), at(now), orderId) == 1;
     }
 
     @Override
@@ -116,7 +171,77 @@ public class DonationOrderRepositoryAdapter implements DonationOrderRepository {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean markApprovingUnknown(UUID orderId, Instant now) {
-        return jpa.markApprovingUnknown(orderId, now) == 1;
+        return update(MARK_APPROVING_UNKNOWN, at(now), at(now), at(now), orderId) == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<DonationOrder> findByOrderIdForUpdate(UUID orderId) {
+        return jpa.findByOrderIdForUpdate(orderId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean failUnknown(UUID orderId, GatewayPaymentStatus paymentStatus, Instant now) {
+        return update(FAIL_UNKNOWN, paymentStatus.name(), at(now), orderId) == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean refund(UUID orderId, Instant now) {
+        return update(REFUND, at(now), orderId) == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean markPartiallyCanceled(UUID orderId, Instant now) {
+        return update(MARK_PARTIALLY_CANCELED, at(now), orderId) == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int expirePending(Instant now, int limit) {
+        return update(EXPIRE_PENDING, at(now), limit, at(now));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int markStuckUnknown(Instant claimedBefore, Instant now, int limit) {
+        return update(MARK_STUCK_UNKNOWN, at(claimedBefore), limit, at(now), at(now), at(now));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<UUID> markUnresolvedLogged(Instant unknownBefore, Instant now, int limit) {
+        List<UUID> marked = jdbc.queryForList(MARK_UNRESOLVED_LOGGED, UUID.class, at(unknownBefore), limit, at(now));
+        entityManager.clear();
+        return marked;
+    }
+
+    @Override
+    public List<DueLookup> findDueLookups(DonationOrderStatus status, Instant now, int limit) {
+        return jdbc.query(FIND_DUE_LOOKUPS, (row, index) -> {
+            OffsetDateTime completedAt = row.getObject("completed_at", OffsetDateTime.class);
+            return new DueLookup(row.getObject("order_id", UUID.class), row.getString("payment_key"),
+                    row.getInt("lookup_count"), completedAt == null ? null : completedAt.toInstant());
+        }, status.name(), at(now), limit);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean scheduleNextLookup(UUID orderId, DonationOrderStatus status, Instant nextLookupAt) {
+        return update(SCHEDULE_NEXT_LOOKUP, at(nextLookupAt), orderId, status.name()) == 1;
+    }
+
+    /** 대사 컬럼은 엔티티에 두지 않고 JDBC로만 다룬다. 바꾼 값을 같은 트랜잭션의 다음 조회가 읽게 1차 캐시를 비운다. */
+    private int update(String sql, Object... parameters) {
+        int updated = jdbc.update(sql, parameters);
+        entityManager.clear();
+        return updated;
+    }
+
+    private static OffsetDateTime at(Instant instant) {
+        return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
     }
 
     /** 위반한 제약 이름은 오류 메시지 첫 줄에 있다. 다음 줄(상세)에는 사용자가 보낸 값이 있어 보지 않는다. */

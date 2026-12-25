@@ -27,12 +27,12 @@
 | DN-T011 | 중복 승인 멱등 | 같은 주문을 여러 번 승인 요청해도 후원은 1건만 확정되고 이미 확정된 주문은 기존 결과를 200으로 돌려준다. 공통 확정 로직에 같은 결과가 반복·동시에 전달돼도 후원과 Outbox는 각각 1건이다. 늦게 도착한 결과로 전이가 0건이면 최신 주문 상태로 응답한다 | D-06, DON-09 | [DN-D006](decisions.md#1-확정-결정), [DN-D026](decisions.md#1-확정-결정), [DN-D027](decisions.md#1-확정-결정) | DN-W04, DN-W09 |
 | DN-T012 | 동시 승인 | 같은 주문의 동시 승인 요청 중 선점한 하나만 Toss를 호출하고 후원은 1건만 확정된다. 선점하지 못한 요청은 최신 주문을 다시 조회해 요청 값을 재검증하고 그 상태로 응답한다(처리 중이면 202) | D-06, DON-10 | [DN-D006](decisions.md#1-확정-결정), [DN-D026](decisions.md#1-확정-결정) | DN-W04, DN-W09 |
 | DN-T013 | Toss 명확한 실패 | 명확한 실패 응답이면 주문은 FAILED이고 거절 코드가 저장되며 후원·Outbox는 저장되지 않는다. 응답은 409 `DONATION_PAYMENT_REJECTED`이고 Toss 코드를 노출하지 않는다 | DON-11 | [DN-D006](decisions.md#1-확정-결정), [DN-D026](decisions.md#1-확정-결정), [DN-D029](decisions.md#1-확정-결정) | DN-W04 |
-| DN-T014 | Toss 응답 불확실 | 타임아웃(응답 본문 수신 지연 포함)·5xx·연결 오류·역직렬화 실패·필수 필드 누락·Allowlist에 없는 오류 코드면 주문은 UNKNOWN이고 응답은 202이며, 임의로 완료·실패를 정하지 않고 대사가 PG 조회로 확정한다 | D-11, DON-12, 10장-3 | [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정), [DN-D017](decisions.md#1-확정-결정), [DN-D018](decisions.md#1-확정-결정) | DN-W02, DN-W04, DN-W05 |
+| DN-T014 | Toss 응답 불확실 | 타임아웃(응답 본문 수신 지연 포함)·5xx·연결 오류·역직렬화 실패·필수 필드 누락·Allowlist에 없는 오류 코드면 주문은 UNKNOWN이고 응답은 202이며, 임의로 완료·실패를 정하지 않고 대사가 PG 조회로 확정한다(판정은 DN-T046) | D-11, DON-12, 10장-3 | [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정), [DN-D017](decisions.md#1-확정-결정), [DN-D018](decisions.md#1-확정-결정) | DN-W02, DN-W04, DN-W05 |
 | DN-T015 | 승인 뒤 DB 확정 실패 복구 | 승인 성공 뒤 확정 트랜잭션이 실패하면 주문은 APPROVING으로 남고, 대사가 같은 확정 로직으로 복구하며 중복 확정이 없다 | D-11, 5.4, DON-13, 10장-3 | [DN-D006](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정) | DN-W05, DN-W09 |
 | DN-T016 | 서버 재시작 복구 | 재시작 뒤 DB 상태만으로 미완료 주문(APPROVING·UNKNOWN)과 전달 대기 Outbox를 이어서 처리한다 | D-11, DON-19 | [DN-D008](decisions.md#1-확정-결정), [DN-D014](decisions.md#1-확정-결정) | DN-W05, DN-W06, DN-W09 |
-| DN-T017 | PENDING 만료 | 만료 시간이 지난 PENDING은 EXPIRED가 되고 Toss 승인을 호출하지 않는다 | 3.4 | [DN-D005](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정) | DN-W05 |
-| DN-T018 | 외부 전액 취소 | 완료된 결제가 Toss에서 전액 취소된 것을 감지하면 REFUNDED가 되고, 후원 행은 남으며 공개 내역·합계에서 빠진다 | D-08, D-12, 5.5, DON-18 | [DN-D010](decisions.md#1-확정-결정) | DN-W05 |
-| DN-T019 | 외부 부분 취소 | 부분 취소된 거래를 정상 완료나 전액 환불로 판정하지 않는다. 처리 기준은 DN-U05 결정 때 더한다 | D-12 | [DN-D010](decisions.md#1-확정-결정), [DN-U05](decisions.md#2-미결) | DN-W05 |
+| DN-T017 | PENDING 만료 | 대사가 만료 시간이 지난 PENDING을 EXPIRED로 바꾸고 Toss 승인·조회를 호출하지 않는다. PG 장애 중에도 계속한다 | 3.4 | [DN-D005](decisions.md#1-확정-결정), [DN-D008](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T018 | 외부 전액 취소 | 완료된 결제가 Toss에서 전액 취소된 것을 감지하면 REFUNDED가 되고, 후원 행은 취소 시각과 함께 남으며 공개 내역·합계에서 빠진다(공개 조회는 DN-W07). 확정 전(UNKNOWN) 취소는 잔액 0·승인 시각·Allowlist 결제수단이 모두 있을 때만 후원 행 없이 REFUNDED가 되고, 하나라도 부족하면 UNKNOWN이다 | D-08, D-12, 5.5, DON-18 | [DN-D010](decisions.md#1-확정-결정), [DN-D034](decisions.md#1-확정-결정), [DN-D036](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T019 | 외부 부분 취소 | 부분 취소된 거래를 정상 완료나 전액 환불로 판정하지 않는다. COMPLETED·UNKNOWN을 유지하고 최초 감지 시각과 ERROR 로그를 한 번만 남긴다. 이후 늦은 DONE으로 확정되지 않고, 전액 취소가 확인되면 REFUNDED가 된다. 상태와 잔액이 모순되면 바꾸지 않는다 | D-12 | [DN-D010](decisions.md#1-확정-결정), [DN-D035](decisions.md#1-확정-결정) | DN-W05 |
 | DN-T020 | Toss 클라이언트 | 승인은 서버 금액과 고정 Idempotency-Key로, 조회는 `paymentKey`로 호출하고 결과를 성공·명확한 실패·불확실로 분류한다. 명확한 실패는 Allowlist의 코드와 HTTP 상태가 함께 맞을 때뿐이다. 불확실해도 승인 요청은 한 번만 보낸다. 시크릿 키는 환경변수로만 받고 로그(요청·응답 원문 로그 포함)·예외 메시지·응답에 남지 않으며, 없거나 `test_gsk_`로 시작하지 않으면 기동에 실패한다. 결제 요청 정보를 로거 밖으로 출력하는 JDK 옵션이 켜져 있어도 기동에 실패한다. 오류 재현 헤더를 보내지 않는다 | 1장, 5.1 | [DN-D002](decisions.md#1-확정-결정), [DN-D017](decisions.md#1-확정-결정)~[DN-D019](decisions.md#1-확정-결정), [DN-D025](decisions.md#1-확정-결정) | DN-W02 |
 | DN-T021 | 실제 Toss 테스트 결제 | 실제 테스트 키로 승인·조회와 결제위젯 결제를 로컬 수동 회귀로 실행해 기록한다(CI 아님) | 10장-1 | [DN-D016](decisions.md#1-확정-결정), [DN-D019](decisions.md#1-확정-결정) | DN-W02, DN-FE-04 |
 | DN-T022 | 후원 목록 | 방송별 COMPLETED 후원만 페이지로 보이고 후원자 닉네임은 조회 시점의 값이다 | D-07, DON-14 | [DN-D015](decisions.md#1-확정-결정) | DN-W07 |
@@ -59,15 +59,24 @@
 | DN-T043 | 승인 결과 저장 실패 | 선점이 커밋된 뒤 성공·거절·불확실 결과의 저장이나 커밋이 실패하면 202와 APPROVING 주문, ERROR 로그다. 주문을 강제로 되돌리지 않는다. 선점 단계의 DB 오류는 202가 되지 않고 Toss도 호출하지 않는다 | — | [DN-D028](decisions.md#1-확정-결정) | DN-W04 |
 | DN-T044 | `paymentKey` 충돌 변환 | `payment_key` UNIQUE 위반만 409 `DONATION_PAYMENT_KEY_MISMATCH`로 바꾸고 다른 DB 오류는 바꾸지 않는다. 위반이 나도 로그와 응답에 `paymentKey`가 없다 | — | [DN-D026](decisions.md#1-확정-결정) (3), [DN-D027](decisions.md#1-확정-결정) (2) | DN-W04 |
 | DN-T045 | Outbox 페이로드와 확정 시각 | 저장된 페이로드는 [DN-D013](decisions.md#1-확정-결정) (2)의 필드 9개이고 버전 컬럼은 1이다. 실제 PostgreSQL에 저장한 뒤 다시 읽어도 `completed_at`과 `occurredAt`이 같다 | — | [DN-D030](decisions.md#1-확정-결정) | DN-W04 |
+| DN-T046 | UNKNOWN 조회 판정 | UNKNOWN 주문은 네 값(`paymentKey`·`orderId`·원래 금액·통화)이 맞을 때만 판정한다. DONE(잔액이 원래 금액)은 후원 확정, ABORTED·EXPIRED는 FAILED, 나머지와 누락·불일치·조회 오류는 UNKNOWN 유지다. 실패 상태는 거절 코드와 다른 컬럼에 저장되고 DB 제약이 동시 저장을 막는다 | — | [DN-D032](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T047 | 완료 주문 보호 | COMPLETED 주문은 조회 오류·결제 없음·DONE·ABORTED·EXPIRED·불일치 결과로 상태가 바뀌지 않는다 | — | [DN-D032](decisions.md#1-확정-결정), [DN-D034](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T048 | 결과 도착 순서 | 조회하는 동안 승인 요청이 먼저 COMPLETED로 끝내도 전액·부분 취소 결과를 잃지 않고, 늦은 승인 결과가 REFUNDED나 부분 취소 감지를 덮지 않는다. 후원과 Outbox는 각각 최대 1건이다 | — | [DN-D027](decisions.md#1-확정-결정), [DN-D034](decisions.md#1-확정-결정), [DN-D035](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T049 | 재조회 일정 | UNKNOWN은 다음 주기에 처음 조회하고 그 뒤 30초부터 2배씩 최대 24시간이다. 재시작 뒤에도 일정과 최초 진입 시각이 유지되고, 24시간 넘은 주문의 ERROR 로그는 주문마다 한 번이다 | — | [DN-D033](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T050 | 완료 거래 조회 일정 | 정상 승인과 대사 복구 모두 COMPLETED가 되면 하루 뒤로 새 일정을 잡고 UNKNOWN 때의 횟수를 버린다. 확정 뒤 30일이 지나면 자동 조회하지 않는다 | — | [DN-D034](decisions.md#1-확정-결정) (4) | DN-W05 |
+| DN-T051 | 대사 실행 | 실행이 겹치지 않는다. PG 장애가 연속 3번이면 그 주기의 조회만 멈춘다. 계속 실패하는 주문이 다른 주문을 막지 않고, PG가 정상 응답하면 UNKNOWN이 많아도 완료 거래를 매 주기 1건 이상 조회한다. 실제 PostgreSQL에서 PG를 조회할 때 DB 트랜잭션이 없다. 고착 기준이 승인 타임아웃의 합 이하이면 기동에 실패한다 | — | [DN-D031](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T052 | 기존 주문 이전 | 마이그레이션 전의 APPROVING·UNKNOWN·COMPLETED 주문이 복구·취소 감지 대상에 들어간다. 기존 UNKNOWN의 최초 진입 시각은 `updated_at`이다 | — | [DN-D033](decisions.md#1-확정-결정) (5) | DN-W05 |
+| DN-T053 | 나눠서 모두 취소된 결제 | PARTIAL_CANCELED이고 잔액이 0이면 CANCELED와 같은 판정으로 REFUNDED가 된다. 부분 취소를 먼저 감지한 경우와 처음부터 잔액 0으로 조회된 경우 모두 같고, 이미 있는 최초 감지 시각은 보존한다. UNKNOWN은 후원·Outbox 없이, COMPLETED는 후원에 취소 시각을 남기고 끝난다. UNKNOWN에 승인 시각이나 Allowlist 결제수단이 없으면 유지한다 | — | [DN-D037](decisions.md#1-확정-결정) | DN-W05 |
+| DN-T054 | 완료 거래의 마지막 구간 | 기한 1시간 전부터 15분 간격으로 조회하고, 다음 예정 시각이 기한 이상이면 예약하지 않는다. 이 구간에서 일정 저장 직후 서버가 꺼지거나 PG 조회·결과 저장이 실패해도 15분 뒤 다시 조회해 취소를 반영한다. 마지막 조회가 실패하거나 기한이 지나 못 했으면 `paymentKey` 없이 ERROR 로그를 한 번 남기고 다시 조회하지 않는다 | — | [DN-D038](decisions.md#1-확정-결정) | DN-W05 |
 
 ## 2. 집계
 
-2026-12-24 DN-W04(Issue #245) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-25 DN-W05(Issue #249) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
-| DN-T 전체 | 45 (BE 합격 기준 41, FE 추적 4. DN-T039~DN-T042는 DN-W03(Issue #242), DN-T043~DN-T045는 DN-W04(Issue #245)에서 추가) |
-| 실행 | 19 전체(DN-T001~T010·T013·T020·T039~T045), 7 일부(DN-T011·T012의 DN-W04 몫, DN-T014의 클라이언트 분류·승인 응답, DN-T021의 DN-W02 몫, DN-T029의 DN-W03 몫, DN-T032·T034의 DN-W03·DN-W04 몫. T034는 민감 결제정보 열이 없는 것만 테스트로 확인). 나머지는 미실행 |
+| DN-T 전체 | 54 (BE 합격 기준 50, FE 추적 4. DN-T039~DN-T042는 DN-W03(Issue #242), DN-T043~DN-T045는 DN-W04(Issue #245), DN-T046~DN-T054는 DN-W05(Issue #249)에서 추가) |
+| 실행 | 32 전체(DN-T001~T010·T013·T014·T015·T017·T019·T020·T039~T054), 8 일부(DN-T011·T012의 DN-W04 몫, DN-T016의 APPROVING·UNKNOWN 복구, DN-T018의 공개 조회 제외 전부, DN-T021의 DN-W02 몫, DN-T029의 DN-W03 몫, DN-T032·T034의 DN-W03·DN-W04 몫. T034는 민감 결제정보 열이 없는 것만 테스트로 확인). 나머지는 미실행 |
 | 원문 기능 요구사항 D-01~D-12 | 12/12 추적 |
 | 원문 테스트 명세 DON-01~DON-20 | 20/20 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |

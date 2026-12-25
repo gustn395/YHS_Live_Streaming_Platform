@@ -14,16 +14,19 @@ import com.yhs.livestreaming.donation.app.DonationErrorCode;
 import com.yhs.livestreaming.donation.app.DonationOrderRepository;
 import com.yhs.livestreaming.donation.app.DonationOrderService;
 import com.yhs.livestreaming.donation.app.DonationOrderView;
+import com.yhs.livestreaming.donation.app.DonationReconciliationService;
 import com.yhs.livestreaming.donation.app.DonationSettlementService;
 import com.yhs.livestreaming.donation.app.GatewayPayment;
 import com.yhs.livestreaming.donation.app.GatewayPaymentStatus;
 import com.yhs.livestreaming.donation.app.PaymentApprovalResult;
+import com.yhs.livestreaming.donation.app.PaymentLookupResult;
 import com.yhs.livestreaming.donation.domain.DonationOrder;
 import com.yhs.livestreaming.donation.domain.DonationOrderStatus;
 import com.yhs.livestreaming.global.error.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -66,7 +69,7 @@ import testsupport.AppIntegrationTest;
 import testsupport.RealCsrf;
 
 /**
- * DN-T005·T007~T014·T034·T042~T044: 결제 승인 REST와 경합(DN-D026~DN-D029). 실제 보안 체인·PostgreSQL을 쓰고 결제만 대역이다. 겹치는 순서는 DB
+ * DN-T005·T007~T014·T034·T042~T044: 결제 승인 REST와 경합(DN-D026~DN-D029), 대사로 복구(DN-T014~T016·T046·T048). 실제 보안 체인·PostgreSQL을 쓰고 결제만 대역이다. 겹치는 순서는 DB
  * 잠금이나 대역 안에서 멈춰 정한다.
  */
 @SpringBootTest
@@ -98,6 +101,9 @@ class DonationConfirmIntegrationTest {
 
     @Autowired
     private DonationSettlementService settlement;
+
+    @Autowired
+    private DonationReconciliationService reconciliation;
 
     @Autowired
     private DonationOrderService orders;
@@ -235,12 +241,79 @@ class DonationConfirmIntegrationTest {
     @Test
     void mismatchedApprovalIsUnknownAndLogsNoPaymentData(CapturedOutput output) throws Exception { // DN-T009, DN-T034
         gateway.behavior = command -> new PaymentApprovalResult.Approved(new GatewayPayment("another-payment",
-                command.orderId(), GatewayPaymentStatus.DONE, 4_000, "KRW"));
+                command.orderId(), GatewayPaymentStatus.DONE, 4_000, "KRW", null, null, false));
         confirm().andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("UNKNOWN"));
 
         assertStatus("UNKNOWN");
         assertConfirmed(0);
         assertThat(output).contains("[paymentKey, amount]").doesNotContain(key).doesNotContain("another-payment");
+    }
+
+    // ---- 대사로 복구(DN-W05). 실제 앱의 빈과 시계를 쓴다 ----
+
+    private void lookupReturns(GatewayPaymentStatus status, long balance) {
+        gateway.lookup = paymentKey -> new PaymentLookupResult.Found(new GatewayPayment(paymentKey, orderId.toString(),
+                status, 5_000, "KRW", balance, Instant.now(), true));
+    }
+
+    @Test
+    void aTimedOutApprovalIsRecoveredByReconciliation(CapturedOutput output) throws Exception { // DN-T014, DN-T015
+        gateway.behavior = command -> new PaymentApprovalResult.Uncertain("timeout");
+        confirm().andExpect(status().isAccepted());
+        lookupReturns(GatewayPaymentStatus.DONE, 5_000);
+
+        reconciliation.reconcile();
+        reconciliation.reconcile();
+
+        confirm().andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        assertThat(gateway.calls).hasSize(1);
+        assertThat(gateway.lookups).as("확정 뒤에는 하루 뒤에 조회한다").containsExactly(key);
+        assertConfirmed(1);
+        assertThat(output).doesNotContain(key);
+    }
+
+    /** PG는 승인했지만 서버가 결과를 저장하기 전에 꺼진 경우. 주문은 APPROVING으로 남는다. */
+    @Test
+    void anApprovalLostByARestartIsRecoveredByReconciliation() { // DN-T015, DN-T016
+        jdbc.update("UPDATE donation_orders SET status = 'APPROVING', payment_key = ?, "
+                + "updated_at = now() - interval '2 minutes' WHERE order_id = ?", key, orderId);
+        lookupReturns(GatewayPaymentStatus.DONE, 5_000);
+
+        reconciliation.reconcile();
+
+        assertStatus("COMPLETED");
+        assertThat(gateway.calls).isEmpty();
+        assertConfirmed(1);
+    }
+
+    @Test
+    void theReasonOfAReconciledFailureIsNotExposed() throws Exception { // DN-T046
+        gateway.behavior = command -> new PaymentApprovalResult.Uncertain("timeout");
+        confirm().andExpect(status().isAccepted());
+        lookupReturns(GatewayPaymentStatus.ABORTED, 5_000);
+
+        reconciliation.reconcile();
+
+        ResultActions result = confirm();
+        assertProblem(result, 409, "DONATION_PAYMENT_REJECTED");
+        assertThat(bodyOf(result)).doesNotContain("ABORTED").doesNotContain(key);
+        assertThat(fixtures.row(orderId)).containsEntry("lookup_failure_status", "ABORTED");
+        assertConfirmed(0);
+    }
+
+    /** 대사가 부분 취소를 먼저 본 뒤 승인 성공이 늦게 도착해도 정상 후원이 되지 않는다. */
+    @Test
+    void aLateApprovalAfterAPartialCancellationStaysInProgress() throws Exception { // DN-T048
+        gateway.behavior = command -> {
+            settlement.settleUncertain(orderId);
+            settlement.settleLookup(orderId, new GatewayPayment(key, orderId.toString(),
+                    GatewayPaymentStatus.PARTIAL_CANCELED, 5_000, "KRW", 3_000L, Instant.now(), true));
+            return StubPaymentGateway.approved(command);
+        };
+
+        confirm().andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("UNKNOWN"));
+
+        assertConfirmed(0);
     }
 
     // ---- 거부 ----
@@ -518,7 +591,8 @@ class DonationConfirmIntegrationTest {
     @Test
     void parallelSettlementsOfTheSameResultConfirmOnce() throws Exception { // DN-T011
         jdbc.update("UPDATE donation_orders SET status = 'UNKNOWN', payment_key = ? WHERE order_id = ?", key, orderId);
-        GatewayPayment payment = new GatewayPayment(key, orderId.toString(), GatewayPaymentStatus.DONE, 5_000, "KRW");
+        GatewayPayment payment = new GatewayPayment(key, orderId.toString(), GatewayPaymentStatus.DONE, 5_000, "KRW",
+                null, null, false);
 
         assertThat(inParallel(8, () -> settlement.settleApproved(orderId, payment).getStatus()))
                 .containsOnly(DonationOrderStatus.COMPLETED);

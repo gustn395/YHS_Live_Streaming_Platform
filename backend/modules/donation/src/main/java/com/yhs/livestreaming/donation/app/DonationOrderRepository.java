@@ -1,7 +1,9 @@
 package com.yhs.livestreaming.donation.app;
 
 import com.yhs.livestreaming.donation.domain.DonationOrder;
+import com.yhs.livestreaming.donation.domain.DonationOrderStatus;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -45,12 +47,51 @@ public interface DonationOrderRepository {
      */
     boolean claimApproval(UUID orderId, long donorId, String paymentKey, Instant now);
 
-    /** APPROVING·UNKNOWN 주문만 COMPLETED로 바꾼다(DN-D027 (3)). 호출자 트랜잭션 안에서 부른다. */
-    boolean complete(UUID orderId, Instant now);
+    /** 후원자를 확인하지 않고 주문 행을 잠가 읽는다. 조회 결과를 최신 상태로 판정할 때 쓴다. 호출자 트랜잭션 안에서 부른다. */
+    Optional<DonationOrder> findByOrderIdForUpdate(UUID orderId);
+
+    /**
+     * 부분 취소가 감지되지 않은 APPROVING·UNKNOWN 주문만 COMPLETED로 바꾼다(DN-D027 (3), DN-D035 (4)). 조회 횟수는 0부터 다시 센다.
+     * 호출자 트랜잭션 안에서 부른다.
+     *
+     * @param nextLookupAt 외부 취소를 확인할 첫 조회 시각(DN-D034 (4))
+     */
+    boolean complete(UUID orderId, Instant nextLookupAt, Instant now);
 
     /** APPROVING 주문만 FAILED로 바꾸고 PG 거절 코드를 저장한다(DN-D029). 호출자 트랜잭션 안에서 부른다. */
     boolean failApproving(UUID orderId, String failureCode, Instant now);
 
-    /** APPROVING 주문만 UNKNOWN으로 바꾼다. 호출자 트랜잭션 안에서 부른다. */
+    /** APPROVING 주문만 UNKNOWN으로 바꾸고 최초 진입 시각을 남긴다. 바로 조회 대상이 된다(DN-D033). 호출자 트랜잭션 안에서 부른다. */
     boolean markApprovingUnknown(UUID orderId, Instant now);
+
+    /**
+     * 부분 취소가 감지되지 않은 UNKNOWN 주문만 FAILED로 바꾸고 근거가 된 결제 상태를 저장한다(DN-D032 (3)·(5)). 호출자 트랜잭션 안에서
+     * 부른다.
+     */
+    boolean failUnknown(UUID orderId, GatewayPaymentStatus paymentStatus, Instant now);
+
+    /** UNKNOWN·COMPLETED 주문만 REFUNDED로 바꾼다(DN-D034). 호출자 트랜잭션 안에서 부른다. */
+    boolean refund(UUID orderId, Instant now);
+
+    /** UNKNOWN·COMPLETED 주문에 부분 취소 감지 시각을 처음 한 번만 남긴다(DN-D035 (2)). 호출자 트랜잭션 안에서 부른다. */
+    boolean markPartiallyCanceled(UUID orderId, Instant now);
+
+    /** 만료된 PENDING 주문을 EXPIRED로 바꾼다. 다른 트랜잭션이 잠근 주문은 건너뛴다. 호출자 트랜잭션 안에서 부른다. */
+    int expirePending(Instant now, int limit);
+
+    /** {@code claimedBefore}까지 선점된 APPROVING 주문을 UNKNOWN으로 바꾼다. 나머지는 {@link #markApprovingUnknown}과 같다. */
+    int markStuckUnknown(Instant claimedBefore, Instant now, int limit);
+
+    /** {@code unknownBefore}까지 UNKNOWN이 된 주문 가운데 아직 기록하지 않은 것을 기록했다고 표시하고 돌려준다(DN-D033 (3)). */
+    List<UUID> markUnresolvedLogged(Instant unknownBefore, Instant now, int limit);
+
+    /** 조회할 때가 된 주문을 오래된 순서로 돌려준다. */
+    List<DueLookup> findDueLookups(DonationOrderStatus status, Instant now, int limit);
+
+    /**
+     * 주문이 아직 {@code status}일 때만 다음 조회 시각을 정하고 조회 횟수를 1 늘린다. 호출자 트랜잭션 안에서 부른다.
+     *
+     * @param nextLookupAt null이면 자동 조회를 끝낸다
+     */
+    boolean scheduleNextLookup(UUID orderId, DonationOrderStatus status, Instant nextLookupAt);
 }

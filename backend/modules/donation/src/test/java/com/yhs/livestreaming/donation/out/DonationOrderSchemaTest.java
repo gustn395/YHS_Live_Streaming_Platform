@@ -76,6 +76,12 @@ class DonationOrderSchemaTest {
                 Map.entry("status", "character varying NO"),
                 Map.entry("payment_key", "character varying YES"),
                 Map.entry("failure_code", "character varying YES"),
+                Map.entry("unknown_since", "timestamp with time zone YES"),
+                Map.entry("next_lookup_at", "timestamp with time zone YES"),
+                Map.entry("lookup_count", "integer NO"),
+                Map.entry("unresolved_logged_at", "timestamp with time zone YES"),
+                Map.entry("partial_canceled_at", "timestamp with time zone YES"),
+                Map.entry("lookup_failure_status", "character varying YES"),
                 Map.entry("expires_at", "timestamp with time zone NO"),
                 Map.entry("created_at", "timestamp with time zone NO"),
                 Map.entry("updated_at", "timestamp with time zone NO")));
@@ -156,5 +162,19 @@ class DonationOrderSchemaTest {
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM pg_constraint WHERE conrelid = 'donation_orders'::regclass AND contype = 'f'
                 """, Long.class)).isZero();
+    }
+
+    /** 승인 거절 코드와 대사의 실패 상태는 함께 저장될 수 없다(DN-D032 (5)). */
+    @Test
+    void aFailureHasOnlyOneKindOfEvidence() { // DN-T046
+        assertThat(insert("status", "FAILED", "failure_code", "REJECT_CARD_COMPANY")).isEqualTo("OK");
+        assertThat(insert("status", "FAILED", "lookup_failure_status", "ABORTED")).isEqualTo("OK");
+        assertThat(insert("status", "FAILED", "lookup_failure_status", "EXPIRED")).isEqualTo("OK");
+        assertThat(insert("status", "FAILED", "lookup_failure_status", "ABORTED", "failure_code", "REJECT_CARD_COMPANY"))
+                .isEqualTo("ck_donation_orders_lookup_failure_status");
+        assertThat(insert("status", "UNKNOWN", "lookup_failure_status", "ABORTED"))
+                .isEqualTo("ck_donation_orders_lookup_failure_status");
+        assertThat(insert("status", "FAILED", "lookup_failure_status", "DONE"))
+                .isEqualTo("ck_donation_orders_lookup_failure_status");
     }
 }

@@ -1,10 +1,12 @@
 package com.yhs.livestreaming.donation.out;
 
 import com.yhs.livestreaming.donation.domain.DonationOrder;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,12 +28,9 @@ interface DonationOrderJpaRepository extends JpaRepository<DonationOrder, Long> 
 
     Optional<DonationOrder> findByOrderId(UUID orderId);
 
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("""
-            update DonationOrder o set o.status = DonationOrderStatus.COMPLETED, o.updatedAt = :now
-            where o.orderId = :orderId and o.status in (DonationOrderStatus.APPROVING, DonationOrderStatus.UNKNOWN)
-            """)
-    int complete(@Param("orderId") UUID orderId, @Param("now") Instant now);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from DonationOrder o where o.orderId = :orderId")
+    Optional<DonationOrder> findByOrderIdForUpdate(@Param("orderId") UUID orderId);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
@@ -40,11 +39,4 @@ interface DonationOrderJpaRepository extends JpaRepository<DonationOrder, Long> 
             where o.orderId = :orderId and o.status = DonationOrderStatus.APPROVING
             """)
     int failApproving(@Param("orderId") UUID orderId, @Param("failureCode") String failureCode, @Param("now") Instant now);
-
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("""
-            update DonationOrder o set o.status = DonationOrderStatus.UNKNOWN, o.updatedAt = :now
-            where o.orderId = :orderId and o.status = DonationOrderStatus.APPROVING
-            """)
-    int markApprovingUnknown(@Param("orderId") UUID orderId, @Param("now") Instant now);
 }

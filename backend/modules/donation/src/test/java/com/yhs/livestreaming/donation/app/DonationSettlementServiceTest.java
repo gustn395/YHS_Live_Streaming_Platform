@@ -65,7 +65,7 @@ class DonationSettlementServiceTest {
     }
 
     private static GatewayPayment payment(String key, String orderId, long amount, String currency) {
-        return new GatewayPayment(key, orderId, GatewayPaymentStatus.DONE, amount, currency);
+        return new GatewayPayment(key, orderId, GatewayPaymentStatus.DONE, amount, currency, null, null, false);
     }
 
     private static GatewayPayment matching() {
@@ -75,7 +75,7 @@ class DonationSettlementServiceTest {
     @Test
     void confirmsTheDonationAndTheEventWithOneTimestamp() { // DN-T008, DN-T045
         stored(DonationOrderStatus.APPROVING, DonationOrderStatus.COMPLETED);
-        given(orders.complete(ORDER_ID, NOW)).willReturn(true);
+        given(orders.complete(ORDER_ID, NOW.plus(Duration.ofDays(1)), NOW)).willReturn(true);
         given(donations.append(any())).willAnswer(call -> {
             Donation donation = call.getArgument(0);
             ReflectionTestUtils.setField(donation, "id", 11L);
@@ -121,7 +121,7 @@ class DonationSettlementServiceTest {
         assertThat(service.settleApproved(ORDER_ID, payment).getStatus()).isEqualTo(DonationOrderStatus.UNKNOWN);
 
         verify(orders).markApprovingUnknown(ORDER_ID, NOW);
-        verify(orders, never()).complete(any(), any());
+        verify(orders, never()).complete(any(), any(), any());
         verifyNoInteractions(donations, outbox);
         assertThat(output).contains("ERROR").contains(ORDER_ID.toString()).doesNotContain(KEY)
                 .doesNotContain("other-secret-key");
@@ -140,7 +140,7 @@ class DonationSettlementServiceTest {
     @EnumSource(value = GatewayPaymentStatus.class, mode = EnumSource.Mode.EXCLUDE, names = "DONE")
     void onlyADonePaymentCanConfirm(GatewayPaymentStatus status) { // 대사가 조회 결과를 그대로 넘기는 실수를 막는다
         assertThatThrownBy(() -> service.settleApproved(ORDER_ID,
-                new GatewayPayment(KEY, ORDER_ID.toString(), status, 5_000, "KRW")))
+                new GatewayPayment(KEY, ORDER_ID.toString(), status, 5_000, "KRW", null, null, false)))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(orders, donations, outbox);
     }

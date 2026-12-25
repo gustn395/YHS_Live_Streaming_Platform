@@ -136,7 +136,7 @@ class DonationSettlementPersistenceTest {
     }
 
     private GatewayPayment payment(UUID orderId) {
-        return new GatewayPayment(key, orderId.toString(), GatewayPaymentStatus.DONE, 5_000, "KRW");
+        return new GatewayPayment(key, orderId.toString(), GatewayPaymentStatus.DONE, 5_000, "KRW", null, null, false);
     }
 
     // ---- 선점 ----
@@ -326,7 +326,7 @@ class DonationSettlementPersistenceTest {
         assertThat(settlement.settleRejected(orderId, "REJECT_CARD_COMPANY").getStatus()).isEqualTo(settled);
         assertThat(settlement.settleUncertain(orderId).getStatus()).isEqualTo(settled);
         assertThat(settlement.settleApproved(orderId, new GatewayPayment(key, orderId.toString(),
-                GatewayPaymentStatus.DONE, 4_999, "KRW")).getStatus()).isEqualTo(settled);
+                GatewayPaymentStatus.DONE, 4_999, "KRW", null, null, false)).getStatus()).isEqualTo(settled);
 
         assertThat(row(orderId)).containsEntry("status", settled.name()).containsEntry("failure_code", null);
         assertThat(count("donations")).isZero();
@@ -349,7 +349,7 @@ class DonationSettlementPersistenceTest {
         UUID orderId = UUID.randomUUID();
         assertThatThrownBy(() -> orders.claimApproval(orderId, DONOR, key, NOW))
                 .isInstanceOf(IllegalTransactionStateException.class);
-        assertThatThrownBy(() -> orders.complete(orderId, NOW)).isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> orders.complete(orderId, NOW, NOW)).isInstanceOf(IllegalTransactionStateException.class);
         assertThatThrownBy(() -> orders.failApproving(orderId, "X", NOW))
                 .isInstanceOf(IllegalTransactionStateException.class);
         assertThatThrownBy(() -> orders.markApprovingUnknown(orderId, NOW))
