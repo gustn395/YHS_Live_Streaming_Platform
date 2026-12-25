@@ -194,7 +194,7 @@ Caddy 로그 수준은 기본(INFO)으로 둔다. DEBUG에서는 가림 필터 �
 Git Bash, 저장소 루트 기준. 기존 구성(`yhs-streaming`)이나 다른 작업의 Compose와 포트·서브넷이 겹치면 env 파일의 `DEVICE_*` 포트·`DEVICE_SUBNET`을 바꾼다.
 
 ```bash
-(cd frontend && npm ci && npm run build)                       # dist를 만든다. 화면을 고치면 다시 빌드(no-store라 새로고침으로 반영)
+(cd frontend && npm ci && npm run build)                       # dist를 만든다(Caddy를 띄우기 전). 실패하면 아래로 가지 않는다. 화면을 고쳐 다시 빌드할 때는 5.1.2를 따른다
 cp infrastructure/docker/streaming/.env.example infrastructure/docker/streaming/.env.device   # 1~2절 값과 실기기 절 DEVICE_* 값을 채운다
 docker compose -p yhs-streaming-device --env-file infrastructure/docker/streaming/.env.device \
   -f infrastructure/docker/streaming/compose.yml -f infrastructure/docker/streaming/compose.device.yml up -d
@@ -242,6 +242,36 @@ docker compose -p yhs-streaming-device-host --env-file infrastructure/docker/str
   PC에서 `root.crt`를 직접 옮겨도 된다(같은 폴더의 `*.key`는 옮기지 않는다). CA 데이터는 그대로 남아 이미 설치한 기기에는 다시 설치하지 않는다.
 - Windows가 `caddy.exe`의 방화벽 허용을 물으면 취소한다. 접근은 위 포트 규칙으로만 연다.
 - Spring의 신뢰 대역은 루프백만이고 forward-headers는 쓰지 않는다. 신뢰 경계와 그 한계는 5.4다.
+
+#### 5.1.2 화면 다시 빌드
+
+`npm run build`는 Caddy가 제공하는 `frontend/dist`에 먼저 쓰고 마지막에 `checkDist`로 검사한다. Caddy를 켠 채 빌드하면 검사에 걸릴 파일(가안 표지, 시크릿 키 형식의 값)도
+이미 요청할 수 있고, 검사가 실패해도 파일은 남는다. 그래서 두 방식 모두 Caddy를 멈추고 빌드하고, 종료 코드가 0일 때만 다시 켠다.
+
+앞 단계가 실패하면 다음 단계로 가지 않게 `&&`로 잇는다. 나눠서 실행하지 않는다.
+
+컨테이너 방식:
+
+```bash
+docker compose -p yhs-streaming-device --env-file infrastructure/docker/streaming/.env.device \
+  -f infrastructure/docker/streaming/compose.yml -f infrastructure/docker/streaming/compose.device.yml stop caddy \
+  && (cd frontend && npm run build) \
+  && docker compose -p yhs-streaming-device --env-file infrastructure/docker/streaming/.env.device \
+  -f infrastructure/docker/streaming/compose.yml -f infrastructure/docker/streaming/compose.device.yml start caddy
+```
+
+호스트 방식(`CADDY_BIN`은 5.1.1의 0)과 같다. 새 셸이면 다시 지정한다):
+
+```bash
+export CADDY_BIN=<caddy.exe 경로>
+DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/host-caddy.sh stop \
+  && (cd frontend && npm run build) \
+  && DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/host-caddy.sh start
+```
+
+- 빌드가 실패하면 Caddy를 켜지 않는다. 원인을 고쳐 다시 빌드해 통과한 뒤에 켠다. 시크릿 키가 나왔으면 그 키를 폐기하고 새로 발급한다.
+- 멈춘 동안에는 이 출처의 API·WHIP/WHEP도 끊긴다. 다시 켠 뒤 화면은 새로고침으로 반영된다(`no-store`).
+- 이 절차는 실기기 확인용이다. 멈추지 않고 바꾸는 방식(별도 디렉터리 빌드·검사 뒤 교체)은 배포 단계에서 정한다([FE-U01](../frontend/decisions.md#2-미결)).
 
 ### 5.2 자동 확인 범위 (`smoke-device.sh`)
 

@@ -223,7 +223,7 @@ BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a3
   `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보·방송 보기 링크)·`/app/me`(`MyInfoPage`)·`/app/me/password`(`PasswordChangePage`)·`/app/me/withdrawal`(`WithdrawalPage`, FE-11)·`/app/broadcasts/:id/studio`(`StudioPage`, ST-FE-02), `*`(404),
   루트 `errorElement`(`RouteError`, 오류 상세 미노출).
 - 빌드 검사: `scripts/forbidTestModules.ts`(Vite build 플러그인, `enforce: 'pre'`, `src/test`·`*.test.*`·`msw` 모듈 load 시 실패. `?raw`·`?url` 포함),
-  `scripts/checkDist.ts`(dist에서 가안 표지·경로 검색).
+  `scripts/checkDist.ts`(dist에서 가안 표지·경로와 Toss 시크릿 키 형식 검색, [donation module](donation/module.md) 2.3).
 - 테스트: 수와 대응은 [test-spec.md](test-spec.md) 2장, 실행 결과는 [regression-log.md](regression-log.md).
 
 ## 3. 공개 API
