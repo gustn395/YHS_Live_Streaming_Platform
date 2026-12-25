@@ -99,7 +99,7 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
 
 - 기록 조회(`src/features/chat/chatApi.ts`): `fetchChatHistory(client, broadcastId, query?, signal?)`가 `GET /api/v1/broadcasts/{id}/chats`를
   인증 범위 `none`으로 부른다(쿼리 `before`·`after`·`size`는 준 것만). 응답 파서는 `items` 배열, 항목마다 `messageId`·`senderId` 양의 정수, `broadcastId`가 요청 방송과 같음,
-  `messageType` `TEXT`, `content`·`senderNickname` 문자열, `createdAt` ISO-8601 UTC, `hasNext` boolean, `nextCursor`는 `hasNext`면 양의 정수·아니면 `null`인지 확인하고,
+  `messageType` `TEXT`·`DONATION`, `senderNickname` 문자열, `content` 문자열(DONATION은 `null`도 가능), `donationAmount`는 DONATION이면 양의 정수·TEXT면 `null`(필드가 없어도 `null`로 읽음, [chat module](../../chat/module.md) 1.6), `createdAt` ISO-8601 UTC, `hasNext` boolean, `nextCursor`는 `hasNext`면 양의 정수·아니면 `null`인지 확인하고,
   어긋나면 공통 오류 `invalid-response`로 던진다. 항목 파서 `parseChatMessage`는 Topic 메시지와 같이 쓴다.
 - CSRF 토큰(`src/shared/api/apiClient.ts`, [FE-D140](../decisions.md#1-확정-결정)): `ApiClient.obtainCsrfToken(signal?)`가 상태 변경 요청과 같은 토큰 획득기(쿠키를 매번 다시 읽고,
   없으면 `/csrf` 단일 요청)를 쓴다. 토큰을 따로 저장하지 않는다.
@@ -131,6 +131,7 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
   - 이전 기록 응답은 요청 때의 커서가 지금 커서와 같을 때만 합친다(조회 중 보관 제한·교체로 커서가 바뀌면 버린다).
   - 보관 제한(`trimChatLog`, 500건)은 오래된 것부터 지우고 커서를 남은 가장 오래된 ID로 바꾼다([FE-D150](decisions.md#1-확정-결정)).
     단, 커서보다 오래된 실시간 메시지(늦은 전파)가 남았으면 기존 커서를 지킨다([FE-D150](decisions.md#1-확정-결정) (4)).
+- 후원 메시지([FE-D223](decisions.md#1-확정-결정)): 메시지를 합치는 `union`과 `addLiveMessage`가 DONATION을 목록에 넣지 않는다. 커서·`historyNewest`·`maxSeen`·복구 구간은 거르기 전 응답으로 정하고, 연결이 끝날 때의 `historyNewest`는 `maxSeen`을 쓴다(후원만 이어진 뒤 끝나도 먼저 받은 기록을 내리지 않게).
 - 조회 순서(`useChatLog.ts`): 연결 중이면 3초(`HISTORY_WAIT_MS`) 타이머만 둔다. `connected`가 되면 타이머와 진행 중이던 최신 조회를 취소하고 새로 조회한다(2.4). 조회를 시작하기 전에 연결이 실패하면 바로 조회한다.
   요청은 최신(복구 포함)·이전 기록마다 하나이고, 응답 때 그 요청의 `AbortController`가 아직 현재 요청인지 확인해 취소·교체된 요청의 늦은 응답과 실패를 버린다([FE-D148](decisions.md#1-확정-결정) (7)).
   `MESSAGE_DELETED`는 2.3의 삭제 처리로 넘긴다.
@@ -146,7 +147,7 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
 
 - 회원 확인([FE-D159](decisions.md#1-확정-결정)): `BroadcastDetailPage`가 `ChatPanel`을 기존 `MemberProfileProvider`로 감싼다. 로그인 상태면 이 Provider의 프로필 조회(session 범위)가 끝난 뒤 연결하고, 성공하면 로그인 연결,
   실패하면 읽기 전용 연결이다. 401 갱신은 공통 Client, 회원 불일치·정지 계정의 인증 종료는 Provider가 그대로 처리하며 chat에는 인증 처리 코드가 없다. 인증 초기화가 일시 오류로 끝났을 때도 읽기 전용으로 연결한다. 재연결 때의 재확인은 2.4다.
-- 전송 함수(`chatSend.ts`): `stripContent`는 서버의 Java `String.strip()`과 같은 문자만 지운다(U+00A0·U+2007·U+202F·U+FEFF는 남는다). `contentLength`는 코드 포인트 수다. 성공 추정은 `isSentMessage`(실시간)·`findSentMessage`(조회, 기준이 없으면 찾지 않음)다.
+- 전송 함수(`chatSend.ts`): `stripContent`는 서버의 Java `String.strip()`과 같은 문자만 지운다(U+00A0·U+2007·U+202F·U+FEFF는 남는다). `contentLength`는 코드 포인트 수다. 성공 추정은 `isSentMessage`(실시간)·`findSentMessage`(조회, 기준이 없으면 찾지 않음)이고 TEXT만 본다([FE-D223](decisions.md#1-확정-결정) (3)).
 - 작성(`useChatComposer.ts`, `ChatComposer.tsx`): 전송 한 번이 `Flight` 객체 하나이고 타이머·조회 응답은 그 객체가 현재 요청일 때만 반영한다([FE-D155](decisions.md#1-확정-결정) (6)). 기준은 `ChatLog.maxSeen`이며 삭제·보관 제한으로 작아지지 않고, 삭제 알림으로 안 더 큰 ID도 넣는다(아직 null이면 그대로 두고, 기준이 처음 생길 때 넣는다). `Flight.unsure`는 앞선 전송의 저장 여부를 모르는 재시도이며, 그동안의 개인 오류는 안내만 하고 타이머·조회를 유지한다(ID 충돌 제외).
   5초(`SEND_RESULT_WAIT_MS`) 뒤 조회에서 찾으면 그 메시지 한 건만 `addConfirmedMessage`로 넣고 커서·`historyNewest`·`liveIds`는 바꾸지 않는다. 결과를 기다리는 동안 입력창은 `readOnly`다.
   같은 ID로 다시 보내면 첫 요청의 늦은 오류와 재시도의 오류를 구분할 수 없다. 그래서 거부 안내 뒤에도 기준에 맞는 메시지가 도착하면 성공으로 본다.

@@ -76,6 +76,11 @@ public class ChatMessageRepositoryAdapter implements ChatMessageRepository {
     }
 
     @Override
+    public Optional<ChatMessage> findByDonationId(long donationId) {
+        return jpa.findByDonationId(donationId);
+    }
+
+    @Override
     public Optional<ChatMessage> findById(long id) {
         return jpa.findById(id);
     }

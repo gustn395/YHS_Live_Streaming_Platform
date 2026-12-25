@@ -91,7 +91,7 @@ public class ChatHistoryService {
                 .orElseThrow(() -> new BusinessException(ChatErrorCode.BROADCAST_NOT_FOUND,
                         ChatErrorCode.BROADCAST_NOT_FOUND.detail()));
         if (broadcast.status() == BroadcastState.READY) {
-            // READY는 전송이 막혀 메시지가 없다(CH-D011 (2)). 메시지·시각을 읽지 않는다
+            // READY는 빈 목록이다(CH-D011 (2)). 그 전에 저장된 후원 메시지는 LIVE가 된 뒤 보인다(CH-D073 (4)). 메시지·시각을 읽지 않는다
             return ChatHistoryPage.empty();
         }
         List<ChatMessage> found = query.find(retention.expiryCutoff(clock.instant()), pageSize + 1);
@@ -128,7 +128,7 @@ public class ChatHistoryService {
             throw new IllegalStateException("chat message sender not found: broadcastId=" + message.getBroadcastId()
                     + ", senderId=" + message.getSenderId() + ", messageId=" + message.getId());
         }
-        // 조회 조건이 논리 삭제를 빼므로 본문은 항상 있다. 그래도 삭제 본문을 내보내지 않는 규칙(CH-D007 (3))을 거친다
+        // 조회 조건이 논리 삭제를 빼므로 본문은 메시지 없는 후원만 비어 있다. 그래도 삭제 본문을 내보내지 않는 규칙(CH-D007 (3))을 거친다
         return ChatHistoryItem.of(message, nickname);
     }
 }

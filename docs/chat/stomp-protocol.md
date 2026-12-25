@@ -73,7 +73,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 
 ## 3. 메시지 형식
 
-원안은 [source-plan.md](source-plan.md) 4.3(전송 요청)·4.4(수신)·4.5(삭제 이벤트)다. 이미 정한 것: 본문 입력 규칙 [CH-D006](decisions.md#1-확정-결정), clientMessageId 멱등 판정 [CH-D007](decisions.md#1-확정-결정), 닉네임은 표시할 때 조회 [CH-D009](decisions.md#1-확정-결정), messageId 순서는 DB 커밋 순서이며 전파 순서가 아님 [CH-D008](decisions.md#1-확정-결정). 후원 필드는 [CH-U14](decisions.md#2-미결).
+원안은 [source-plan.md](source-plan.md) 4.3(전송 요청)·4.4(수신)·4.5(삭제 이벤트)다. 이미 정한 것: 본문 입력 규칙 [CH-D006](decisions.md#1-확정-결정), clientMessageId 멱등 판정 [CH-D007](decisions.md#1-확정-결정), 닉네임은 표시할 때 조회 [CH-D009](decisions.md#1-확정-결정), messageId 순서는 DB 커밋 순서이며 전파 순서가 아님 [CH-D008](decisions.md#1-확정-결정). 후원 필드는 [CH-D072](decisions.md#1-확정-결정).
 전송 요청은 3.2절, 오류는 4장이다.
 
 ### 3.1 확정 형식
@@ -86,7 +86,7 @@ WebSocket/STOMP 메시지 계약(연결·Destination·인증·인가·메시지 
 
 | type | data | 구현 Issue |
 | --- | --- | --- |
-| `CHAT_MESSAGE` | messageId·broadcastId·senderId·senderNickname·messageType·content·createdAt(원문 4.4, 기록 조회 항목과 같음 [CH-D012](decisions.md#1-확정-결정) (4)) | CH-BE-04 |
+| `CHAT_MESSAGE` | messageId·broadcastId·senderId·senderNickname·messageType(`TEXT`·`DONATION`)·content·donationAmount·createdAt(원문 4.4, 기록 조회 항목과 같음 [CH-D012](decisions.md#1-확정-결정) (4)). `donationAmount`는 TEXT면 null이고 `content`는 메시지 없는 후원이면 null이다([CH-D072](decisions.md#1-확정-결정)) | CH-BE-04, 후원 CH-BE-12 |
 | `MESSAGE_DELETED` | broadcastId·messageId(원문 4.5의 `type` 밖 필드) | CH-BE-07 |
 | `BROADCAST_STATUS_CHANGED` | broadcastId·status(`LIVE`·`INTERRUPTED`·`ENDED`)·occurredAt([CH-D028](decisions.md#1-확정-결정)) | CH-BE-06 |
 | `BROADCAST_DELETED` | broadcastId·occurredAt([CH-D030](decisions.md#1-확정-결정)) | CH-BE-06 |

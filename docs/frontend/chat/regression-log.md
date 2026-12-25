@@ -238,3 +238,14 @@ GitHub 공개 API로 조회한 push 실행 결과다. Full E2E 23건의 첫 main
 | 로컬 E2E(S6 반영 뒤) | 2026-12-19 20:18~20:24, `npx playwright test e2e/chat.spec.ts --grep "E2E-22\|E2E-23"` | 1회차: E2E-23 통과(31.2s), E2E-22 **실패**(36.8s). 첫 오류는 `finally`의 `mobileContext.close()`에서 trace `.network` 파일 `copyfile` ENOENT(`trace: retain-on-failure`)였고 그 앞의 단언 실패는 출력에 없음. 산출물은 다음 실행이 결과 폴더를 비워 남지 않음. 이후 E2E-22 단독 1회(29.2s)와 두 건 함께 3회 모두 통과(재현 0/4). **원인 미확정**: 테스트 본문이 아니라 Playwright trace 파일 정리 단계의 실패로 보이며 제품·테스트 코드 결함 근거는 없음. CI(Linux)에서 다시 나타나면 별도로 분석 |
 | Fixture 실제 DB 확인(최종) | 이번 E2E가 남긴 LIVE 방송에 `advanceBroadcastState` LIVE → ENDED 1회 | psql 종료 코드 3(롤백), 상태·version·종료 시각 그대로. 실행 뒤 직접 띄운 프로세스 종료, 컨테이너 중지(Volume 유지) |
 | 미실행 | — | 로컬 Full E2E(사용자 지시로 생략, GitHub CI에서 확인) |
+
+### 2026-12-25 CH-BE-12(Issue #257) 후원 메시지 표시 전 호환 — 브랜치 `feature/257-chat-donation-messages`, 기준 커밋 47bf56d + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| 구현 전 | `npx vitest run src/features/chat src/test/restContract.test.ts` | 의도한 실패 15건(새 테스트와 `donationAmount`를 더한 기존 테스트) |
+| 구현 뒤 | `npx eslint .`, `npx tsc -b --noEmit`, `npm run build` | 모두 종료 코드 0 |
+| 전체 Vitest(1회차, 22:38~22:41) | `npx vitest run`(Backend 테스트와 동시 실행) | 2898건 통과, **1건 실패**: `src/test/eslintBoundaries.test.ts`의 `shared → features`(5,889ms, 기본 시간 제한 5초). 이번에 바꾸지 않은 파일이다. 단독 실행은 38건 통과 |
+| 전체 Vitest(2회차, 22:51~22:53) | 같은 명령을 단독으로 실행 | 136파일 2899건 통과. FE-T127 |
+| 자체 리뷰 반영 뒤(23:03~23:05) | `npx eslint .`, `npx tsc -b --noEmit`, `npm run build`, `npx vitest run` | 0 / 0 / 0 / 136파일 2900건 통과. `endLiveSession` 수정은 새 테스트의 실패(1건)를 먼저 확인 |
+| 미실행 | — | 로컬 E2E, GitHub CI(PR 이후) |

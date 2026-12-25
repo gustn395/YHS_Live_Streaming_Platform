@@ -15,6 +15,7 @@ const MESSAGE = {
   senderNickname: '시청자01',
   messageType: 'TEXT',
   content: '안녕',
+  donationAmount: null,
   createdAt: '2026-11-17T01:00:00Z',
 };
 const CONNECTED = stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' });

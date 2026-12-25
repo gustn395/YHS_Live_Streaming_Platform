@@ -4,8 +4,8 @@ import type { ApiClient } from '../../shared/api/apiClient';
 import { isApiError } from '../../shared/api/apiError';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
 
-/** 메시지 유형(CH-D010). 지금은 TEXT만 있다. */
-export type ChatMessageType = 'TEXT';
+/** 메시지 유형(CH-D071). DONATION은 후원 메시지다. */
+export type ChatMessageType = 'TEXT' | 'DONATION';
 
 /** 채팅 메시지 한 건(원문 4.4, CH-D012 (4)). 기록 조회 항목과 Topic `CHAT_MESSAGE`의 data가 같은 형식이다(CH-D018).
  * STOMP 계약을 함께 쓰므로 생성 타입으로 바꾸지 않고, REST 계약과 같은지만 타입 검사로 본다(RF-F42, src/test/restContract.test.ts). */
@@ -15,8 +15,10 @@ export interface ChatMessage {
   senderId: number;
   senderNickname: string;
   messageType: ChatMessageType;
-  /** 사용자가 쓴 본문. 화면은 HTML로 해석하지 않는다. */
-  content: string;
+  /** 사용자가 쓴 본문. 화면은 HTML로 해석하지 않는다. 메시지 없는 후원만 null이다(CH-D072). */
+  content: string | null;
+  /** 후원 금액(원). TEXT는 null이다(CH-D072). */
+  donationAmount: number | null;
   /** ISO-8601 문자열 그대로 둔다. */
   createdAt: string;
 }
@@ -41,15 +43,17 @@ export interface ChatHistoryQuery {
 /** 이 방송의 메시지인지 확인하고 돌려준다. 어긋나면 던진다(REST는 공통 Client가 invalid-response로 바꾼다). */
 export function parseChatMessage(value: unknown, broadcastId: number): ChatMessage {
   if (typeof value !== 'object' || value === null) throw new Error('메시지 형식 오류');
-  const { messageId, broadcastId: owner, senderId, senderNickname, messageType, content, createdAt } = value as Record<string, unknown>;
+  const { messageId, broadcastId: owner, senderId, senderNickname, messageType, content, donationAmount = null, createdAt } = value as Record<string, unknown>;
   if (!isPositiveId(messageId)) throw new Error('messageId 형식 오류');
   if (owner !== broadcastId) throw new Error('방송 ID 불일치');
   if (!isPositiveId(senderId)) throw new Error('senderId 형식 오류');
   if (typeof senderNickname !== 'string') throw new Error('senderNickname 형식 오류');
-  if (messageType !== 'TEXT') throw new Error('messageType 형식 오류');
-  if (typeof content !== 'string') throw new Error('content 형식 오류');
+  if (messageType !== 'TEXT' && messageType !== 'DONATION') throw new Error('messageType 형식 오류');
+  if (typeof content !== 'string' && (messageType === 'TEXT' || content !== null)) throw new Error('content 형식 오류');
+  // 후원 이전 Backend의 TEXT에는 donationAmount가 없다. 화면을 먼저 배포해도 채팅이 끊기지 않게 null로 읽는다(docs/chat/module.md 1.6 배포 순서)
+  if (messageType === 'TEXT' ? donationAmount !== null : !isPositiveId(donationAmount)) throw new Error('donationAmount 형식 오류');
   parseIsoInstant(createdAt, 'createdAt');
-  return { messageId, broadcastId, senderId, senderNickname, messageType, content, createdAt: createdAt as string };
+  return { messageId, broadcastId, senderId, senderNickname, messageType, content: content as string | null, donationAmount: donationAmount as number | null, createdAt: createdAt as string };
 }
 
 function parseHistory(data: unknown, status: number, broadcastId: number): ChatHistoryPage {

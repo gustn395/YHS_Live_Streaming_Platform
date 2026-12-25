@@ -9,6 +9,7 @@ const DATA = {
   senderNickname: '시청자01',
   messageType: 'TEXT',
   content: '<b>안녕</b>',
+  donationAmount: null,
   createdAt: '2026-11-17T01:00:00Z',
 };
 const body = (value: unknown) => JSON.stringify(value);
@@ -16,6 +17,12 @@ const body = (value: unknown) => JSON.stringify(value);
 describe('parseTopicEvent', () => {
   it('CHAT_MESSAGE는 메시지로 읽는다(본문은 문자열 그대로)', () => {
     expect(parseTopicEvent(body({ type: 'CHAT_MESSAGE', data: DATA }), 10)).toEqual({ type: 'CHAT_MESSAGE', message: DATA });
+  });
+
+  it('본문 없는 후원 메시지를 읽고, 금액이 잘못되면 그 메시지만 버린다(FE-T127)', () => {
+    const donation = { ...DATA, messageType: 'DONATION', content: null, donationAmount: 5000 };
+    expect(parseTopicEvent(body({ type: 'CHAT_MESSAGE', data: donation }), 10)).toEqual({ type: 'CHAT_MESSAGE', message: donation });
+    expect(parseTopicEvent(body({ type: 'CHAT_MESSAGE', data: { ...donation, donationAmount: -1 } }), 10)).toBeNull();
   });
 
   it('MESSAGE_DELETED는 방송·메시지 ID로 읽는다', () => {

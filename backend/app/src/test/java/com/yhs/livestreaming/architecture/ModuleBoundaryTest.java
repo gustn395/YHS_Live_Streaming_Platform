@@ -37,6 +37,7 @@ import com.yhs.livestreaming.broadcast.in.archfixture.ReadingEntry;
 import com.yhs.livestreaming.broadcast.in.archfixture.RepositoryAccessingEntry;
 import com.yhs.livestreaming.broadcast.in.archfixture.StateChangingEntry;
 import com.yhs.livestreaming.broadcast.out.BroadcastRepositoryAdapter;
+import com.yhs.livestreaming.chat.app.ChatDonationService;
 import com.yhs.livestreaming.chat.app.api.archfixture.PublicChatContract;
 import com.yhs.livestreaming.chat.domain.ChatMessage;
 import com.yhs.livestreaming.comment.app.CommentDetail;
@@ -429,6 +430,9 @@ class ModuleBoundaryTest {
 
     @Test
     void otherModulesUseOnlyTheDonationPublicApi() { // DN-W03(G-D015)
+        // chat이 donation을 실제로 쓰므로 이 규칙과 순환 검사가 빈 대상으로 통과하지 않는다(CH-W13)
+        org.assertj.core.api.Assertions.assertThat(PRODUCTION.get(ChatDonationService.class)
+                .isAssignableTo(DonationCompletedConsumer.class)).isTrue();
         org.assertj.core.api.Assertions.assertThat(PRODUCTION.contain(DonationOrder.class)).isTrue();
         ONLY_DONATION_PUBLIC_API.check(PRODUCTION);
     }

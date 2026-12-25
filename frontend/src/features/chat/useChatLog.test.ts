@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chatMessage, createChatHarness, historyPage as page, recoveredPage } from '../../test/chatHarness';
+import { chatMessage, createChatHarness, donationMessage, historyPage as page, recoveredPage } from '../../test/chatHarness';
 import { FakeWebSocket } from '../../test/fakeStompSocket';
 import { RECOVERY_LIMIT_MS } from './chatRecovery';
 import { HISTORY_WAIT_MS, SPREAD_MS, useChatLog } from './useChatLog';
@@ -237,6 +237,35 @@ describe('누락 복구 (FE-D167)', () => {
     expect(ids(hook)).toEqual([10, 12, 13, 20]);
     expect(hook.result.current.log.cursor).toBe(10);
     expect(hook.result.current.synced).toBe(true);
+  });
+
+  // FE-T127
+  it('후원 메시지만 있는 복구 페이지를 지나 그 뒤의 TEXT까지 받는다', async () => {
+    const hook = await recovering();
+    await calls[1]!.resolve({ ...recoveredPage([10, 11, 12, 13], true) });
+    expect(calls[2]!.after).toBe(13);
+    await calls[2]!.resolve({ items: [donationMessage(14), donationMessage(15)], hasNext: true, nextCursor: 15 });
+    expect(calls[3]!.after).toBe(15);
+    await calls[3]!.resolve(recoveredPage([16]));
+    expect(ids(hook)).toEqual([10, 11, 12, 13, 16]);
+    expect(hook.result.current.synced).toBe(true);
+  });
+
+  it('첫 기록이 후원 메시지뿐이면 이전 기록을 이어서 받을 수 있고, 재연결하면 최신 기록부터 받는다', async () => {
+    const hook = await setup();
+    await connect();
+    await calls[0]!.resolve({ items: [donationMessage(21), donationMessage(20)], hasNext: true, nextCursor: 20 });
+    expect(ids(hook)).toEqual([]);
+    act(() => hook.result.current.loadOlder());
+    expect(calls[1]!.before).toBe(20);
+    await calls[1]!.resolve({ items: [donationMessage(19)], hasNext: true, nextCursor: 19 });
+    await chat.disconnect();
+    await advance(1_000);
+    await connect();
+    expect(calls[2]).toMatchObject({ after: undefined, before: undefined });
+    await calls[2]!.resolve({ items: [chatMessage(22), donationMessage(21)], hasNext: true, nextCursor: 21 });
+    expect(ids(hook)).toEqual([22]);
+    expect(hook.result.current.log.cursor).toBe(21);
   });
 
   it('첫 연결의 최신 기록을 기다리는 동안에도 synced가 아니다', async () => {

@@ -17,9 +17,14 @@ export const chatMessage = (messageId: number, over: Partial<ChatMessage> = {}):
   senderNickname: '시청자',
   messageType: 'TEXT',
   content: `메시지 ${messageId}`,
+  donationAmount: null,
   createdAt: '2026-12-15T01:02:03Z',
   ...over,
 });
+
+/** 본문 없는 후원 메시지(CH-D072). */
+export const donationMessage = (messageId: number, over: Partial<ChatMessage> = {}): ChatMessage =>
+  chatMessage(messageId, { messageType: 'DONATION', content: null, donationAmount: 5000, ...over });
 
 /** 내림차순 ID로 만든 기록 페이지. older면 더 오래된 기록이 남았다. */
 export const historyPage = (ids: number[], older = false): ChatHistoryPage => ({

@@ -6,6 +6,7 @@ import {
   applyRecoveredPage,
   CHAT_LOG_LIMIT,
   EMPTY_CHAT_LOG,
+  endLiveSession,
   mergeLatestPage,
   mergeOlderPage,
   rebuildFromLatest,
@@ -23,6 +24,7 @@ const message = (messageId: number, content = `메시지 ${messageId}`): ChatMes
   senderNickname: '시청자',
   messageType: 'TEXT',
   content,
+  donationAmount: null,
   createdAt: '2026-12-15T01:02:03Z',
 });
 /** 서버처럼 내림차순 items를 준다. older면 더 오래된 기록이 남았다(nextCursor는 마지막 항목). */
@@ -343,5 +345,61 @@ describe('누락 복구 (FE-D167)', () => {
   it('최신 기록을 받은 적이 있는지 안다. 빈 기록도 받은 것이다', () => {
     expect(addLiveMessage(EMPTY_CHAT_LOG, message(1)).loaded).toBe(false);
     expect(mergeLatestPage(EMPTY_CHAT_LOG, page([], false)).loaded).toBe(true);
+  });
+});
+
+// FE-T127: 후원 메시지는 CH-FE-06이 표시할 때까지 목록에 넣지 않되, 커서와 이어짐은 거르기 전 응답을 따른다(FE-D223).
+describe('후원 메시지 거름 (FE-D223)', () => {
+  const donation = (messageId: number): ChatMessage => ({ ...message(messageId), messageType: 'DONATION', content: null, donationAmount: 5000 });
+  const mixed = (texts: number[], donations: number[], older: boolean): ChatHistoryPage => {
+    const all = [...texts, ...donations].sort((a, b) => b - a);
+    return { ...page(all, older), items: all.map((id) => (donations.includes(id) ? donation(id) : message(id))) };
+  };
+
+  it('섞인 페이지에서 TEXT만 순서대로 두고 커서는 가장 오래된 후원 메시지를 따른다', () => {
+    const log = mergeLatestPage(EMPTY_CHAT_LOG, mixed([12, 15], [10, 13], true));
+    expect(ids(log)).toEqual([12, 15]);
+    expect(log.cursor).toBe(10);
+  });
+
+  it('후원 메시지만 있는 페이지도 커서를 옮겨 그 뒤의 TEXT를 이어서 받는다', () => {
+    let log = mergeLatestPage(EMPTY_CHAT_LOG, mixed([], [20, 21], true));
+    expect(ids(log)).toEqual([]);
+    expect(log.cursor).toBe(20);
+    log = mergeOlderPage(log, 20, mixed([], [18, 19], true));
+    expect(log.cursor).toBe(18);
+    log = mergeOlderPage(log, 18, page([16, 17], false));
+    expect(ids(log)).toEqual([16, 17]);
+    expect(log.cursor).toBeNull();
+  });
+
+  it('실시간 후원 메시지는 목록·새 메시지 수·실시간 표시를 바꾸지 않는다', () => {
+    const before = addLiveMessage(EMPTY_CHAT_LOG, message(1));
+    const log = addLiveMessage(before, donation(2));
+    expect(ids(log)).toEqual([1]);
+    expect(log.liveCount).toBe(1);
+    expect([...log.liveIds]).toEqual([1]);
+  });
+
+  it('후원 메시지만 있는 최신 페이지도 먼저 받은 기록과 이어지는지 판단한다', () => {
+    const first = mergeLatestPage(EMPTY_CHAT_LOG, mixed([10], [12], false));
+    const log = mergeLatestPage(first, mixed([], [12, 13], true));
+    expect(ids(log)).toEqual([10]);
+  });
+
+  it('실시간 후원 메시지가 이어진 뒤 연결이 끝나도 먼저 받은 기록을 내리지 않는다', () => {
+    let log = mergeLatestPage(EMPTY_CHAT_LOG, page([10, 11], true));
+    for (const id of range(12, 45)) log = addLiveMessage(log, donation(id));
+    log = mergeLatestPage(endLiveSession(log), mixed([], range(16, 45), true));
+    expect(ids(log)).toEqual([10, 11]);
+    expect(log.cursor).toBe(10);
+  });
+
+  it('복구와 재구성에서도 거르고, 화면에 있던 TEXT를 삭제로 잘못 판정하지 않는다', () => {
+    const base = mergeLatestPage(EMPTY_CHAT_LOG, page([10, 11], false));
+    const recovered = applyRecoveredPage(base, 9, mixed([10, 11, 14], [12, 13], false), new Set([10, 11]));
+    expect(ids(recovered)).toEqual([10, 11, 14]);
+    expect(recovered.deletedIds.size).toBe(0);
+    expect(ids(rebuildFromLatest(base, mixed([14], [15], false)))).toEqual([14]);
   });
 });

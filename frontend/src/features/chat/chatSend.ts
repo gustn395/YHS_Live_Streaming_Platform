@@ -32,9 +32,9 @@ export interface SendAttempt {
   baseline: number | null;
 }
 
-/** 이 전송의 결과로 추정되는 메시지인지. 서버가 요청 ID를 알려 주지 않아 정확한 확인은 아니다(FE-D155 (3)). */
+/** 이 전송의 결과로 추정되는 메시지인지. 서버가 요청 ID를 알려 주지 않아 정확한 확인은 아니다(FE-D155 (3)). 후원은 채팅 전송이 아니다(FE-D223 (3)). */
 export const isSentMessage = (message: ChatMessage, attempt: SendAttempt): boolean =>
-  message.messageId > (attempt.baseline ?? 0) && message.senderId === attempt.senderId && message.content === attempt.content;
+  message.messageType === 'TEXT' && message.messageId > (attempt.baseline ?? 0) && message.senderId === attempt.senderId && message.content === attempt.content;
 
 /** 기록 조회에서 찾는다. 기준이 없으면 전송 전 메시지와 구분할 수 없어 찾지 않는다. */
 export const findSentMessage = (page: ChatHistoryPage, attempt: SendAttempt): ChatMessage | null =>

@@ -86,3 +86,4 @@
 | 2026-12-25 20:31 | (#253 DN-W06 자체 리뷰) `./gradlew :modules:donation:test --tests '*DonationOutboxDispatchPersistenceTest'`(테스트 보강, 수정 전. 재시도 유무 확인과 호출 직전 기한 검사는 일부러 빼고 실행) | 의도한 실패: 45개 중 4개 | 뺀 두 검사를 새 테스트가 잡고, 소비자의 Error 격리와 조회 실패 로그 간격은 수정 전 코드에서 실패함을 확인. 뺀 검사는 되돌림 |
 | 2026-12-25 20:35 | (#253 DN-W06 자체 리뷰 반영 뒤) 20:23과 같은 범위(`:app:compileLoadTestJava` 제외) | 통과: donation 573, app 308 | 뒤에는 문서만 바뀜 |
 | 2026-12-25 21:03 | (#253 DN-W06, 자체 리뷰 반영 뒤 최종 코드) `:app:build` | 성공(18분 16초). app 150개 클래스 1,547건, 실패·건너뜀 0 | donation 모듈 테스트(573건)는 20:35 실행. E2E와 로컬 clean·전체 build는 미실행 |
+| 2026-12-25 22:38~22:51 | (#257 chat CH-W13) App의 `donation.*`·`ModuleBoundaryTest`를 chat 테스트와 함께 실행. 명령·결과는 [chat regression-log](../chat/regression-log.md) 같은 시각 행 | 통과 | DN-T027의 CH-W13 몫(`chat.ChatDonationIntegrationTest`), DN-T029(실제 구현체) |
