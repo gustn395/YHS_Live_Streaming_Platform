@@ -77,6 +77,10 @@ streaming:
     # 테스트 전용 MediaMTX 인증 비밀 두 개(ST-D019 (2)). 비밀 값이 아니며 운영 값으로 쓰면 안 된다.
     auth-secret: test-auth-secret-0123456789abcdefghij
     api-secret: test-api-secret-0123456789abcdefghijk
+donation:
+  # 테스트에서는 결제 대사를 자동으로 돌리지 않는다(DN-D031 (1)). 서비스는 테스트가 직접 호출한다.
+  reconciliation:
+    enabled: false
 toss:
   payments:
     # 테스트는 실제 Toss를 부르지 않는다(DN-D016, DN-D019). 형식만 맞는 가짜 키와 닿지 않는 주소다.

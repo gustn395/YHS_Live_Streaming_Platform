@@ -82,7 +82,7 @@ public final class ServerMain {
         options.addAll(List.of("--server.address=127.0.0.1", "--server.port=0",
                 // MediaMTX 없이 띄우므로 송출이 없는 LIVE 방송을 중단·종료시키는 작업을 끈다(측정 조건으로 기록한다)
                 "--broadcast.auto-end.enabled=false", "--broadcast.reconciliation.enabled=false",
-                "--streaming.reconciliation.enabled=false"));
+                "--streaming.reconciliation.enabled=false", "--donation.reconciliation.enabled=false"));
         ConfigurableApplicationContext context = application.run(options.toArray(String[]::new));
 
         SimpleBrokerMessageHandler broker = context.getBean(SimpleBrokerMessageHandler.class);

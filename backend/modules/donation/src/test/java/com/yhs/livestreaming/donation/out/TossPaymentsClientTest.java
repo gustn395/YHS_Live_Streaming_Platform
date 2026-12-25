@@ -20,6 +20,7 @@ import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -103,7 +104,8 @@ class TossPaymentsClientTest {
         client().approve(new PaymentApprovalCommand(PAYMENT_KEY, "another-order", 5_000));
 
         assertThat(result).isEqualTo(new PaymentApprovalResult.Approved(
-                new GatewayPayment(PAYMENT_KEY, ORDER_ID, GatewayPaymentStatus.DONE, 5_000, "KRW")));
+                new GatewayPayment(PAYMENT_KEY, ORDER_ID, GatewayPaymentStatus.DONE, 5_000, "KRW", null, null,
+                        false)));
         Request request = requests.get(0);
         assertThat(request.method()).isEqualTo("POST");
         assertThat(request.path()).isEqualTo("/v1/payments/confirm");
@@ -252,7 +254,7 @@ class TossPaymentsClientTest {
             finished.await(30, TimeUnit.SECONDS);
         };
         assertTimeoutPreemptively(Duration.ofSeconds(10), () ->
-                assertThat(client(LONG, SHORT).findPayment(PAYMENT_KEY)).isInstanceOf(PaymentLookupResult.Uncertain.class));
+                assertThat(client(LONG, SHORT).findPayment(PAYMENT_KEY)).isInstanceOf(PaymentLookupResult.Unavailable.class));
     }
 
     @Test
@@ -309,7 +311,7 @@ class TossPaymentsClientTest {
         }
         TossPaymentsClient client = client(URI.create("http://127.0.0.1:" + closedPort), LONG, LONG);
         assertThat(client.approve(COMMAND)).isInstanceOf(PaymentApprovalResult.Uncertain.class);
-        assertThat(client.findPayment(PAYMENT_KEY)).isInstanceOf(PaymentLookupResult.Uncertain.class);
+        assertThat(client.findPayment(PAYMENT_KEY)).isInstanceOf(PaymentLookupResult.Unavailable.class);
     }
 
     // --- 조회 ---
@@ -320,7 +322,8 @@ class TossPaymentsClientTest {
     void lookupReturnsEveryDocumentedStatus(String status) {
         json(200, payment(status));
         assertThat(client().findPayment(PAYMENT_KEY)).isEqualTo(new PaymentLookupResult.Found(
-                new GatewayPayment(PAYMENT_KEY, ORDER_ID, GatewayPaymentStatus.valueOf(status), 5_000, "KRW")));
+                new GatewayPayment(PAYMENT_KEY, ORDER_ID, GatewayPaymentStatus.valueOf(status), 5_000, "KRW", null,
+                        null, false)));
         Request request = requests.get(0);
         assertThat(request.method()).isEqualTo("GET");
         assertThat(request.path()).isEqualTo("/v1/payments/" + PAYMENT_KEY);
@@ -335,8 +338,7 @@ class TossPaymentsClientTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"404,NOT_FOUND_PAYMENT", "401,UNAUTHORIZED_KEY", "403,REJECT_CARD_COMPANY",
-            "500,FAILED_PAYMENT_INTERNAL_SYSTEM_PROCESSING"})
+    @CsvSource({"404,NOT_FOUND_PAYMENT", "404,NOT_FOUND", "401,UNAUTHORIZED_KEY", "403,REJECT_CARD_COMPANY"})
     void failedLookupIsUncertain(int status, String code) {
         json(status, error(code));
         assertThat(client().findPayment(PAYMENT_KEY)).isInstanceOf(PaymentLookupResult.Uncertain.class);
@@ -347,6 +349,72 @@ class TossPaymentsClientTest {
     void lookupWithUnknownStatusIsUncertain() {
         json(200, payment("SOMETHING_NEW"));
         assertThat(client().findPayment(PAYMENT_KEY)).isInstanceOf(PaymentLookupResult.Uncertain.class);
+    }
+
+    /** PG 장애는 결제마다의 불확실과 구분한다. 대사가 이 결과로 그 주기의 조회를 멈춘다(DN-D031 (3)). */
+    @ParameterizedTest
+    @CsvSource({"500,FAILED_PAYMENT_INTERNAL_SYSTEM_PROCESSING", "502,UNKNOWN", "503,UNKNOWN", "429,TOO_MANY_REQUESTS",
+            "403,FORBIDDEN_CONSECUTIVE_REQUEST"})
+    void lookupDuringAnOutageIsUnavailable(int status, String code) { // DN-T051
+        json(status, error(code));
+        assertThat(client().findPayment(PAYMENT_KEY)).isInstanceOf(PaymentLookupResult.Unavailable.class);
+        assertThat(requests).hasSize(1);
+    }
+
+    /** 앞단 게이트웨이의 오류 본문은 Toss 형식이 아닐 수 있다. 본문과 관계없이 HTTP 상태로 장애를 판정한다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"status\":503,\"error\":\"Service Unavailable\"}", "{\"code\":", ""})
+    void anOutageWithAnUnreadableBodyIsUnavailable(String body) { // DN-T051
+        for (int status : new int[] {503, 429}) {
+            json(status, body);
+            assertThat(client().findPayment(PAYMENT_KEY)).isInstanceOf(PaymentLookupResult.Unavailable.class);
+        }
+    }
+
+    @Test
+    void unreadableLookupBodyIsUncertain() {
+        json(200, "{\"paymentKey\":");
+        assertThat(client().findPayment(PAYMENT_KEY)).isInstanceOf(PaymentLookupResult.Uncertain.class);
+    }
+
+    // --- 취소 판정 근거(DN-D034~DN-D036) ---
+
+    private GatewayPayment lookedUp(String evidence) {
+        json(200, payment("CANCELED").replace("\"currency\"", evidence + ",\"currency\""));
+        return ((PaymentLookupResult.Found) client().findPayment(PAYMENT_KEY)).payment();
+    }
+
+    @Test
+    void lookupReadsTheCancellationEvidence() { // DN-T018
+        GatewayPayment payment = lookedUp(
+                "\"balanceAmount\":0,\"approvedAt\":\"2026-12-24T17:19:05+09:00\",\"method\":\"카드\"");
+        assertThat(payment.balanceAmount()).isZero();
+        assertThat(payment.approvedAt()).isEqualTo(Instant.parse("2026-12-24T08:19:05Z"));
+        assertThat(payment.immediateMethod()).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"카드,true", "간편결제,true", "휴대폰,true", "계좌이체,true", "문화상품권,true", "도서문화상품권,true",
+            "게임문화상품권,true", "가상계좌,false", "PayPal,false", "CARD,false"})
+    void onlyDocumentedImmediateMethodsAreRecognized(String method, boolean immediate) { // DN-T018
+        assertThat(lookedUp("\"method\":\"" + method + "\"").immediateMethod()).isEqualTo(immediate);
+    }
+
+    /** 근거 필드를 읽지 못해도 결제 자체의 판정(필수 필드)은 그대로다. 근거가 없는 것으로만 본다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"\"x\":1", "\"balanceAmount\":null,\"approvedAt\":null,\"method\":null",
+            "\"balanceAmount\":0.5,\"approvedAt\":\"yesterday\",\"method\":\"\""})
+    void missingOrMalformedEvidenceIsNoEvidence(String evidence) { // DN-T018, DN-T046
+        GatewayPayment payment = lookedUp(evidence);
+        assertThat(payment.status()).isEqualTo(GatewayPaymentStatus.CANCELED);
+        assertThat(payment.balanceAmount()).isNull();
+        assertThat(payment.approvedAt()).isNull();
+        assertThat(payment.immediateMethod()).isFalse();
+    }
+
+    @Test
+    void maxApprovalTimeIsTheSumOfTheConfiguredTimeouts() { // DN-T051
+        assertThat(client(Duration.ofSeconds(60), LONG).maxApprovalTime()).isEqualTo(Duration.ofSeconds(62));
     }
 
     // --- 키 비노출(DN-D019 (3)) ---

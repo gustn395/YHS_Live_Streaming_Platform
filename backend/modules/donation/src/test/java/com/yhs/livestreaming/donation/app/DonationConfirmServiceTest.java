@@ -93,7 +93,7 @@ class DonationConfirmServiceTest {
     }
 
     private GatewayPayment payment() {
-        return new GatewayPayment(KEY, orderId.toString(), GatewayPaymentStatus.DONE, 5_000, "KRW");
+        return new GatewayPayment(KEY, orderId.toString(), GatewayPaymentStatus.DONE, 5_000, "KRW", null, null, false);
     }
 
     // ---- 트랜잭션 경계 ----
