@@ -6,6 +6,7 @@ import { instantText, isPositiveId } from '../../shared/api/responseGuards';
 export type DonationOrder = ApiSchema<'DonationOrderResponse'>;
 export type DonationOrderStatus = DonationOrder['status'];
 export type DonationOrderRequest = ApiSchema<'DonationOrderCreateRequest'>;
+export type DonationPayment = ApiSchema<'DonationConfirmRequest'>;
 
 const STATUSES: ReadonlySet<unknown> = new Set<DonationOrderStatus>([
   'PENDING',
@@ -78,4 +79,22 @@ export function cancelDonationOrder(client: ApiClient, orderId: string): Promise
     if (order.status !== 'CANCELED') throw new Error('취소되지 않은 주문의 응답');
     return order;
   });
+}
+
+/** 승인 요청 타임아웃(FE-D215 (2)). 공통 Client의 최댓값이고, 서버가 Toss를 기다리는 시간(DN-D018)보다 짧을 수 있다. */
+const CONFIRM_TIMEOUT_MS = 60_000;
+
+/** 결제 승인(DN-D026). 200은 완료, 202는 처리 중이다. 상태가 이 짝과 다르면 결과를 믿지 않는다. */
+export function confirmDonationOrder(client: ApiClient, orderId: string, payment: DonationPayment): Promise<DonationOrder> {
+  return client.request(
+    { method: 'post', path: `/v1/donations/orders/${orderId}/confirm`, authScope: 'session', timeoutMs: CONFIRM_TIMEOUT_MS, data: payment },
+    (data, status) => {
+      const order = parseOrder(data);
+      if (!isSameOrderId(order.orderId, orderId)) throw new Error('다른 주문의 응답');
+      const completed = status === 200 && order.status === 'COMPLETED';
+      const processing = status === 202 && (order.status === 'APPROVING' || order.status === 'UNKNOWN');
+      if (!completed && !processing) throw new Error('승인 응답 상태 오류');
+      return order;
+    },
+  );
 }

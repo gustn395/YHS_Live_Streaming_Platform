@@ -80,6 +80,48 @@ export function classifyOrderFailure(error: unknown): OrderFailure {
   return REFUSALS[`${failure.status} ${failure.problem?.code ?? ''}`] ?? 'unknown';
 }
 
+/**
+ * 승인 요청 실패의 뜻(DN-D026).
+ * - mismatch: 금액이나 paymentKey가 주문과 다르다. 형식이 틀렸다는 응답도 같게 다룬다(FE-D218)
+ * - refused: 거절된 결제이거나 승인할 수 없는 상태다. 주문을 조회해야 무엇인지 안다
+ * - signedOut: 인증 갱신이 최종 실패했다. 결과 불명이 아니다(FE-D215 (4))
+ * - unknown: 처리됐는지 알 수 없거나 처리되지 않았다. 어느 쪽이든 주문을 조회해 확인한다
+ */
+export type ConfirmFailure = 'mismatch' | 'refused' | 'notFound' | 'signedOut' | 'canceled' | 'unknown';
+
+const CONFIRM_REFUSALS: Readonly<Record<string, ConfirmFailure>> = {
+  '400 COMMON_INVALID_INPUT': 'mismatch',
+  '400 COMMON_BAD_REQUEST': 'mismatch',
+  '409 DONATION_AMOUNT_MISMATCH': 'mismatch',
+  '409 DONATION_PAYMENT_KEY_MISMATCH': 'mismatch',
+  '409 DONATION_PAYMENT_REJECTED': 'refused',
+  '409 DONATION_ORDER_NOT_CONFIRMABLE': 'refused',
+  '404 DONATION_ORDER_NOT_FOUND': 'notFound',
+};
+
+export function classifyConfirmFailure(error: unknown): ConfirmFailure {
+  if (!isApiError(error)) return 'unknown';
+  const { failure } = error;
+  if (failure.kind === 'canceled') return 'canceled';
+  if (failure.kind !== 'http') return 'unknown';
+  if (failure.status === 401) return 'signedOut';
+  return CONFIRM_REFUSALS[`${failure.status} ${failure.problem?.code ?? ''}`] ?? 'unknown';
+}
+
+/** 주문 조회 실패의 뜻(FE-D216 (3)·(4)). transient만 자동 조회를 계속할 수 있다. */
+export type CheckFailure = 'transient' | 'notFound' | 'signedOut' | 'canceled' | 'other';
+
+export function classifyCheckFailure(error: unknown): CheckFailure {
+  if (!isApiError(error)) return 'other';
+  const { failure } = error;
+  if (failure.kind === 'canceled') return 'canceled';
+  if (failure.kind === 'network' || failure.kind === 'timeout') return 'transient';
+  if (failure.kind !== 'http') return 'other';
+  if (failure.status >= 500) return 'transient';
+  if (failure.status === 401) return 'signedOut';
+  return failure.status === 404 && failure.problem?.code === 'DONATION_ORDER_NOT_FOUND' ? 'notFound' : 'other';
+}
+
 /** Toss가 준 주문 ID가 이 화면의 주문과 다른지(FE-D210). 빈 주문 ID는 없는 것으로 본다. */
 export function isOrderMismatch(orderId: string, tossOrderIds: readonly string[]): boolean {
   return tossOrderIds.some((id) => id !== '' && !isSameOrderId(id, orderId));

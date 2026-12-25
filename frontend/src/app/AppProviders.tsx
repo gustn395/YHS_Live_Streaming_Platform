@@ -5,6 +5,7 @@ import type { AuthAdapter } from '../features/auth/authAdapter';
 import { AuthProvider } from '../features/auth/AuthProvider';
 import type { ApiClient } from '../shared/api/apiClient';
 import { createQueryClient } from '../shared/query/queryClient';
+import { DonationMarkOwner } from './DonationMarkOwner';
 
 type AppRouter = ReturnType<typeof createBrowserRouter>;
 
@@ -27,6 +28,7 @@ export function AppProviders<P>({
   return (
     <QueryClientProvider client={queryClient ?? ownClient}>
       <AuthProvider adapter={adapter} client={client}>
+        <DonationMarkOwner />
         <RouterProvider router={router} />
       </AuthProvider>
     </QueryClientProvider>

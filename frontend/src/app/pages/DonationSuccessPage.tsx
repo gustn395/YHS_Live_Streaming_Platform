@@ -1,22 +1,53 @@
-import { Navigate, Outlet, useLocation } from 'react-router';
+import { useContext, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router';
+import { isDonationOrderId } from '../../features/donation/donationApi';
+import { TOSS_CLIENT_KEY } from '../../features/donation/donationConfig';
+import { DonationConfirm } from '../../features/donation/DonationConfirm';
 import { DONATION_TEXT } from '../../features/donation/donationText';
+import { saveOrderMarks } from '../../features/donation/orderMarkStore';
+import { orderMarkState } from '../../features/donation/paymentReturn';
+import { apiClient } from '../apiClient';
 import styles from './BroadcastListPage.module.css';
+import { PaymentReturnContext, useDonationRestart, useDonationSubject, useMemberId, useOrderMarks } from './donationFlowState';
 
-/**
- * 성공 Redirect의 쿼리(paymentKey 등)를 주소에서 지운다. RequireAuth 바깥에 두어 로그인 복귀 주소에도 남지 않게 한다.
- * 승인을 구현하는 DN-FE-02가 이 값을 어떻게 받을지 정하면서 대체한다.
- */
-export function DropPaymentQuery() {
-  const { pathname, search, hash } = useLocation();
-  return search === '' && hash === '' ? <Outlet /> : <Navigate replace to={pathname} />;
-}
-
-/** 결제 성공 Redirect의 임시 화면(FE-D211 (2)). 결제 인증은 승인이 아니므로 완료로 보이지 않고 승인도 부르지 않는다. */
+/** 결제 성공 Redirect 화면 `/app/donations/:orderId/success`(FE-D215). 주소의 값은 DonationReturn이 지우고 메모리로 넘긴다. */
 export function DonationSuccessPage() {
+  const { orderId = '' } = useParams();
+  const subject = useDonationSubject();
   return (
     <main className={styles.page}>
       <h1>{DONATION_TEXT.successTitle}</h1>
-      <p role="status">{DONATION_TEXT.notCompleted}</p>
+      {isDonationOrderId(orderId) ? (
+        // 회원이나 인증 세대가 바뀌면 새로 마운트해 이전 승인·조회의 결과를 버린다(FE-D215 (5))
+        <ConfirmSection key={`${subject}:${orderId}`} orderId={orderId} subject={subject} />
+      ) : (
+        <p role="alert">{DONATION_TEXT.orderNotFound}</p>
+      )}
     </main>
+  );
+}
+
+function ConfirmSection({ orderId, subject }: { orderId: string; subject: string }) {
+  const { claim, discard } = useContext(PaymentReturnContext);
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const memberId = useMemberId();
+  const restart = useDonationRestart(subject);
+  const marks = useOrderMarks(orderId);
+  const [entry] = useState(() => ({ payment: claim(subject), marks }));
+  return (
+    <DonationConfirm
+      client={apiClient}
+      clientKey={TOSS_CLIENT_KEY}
+      orderId={orderId}
+      payment={entry.payment}
+      marks={entry.marks}
+      onMarks={(changed) => {
+        saveOrderMarks(orderId, memberId, changed);
+        void navigate(pathname, { replace: true, state: orderMarkState(orderId, changed) });
+      }}
+      onPaymentDiscard={discard}
+      onRestart={restart}
+    />
   );
 }

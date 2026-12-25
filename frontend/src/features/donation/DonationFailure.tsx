@@ -1,13 +1,10 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
-import formStyles from '../../shared/ui/AuthForm.module.css';
-import { RetryableError } from '../../shared/ui/RetryableError';
-import { fetchDonationOrder, type DonationOrder } from './donationApi';
-import { isOrderMismatch, orderPhase } from './donationOutcome';
-import { DONATION_TEXT, orderCheckFailureText } from './donationText';
+import type { DonationOrder } from './donationApi';
+import { isOrderMismatch } from './donationOutcome';
+import { DONATION_TEXT } from './donationText';
 import { OrderResult } from './OrderResult';
-import { PaymentSection } from './PaymentSection';
-import { useCancelReport } from './useCancelReport';
+import { UnpaidOrder } from './UnpaidOrder';
 
 interface Props {
   client: ApiClient;
@@ -25,70 +22,10 @@ interface Props {
  * 중일 수 있어, 사용자가 이어서 결제하거나 취소하게 한다.
  */
 export function DonationFailure({ client, clientKey, orderId, tossOrderIds, onRestart }: Props) {
-  const { state, report } = useCancelReport(client, orderId);
-  /** 이어서 결제하려고 조회한 주문. 상태에 따라 결제하거나 끝났음을 보인다. */
-  const [checked, setChecked] = useState<DonationOrder | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  /** 조회하는 동안 취소하면 취소한 주문의 위젯을 그릴 수 있어 둘을 겹치지 않게 한다. */
-  const lock = useRef(false);
-
-  const resume = async () => {
-    if (lock.current) return;
-    lock.current = true;
-    setChecking(true);
-    setError(null);
-    try {
-      setChecked(await fetchDonationOrder(client, orderId));
-    } catch (failed) {
-      setError(orderCheckFailureText(failed));
-    } finally {
-      lock.current = false;
-      setChecking(false);
-    }
-  };
-  const cancel = () => {
-    if (!lock.current) void report();
-  };
+  /** 더 결제할 수 없다고 확인한 주문. */
+  const [finished, setFinished] = useState<DonationOrder | null>(null);
 
   if (isOrderMismatch(orderId, tossOrderIds)) return <p role="alert">{DONATION_TEXT.mismatch}</p>;
-  if (checked !== null) {
-    return clientKey !== null && orderPhase(checked.status) === 'payable' ? (
-      <PaymentSection client={client} clientKey={clientKey} order={checked} onFinished={setChecked} onEdit={onRestart} />
-    ) : (
-      <OrderResult order={checked} onRestart={onRestart} />
-    );
-  }
-  switch (state.kind) {
-    case 'pending':
-      return <p role="status">{DONATION_TEXT.canceling}</p>;
-    case 'order':
-      return <OrderResult order={state.order} onRestart={onRestart} />;
-    case 'notFound':
-      return <p role="alert">{DONATION_TEXT.orderNotFound}</p>;
-    case 'failed':
-    case 'idle': {
-      // 취소하지 못했으면 취소 버튼 자리에 다시 시도를 보인다. 주문이 남아 있을 수 있어 이어서 결제하기도 그대로 둔다
-      const cancelControl =
-        state.kind === 'failed' ? (
-          <RetryableError message={state.text} retryLabel={DONATION_TEXT.retry} onRetry={cancel} className={formStyles.secondary} busy={checking} />
-        ) : (
-          <button type="button" className={formStyles.secondary} aria-disabled={checking} onClick={cancel}>
-            {DONATION_TEXT.cancel}
-          </button>
-        );
-      return (
-        <div className={formStyles.form}>
-          {clientKey !== null && <p>{DONATION_TEXT.failAsk}</p>}
-          {error !== null && <p role="alert">{error}</p>}
-          {clientKey !== null && (
-            <button type="button" className={formStyles.submit} aria-disabled={checking} onClick={() => void resume()}>
-              {DONATION_TEXT.resume}
-            </button>
-          )}
-          {cancelControl}
-        </div>
-      );
-    }
-  }
+  if (finished !== null) return <OrderResult order={finished} onRestart={onRestart} />;
+  return <UnpaidOrder client={client} clientKey={clientKey} orderId={orderId} intro={null} onOrder={setFinished} onRestart={onRestart} />;
 }
