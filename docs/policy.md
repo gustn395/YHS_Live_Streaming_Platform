@@ -152,10 +152,11 @@
 
 ### recording
 
-확정 규칙이고 아직 구현하지 않았다. 작업별 상태는 [recording PROGRESS](recording/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](recording/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([RC-D001](recording/decisions.md#1-확정-결정)). 수치와 세부 정책은 [미결](recording/decisions.md#2-미결)이다.
+확정 규칙이고 아직 구현하지 않았다. 작업별 상태는 [recording PROGRESS](recording/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](recording/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([RC-D001](recording/decisions.md#1-확정-결정)). 아래에 없는 수치와 세부 정책은 [미결](recording/decisions.md#2-미결)이다.
 
 - 모든 방송을 자동 녹화하고 처리와 검증이 끝나면 자동 공개한다. 방송 하나에 녹화(다시보기)는 최대 하나이고 DB 차원에서도 중복 생성을 막는다. 재연결 구간은 같은 녹화에 이어진다([RC-D003](recording/decisions.md#1-확정-결정)).
-- 전체 용량이나 로컬 디스크가 위험하면 신규 녹화를 제한하고 라이브와 기존 다시보기는 유지한다([RC-D014](recording/decisions.md#1-확정-결정)). 진행 중 녹화의 마감은 [미결](recording/decisions.md#2-미결)(RC-U04)이다.
+- 전체 용량이나 로컬 디스크가 위험하면 신규 녹화를 제한하고 라이브와 기존 다시보기는 유지한다([RC-D014](recording/decisions.md#1-확정-결정)). 진행 중 녹화는 라이브를 유지한 채 녹화만 멈추고 그때까지의 영상을 "일부 녹화"로 공개한다. 중지의 기준은 DB이고, 중지 뒤에 생긴 파일은 쓰지 않는다([RC-D025](recording/decisions.md#1-확정-결정)).
+- 방송당 녹화 한도는 3시간 또는 4GB 중 먼저 닿는 쪽이다. 재연결 전후를 누적하고 무송출 시간은 뺀다. 이 값은 중지를 요청하는 기준이라 제한적인 초과가 있을 수 있다([RC-D024](recording/decisions.md#1-확정-결정)).
 - 녹화 실패, H264 미지원, 한도 초과, 디스크 부족은 라이브 송출·시청을 막지 않는다([RC-D004](recording/decisions.md#1-확정-결정), [RC-D014](recording/decisions.md#1-확정-결정)).
 - 다시보기는 MP4 파일 하나이고 송출이 없던 구간은 건너뛴다([RC-D005](recording/decisions.md#1-확정-결정)). 유실·손상이 확인된 영상은 공개하지 않고 방송자에게 이유를 보인다([RC-D006](recording/decisions.md#1-확정-결정)). 한도까지만 녹화된 영상은 "일부 녹화"로 공개한다([RC-D014](recording/decisions.md#1-확정-결정)).
 - 영상은 비공개 객체로 저장하고 짧은 서명 URL로만 재생한다. 응답에 내부 경로와 상세 오류를 내보내지 않는다([RC-D007](recording/decisions.md#1-확정-결정), [RC-D008](recording/decisions.md#1-확정-결정)).

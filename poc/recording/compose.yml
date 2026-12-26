@@ -1,0 +1,63 @@
+# 녹화 기술 POC(RC-BE-01, Issue #270). 신뢰하는 LAN 실험 전용이고 운영 구성이 아니다.
+# - 실행·결과: docs/testing/poc-recording.md
+# - LAN에는 송출·시청 경로(Caddy HTTPS, WebRTC UDP)만 연다. Control API와 S3는 127.0.0.1, SeaweedFS 관리 포트는 컨테이너 안에만 있다.
+# - 데이터는 Docker 볼륨이 아니라 data/(이 저장소가 있는 드라이브)에 둔다.
+name: yhs-recording-poc
+
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.4-ffmpeg
+    environment:
+      MTX_WEBRTCADDITIONALHOSTS: ${POC_LAN_IP:?POC_LAN_IP를 .env에 설정하세요}
+      # 브라우저에 알리는 ICE 포트가 이 값이므로 호스트 포트와 같아야 한다.
+      MTX_WEBRTCLOCALUDPADDRESS: ":${POC_UDP_PORT:-8190}"
+      TZ: UTC
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+      - ./hook.sh:/hook.sh:ro
+      - ./data/recordings:/recordings
+      - ./data/hooks:/hooks
+    ports:
+      - "${POC_LAN_IP}:${POC_UDP_PORT:-8190}:${POC_UDP_PORT:-8190}/udp"
+      - "127.0.0.1:9998:9997"
+    networks: [poc]
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    depends_on: [mediamtx]
+    environment:
+      POC_LAN_IP: ${POC_LAN_IP}
+      POC_HTTPS_PORT: ${POC_HTTPS_PORT:-8543}
+    ports:
+      - "${POC_LAN_IP}:${POC_HTTPS_PORT:-8543}:${POC_HTTPS_PORT:-8543}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web:/srv/auto:ro
+      # 실기기 단계는 기존 POC 페이지를 그대로 쓴다.
+      - ../mediamtx-webrtc/web:/srv/device:ro
+      # 실기기에서 볼 영상. 카메라로 찍은 녹화가 섞이지 않게 합성 영상만 골라 복사해 둔다(data/merged를 통째로 열지 않는다).
+      - ./data/vod:/srv/vod:ro
+      - caddy_data:/data
+    networks: [poc]
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.59
+    command: server -dir=/data -ip.bind=0.0.0.0 -s3 -s3.port=8333 -volume.max=20 -master.volumeSizeLimitMB=1024
+    environment:
+      AWS_ACCESS_KEY_ID: ${POC_S3_ACCESS_KEY:?POC_S3_ACCESS_KEY를 .env에 설정하세요}
+      AWS_SECRET_ACCESS_KEY: ${POC_S3_SECRET_KEY:?POC_S3_SECRET_KEY를 .env에 설정하세요}
+    volumes:
+      - ./data/seaweedfs:/data
+    ports:
+      - "127.0.0.1:8343:8333"
+    networks: [poc]
+
+networks:
+  poc:
+    ipam:
+      config:
+        # 기존 POC·Streaming 구성(10.246~10.254)과 겹치지 않는다. mediamtx.yml의 허용 대역과 같아야 한다.
+        - subnet: 10.240.0.0/24
+
+volumes:
+  caddy_data:

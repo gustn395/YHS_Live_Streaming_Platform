@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>녹화 POC 자동 시청</title>
+<video id="v" muted autoplay playsinline></video>
+<script type="module">
+// WHEP로 시청하면서 화면의 시각 무늬로 송출 → 표시 지연을 잰다(송출과 시청이 같은 PC라 시계가 같다).
+import { negotiate, deleteSession } from '/device/js/common.js';
+
+const video = document.getElementById('v');
+const canvas = new OffscreenCanvas(560, 1);
+const g = canvas.getContext('2d', { willReadFrequently: true });
+let pc, sessionUrl, watching;
+const delays = [];
+
+function readClock() {
+  g.drawImage(video, 0, (video.videoHeight * 24) / 1080, video.videoWidth, (video.videoHeight * 16) / 1080, 0, 0, 560, 1);
+  const d = g.getImageData(0, 0, 560, 1).data;
+  const bytes = [...Array(7)].map((_, b) => [...Array(8)].reduce((v, _x, i) => (v << 1) | (d[((b * 8 + i) * 10 + 5) * 4] > 127 ? 1 : 0), 0));
+  return bytes.slice(0, 6).reduce((a, b) => a ^ b, 0) === bytes[6] ? bytes.slice(0, 6).reduce((v, b) => v * 256 + b, 0) : null;
+}
+function onFrame() {
+  const ms = readClock();
+  if (ms !== null) delays.push(Date.now() - ms);
+  video.requestVideoFrameCallback(onFrame);
+}
+
+window.poc = {
+  async start({ stream }) {
+    pc = new RTCPeerConnection();
+    const media = new MediaStream();
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.ontrack = (e) => media.addTrack(e.track);
+    video.srcObject = media;
+    // 다시 시청할 때 프레임 하나를 두 번 세지 않게 한 번만 건다.
+    if (!watching) video.requestVideoFrameCallback(onFrame);
+    watching = true;
+    sessionUrl = await negotiate(pc, `${location.origin}/live/${stream}/whep`, console.log);
+  },
+  async stop() {
+    await deleteSession(sessionUrl, console.log);
+    pc?.close();
+  },
+  async stats() {
+    const report = await pc.getStats();
+    const r = { state: pc.connectionState, delays: delays.splice(0) };
+    report.forEach((s) => {
+      if (s.type === 'inbound-rtp' && s.kind === 'video') {
+        Object.assign(r, { decoded: s.framesDecoded, dropped: s.framesDropped, lost: s.packetsLost, received: s.packetsReceived,
+          freezes: s.freezeCount, freezeSec: s.totalFreezesDuration, codec: report.get(s.codecId)?.mimeType });
+      }
+      if (s.type === 'inbound-rtp' && s.kind === 'audio') Object.assign(r, { audioPackets: s.packetsReceived, audioLost: s.packetsLost });
+    });
+    return r;
+  },
+};
+</script>

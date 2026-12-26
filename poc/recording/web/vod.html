@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>녹화 POC 병합 영상 확인</title>
+<style>body{font:16px sans-serif;margin:12px}video{width:100%;background:#000}button,select{font-size:16px;padding:10px;margin:4px 4px 4px 0}pre{white-space:pre-wrap;font-size:14px}</style>
+<!-- 실기기에서 병합 MP4를 사람이 확인한다. 파일은 data/vod/에 골라 복사한 합성 영상이다. -->
+<select id="file"></select>
+<div><button id="load">① 불러오기·재생</button><button data-to="0.5">② 가운데로</button><button data-to="0.05">③ 앞으로</button><button data-to="0.97">④ 끝부분으로</button></div>
+<video id="v" controls playsinline></video>
+<pre id="log"></pre>
+<script>
+const video = document.getElementById('v');
+const file = document.getElementById('file');
+const names = { 'rec-base10-copy-container': '10분 · 복사(음성 Opus)', 'rec-base10-aac-container': '10분 · 음성 AAC', 'rec-mixed-copy-container': '가로·세로 섞임 · 복사' };
+for (const [value, text] of Object.entries(names)) file.append(new Option(text, value));
+const log = (text) => { document.getElementById('log').textContent += `${text}\n`; };
+for (const name of ['loadeddata', 'seeked', 'stalled', 'error']) video.addEventListener(name, () => log(`${name} ${video.currentTime.toFixed(1)}초 ${video.videoWidth}x${video.videoHeight} 오류=${video.error?.code ?? '없음'}`));
+document.getElementById('load').onclick = () => { log(`--- ${file.selectedOptions[0].text}`); video.src = `/vod/${file.value}.mp4`; video.play().catch((e) => log(`재생 실패 ${e.name}`)); };
+for (const button of document.querySelectorAll('[data-to]')) button.onclick = () => { video.currentTime = video.duration * button.dataset.to; };
+log(navigator.userAgent);
+</script>
+</html>

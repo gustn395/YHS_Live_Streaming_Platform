@@ -16,6 +16,7 @@
 | [testing/fe06-e2e-ci.md](testing/fe06-e2e-ci.md) | FE-06 Playwright E2E GitHub Actions CI 연동 결정 Q1~Q14와 검증·필수 체크 전환 기록 |
 | [testing/ci-gradle-cache.md](testing/ci-gradle-cache.md) | CI-142 Backend·E2E CI Gradle 캐시 restore-keys fallback 결정 Q1~Q8과 검증 |
 | [testing/poc-mediamtx-webrtc.md](testing/poc-mediamtx-webrtc.md) | MediaMTX WebRTC 송출·시청 POC 기록 |
+| [testing/poc-recording.md](testing/poc-recording.md) | 녹화 기술 POC(RC-BE-01) 측정 결과 |
 
 | 모듈 | 접두어 | 문서 | 모듈 규칙 |
 | --- | --- | --- | --- |
