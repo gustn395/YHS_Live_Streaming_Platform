@@ -45,7 +45,7 @@ FE 화면 합격 기준의 원본은 FE-T이고 이 표는 원문 추적과 링�
 | RC-T030 | 상세와 재생 정보 | 공개된 다시보기의 상세와 재생 URL을 비로그인으로 받는다. 공개 전 영상은 받을 수 없다 | R-09, REC-09, 4.4, 10장-3 | [RC-D008](decisions.md#1-확정-결정), [RC-U10](decisions.md#2-미결) | RC-W08 |
 | RC-T031 | 권한과 비노출 | 소유자용 상태·이유는 비로그인과 타인에게 거부된다. 응답에 내부 경로, Storage·FFmpeg 상세 오류가 없다 | 5.4, 4.4 | [RC-D008](decisions.md#1-확정-결정) | RC-W08 |
 | RC-T032 | 서명 URL | 객체에 서명 없이 접근할 수 없다. URL 유효 시간은 녹화 만료 시각을 넘지 않고, 삭제·만료 뒤 새로 발급되지 않는다 | R-09, 5.4 | [RC-D008](decisions.md#1-확정-결정), [RC-U10](decisions.md#2-미결) | RC-W08 |
-| RC-T033 | 실제 파일 누락 | 객체가 없으면 내부 정보 없이 정해진 오류로 응답하고 대사 대상이 된다 | R-09, R-11, REC-11 | [RC-D008](decisions.md#1-확정-결정), [RC-D009](decisions.md#1-확정-결정) | RC-W08, RC-W07 |
+| RC-T033 | 실제 파일 누락 | 객체가 없으면 내부 정보 없이 정해진 오류로 응답하고 대사 대상이 된다 | R-09, R-11, REC-11 | [RC-D008](decisions.md#1-확정-결정), [RC-D009](decisions.md#1-확정-결정) | RC-W07(대사), RC-W08(API 최종) |
 | RC-T034 | 소유자 삭제 | 소유자만 다시보기를 지운다. 타인은 403이고, 방송·채팅·댓글은 남는다 | R-10, REC-14, REC-15 | [RC-D012](decisions.md#1-확정-결정) | RC-W09 |
 | RC-T035 | 삭제된 영상 차단 | 다시보기나 원본 방송이 삭제되면 물리 삭제 전이어도 공개 조회와 새 URL 발급이 막힌다. 삭제 이벤트가 유실돼도 같다 | R-10, REC-16 | [RC-D012](decisions.md#1-확정-결정) | RC-W08, RC-W09 |
 | RC-T036 | 삭제 경합 | 후처리·업로드·재처리와 삭제가 겹쳐도 다시 공개되거나 작업이 다시 생기지 않고, 늦게 생긴 객체가 정리된다 | — | [RC-D012](decisions.md#1-확정-결정) | RC-W09, RC-W11 |
@@ -55,11 +55,11 @@ FE 화면 합격 기준의 원본은 FE-T이고 이 표는 원문 추적과 링�
 | RC-T040 | Chat 시각 기준 조회(추적) | 특정 시각부터의 채팅을 누락·중복 없이 이어서 읽는다. 합격 기준 원본은 RC-BE-09가 chat test-spec에 더한다 | — | [RC-D016](decisions.md#1-확정-결정), [RC-U12](decisions.md#2-미결) | RC-W10 |
 | RC-T041 | 모듈 경계 | Recording은 다른 모듈의 내부 패키지를 참조하지 않고, Recording과 Chat 사이에 의존이 없다 | 6장 | [RC-D002](decisions.md#1-확정-결정) | RC-W11 |
 | RC-T042 | BE 통합 흐름 | 정상·재연결·이벤트 유실·재시작·삭제·만료를 실제 PostgreSQL과 SeaweedFS로 이어서 확인하고 처리 시간과 디스크 사용량을 기록한다 | 10장-2, 10장-3, 10장-4 | [RC-D020](decisions.md#1-확정-결정) | RC-W11 |
-| RC-T043 | H264 우선 송출(FE 추적) | [FE-T129](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | REC-17, REC-18, 10장-1 | [RC-D004](decisions.md#1-확정-결정) | RC-FE-01 |
+| RC-T043 | H264 우선 송출(FE 추적) | [FE-T129](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | REC-17, REC-18, 10장-1 | [RC-D004](decisions.md#1-확정-결정) | RC-FE-01, RC-FE-02 |
 | RC-T044 | 다시보기 목록·상세·플레이어(FE 추적) | [FE-T130](../frontend/recording/test-spec.md#1-요구사항과-합격-기준) | R-08, R-09, REC-09, 10장-3 | [RC-D005](decisions.md#1-확정-결정), [RC-D008](decisions.md#1-확정-결정) | RC-FE-02 |
 | RC-T045 | 방송자 녹화 관리(FE 추적) | [FE-T131](../frontend/recording/test-spec.md#1-요구사항과-합격-기준) | R-10 | [RC-D006](decisions.md#1-확정-결정), [RC-D012](decisions.md#1-확정-결정) | RC-FE-03 |
 | RC-T046 | Chat Replay(FE 추적) | [FE-T132](../frontend/recording/test-spec.md#1-요구사항과-합격-기준) | — | [RC-D016](decisions.md#1-확정-결정), [RC-D017](decisions.md#1-확정-결정), [RC-D018](decisions.md#1-확정-결정), [RC-D019](decisions.md#1-확정-결정) | RC-FE-04 |
-| RC-T047 | Recording 통합 E2E(FE 추적) | [FE-T133](../frontend/recording/test-spec.md#1-요구사항과-합격-기준) | REC-09, REC-17, REC-18, 10장-1, 10장-2, 10장-3 | [RC-D020](decisions.md#1-확정-결정) | RC-FE-05 |
+| RC-T047 | Recording 통합 E2E(FE 추적) | [FE-T133](../frontend/recording/test-spec.md#1-요구사항과-합격-기준) (REC-17은 PC 송출, REC-18은 모바일 송출) | REC-09, REC-17, REC-18, 10장-1, 10장-2, 10장-3 | [RC-D020](decisions.md#1-확정-결정) | RC-FE-05 |
 
 ### 제외하거나 바꾼 원문 요구
 
