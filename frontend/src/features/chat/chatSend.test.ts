@@ -63,6 +63,8 @@ describe('성공 추정', () => {
     const donation = donationMessage(11, { content: '안녕' });
     expect(isSentMessage(donation, attempt())).toBe(false);
     expect(findSentMessage({ ...historyPage([]), items: [donation] }, attempt())).toBeNull();
+    // 후원의 senderId는 null(CH-D077)이라 위는 회원 비교만으로도 걸린다. 회원이 같아도 유형으로 거르는지 따로 확인한다
+    expect(isSentMessage({ ...donation, senderId: attempt().senderId }, attempt())).toBe(false);
   });
 
   it('기준이 없어도 전송 뒤 도착한 실시간 메시지로는 판정하지만 REST 조회로는 판정하지 않는다', () => {

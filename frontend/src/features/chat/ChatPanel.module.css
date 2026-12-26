@@ -64,6 +64,24 @@
   overflow-wrap: anywhere;
 }
 
+/* 후원 메시지(FE-D231). 배경은 "후원" 글자를 보조할 뿐이다 */
+.donation {
+  margin: var(--space-1) 0;
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--color-brand);
+  background: var(--color-warning-bg);
+}
+
+.donationLabel,
+.amount {
+  font-weight: 700;
+  color: var(--color-brand);
+}
+
+.donor {
+  font-weight: 600;
+}
+
 .nickname {
   margin-right: var(--space-2);
   font-weight: 600;

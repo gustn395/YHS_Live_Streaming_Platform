@@ -40,28 +40,25 @@ export const EMPTY_CHAT_LOG: ChatLog = {
   maxSeen: null,
 };
 
-/** 목록에 넣는 메시지. 후원 메시지는 CH-FE-06이 표시할 때까지 넣지 않는다(FE-D223 (1)). */
-const isShown = (message: ChatMessage): boolean => message.messageType === 'TEXT';
-
 const maxId = (items: readonly ChatMessage[], from = 0): number => items.reduce((max, m) => Math.max(max, m.messageId), from);
 
 /** 받은 메시지를 반영한 maxSeen. 처음 생길 때는 그 전에 삭제 알림으로 안 ID도 넣는다. */
 const seenWith = (log: ChatLog, items: readonly ChatMessage[]): number => maxId(items, log.maxSeen ?? Math.max(0, ...log.deletedIds));
 
 /**
- * 이미 있는 메시지를 우선한다: 늦은 응답이 실시간 메시지를 덮어쓰지 않는다. 들어오는 메시지는 모두 여기서 삭제 ID와 후원
- * 메시지(아직 표시하지 않는다, FE-D223)로 거른다(FE-D160 (4)). 커서와 이어짐은 거르기 전 응답으로 정한다.
+ * 이미 있는 메시지를 우선한다: 늦은 응답이 실시간 메시지를 덮어쓰지 않는다. 들어오는 메시지는 후원 메시지도 모두 여기서 삭제 ID로
+ * 거른다(FE-D160 (4), FE-D231 (4)). 커서와 이어짐은 거르기 전 응답으로 정한다.
  */
 function union(log: ChatLog, current: readonly ChatMessage[], incoming: readonly ChatMessage[]): ChatMessage[] {
   const known = new Set(current.map((m) => m.messageId));
-  return [...current, ...incoming.filter((m) => isShown(m) && !known.has(m.messageId) && !log.deletedIds.has(m.messageId))].sort((a, b) => a.messageId - b.messageId);
+  return [...current, ...incoming.filter((m) => !known.has(m.messageId) && !log.deletedIds.has(m.messageId))].sort((a, b) => a.messageId - b.messageId);
 }
 
 /** 실시간 메시지 한 건을 넣는다. 전파 순서는 저장 순서와 다를 수 있다(CH-D008 (7)). */
 export function addLiveMessage(log: ChatLog, message: ChatMessage): ChatLog {
   if (log.liveIds.has(message.messageId)) return log;
   const maxSeen = seenWith(log, [message]);
-  if (!isShown(message) || log.deletedIds.has(message.messageId)) return { ...log, maxSeen };
+  if (log.deletedIds.has(message.messageId)) return { ...log, maxSeen };
   const liveIds = new Set(log.liveIds).add(message.messageId);
   // 기록으로 이미 보인 메시지면 실시간으로 받았다는 것만 남긴다
   if (log.messages.some((m) => m.messageId === message.messageId)) return { ...log, liveIds };

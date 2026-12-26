@@ -14,6 +14,7 @@ FE chat 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별
 | FE-W28 | CH-FE-08 채팅 접속자 수 표시, 연결 제한·heartbeat 대응(FE-D170~FE-D175) | #184 | 완료(PR #187) |
 | FE-W32 | CM-FE-05 방송 상세 채팅 테스트 간헐 실패 수정(계획 [comment PROGRESS](../../comment/PROGRESS.md), [CM-D023](../../comment/decisions.md#1-확정-결정)) | #198 | 완료(#202) |
 | FE-W34 | CH-FE-05 Chat 통합 E2E와 호스트 Caddy·실기기 채팅 연결 실측(FE-D192~FE-D194, [CH-D068](../../chat/decisions.md#1-확정-결정)) | #209 | 완료(PR #211) |
+| FE-W39 | CH-FE-06 채팅 후원 메시지 표시와 삭제(FE-D231~FE-D234) | #263 | 진행 중 |
 
 ## 2. 차단 요소
 

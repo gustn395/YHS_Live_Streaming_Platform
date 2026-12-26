@@ -91,6 +91,17 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
 3. 결과가 저장 10건 뒤 `COMMON_TOO_MANY_REQUESTS` 거부 1건이 아니면 긴 창 차감과 다르므로 판정 불가로 실패한다([CH-D026](../../chat/decisions.md#1-확정-결정) (2): 모든 전송이 유효·LIVE·서로 다른 `clientMessageId`라 통과한 요청은 모두 저장·차감된다). 저장은 기록 조회로 대조한다.
 4. 첫 소진 전송부터 제품 화면이 제한 오류를 받기까지 9초를 넘으면 첫 기록이 창에서 빠질 수 있으므로 판정 불가로 실패한다.
 
+### 1.7 후원 메시지 표시 (CH-FE-06)
+
+Backend 계약([chat module](../../chat/module.md) 1.6)은 바꾸지 않는다. 구현은 2.7(Issue #263).
+
+| 구성 | 설계 | 근거 |
+| --- | --- | --- |
+| 표시 | 채팅 목록 안의 강조된 줄. 메시지 처리는 TEXT와 같고 줄의 표시만 나눔 | [FE-D231](decisions.md#1-확정-결정) |
+| 삭제 버튼 | 방송 소유자에게만. 후원자 본인은 화면에서 지울 수 없음(한계) | [FE-D232](decisions.md#1-확정-결정) |
+| 삭제 확인 | 후원 전용 문구 | [FE-D233](decisions.md#1-확정-결정) |
+| 검증 | Vitest + E2E-22 확장 | [FE-D234](decisions.md#1-확정-결정) |
+
 ## 2. As-Is
 
 ### 2.1 통신 기반 (CH-FE-01 #154)
@@ -131,7 +142,7 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
   - 이전 기록 응답은 요청 때의 커서가 지금 커서와 같을 때만 합친다(조회 중 보관 제한·교체로 커서가 바뀌면 버린다).
   - 보관 제한(`trimChatLog`, 500건)은 오래된 것부터 지우고 커서를 남은 가장 오래된 ID로 바꾼다([FE-D150](decisions.md#1-확정-결정)).
     단, 커서보다 오래된 실시간 메시지(늦은 전파)가 남았으면 기존 커서를 지킨다([FE-D150](decisions.md#1-확정-결정) (4)).
-- 후원 메시지([FE-D223](decisions.md#1-확정-결정)): 메시지를 합치는 `union`과 `addLiveMessage`가 DONATION을 목록에 넣지 않는다. 커서·`historyNewest`·`maxSeen`·복구 구간은 거르기 전 응답으로 정한다.
+- 후원 메시지는 TEXT와 같은 함수로 합친다. 표시와 삭제는 2.7이다([FE-D231](decisions.md#1-확정-결정) (4)).
 - 조회 순서(`useChatLog.ts`): 연결 중이면 3초(`HISTORY_WAIT_MS`) 타이머만 둔다. `connected`가 되면 타이머와 진행 중이던 최신 조회를 취소하고 새로 조회한다(2.4). 조회를 시작하기 전에 연결이 실패하면 바로 조회한다.
   요청은 최신(복구 포함)·이전 기록마다 하나이고, 응답 때 그 요청의 `AbortController`가 아직 현재 요청인지 확인해 취소·교체된 요청의 늦은 응답과 실패를 버린다([FE-D148](decisions.md#1-확정-결정) (7)).
   `MESSAGE_DELETED`는 2.3의 삭제 처리로 넘긴다.
@@ -189,6 +200,15 @@ Backend 계약([chat module](../../chat/module.md) 1.4절, [chat stomp-protocol]
 - 같은 페이지에서 따로 연 STOMP 소켓(`sendChat`·`exhaustSendLimit`)이 프레임 기록기의 마지막 소켓을 바꾸므로, 연결 유지 판정은 제품 화면의 소켓을 미리 잡아 둔다.
 - `e2e/support/dbFixture.ts`: `advanceBroadcastState`를 더했다. LIVE → INTERRUPTED(중단 시각, 마감 = 중단 + 180초)와 INTERRUPTED → ENDED(종료 시각, 중단·마감 유지)만 허용하고, 활성 세션·시작 시각·세션 이력은 그대로 둔다(Broadcast `interrupt`·`end`). 출발 상태·행 수·사후 확인이 틀리면 예외로 한 트랜잭션 전체를 롤백한다. 기존 `applyBroadcastState`의 동작·계약은 그대로다.
 - 한계: 실제 상태 알림 수신, 타이머 취소·늦은 콜백 무효화는 E2E로 확인하지 않는다(Vitest가 근거, [FE-D193](decisions.md#1-확정-결정)). 모바일은 Chromium 에뮬레이션이다.
+
+### 2.7 후원 메시지 표시 (CH-FE-06 #263)
+
+- 메시지 묶음(`chatLog.ts`): 유형으로 거르는 코드가 없다. 병합·중복 제거·보관 건수·`liveCount`("새 메시지" 버튼)·복구·삭제 ID가 TEXT와 같다. 그래서 후원 메시지만 있는 화면도 재연결하면 가장 오래된 후원 메시지부터 `after`로 복구한다([FE-D231](decisions.md#1-확정-결정) (4)).
+- 한 줄 표시(`ChatPanel.tsx`): `ChatLine`이 DONATION이면 `DonationBody`를 그린다. "후원"·닉네임·금액·메시지 순서이고 메시지가 null이면 요소를 만들지 않는다. 닉네임과 메시지는 `<bdi>`로 격리한다. TEXT 줄의 요소와 스타일은 그대로다([FE-D231](decisions.md#1-확정-결정) (2)·(5)).
+  금액 형식은 `CHAT_TEXT.donationAmount`(`toLocaleString('ko-KR')` + "원")다. 배경과 왼쪽 테두리는 기존 색상 토큰을 쓴다.
+- 삭제 버튼: 조건식은 TEXT와 하나다. DONATION은 `senderId`가 null이라 방송 소유자만 조건을 만족한다. 후원자 본인은 서버 권한이 있어도 화면에서 지울 수 없다([FE-D232](decisions.md#1-확정-결정) (2)). 버튼 이름(`○○의 후원 메시지 삭제`)과 확인 문구만 유형으로 나눈다([FE-D233](decisions.md#1-확정-결정)).
+- 검증([FE-D234](decisions.md#1-확정-결정)): E2E-22가 화면을 열기 전에 `insertDonationMessage`(`e2e/support/dbFixture.ts`)로 시청자의 후원 메시지 2건(공백 없는 300자, 메시지 없음)을 넣는다. 이 함수는 `chat_messages`에만 INSERT하고, 후원 ID는 Donation 발급 값과 겹치지 않게 9×10^18부터 이미 있는 값의 다음을 쓴다.
+- 한계: Fixture는 실시간 전파를 만들지 않는다. 실시간 표시는 Vitest가, 실제 후원부터의 전파는 DN-FE-04가 확인한다.
 
 ## 3. 공개 API
 

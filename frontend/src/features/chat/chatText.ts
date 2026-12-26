@@ -1,6 +1,6 @@
 import { CHAT_CONTENT_MAX } from './chatSend';
 
-/** 채팅 패널 문구(FE-D149~FE-D152, 작성·삭제 FE-D155~FE-D160, 다시 연결 FE-D164~FE-D167). */
+/** 채팅 패널 문구(FE-D149~FE-D152, 작성·삭제 FE-D155~FE-D160, 다시 연결 FE-D164~FE-D167, 후원 메시지 FE-D231~FE-D233). */
 export const CHAT_TEXT = {
   title: '실시간 채팅',
   /** 접속자 수(FE-D170·FE-D172). 값은 사람 수가 아니라 채팅 연결 수다(CH-D044). */
@@ -46,6 +46,11 @@ export const CHAT_TEXT = {
   deleteConfirm: '이 채팅을 삭제할까요? 되돌릴 수 없습니다.',
   deleteCancel: '취소',
   deleting: '삭제하는 중',
+  donation: '후원',
+  /** 후원 화면의 금액과 같은 형식(FE-D231 (3)). */
+  donationAmount: (amount: number) => `${amount.toLocaleString('ko-KR')}원`,
+  donationDeleteLabel: (nickname: string) => `${nickname}의 후원 메시지 삭제`,
+  donationDeleteConfirm: '이 후원 메시지를 채팅에서 삭제할까요? 후원은 취소되지 않으며, 삭제한 메시지는 되돌릴 수 없습니다.',
   deleteFailed: '채팅을 삭제했는지 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.',
   deleteForbidden: '이 채팅을 삭제할 권한이 없습니다.',
   deleteNoBroadcast: '방송을 찾을 수 없어 채팅을 삭제하지 못했습니다.',

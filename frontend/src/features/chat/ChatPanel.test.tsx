@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../shared/api/apiError';
-import { chatMessage, createChatHarness, historyPage } from '../../test/chatHarness';
+import { chatMessage, createChatHarness, donationMessage, historyPage } from '../../test/chatHarness';
 import { FakeWebSocket } from '../../test/fakeStompSocket';
 import { ChatPanel } from './ChatPanel';
 import { CHAT_TEXT as T } from './chatText';
@@ -84,6 +84,57 @@ describe('메시지 표시 (FE-D152)', () => {
     await chat.calls[0]!.resolve(historyPage([]));
     expect(log()).toHaveTextContent(T.empty);
     expect(button(T.older)).toBeNull();
+  });
+});
+
+// FE-T110. 실제 배치(가로 넘침)는 E2E-22.
+describe('후원 메시지 표시 (FE-D231)', () => {
+  const line = (messageId: number) => log().querySelector(`[data-message-id="${messageId}"]`)!;
+  const part = (messageId: number, name: string) => line(messageId).querySelector(`[data-part="${name}"]`);
+
+  it('실시간 후원을 "후원" 글자·닉네임·금액·메시지·시각과 함께 보인다', async () => {
+    await open([1], false);
+    await chat.live(2, donationMessage(2, { senderNickname: '후원자', content: '응원합니다', donationAmount: 1_000_000 }));
+    expect(line(2)).toHaveTextContent(/^후원 후원자 1,000,000원 응원합니다 /);
+    expect(line(2).querySelector('time')).toHaveAttribute('dateTime', '2026-12-15T01:02:03Z');
+  });
+
+  it('기록으로 받은 메시지 없는 후원은 메시지 자리만 생략하고, 후원만 있어도 빈 안내를 보이지 않는다', async () => {
+    await open([], false);
+    await chat.disconnect();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await chat.connect();
+    await chat.calls[1]!.resolve({ items: [donationMessage(3)], hasNext: false, nextCursor: null });
+    expect(line(3)).toHaveTextContent(/^후원 시청자 5,000원 /);
+    expect(part(3, 'content')).toBeNull();
+    expect(screen.queryByText(T.empty)).toBeNull();
+  });
+
+  it('닉네임과 메시지는 글자 그대로 넣고 글 방향을 격리해 금액의 자리를 바꾸지 않는다', async () => {
+    await open([1], false);
+    const html = '<img src=x onerror="alert(1)">';
+    await chat.live(2, donationMessage(2, { senderNickname: '\u202e<b>역순</b>', content: html }));
+    expect(part(2, 'content')).toHaveTextContent(html);
+    expect(log().querySelector('img, b')).toBeNull();
+    expect([...line(2).querySelectorAll('bdi')].map((el) => el.textContent)).toEqual(['\u202e<b>역순</b>', html]);
+  });
+
+  it('TEXT 줄은 그대로다', async () => {
+    await open([1], false);
+    await chat.live(2, donationMessage(2));
+    expect(line(1).querySelector('bdi')).toBeNull();
+    expect(part(1, 'amount')).toBeNull();
+    expect([...line(1).children].map((el) => el.tagName)).toEqual(['SPAN', 'SPAN', 'TIME']);
+    expect(line(1)).not.toHaveTextContent('후원');
+    expect(line(1).className).not.toBe(line(2).className);
+  });
+
+  it('위를 볼 때 후원이 오면 화면을 움직이지 않고 새 메시지 버튼을 보인다', async () => {
+    await open();
+    scrollTo(0);
+    await chat.live(121, donationMessage(121));
+    expect(log().scrollTop).toBe(0);
+    expect(button(T.newMessages)).toBeInTheDocument();
   });
 });
 

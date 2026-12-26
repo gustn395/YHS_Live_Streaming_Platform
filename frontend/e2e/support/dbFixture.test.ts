@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertComments, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
+import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertComments, insertDonationMessage, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: spawnMock }));
@@ -227,6 +227,60 @@ describe('insertChatHistory', () => {
   it('psql 스크립트 오류면 롤백됐다고 실패한다', async () => {
     const { run } = recorder([ONE_CONTAINER, { code: 3, stdout: '', stderr: 'ERROR:  Fixture 대상 방송 없음\n' }]);
     await expect(insertChatHistory({ broadcastId: 11, senderId: 7, count: 1 }, run)).rejects.toThrow(/롤백됨.*대상 방송 없음/s);
+  });
+});
+
+// E2E-22 후원 메시지 준비(FE-D234 (4)). chat_messages에만 넣고 Donation 테이블은 읽지도 쓰지도 않는다.
+describe('insertDonationMessage', () => {
+  const target = { broadcastId: 11, donorId: 7, amount: 5000, content: '응원' };
+
+  it('확인한 컨테이너에서 값은 psql 변수로만, SQL은 상수로 보낸다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await insertDonationMessage(target, run);
+    expect(calls[1]?.args).toEqual([
+      'exec', '-i', CONTAINER_ID,
+      'psql', '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-U', 'yhs', '-d', 'yhs',
+      '-v', 'broadcast_id=11', '-v', 'donor_id=7', '-v', 'amount=5000', '-v', 'content=응원',
+      '-f', '-',
+    ]);
+    expect(calls[1]?.input).not.toContain('응원');
+  });
+
+  it('메시지 없는 후원은 빈 값으로 넘기고 SQL이 NULL로 저장한다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await insertDonationMessage({ ...target, content: null }, run);
+    expect(calls[1]?.args).toContain('content=');
+    expect(calls[1]?.input).toContain("NULLIF(current_setting('e2e.content'), '')");
+  });
+
+  it('쓰는 테이블은 chat_messages뿐이고 Donation 테이블을 다루지 않는다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await insertDonationMessage(target, run);
+    const sql = calls[1]!.input!;
+    expect(sql.match(/\b(?:INSERT INTO|UPDATE|DELETE FROM)\s+\w+/g)).toEqual(['INSERT INTO chat_messages']);
+    expect(sql).not.toMatch(/\b(?:FROM|JOIN|INTO)\s+donation/i);
+  });
+
+  it.each([
+    ['방송 ID', { ...target, broadcastId: 0 }],
+    ['회원 ID', { ...target, donorId: -1 }],
+    ['후원 금액', { ...target, amount: 0 }],
+  ])('%s가 양의 안전 정수가 아니면 docker를 부르지 않는다', async (_label, wrong) => {
+    const { run, calls } = recorder([]);
+    await expect(insertDonationMessage(wrong, run)).rejects.toThrow('양의 안전 정수');
+    expect(calls).toHaveLength(0);
+  });
+
+  // CH-D006: 앞뒤 공백 없는 1~300자. 빈 문자열은 메시지 없음(null)과 다르므로 받지 않는다
+  it.each([[''], [' 응원'], ['가'.repeat(301)]])('저장할 수 없는 메시지면 docker를 부르지 않는다(%#)', async (content) => {
+    const { run, calls } = recorder([]);
+    await expect(insertDonationMessage({ ...target, content }, run)).rejects.toThrow('후원 메시지는');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('psql 스크립트 오류면 롤백됐다고 실패한다', async () => {
+    const { run } = recorder([ONE_CONTAINER, { code: 3, stdout: '', stderr: 'ERROR:  Fixture 대상 방송 없음\n' }]);
+    await expect(insertDonationMessage(target, run)).rejects.toThrow(/롤백됨.*대상 방송 없음/s);
   });
 });
 

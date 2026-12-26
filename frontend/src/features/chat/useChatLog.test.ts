@@ -247,25 +247,25 @@ describe('누락 복구 (FE-D167)', () => {
     await calls[2]!.resolve({ items: [donationMessage(14), donationMessage(15)], hasNext: true, nextCursor: 15 });
     expect(calls[3]!.after).toBe(15);
     await calls[3]!.resolve(recoveredPage([16]));
-    expect(ids(hook)).toEqual([10, 11, 12, 13, 16]);
+    expect(ids(hook)).toEqual([10, 11, 12, 13, 14, 15, 16]);
     expect(hook.result.current.synced).toBe(true);
   });
 
-  it('첫 기록이 후원 메시지뿐이면 이전 기록을 이어서 받을 수 있고, 재연결하면 최신 기록부터 받는다', async () => {
+  it('첫 기록이 후원 메시지뿐이어도 이전 기록을 이어서 받고, 재연결하면 가장 오래된 후원 메시지부터 복구한다', async () => {
     const hook = await setup();
     await connect();
     await calls[0]!.resolve({ items: [donationMessage(21), donationMessage(20)], hasNext: true, nextCursor: 20 });
-    expect(ids(hook)).toEqual([]);
+    expect(ids(hook)).toEqual([20, 21]);
     act(() => hook.result.current.loadOlder());
     expect(calls[1]!.before).toBe(20);
     await calls[1]!.resolve({ items: [donationMessage(19)], hasNext: true, nextCursor: 19 });
     await chat.disconnect();
     await advance(1_000);
     await connect();
-    expect(calls[2]).toMatchObject({ after: undefined, before: undefined });
-    await calls[2]!.resolve({ items: [chatMessage(22), donationMessage(21)], hasNext: true, nextCursor: 21 });
-    expect(ids(hook)).toEqual([22]);
-    expect(hook.result.current.log.cursor).toBe(21);
+    expect(calls[2]).toMatchObject({ after: 18, before: undefined });
+    await calls[2]!.resolve({ items: [donationMessage(19), donationMessage(20), donationMessage(21), chatMessage(22)], hasNext: false, nextCursor: null });
+    expect(ids(hook)).toEqual([19, 20, 21, 22]);
+    expect(hook.result.current.log.cursor).toBe(19);
   });
 
   it('첫 연결의 최신 기록을 기다리는 동안에도 synced가 아니다', async () => {
@@ -510,11 +510,11 @@ describe('종료된 방송 (FE-D163)', () => {
     act(() => hook.result.current.loadOlder());
     expect(calls[2]!.before).toBe(6);
     await calls[2]!.resolve({ items: [donationMessage(5), donationMessage(4)], hasNext: true, nextCursor: 4 });
-    expect(ids(hook)).toEqual([1, 2, 6, 7]);
+    expect(ids(hook)).toEqual([1, 2, 4, 5, 6, 7]);
     act(() => hook.result.current.loadOlder());
     expect(calls[3]!.before).toBe(4);
     await calls[3]!.resolve(page([3, 2, 1]));
-    expect(ids(hook)).toEqual([1, 2, 3, 6, 7]);
+    expect(ids(hook)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(hook.result.current.log.cursor).toBeNull();
   });
 
