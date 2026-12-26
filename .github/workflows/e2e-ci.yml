@@ -80,6 +80,9 @@ jobs:
       STREAMING_RECONCILIATION_ENABLED: 'false'
       # E2E만 늘린다: FULL은 한 IP에서 가입 제한의 운영 기본값(MB-D027)보다 많이 가입한다. 운영 기본값은 그대로다
       MEMBER_LIMITS_SIGNUP_MAX: '100'
+      # 로그인·OTP도 E2E만 늘린다(FE-D237). FULL의 로그인이 운영 기본값(MB-D018, IP당 10분 30회)을 넘는다
+      MEMBER_LIMITS_LOGIN_MAX: '50'
+      MEMBER_LIMITS_OTP_MAX: '50'
       SERVER_ADDRESS: 127.0.0.1
       AUTH_JWT_KEY_ID: e2e-ci
       MEMBER_OTP_HMAC_KEY_ID: e2e-ci
@@ -96,6 +99,11 @@ jobs:
       MEMBER_OAUTH_GOOGLE_JWKSETURI: http://127.0.0.1:18098/jwks
       MEMBER_OAUTH_GOOGLE_ISSUERURI: http://127.0.0.1:18098
       E2E_OIDC_STUB_URL: http://127.0.0.1:18098
+      # 결제 승인은 스텁으로만 한다(FE-D238). 클라이언트 키는 후원 화면을 켜는 형식만 맞는 가짜 값이고 비밀이 아니다(번들에 들어간다)
+      TOSS_STUB_PORT: '18097'
+      TOSS_PAYMENTS_BASEURL: http://127.0.0.1:18097
+      E2E_TOSS_STUB_URL: http://127.0.0.1:18097
+      FRONTEND_TOSS_CLIENT_KEY: test_gck_e2e0fake
       FRONTEND_API_PROXY_TARGET: http://127.0.0.1:18080
       E2E_BASE_URL: http://localhost:4173
       E2E_MAILPIT_URL: http://127.0.0.1:18025
@@ -139,7 +147,7 @@ jobs:
             echo "::add-mask::${value}"
             echo "${name}=${value}" >> "$GITHUB_ENV"
           done
-          # Toss 시크릿 키는 형식만 맞는 가짜 값이다(DN-D019). E2E는 Toss를 부르지 않지만 Backend 기동에 필요하다.
+          # Toss 시크릿 키는 형식만 맞는 가짜 값이다(DN-D019). E2E의 승인 요청은 스텁이 받는다(FE-D238).
           toss="test_gsk_$(openssl rand -hex 24)"
           echo "::add-mask::${toss}"
           echo "TOSS_PAYMENTS_SECRET_KEY=${toss}" >> "$GITHUB_ENV"
@@ -272,13 +280,32 @@ jobs:
           echo "::error title=E2E::OIDC 스텁 기동 시간 초과"
           exit 1
 
-      - name: Block real Google OAuth hosts
-        id: google-block
+      - name: Start Toss approval stub
+        id: toss-stub
         timeout-minutes: 1
         run: |
-          # 설정이 새도 Backend(서버 간 token·JWKS)와 브라우저의 요청이 러너 밖 실제 Google로 나가지 못하게 loopback으로 묶는다
-          # (FE-D071 (5)). 그 포트(443)에는 듣는 서버가 없어 연결이 바로 거부된다.
-          hosts="accounts.google.com www.googleapis.com oauth2.googleapis.com openidconnect.googleapis.com"
+          nohup node frontend/e2e/support/tossStub.ts > "$E2E_WORK/toss-stub.log" 2>&1 &
+          echo $! > "$E2E_WORK/toss-stub.pid"
+          # 마감 40초 + 마지막 반복(curl 2초·sleep 1초)으로 최대 약 43초. Step 제한 1분 안에서 오류 처리 여유를 남긴다.
+          SECONDS=0
+          while [ "$SECONDS" -lt 40 ]; do
+            if ! kill -0 "$(cat "$E2E_WORK/toss-stub.pid")" 2>/dev/null; then
+              echo "::error title=E2E::Toss 승인 스텁이 기동 중 종료됐다"
+              exit 1
+            fi
+            [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${TOSS_STUB_PORT}/healthz" || true)" = "200" ] && exit 0
+            sleep 1
+          done
+          echo "::error title=E2E::Toss 승인 스텁 기동 시간 초과"
+          exit 1
+
+      - name: Block real Google OAuth and Toss hosts
+        id: external-block
+        timeout-minutes: 1
+        run: |
+          # 설정이 새도 Backend(서버 간 token·JWKS·결제 승인)와 브라우저의 요청이 러너 밖 실제 Google·Toss로 나가지 못하게
+          # loopback으로 묶는다(FE-D071 (5), FE-D238 (4)). 그 포트(443)에는 듣는 서버가 없어 연결이 바로 거부된다.
+          hosts="accounts.google.com www.googleapis.com oauth2.googleapis.com openidconnect.googleapis.com api.tosspayments.com js.tosspayments.com"
           { echo "127.0.0.1 ${hosts}"; echo "::1 ${hosts}"; } | sudo tee -a /etc/hosts > /dev/null
           for host in $hosts; do
             addrs="$(getent ahosts "$host" | awk '{print $1}' | sort -u)"
@@ -293,7 +320,7 @@ jobs:
               esac
             done <<< "$addrs"
           done
-          echo "실제 Google OAuth 호스트 4개 loopback 차단 확인"
+          echo "실제 Google OAuth 호스트 4개·Toss 호스트 2개 loopback 차단 확인"
 
       - name: Check OIDC endpoint settings
         id: oidc-env
@@ -355,7 +382,7 @@ jobs:
         id: loopback
         timeout-minutes: 1
         run: |
-          for port in 4173 18099 18098; do
+          for port in 4173 18099 18098 18097; do
             addrs="$(ss -ltnH "sport = :${port}" | awk '{print $4}')"
             if [ -z "$addrs" ]; then
               echo "::error title=E2E::${port} 포트가 열려 있지 않다"
@@ -368,7 +395,7 @@ jobs:
               esac
             done <<< "$addrs"
           done
-          echo "4173·18099·18098 loopback 전용 확인"
+          echo "4173·18099·18098·18097 loopback 전용 확인"
 
       - name: List tests (required set)
         id: list
@@ -430,7 +457,8 @@ jobs:
             java=${{ steps.java.outcome }} gradle=${{ steps.gradle.outcome }} node=${{ steps.node.outcome }}
             npm-ci=${{ steps.npm-ci.outcome }} chromium=${{ steps.chromium.outcome }} compose=${{ steps.compose.outcome }}
             bootwar=${{ steps.bootwar.outcome }} select-war=${{ steps.select-war.outcome }} stub=${{ steps.stub.outcome }}
-            oidc-stub=${{ steps.oidc-stub.outcome }} google-block=${{ steps.google-block.outcome }}
+            oidc-stub=${{ steps.oidc-stub.outcome }} toss-stub=${{ steps.toss-stub.outcome }}
+            external-block=${{ steps.external-block.outcome }}
             oidc-env=${{ steps.oidc-env.outcome }} backend=${{ steps.backend.outcome }} build=${{ steps.build.outcome }} preview=${{ steps.preview.outcome }}
             loopback=${{ steps.loopback.outcome }} list=${{ steps.list.outcome }} playwright=${{ steps.playwright.outcome }}
             report=${{ steps.report.outcome }} stub-check=${{ steps.stub-check.outcome }}
@@ -443,7 +471,7 @@ jobs:
           # (실제 DB 인증·compose up·Backend 기동에는 쓰지 않는다).
           E2E_POSTGRES_PASSWORD="${E2E_POSTGRES_PASSWORD:-cleanup-only}" \
             docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}'
-          for name in hibp-stub oidc-stub backend preview; do
+          for name in hibp-stub oidc-stub toss-stub backend preview; do
             pid_file="${E2E_WORK:-}/${name}.pid"
             if [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then echo "${name}: running"; else echo "${name}: not running"; fi
           done
@@ -472,7 +500,7 @@ jobs:
             sleep 1
             ! kill -0 "$pid" 2>/dev/null
           }
-          for name in preview backend oidc-stub hibp-stub; do
+          for name in preview backend toss-stub oidc-stub hibp-stub; do
             stop_pid "$name" || failed+=("${name} 종료")
           done
           # down 전에 이 프로젝트 컨테이너가 쓰는 Docker 볼륨 이름을 모은다(bind mount 제외). 익명 볼륨에는 프로젝트 라벨이
@@ -510,7 +538,7 @@ jobs:
             failed+=("볼륨 잔존 조회 실패")
           fi
           echo "cleanup: 확인한 볼륨 ${#volumes[@]}개(이 프로젝트 컨테이너의 Docker 볼륨)"
-          for port in 4173 18080 18099 18098; do
+          for port in 4173 18080 18099 18098 18097; do
             [ -z "$(ss -ltnH "sport = :${port}")" ] || failed+=("포트 ${port} 열림")
           done
           pw_tmp="$(node -p "require('node:path').join(require('node:os').tmpdir(), 'yhs-e2e')" 2>/dev/null)"

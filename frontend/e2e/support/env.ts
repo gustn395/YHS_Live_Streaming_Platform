@@ -24,3 +24,8 @@ export function readE2eEnv(): E2eEnv {
     oidcStubUrl: required('E2E_OIDC_STUB_URL'),
   };
 }
+
+/** Toss 승인 스텁 출처(FE-D238). 후원 E2E만 쓰므로 다른 E2E와 실미디어 E2E에는 요구하지 않는다. */
+export function readTossStubUrl(): string {
+  return required('E2E_TOSS_STUB_URL');
+}
