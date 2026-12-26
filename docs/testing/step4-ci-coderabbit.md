@@ -30,7 +30,7 @@
 | --- | --- |
 | 트리거 | `pull_request`(→ main), `push`(main), `workflow_dispatch`. **paths 필터 없음**. `workflow_dispatch`(수동 실행)는 기본 브랜치(main)에 이 워크플로가 있어야 실행할 수 있다([GitHub 문서](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)). 이 워크플로를 처음 추가하는 PR #4가 병합되기 전에는 쓸 수 없다 |
 | 권한 | 워크플로 전체 `contents: read`만 |
-| Runner | `ubuntu-24.04`, `timeout-minutes: 20` |
+| Runner | `ubuntu-24.04`. 제한 시간은 처음에 20분이었고, 현재 값은 [fe02-ci-split.md](fe02-ci-split.md) 2장이 원본이다 |
 | 필수 체크 이름 | Job 이름 `backend-build` (Ruleset에 이 이름으로 등록) |
 | 동시 실행 | 같은 PR은 새 커밋이 오면 이전 실행 취소. main push는 취소하지 않음 |
 | 빌드 | `backend/`에서 `./gradlew clean build --stacktrace` (app + 도메인 모듈 7개, build-logic은 included build) |

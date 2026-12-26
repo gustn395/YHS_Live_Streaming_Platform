@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | 트리거 | `pull_request`(→ main), `push`(main), `workflow_dispatch`. paths 필터 없음 | 같음 |
 | 권한 | 워크플로 전체 `contents: read`만. secret을 쓰지 않는다 | 같음 |
-| Job | `backend-changes`(5분) → `backend-build`(20분, `backend == 'run'`일 때) → `backend-ci`(Gate, 5분, `if: always()`) | `frontend-changes`(5분) → `frontend-build`(15분, `frontend == 'run'`일 때) → `frontend-ci`(Gate, 5분, `if: always()`) |
+| Job | `backend-changes`(5분) → `backend-build`(30분, 처음에는 20분. #273에서 변경, `backend == 'run'`일 때) → `backend-ci`(Gate, 5분, `if: always()`) | `frontend-changes`(5분) → `frontend-build`(15분, `frontend == 'run'`일 때) → `frontend-ci`(Gate, 5분, `if: always()`) |
 | 동시 실행 | 그룹 `backend-ci-<PR 번호 또는 ref>`. PR은 새 커밋이 오면 이전 실행 취소, main push는 취소하지 않음 | 그룹 `frontend-ci-…`, 같은 규칙 |
 | build | Step 4 그대로: `./gradlew clean build --stacktrace`, `test-reports`(14일, 취소 때만 생략)·`backend-war`(성공 때만, 7일) | `npm ci` → lint → typecheck → test → build → 차단 audit → 전체 audit(비차단). Artifact 없음(FE-D018) |
 | 캐시 | Gradle 캐시는 [ci-gradle-cache.md](ci-gradle-cache.md) 1장(처음에는 setup-gradle `cache-provider: basic`, Step 4 그대로) | setup-node `cache: npm`, `cache-dependency-path: frontend/package-lock.json`, `package-manager-cache: false`. npm 전역 캐시만 쓰고 `node_modules`는 캐시하지 않는다. `npm ci`는 매번 실행 |

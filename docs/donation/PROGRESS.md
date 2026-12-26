@@ -4,7 +4,7 @@
 
 ## 1. 작업 상태
 
-Issue 구성은 [DN-D001](decisions.md#1-확정-결정)(문서 1·BE 8·FE 4, 합계 13개, 아래 기존 작업 DN-W01 제외)다. "선행"은 그 Issue를 Merge하기 전에
+Issue 구성은 [DN-D001](decisions.md#1-확정-결정)(문서 1·BE 8·FE 4, 합계 13개, 아래 기존 작업 DN-W01과 뒤에 추가한 테스트 수정 DN-W10 제외)다. "선행"은 그 Issue를 Merge하기 전에
 main에 있어야 하는 작업이다. 구현 Issue(DN-W02~DN-W09, DN-FE-01~04)는 모두 Refactoring RF-09 뒤에 시작한다(2장). 합격 기준은
 [test-spec.md](test-spec.md)의 DN-T(FE 화면은 [FE donation test-spec](../frontend/donation/test-spec.md)의 FE-T)이고, 각 작업의 미결은
 [decisions.md](decisions.md) 2장의 결정 시점을 따른다. "원안"은 [source-plan.md](source-plan.md) 원문 1의 11장 표 순서 번호다(참고용, 확정 구성이 우선).
@@ -22,6 +22,7 @@ main에 있어야 하는 작업이다. 구현 Issue(DN-W02~DN-W09, DN-FE-01~04)�
 | DN-W07 | DN-BE-06 | D-09 | 방송별 후원 목록·합계 공개 API | DN-W04 | 원본 거래와 일치, REFUNDED·부분 취소·삭제 방송 제외, 계약 일치([DN-D015](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정)), OpenAPI 스냅샷·FE 생성 타입 갱신, 조회 실행 계획 기록. #253(DN-BE-05)을 먼저 병합한다(마이그레이션 버전 순서). 결정: DN-U07 → [DN-D048](decisions.md#1-확정-결정)~[DN-D053](decisions.md#1-확정-결정), 리뷰 대응 [DN-D059](decisions.md#1-확정-결정) | #254 | 완료(PR #258) |
 | DN-W08 | DN-BE-07 | — | Webhook: 전용 보안 체인, 저장된 `paymentKey` 재조회 트리거로 대사 로직 재사용 | DN-W05 | 위조·중복 Webhook이 PG 조회 결과대로만 반영, 다른 경로의 보안 영향 없음([DN-D009](decisions.md#1-확정-결정)), 조회가 중단된 주문은 PG를 조회하지 않음([DN-D041](decisions.md#1-확정-결정) (4)). 결정: DN-U08 → [DN-D054](decisions.md#1-확정-결정)~[DN-D058](decisions.md#1-확정-결정), [DN-D060](decisions.md#1-확정-결정), [DN-D061](decisions.md#1-확정-결정) | #256 | 완료(PR #259) |
 | DN-W09 | DN-BE-08 | D-12 | BE 통합 검증: 승인·대사·Webhook 경합, 재시작 복구, 보안, Swagger 일치 | DN-W05~DN-W08 | 교차 시나리오 통과(DN-T071·DN-T072 포함), 롤백·재배포 절차 실행(DN-T073), regression-log 기록. 결정: [DN-D062](decisions.md#1-확정-결정)~[DN-D065](decisions.md#1-확정-결정) | #262 | 완료(PR #267) |
+| DN-W10 | DN-BE-09 | — | 조회 예약 동시 처리 한도 테스트(`DonationLookupRequestServiceTest`)의 경쟁 상태 수정. 운영 코드 변경 없음 | DN-W08 | 같은 조건으로 4,200건 이상 반복해 실패 0, DN-T069 검증 유지, regression-log 기록 | #273 | 진행 중 |
 
 기존 작업(broadcast 계획에서 넘어온 행, [broadcast PROGRESS](../broadcast/PROGRESS.md)):
 

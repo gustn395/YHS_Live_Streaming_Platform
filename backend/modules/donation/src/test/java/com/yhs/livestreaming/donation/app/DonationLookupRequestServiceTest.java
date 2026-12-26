@@ -47,8 +47,9 @@ class DonationLookupRequestServiceTest {
 
     DonationLookupRequestServiceTest() {
         doAnswer(call -> {
+            boolean held = hold; // 신호를 보낸 뒤에 읽으면 테스트가 먼저 hold를 꺼서 멈추지 않을 수 있다
             storing.release();
-            if (hold) {
+            if (held) {
                 assertThat(mayFinish.tryAcquire(10, TimeUnit.SECONDS)).isTrue();
             }
             if (failure == Failure.STORE) {
