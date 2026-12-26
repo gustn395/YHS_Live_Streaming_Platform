@@ -14,6 +14,7 @@ recording 모듈 문서의 시작점이다. 작성 규칙: [docs/INDEX.md 4장](
 | [regression-log.md](regression-log.md) | 실제 실행한 테스트 결과 |
 | [PROGRESS.md](PROGRESS.md) | 작업 상태(`RC-W##`)·차단 요소 |
 | [source-plan.md](source-plan.md) | 기획안 원문(입력 기록, 현재 규칙 아님)·정정표·대조표([RC-D001](decisions.md#1-확정-결정)) |
+| [POC 기록](../testing/poc-recording.md) | RC-BE-01 녹화 기술 측정 결과와 재현 방법(RC-D021~RC-D025의 근거) |
 | [FE recording 문서](../frontend/recording/INDEX.md) | 다시보기 화면 문서([FE-D236](../frontend/decisions.md#1-확정-결정)) |
 
 ## 2. 읽는 순서

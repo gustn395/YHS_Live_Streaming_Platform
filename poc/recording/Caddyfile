@@ -1,0 +1,23 @@
+# 녹화 POC. 송출·시청 페이지와 WHIP/WHEP만 HTTPS로 연다. Control API·S3는 여기로 연결하지 않는다.
+{
+	local_certs
+	skip_install_trust
+	auto_https disable_redirects
+	default_sni {$POC_LAN_IP}
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://{$POC_LAN_IP}:{$POC_HTTPS_PORT} {
+	tls internal
+	handle /live/* {
+		reverse_proxy mediamtx:8889
+	}
+	handle {
+		root * /srv
+		header Cache-Control no-store
+		file_server
+	}
+}
