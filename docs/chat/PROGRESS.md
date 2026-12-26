@@ -39,6 +39,8 @@
 | --- | --- | --- | --- | --- |
 | CH-W01 | 방송 연계: 중단 중 채팅 일시 정지·종료, 방송 상세의 채팅 영역 | broadcast 이벤트 소비만으로 충분한지 검토하고 필요하면 공개 상태 조회를 씀([BC-D015](../broadcast/decisions.md#1-확정-결정)), 이벤트 유실 허용 범위 재검토([BC-U06](../broadcast/decisions.md#2-미결)), 상세 채팅 영역 연결([BC-D013](../broadcast/decisions.md#1-확정-결정)) | — | 대체(→CH-W07·CH-FE-02·CH-FE-04) |
 
+Recording 계획에 있지만 chat이 소유하는 작업은 RC-BE-09(시각 기준 조회)다. 계획과 상태는 [recording PROGRESS](../recording/PROGRESS.md) RC-W10, 결정과 합격 기준은 이 모듈의 CH-D·CH-T에 적는다([CH-D079](decisions.md#1-확정-결정), [RC-D001](../recording/decisions.md#1-확정-결정) (3)).
+
 ### Frontend (React)
 
 React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W##`을 받는다([FE-D091](../frontend/decisions.md#1-확정-결정) (2)). 상태 원본은

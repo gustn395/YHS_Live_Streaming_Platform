@@ -52,6 +52,8 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 | ST-FE-06 | ST-FE-09 | 시청자 수 표시 | ST-FE-04, ST-W15 | 확정된 집계 계약에 따른 조회·갱신 | #130 | 완료(#133, [FE-W21](../frontend/streaming/PROGRESS.md#1-작업-상태)) |
 | ST-FE-07 | ST-FE-10 | 통합·실기기 E2E | ST-FE-01~ST-FE-06, ST-W16, ST-W18의 LAN 실행 환경(ST-T054~ST-T056·ST-T058~ST-T060. ST-T057은 이 작업 후반에 함께 수행, [ST-D057](decisions.md#1-확정-결정)) | PC→모바일, 모바일→PC, 비로그인 시청, 오디오 믹싱, 권한 거부, 비정상 단절, 재연결, 정상 종료, 시청자 쪽 INTERRUPTED 대기·카운트다운·LIVE 복귀 시 자동 재생 복구·ENDED 시 재연결 중단 통합 E2E(기준은 ST-FE-04·05, [FE-T100](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준)·[FE-T101](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준)), 외부망 실기기 검증(외부망 송출·시청 실측과 TURN 재검토 포함, [ST-D005](decisions.md#1-확정-결정). 일반 PR CI와 분리, 필요 시 실행), FE CI 통과. 실행 환경은 ST-W18, iOS Safari 실기기 검증은 필수에서 제외하고 미검증으로 적는다([ST-D054](decisions.md#1-확정-결정)). 외부망 실측 선결 조건 MB-U06은 해소([ST-D055](decisions.md#1-확정-결정) 후속). Issue 구성·외부망 실측 순서는 [ST-D057](decisions.md#1-확정-결정), 실미디어 E2E는 [FE-D138](../frontend/streaming/decisions.md#1-확정-결정) | #144 | 진행 중(병합: PR #147. 남은 조건: [FE-W22](../frontend/streaming/PROGRESS.md#1-작업-상태)의 미검증 2건, 아래 2장) |
 
+Recording 계획에 있지만 Streaming FE가 소유하는 작업은 RC-FE-01(H264 우선 송출)이다. 계획은 [recording PROGRESS](../recording/PROGRESS.md) "Frontend" 표, 결정은 [FE-D235](../frontend/streaming/decisions.md#1-확정-결정)다. 녹화 Hook과 MediaMTX 녹화 설정은 RC-BE-03이 맡고 기존 송출 설정과 맞춘다([RC-D015](../recording/decisions.md#1-확정-결정)).
+
 ## 2. 차단 요소
 
 - ST-W18: 병합(PR #137)됐지만 외부망 HTTPS 접근·원복 ST-T057의 판정이 남았다(#134 열림). ST-FE-07 외부망 창의 기록은 [FE streaming regression-log](../frontend/streaming/regression-log.md)에 있다. 판정 전에는 완료로 바꾸지 않는다([RF-D013](../refactoring/decisions.md#1-확정-결정)).
