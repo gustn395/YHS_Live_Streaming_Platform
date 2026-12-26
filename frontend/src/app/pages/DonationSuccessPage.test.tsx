@@ -6,6 +6,7 @@ import { createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemberAuthAdapter } from '../../features/auth/memberAuthAdapter';
 import { AUTH_CHANNEL_NAME } from '../../features/auth/authChannel';
+import { DONATION_CHANNEL_NAME } from '../../features/donation/donationSignal';
 import { DONATION_TEXT as T } from '../../features/donation/donationText';
 import { ORDER_MARKS_KEY } from '../../features/donation/orderMarkStore';
 import { orderMarkState } from '../../features/donation/paymentReturn';
@@ -146,6 +147,67 @@ const expectNoSecret = (app: App) => {
   expect(places).not.toContain(SECRET);
   expect(document.body.innerHTML).not.toContain(SECRET);
 };
+
+describe('방송 화면에 보내는 완료 신호 (FE-D227)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const openWindow = () => {
+    const tabs = createFakeBroadcastChannelClass();
+    vi.stubGlobal('BroadcastChannel', tabs.Channel);
+    const names: string[] = [];
+    const post = tabs.Channel.prototype.postMessage;
+    vi.spyOn(tabs.Channel.prototype, 'postMessage').mockImplementation(function (this: BroadcastChannel, data: unknown) {
+      names.push(this.name);
+      post.call(this, data);
+    });
+    return { tabs, names };
+  };
+
+  it('완료면 방송 ID만 한 번 보낸다', async () => {
+    const { tabs, names } = openWindow();
+    open();
+    expect(await screen.findByText(T.completed)).toBeInTheDocument();
+    expect(tabs.posted).toEqual([{ broadcastId: 5 }]);
+    expect(names).toEqual([DONATION_CHANNEL_NAME]);
+    expect(tabs.openCount()).toBe(0);
+  });
+
+  it('처리 중이면 보내지 않는다', async () => {
+    const { tabs } = openWindow();
+    respondConfirm = confirmedAs('APPROVING', 202);
+    open();
+    expect(await screen.findByText(T.processing)).toBeInTheDocument();
+    expect(tabs.posted).toEqual([]);
+  });
+
+  const broken = (step: 'constructor' | 'postMessage' | 'close') =>
+    class {
+      constructor() {
+        if (step === 'constructor') throw new Error('SecurityError');
+      }
+      postMessage() {
+        if (step === 'postMessage') throw new Error('InvalidStateError');
+      }
+      close() {
+        if (step === 'close') throw new Error('InvalidStateError');
+      }
+    };
+  it.each([
+    ['채널이 없어도', undefined],
+    ['채널을 만들지 못해도', broken('constructor')],
+    ['보내기에 실패해도', broken('postMessage')],
+    ['닫기에 실패해도', broken('close')],
+  ])('%s 완료 화면은 그대로이고 승인·조회를 더 하지 않는다', async (_name, Channel) => {
+    vi.stubGlobal('BroadcastChannel', Channel);
+    open();
+    expect(await screen.findByText(T.completed)).toBeInTheDocument();
+    expect(screen.getByText(T.orderSummary(5000))).toBeInTheDocument();
+    expect(screen.getByText(T.closeWindow)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    noButtons();
+    expect(count(CONFIRM)).toBe(1);
+    expect(count(GET)).toBe(0);
+  });
+});
 
 describe('승인', () => {
   it('한 번 승인하고 완료면 금액·메시지와 창을 닫아도 된다는 안내를 보인다. paymentKey는 어디에도 남지 않는다', async () => {
