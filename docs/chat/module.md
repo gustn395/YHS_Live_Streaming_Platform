@@ -36,7 +36,7 @@
 
 | 필요 | 담당 | 시점 | 상태 |
 | --- | --- | --- | --- |
-| `DonationCompletedEvent` 공개 계약 | Donation | CH-BE-12 착수 전 | donation DN-W06(Issue #253)이 만듦, main 병합 대기([PROGRESS.md](PROGRESS.md) 2장). Donation이 `donation.app.api`에 정의하고 Chat이 구현하는 소비 포트다([DN-D013](../donation/decisions.md#1-확정-결정), 호출 계약 [DN-D043](../donation/decisions.md#1-확정-결정)) |
+| `DonationCompletedEvent` 공개 계약 | Donation | CH-BE-12 착수 전 | 반영(donation DN-W06 #253, PR #255). Donation이 `donation.app.api`에 정의하고 Chat이 구현하는 소비 포트다([DN-D013](../donation/decisions.md#1-확정-결정), 호출 계약 [DN-D043](../donation/decisions.md#1-확정-결정)) |
 | 실기기 Caddy 허용 목록에 WebSocket 경로 라우팅 추가(기존 접속 경로, Chat 전용 인프라 없음) | 변경은 Chat(CH-BE-03), 설정 파일은 Streaming 인프라(`infrastructure/caddy/Caddyfile.device`, streaming Issue #134 작업이 PR #137로 main 병합) | CH-BE-03 | 반영(#149, PR #152): `/ws/chat` 하나만 Spring으로, smoke에 Upgrade·CONNECT 검사([CH-D019](decisions.md#1-확정-결정)) |
 | global 인증 결과 details에 검증된 토큰 만료 시각 추가(`AuthenticatedMember` 불변) | 결정은 공통([G-D023](../policy.md#3-공통-결정-이력)), 변경은 Chat(CH-BE-03), 파일은 global 인증 필터 | CH-BE-03 | 반영(#149, PR #152): `AccessTokenExpiry` |
 | 클라이언트 IP 판정 공개 계약 | 결정·변경은 Chat(CH-BE-13), 파일은 `member.app.api`([MB-D053](../member/decisions.md#1-확정-결정)) | CH-BE-13 | 반영(#180): `ClientIpApi` |
@@ -54,6 +54,8 @@
 | DELETE | `/api/v1/broadcasts/{id}/chats/{messageId}` | 작성자·방송 소유자, Access 쿠키 + CSRF | 확정(CH-BE-07): 성공 204(본문 없음). 반복·동시 삭제 [CH-D034](decisions.md#1-확정-결정), 판정 순서·404·403 [CH-D035](decisions.md#1-확정-결정), 유형 범위 [CH-D036](decisions.md#1-확정-결정), 삭제 알림 [CH-D037](decisions.md#1-확정-결정)·[CH-D038](decisions.md#1-확정-결정), 삭제자 미기록 [CH-D039](decisions.md#1-확정-결정) |
 | GET | `/api/v1/broadcasts/{id}/chats/connections` | 공개 | 확정(CH-BE-09, 원안에 없는 추가 경로): 집계 단위 [CH-D044](decisions.md#1-확정-결정), 응답·상태별 값·방송 삭제 [CH-D047](decisions.md#1-확정-결정), 집계 불가 [CH-D048](decisions.md#1-확정-결정) |
 
+기록 조회 항목의 후원 필드는 [CH-D072](decisions.md#1-확정-결정), 후원자 회원 ID 비공개는 [CH-D077](decisions.md#1-확정-결정), 후원 메시지의 삭제 권한은 [CH-D076](decisions.md#1-확정-결정)(CH-BE-12)이다.
+
 ### 1.5 WebSocket/STOMP
 
 계약 원본은 [stomp-protocol.md](stomp-protocol.md)다. 연결 인증·출처 검증은 [CH-D015](decisions.md#1-확정-결정), 연결 중 재검증·오류 구분은 [CH-D016](decisions.md#1-확정-결정), Destination 인가는 [CH-D017](decisions.md#1-확정-결정), Topic 형식은 [CH-D018](decisions.md#1-확정-결정), 경로·검증은 [CH-D019](decisions.md#1-확정-결정)다. CH-BE-03은 인가 계층까지이고 SEND 처리기·저장·전파는 CH-BE-04다. CH-BE-04의 상태 판정은 [CH-D020](decisions.md#1-확정-결정), 저장 잠금 대기 한도는 [CH-D021](decisions.md#1-확정-결정), 개인 오류는 [CH-D022](decisions.md#1-확정-결정), 전송 요청 처리는 [CH-D023](decisions.md#1-확정-결정), 커밋 뒤 전파 실패는 [CH-D024](decisions.md#1-확정-결정)이고 처리 순서는 [stomp-protocol.md](stomp-protocol.md) 3.2절이다. CH-BE-05의 전송 제한 방식·설정은 [CH-D025](decisions.md#1-확정-결정), 검사 위치·차감은 [CH-D026](decisions.md#1-확정-결정), 초과·확인 불가 응답은 [CH-D027](decisions.md#1-확정-결정)이다. CH-BE-06의 방송 상태 알림 형식은 [CH-D028](decisions.md#1-확정-결정), 값과 순서는 [CH-D029](decisions.md#1-확정-결정), 삭제 알림은 [CH-D030](decisions.md#1-확정-결정), 삭제된 방송의 메시지는 [CH-D031](decisions.md#1-확정-결정), 유실과 실패 격리는 [CH-D032](decisions.md#1-확정-결정)다. CH-BE-08의 구독 등록 확인(RECEIPT)은 [CH-D041](decisions.md#1-확정-결정), 클라이언트의 복구·삭제 보정 계약은 [CH-D042](decisions.md#1-확정-결정), 복구 범위와 한계는 [CH-D043](decisions.md#1-확정-결정)이다. CH-BE-09의 접속 기록과 만료는 [CH-D045](decisions.md#1-확정-결정), 갱신 실행과 서버 heartbeat는 [CH-D046](decisions.md#1-확정-결정), 장애 격리는 [CH-D048](decisions.md#1-확정-결정)이다. 구성 요소 배치는 2장 As-Is "WebSocket 연결·인증·인가"·"방송 상태 알림"에 있다.
@@ -64,21 +66,46 @@
 - CONNECT CSRF는 Spring Security 메시징 기본 XOR 인터셉터 대신 원값 비교 인터셉터로 검증한다. 바꿀 때 SecurityContext 전달·인가 인터셉터의 등록과 실행 순서를 유지하고, 정상 CONNECT와 CSRF 검증을 거치지 않은 SEND·SUBSCRIBE가 통과하지 않음을 검증한다. 기존 HTTP CSRF 구성([G-D014](../policy.md#3-공통-결정-이력))은 바꾸지 않는다.
 - ERROR 프레임 code는 global 오류 코드를 같은 의미로 재사용하고, 예상하지 못한 내부 예외는 `COMMON_INTERNAL_ERROR`로 처리한다. 예외 메시지·Stack Trace·인증 정보는 프레임에 넣지 않는다([stomp-protocol.md](stomp-protocol.md) 4장).
 
+### 1.6 후원 알림 (CH-BE-12)
+
+Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. 호출·재시도·기한은 Donation이 맡는다([DN-D043](../donation/decisions.md#1-확정-결정)~[DN-D045](../donation/decisions.md#1-확정-결정)).
+
+| 항목 | 설계 | 근거 |
+| --- | --- | --- |
+| 데이터 | `chat_messages`에 후원 ID·금액 컬럼, 유형별 CHECK | [CH-D071](decisions.md#1-확정-결정) |
+| 응답·전파 | 기록 조회와 `CHAT_MESSAGE`가 같은 필드를 쓴다. 후원자의 회원 ID는 null로 보낸다 | [CH-D072](decisions.md#1-확정-결정), [CH-D077](decisions.md#1-확정-결정) |
+| 방송 상태 | 삭제되지 않은 방송이면 저장 | [CH-D073](decisions.md#1-확정-결정) |
+| 처리 순서·멱등·만료 | 잠금 → 후원 ID 조회 → 시각 읽기 → 만료 판정 → 방송 확인 → 저장 → 커밋 뒤 전파 | [CH-D074](decisions.md#1-확정-결정) |
+| 실패 | 예외로 알리고 재시도는 Outbox에 맡긴다 | [CH-D075](decisions.md#1-확정-결정) |
+
+**배포 순서와 롤백 제약(④ 승인 조건)**
+
+- 순서: **새 Frontend를 먼저(또는 함께) 배포하고 그다음 Backend를 배포한다.** 새 Frontend는 `donationAmount`가 없는 이전 Backend의 TEXT 응답도 null로 읽는다.
+  이전 Frontend는 DONATION을 형식 오류로 보므로, Backend를 먼저 배포하면 후원 메시지가 섞인 기록 페이지 전체가 조회 실패로 보인다(실시간 메시지는 그 한 건만 버린다). 배포 전에 열어 둔 화면도 새로고침할 때까지 같다.
+- 마이그레이션 적용 순서: 번호가 낮은 파일이 나중에 들어오면 이미 높은 번호를 적용한 DB에서 Flyway 검증이 실패해 기동하지 못한다(`out-of-order`를 켜지 않음). 먼저 병합된 #256이 `V20261227_1`이므로
+  이 작업은 `V20261227_2`다. 병합 전에 main에 더 큰 번호가 들어오면 이 파일의 번호를 그보다 크게 바꾼다. 이미 병합된 파일은 바꾸지 않는다.
+- 마이그레이션은 컬럼 추가와 제약 교체라서 이전 Backend의 TEXT 저장과 충돌하지 않는다.
+- 롤백: DONATION 행이 하나라도 저장된 뒤에 이전 Backend로 돌아가면, 이전 코드가 이 유형을 읽지 못해 그 행이 든 기록 조회와 그 메시지의 삭제가 서버 오류가 된다. 되돌리기보다 고친 버전을 다시 배포한다.
+  꼭 되돌려야 하면 DONATION 행의 처리를 먼저 정해야 한다. 자동 롤백 기능과 되돌리는 마이그레이션은 만들지 않았다.
+- 이전 Backend에는 소비자가 없어 그동안의 후원 이벤트는 보류된다([DN-D042](../donation/decisions.md#1-확정-결정)). 24시간 기한이 지난 이벤트는 다시 배포해도 전달되지 않는다([DN-D044](../donation/decisions.md#1-확정-결정)).
+- 이전 버전을 실제로 띄워 확인한 것은 아니다(코드로 판단). 화면이 이전 응답을 읽는 것은 FE-T127 테스트로 확인했다.
+
 ## 2. As-Is
 
-2026-12-16 CH-W14(CH-BE-13, Issue #180) 코드 기준. 기록 조회 REST(이전·이후 방향), 채팅 Topic 구독 등록 확인, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
+2026-12-25 CH-W13(CH-BE-12, Issue #257) 코드 기준. 후원 확정 이벤트 소비(DONATION 메시지), 기록 조회 REST(이전·이후 방향), 채팅 Topic 구독 등록 확인, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
 오류), 회원 단위 전송 제한(Redis), 방송 이벤트 소비와 상태·삭제 알림, 메시지 논리 삭제와 삭제 알림, 채팅 접속자 수 집계·조회(Redis), 만료 메시지 물리 삭제, 연결당 구독·IP별 연결 제한, outbound 과부하 보호가 있다.
 
-- 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`(공개 계약만), springdoc,
+- 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`·`:modules:donation`(공개 계약만), springdoc,
   `spring-boot-starter-websocket`·`spring-security-messaging`(CH-BE-03), `spring-boot-starter-data-redis`(전송 제한 CH-BE-05, member와 같은 Redis 연결), 테스트용 data-jpa-test·Testcontainers PostgreSQL·Flyway(streaming과 같은 묶음).
 - domain: `MessageContent`(본문 입력 규칙의 유일한 구현, [CH-D006](decisions.md#1-확정-결정). 생성자 직접 호출도 같은 검사),
   `InvalidMessageContentException`(사유 CONTROL_CHARACTER·MALFORMED_SURROGATE·BLANK·TOO_LONG·NOT_NORMALIZED, 오류 코드 연결은
-  CH-BE-04), `MessageType`(TEXT), `RetryMatch`(SAME·CONFLICT), `ChatMessage` Entity(`text(...)` 생성, `matchRetry`([CH-D007](decisions.md#1-확정-결정)),
-  `visibleContent()`는 논리 삭제면 빈 값, `canBeDeletedBy`는 유형별 삭제 권한 판정). 생성 시각은 호출자가 `Instant`로 넘기고 마이크로초로 자른다(Entity는
+  CH-BE-04), `MessageType`(TEXT·DONATION), `RetryMatch`(SAME·CONFLICT), `ChatMessage` Entity(`text(...)`·`donation(...)` 생성, `matchRetry`([CH-D007](decisions.md#1-확정-결정)),
+  `visibleContent()`는 논리 삭제이거나 본문 없는 후원이면 빈 값, `canBeDeletedBy`는 유형별 삭제 권한 판정). 생성 시각은 호출자가 `Instant`로 넘기고 마이크로초로 자른다(Entity는
   Clock에 의존하지 않는다). `BaseTimeEntity`를 쓰지 않아 `updated_at`이 없다.
-- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findById`·`markDeleted`·`findHistory`·`findHistoryAfter`·`deleteExpired`). 모듈 안에서만 쓰며 공개 API가 아니다.
+- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findByDonationId`·`findById`·`markDeleted`·`findHistory`·`findHistoryAfter`·`deleteExpired`). 모듈 안에서만 쓰며 공개 API가 아니다.
   `ChatHistoryService`(기록 조회, 아래 "기록 조회"), `ChatHistoryPage`·`ChatHistoryItem`(생성은 `ChatHistoryItem.of(메시지, 닉네임)` 하나로 기록 조회·전파가 같은 필드를 쓴다), `ChatErrorCode`(BROADCAST_NOT_FOUND·MESSAGE_NOT_FOUND·
   BROADCAST_NOT_LIVE·MESSAGE_ID_CONFLICT·SEND_BUSY, 뒤의 셋은 STOMP 개인 오류 code로만 쓴다),
+  후원 메시지(아래 "후원 메시지": `ChatDonationService`·`InvalidDonationEventException`), 커밋 뒤 전파 `ChatMessagePropagator`(전송과 후원이 함께 쓴다),
   메시지 전송(아래 "메시지 전송": `ChatSendService`·`ChatSendCommand`·`ChatSendResult`·`ChatSendRejectedException`, 발행 포트
   `ChatMessagePublisher`, 저장소 포트 예외 `ChatMessageLockTimeoutException`·`ChatMessageIdConflictException`, `ChatMessageProperties`),
   전송 제한(아래 "전송 제한": 포트 `ChatSendRateLimiter`·`ChatSendRateLimitUnavailableException`, `ChatRateLimitProperties`), outbound 과부하 보호(아래 "outbound 과부하 보호": 포트 `ChatDeliveryBacklog`, `ChatSendOverloadPolicy`·`ChatOutboundProperties`), 방송 상태 알림(아래 "방송 상태 알림": 포트 `ChatBroadcastNoticePublisher`), 메시지 삭제(아래 "메시지 삭제": `ChatDeleteService`, 포트 `ChatDeletionPublisher`), 접속자 수(아래 "접속 상태·접속자 수"),
@@ -90,13 +117,13 @@
 - out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`, Topic 발행 `StompChatMessagePublisher`·`StompChatBroadcastNoticePublisher`·`StompChatDeletionPublisher`(봉투 `ChatTopicEvent`), 전송 제한 `RedisChatSendRateLimiter`(Lua `resources/redis/chat/send_rate_limit.lua`), outbound 대기 작업 수 `OutboundChannelBacklog`. 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
   방향별 JPQL 메서드 3개(`findLatestVisible`·`findVisibleBefore`, 오름차순 `findVisibleAfter`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
 - 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`·
-  `ChatSendServiceTest`·`ChatDeleteServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`·`ChatOutboundPropertiesTest`·`ChatSendOverloadPolicyTest`·`ChatPresencePropertiesTest`·`ChatPresenceTrackerTest`·`ChatPresenceSynchronizerTest`·`ChatPresenceServiceTest`·`ChatRetentionCleanupPropertiesTest`·`ChatRetentionCleanupServiceTest`), in 단위(`ChatRetentionCleanupRunnerTest`·`ChatBroadcastEventListenerTest`·`ChatPresenceBroadcastListenerTest`·`ChatPresenceRefreshSchedulerTest`), out 단위(`RedisChatSendRateLimiterTest`·`OutboundChannelBacklogTest`), Redis(`RedisChatSendRateLimitScriptTest`·`RedisChatPresenceStoreTest`),
+  `ChatSendServiceTest`·`ChatDonationServiceTest`·`ChatDeleteServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`·`ChatOutboundPropertiesTest`·`ChatSendOverloadPolicyTest`·`ChatPresencePropertiesTest`·`ChatPresenceTrackerTest`·`ChatPresenceSynchronizerTest`·`ChatPresenceServiceTest`·`ChatRetentionCleanupPropertiesTest`·`ChatRetentionCleanupServiceTest`), in 단위(`ChatRetentionCleanupRunnerTest`·`ChatBroadcastEventListenerTest`·`ChatPresenceBroadcastListenerTest`·`ChatPresenceRefreshSchedulerTest`), out 단위(`RedisChatSendRateLimiterTest`·`OutboundChannelBacklogTest`), Redis(`RedisChatSendRateLimitScriptTest`·`RedisChatPresenceStoreTest`),
   PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`·
-  `ChatMessageSendFailureIntegrationTest`·`ChatMessageConcurrentConflictIntegrationTest`·`ChatRetentionCleanupPersistenceTest`·`ChatMessageExpiryPlanTest`),
+  `ChatMessageSendFailureIntegrationTest`·`ChatMessageConcurrentConflictIntegrationTest`·`ChatRetentionCleanupPersistenceTest`·`ChatMessageExpiryPlanTest`·`ChatDonationPersistenceTest`),
   app 통합(`chat.ChatRetentionCleanupIntegrationTest`·`chat.ChatRetentionCleanupIsolationIntegrationTest`·`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
   `ChatOriginHandshakeInterceptorTest`·`ChatMessageAuthorizationManagerTest`·`ChatSendAuthenticationCheckTest`·`ChatStompErrorHandlerTest`·`ChatSubscriptionReceiptInterceptorTest`·`ChatPresenceInterceptorTest`·`ChatPresenceSessionListenerTest`·`ChatConnectionLimiterTest`·`ChatConnectionLimitInterceptorTest`·`ChatConnectionSlotHandlerTest`·`ChatLimitWarningsTest`), 실제 Tomcat(`ChatConnectionSlotServerTest`),
   app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatOutboundOverloadIntegrationTest`·`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`·
-  `chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`·`chat.ChatSendRateLimitIntegrationTest`·`chat.ChatBroadcastEventIntegrationTest`·`chat.ChatMessageDeleteIntegrationTest`·`chat.ChatReconnectRecoveryIntegrationTest`·`chat.ChatPresenceIntegrationTest`·`chat.ChatPresenceOutageIntegrationTest`·`chat.ChatConnectionLimitIntegrationTest`·`chat.ChatConnectionLimitUntrustedProxyIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
+  `chat.ChatDonationIntegrationTest`·`chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`·`chat.ChatSendRateLimitIntegrationTest`·`chat.ChatBroadcastEventIntegrationTest`·`chat.ChatMessageDeleteIntegrationTest`·`chat.ChatReconnectRecoveryIntegrationTest`·`chat.ChatPresenceIntegrationTest`·`chat.ChatPresenceOutageIntegrationTest`·`chat.ChatConnectionLimitIntegrationTest`·`chat.ChatConnectionLimitUntrustedProxyIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
 
 **WebSocket 연결·인증·인가([CH-D015](decisions.md#1-확정-결정)~[CH-D017](decisions.md#1-확정-결정), CH-BE-03 ④ 설계 세부)**
 
@@ -216,7 +243,7 @@
 - `ChatSendService`(DQ3): 이미 트랜잭션 안에서 부르면 `IllegalTransactionStateException`. 본문을 먼저 `MessageContent.of`로 정규화·검증(위반은
   `COMMON_INVALID_INPUT`, 저장소·전송 제한을 부르지 않음)하고, 서버 과부하 판정(아래 "outbound 과부하 보호")과 전송 제한(아래)을 통과한 뒤 `TransactionTemplate`으로 잠금 → 멱등 조회(같으면 조용한 성공 `DUPLICATE`, 다르면
   `CHAT_MESSAGE_ID_CONFLICT`) → `findStatus`(없음·삭제 `BROADCAST_NOT_FOUND`, LIVE 아님 `CHAT_BROADCAST_NOT_LIVE`) → `append`(`clock.instant()`).
-  잠금 초과·멱등 키 제약 위반은 롤백 뒤 `CHAT_SEND_BUSY`(WARN, broadcastId만)·`CHAT_MESSAGE_ID_CONFLICT`. 커밋 뒤 닉네임을 `MemberQueryApi.findById`로
+  잠금 초과·멱등 키 제약 위반은 롤백 뒤 `CHAT_SEND_BUSY`(WARN, broadcastId만)·`CHAT_MESSAGE_ID_CONFLICT`. 커밋 뒤 `ChatMessagePropagator`가 닉네임을 `MemberQueryApi.findById`로
   찾아 `ChatMessagePublisher`로 보낸다. 닉네임 없음·발행 실패는 `SENT`로 끝내고 WARN 1건(broadcastId·messageId만, 예외 미첨부)을 남긴다.
 - `StompChatMessagePublisher`: `/topic/chat/{broadcastId}`에 `{type: "CHAT_MESSAGE", data: ChatHistoryItem}`(기록 조회 항목과 같은 필드,
   createdAt ISO-8601 UTC 마이크로초).
@@ -259,6 +286,15 @@
 - 시각: 요청마다 `clock.instant()`를 한 번 읽어 만료 기준과 `deleted_at`(마이크로초로 자름)에 함께 쓴다.
 - 권한: 유형별 `switch`에 `default`가 없어, 유형을 더하면 삭제 규칙을 정할 때까지 컴파일되지 않는다([CH-D036](decisions.md#1-확정-결정)).
 - 알림: `StompChatDeletionPublisher`가 `/topic/chat/{broadcastId}`에 `MESSAGE_DELETED`를 보낸다. 실패하면 broadcastId·messageId만 WARN으로 남긴다.
+
+**후원 메시지([CH-D071](decisions.md#1-확정-결정)~[CH-D078](decisions.md#1-확정-결정), CH-BE-12)**
+
+- `ChatDonationService`가 donation의 `DonationCompletedConsumer`를 구현한다. 부르는 쪽은 donation의 Outbox 전달기뿐이다.
+- 트랜잭션은 `TransactionTemplate`으로 직접 시작하고, 커밋이 끝난 뒤에만 결과를 돌려준다. 이미 트랜잭션 안이면 `IllegalTransactionStateException`으로 거부한다.
+  저장 잠금은 일반 전송과 같은 방송별 잠금이라 같은 방송의 메시지 저장과 차례로 처리된다. 전파는 커밋 뒤 트랜잭션 밖에서 한다.
+- 계약 위반은 저장소를 부르기 전에 `InvalidDonationEventException`으로 던진다. 사유: `DONATION_ID_NOT_POSITIVE`·`DONOR_ID_NOT_POSITIVE`·`AMOUNT_NOT_POSITIVE`·`OCCURRED_AT_MISSING`·`CONTENT_<본문 규칙 사유>`.
+- 로그: 계약 위반 ERROR, 거부 WARN(`EXPIRED`·`BROADCAST_NOT_FOUND`), 저장·커밋 실패 WARN(예외 클래스 이름만, 같은 예외를 그대로 다시 던진다), 전파 실패 WARN. 본문·예외 메시지·회원 ID·금액은 남기지 않는다. 계약 위반과 저장 실패는 재전달 때마다 다시 남는다(간격은 Outbox 백오프).
+- 응답: `ChatHistoryItem`·`ChatMessageResponse`에 `donationAmount`가 있고 후원 ID는 내보내지 않는다. DONATION의 `senderId`는 `ChatHistoryItem.of`가 null로 만든다. REST와 STOMP가 모두 이 경로를 쓰며, 닉네임 조회와 삭제 권한은 저장된 작성자를 쓴다([CH-D077](decisions.md#1-확정-결정)). 기록 조회 쿼리는 바뀌지 않았다.
 
 **기록 조회([CH-D011](decisions.md#1-확정-결정)~[CH-D014](decisions.md#1-확정-결정), CH-BE-02 ④ 설계 세부)**
 
@@ -408,31 +444,35 @@
 
 - global: JPA 공통 설정, Clock, 오류 응답(`ErrorCode`·`CommonErrorCode`·`BusinessException`, 변환은 global 처리기가 한다), 공개 경로(`PublicEndpointContributor`),
   인증(`AuthenticatedMember`·`AccessTokenExpiry`·`LoginSessionVerifier`·`LoginSessionStatus`·`LoginSessionStoreUnavailableException`, CH-W04).
-- broadcast: `BroadcastQueryApi.findStatus`(기록 조회의 상태 판정 CH-W03, 구독 대상 확인 CH-W04, 전송의 상태 판정 CH-W05, 삭제의 방송 존재·소유자 확인 CH-W08, 접속자 수 조회·갱신의 존재 확인 CH-W10), 이벤트 `BroadcastStartedEvent`·`InterruptedEvent`·`ResumedEvent`·`EndedEvent`·`DeletedEvent`와 상태 값 `BroadcastState`(상태 알림 CH-W07, `DeletedEvent`는 접속 집계 중단 CH-W10에도).
-- member: `MemberQueryApi.findAllByIds`(기록 조회의 닉네임, CH-W03), `ClientIpApi.rateLimitSubject`(IP별 연결 제한의 단위, CH-W14).
+- broadcast: `BroadcastQueryApi.findStatus`(기록 조회의 상태 판정 CH-W03, 후원 메시지의 방송 존재 확인 CH-W13, 구독 대상 확인 CH-W04, 전송의 상태 판정 CH-W05, 삭제의 방송 존재·소유자 확인 CH-W08, 접속자 수 조회·갱신의 존재 확인 CH-W10), 이벤트 `BroadcastStartedEvent`·`InterruptedEvent`·`ResumedEvent`·`EndedEvent`·`DeletedEvent`와 상태 값 `BroadcastState`(상태 알림 CH-W07, `DeletedEvent`는 접속 집계 중단 CH-W10에도).
+- member: `MemberQueryApi.findAllByIds`(기록 조회의 닉네임, CH-W03)·`findById`(전파의 닉네임), `ClientIpApi.rateLimitSubject`(IP별 연결 제한의 단위, CH-W14).
+- donation: 소비 포트 `DonationCompletedConsumer`(구현)·`DonationCompletedEvent`·`DonationDeliveryResult`(CH-W13). donation은 chat을 의존하지 않는다.
 - Redis: 전송 제한 키 `chat:send-rate:{memberId}`(CH-W06), 접속 기록 키 `chat:presence:{broadcastId}`(CH-W10). 연결 설정(`spring.data.redis.*`)은 member와 함께 쓰고 chat 전용 설정은 없다.
 - 경계는 app `ModuleBoundaryTest`가 검사한다(app.api 밖 참조 금지).
 
 ## 5. 데이터 모델
 
 원안은 [source-plan.md](source-plan.md) 3장(`chat_messages`, Redis 키 3종)이다. 확정 규칙은 [CH-D006](decisions.md#1-확정-결정)~[CH-D010](decisions.md#1-확정-결정)(CH-BE-01)이고,
-후원 전용 컬럼과 TEXT 외 유형은 그 기능의 Issue가 Flyway로 추가한다([CH-D010](decisions.md#1-확정-결정)). 방송·회원·후원 ID는 다른 모듈 데이터를 가리키는 ID 참조다(원문 3장 참조 관계). 다른 모듈 Entity와 JPA 연관을 두지 않는 것은 모듈 경계 규칙([backend/README.md 5장](../../backend/README.md#5-모듈과-패키지-규칙))을 따른다.
+후원 유형과 컬럼은 [CH-D071](decisions.md#1-확정-결정)(CH-BE-12)이 더했다. 방송·회원·후원 ID는 다른 모듈 데이터를 가리키는 ID 참조다(원문 3장 참조 관계). 다른 모듈 Entity와 JPA 연관을 두지 않는 것은 모듈 경계 규칙([backend/README.md 5장](../../backend/README.md#5-모듈과-패키지-규칙))을 따른다.
 
 ### 5.1 확정 스키마
 
-원본은 [V20261213_1__chat_create_chat_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261213_1__chat_create_chat_messages.sql)이다.
+원본은 [V20261213_1__chat_create_chat_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261213_1__chat_create_chat_messages.sql)과 [V20261227_2__chat_add_donation_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261227_2__chat_add_donation_messages.sql)이다.
 
 | 컬럼 | 타입 | 제약 | 근거 |
 | --- | --- | --- | --- |
 | id | BIGINT | `GENERATED ALWAYS AS IDENTITY (CACHE 1)` PK, 직접 삽입 불가 | [CH-D008](decisions.md#1-확정-결정) |
 | broadcast_id | BIGINT | NOT NULL, FK 없음(ID 참조) | 원문 C-01 |
 | sender_id | BIGINT | NOT NULL, FK 없음(ID 참조) | [CH-D010](decisions.md#1-확정-결정) |
-| client_message_id | UUID | NOT NULL | [CH-D007](decisions.md#1-확정-결정)·[CH-D010](decisions.md#1-확정-결정) |
-| message_type | VARCHAR(20) | NOT NULL, CHECK `IN ('TEXT')` | [CH-D010](decisions.md#1-확정-결정) |
-| content | VARCHAR(300) | NOT NULL, CHECK `char_length(content) >= 1`. 나머지 입력 규칙은 Domain | [CH-D006](decisions.md#1-확정-결정) |
+| client_message_id | UUID | TEXT 필수, DONATION은 NULL | [CH-D007](decisions.md#1-확정-결정)·[CH-D071](decisions.md#1-확정-결정) |
+| message_type | VARCHAR(20) | NOT NULL, CHECK `IN ('TEXT', 'DONATION')` | [CH-D071](decisions.md#1-확정-결정) |
+| content | VARCHAR(300) | TEXT 필수, 메시지 없는 후원만 NULL, CHECK `char_length(content) >= 1`. 나머지 입력 규칙은 Domain | [CH-D006](decisions.md#1-확정-결정)·[CH-D071](decisions.md#1-확정-결정) |
+| donation_id | BIGINT | DONATION 필수(1 이상), TEXT는 NULL, FK 없음(ID 참조) | [CH-D071](decisions.md#1-확정-결정) |
+| donation_amount | BIGINT | DONATION 필수(1 이상), TEXT는 NULL | [CH-D071](decisions.md#1-확정-결정) |
 | created_at | TIMESTAMPTZ | NOT NULL | 원문 3장 |
 | deleted_at | TIMESTAMPTZ | NULL 가능(논리 삭제) | 원문 C-06 |
 
-- 제약·인덱스: `uk_chat_messages_sender_client_message` UNIQUE(sender_id, client_message_id), `ix_chat_messages_broadcast_id_id`(broadcast_id, id)
+- 유형별 필수 값은 `ck_chat_messages_text_values`·`ck_chat_messages_donation_values`가 강제한다.
+- 제약·인덱스: `uk_chat_messages_donation_id` UNIQUE(donation_id), `uk_chat_messages_sender_client_message` UNIQUE(sender_id, client_message_id), `ix_chat_messages_broadcast_id_id`(broadcast_id, id)
   (방송별 조회·커서), `ix_chat_messages_created_at`(created_at)(만료 삭제).
-- 없는 컬럼: 닉네임([CH-D009](decisions.md#1-확정-결정)), 후원 전용 컬럼·`updated_at`([CH-D010](decisions.md#1-확정-결정), ④ 설계 세부).
+- 없는 컬럼: 닉네임([CH-D009](decisions.md#1-확정-결정)), `updated_at`([CH-D010](decisions.md#1-확정-결정), ④ 설계 세부).

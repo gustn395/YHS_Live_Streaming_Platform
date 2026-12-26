@@ -251,7 +251,7 @@ class ChatHistoryServiceTest {
 
         ChatHistoryItem item = service().findHistory(BROADCAST, null, null).items().get(0);
 
-        assertThat(item).isEqualTo(new ChatHistoryItem(7L, BROADCAST, 1007L, "닉7", MessageType.TEXT, "본문7", CREATED));
+        assertThat(item).isEqualTo(new ChatHistoryItem(7L, BROADCAST, 1007L, "닉7", MessageType.TEXT, "본문7", null, CREATED));
     }
 
     // ---- 만료 기준 시각(CH-D013 (2), ④ 설계 세부)
@@ -364,6 +364,11 @@ class ChatHistoryServiceTest {
 
         @Override
         public Optional<ChatMessage> findBySenderAndClientMessageId(long senderId, UUID clientMessageId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<ChatMessage> findByDonationId(long donationId) {
             throw new UnsupportedOperationException();
         }
 

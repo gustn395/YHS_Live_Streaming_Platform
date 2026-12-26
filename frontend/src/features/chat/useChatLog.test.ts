@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chatMessage, createChatHarness, historyPage as page, recoveredPage } from '../../test/chatHarness';
+import { chatMessage, createChatHarness, donationMessage, historyPage as page, recoveredPage } from '../../test/chatHarness';
 import { FakeWebSocket } from '../../test/fakeStompSocket';
 import { RECOVERY_LIMIT_MS } from './chatRecovery';
 import { HISTORY_WAIT_MS, SPREAD_MS, useChatLog } from './useChatLog';
@@ -239,6 +239,35 @@ describe('누락 복구 (FE-D167)', () => {
     expect(hook.result.current.synced).toBe(true);
   });
 
+  // FE-T127
+  it('후원 메시지만 있는 복구 페이지를 지나 그 뒤의 TEXT까지 받는다', async () => {
+    const hook = await recovering();
+    await calls[1]!.resolve({ ...recoveredPage([10, 11, 12, 13], true) });
+    expect(calls[2]!.after).toBe(13);
+    await calls[2]!.resolve({ items: [donationMessage(14), donationMessage(15)], hasNext: true, nextCursor: 15 });
+    expect(calls[3]!.after).toBe(15);
+    await calls[3]!.resolve(recoveredPage([16]));
+    expect(ids(hook)).toEqual([10, 11, 12, 13, 16]);
+    expect(hook.result.current.synced).toBe(true);
+  });
+
+  it('첫 기록이 후원 메시지뿐이면 이전 기록을 이어서 받을 수 있고, 재연결하면 최신 기록부터 받는다', async () => {
+    const hook = await setup();
+    await connect();
+    await calls[0]!.resolve({ items: [donationMessage(21), donationMessage(20)], hasNext: true, nextCursor: 20 });
+    expect(ids(hook)).toEqual([]);
+    act(() => hook.result.current.loadOlder());
+    expect(calls[1]!.before).toBe(20);
+    await calls[1]!.resolve({ items: [donationMessage(19)], hasNext: true, nextCursor: 19 });
+    await chat.disconnect();
+    await advance(1_000);
+    await connect();
+    expect(calls[2]).toMatchObject({ after: undefined, before: undefined });
+    await calls[2]!.resolve({ items: [chatMessage(22), donationMessage(21)], hasNext: true, nextCursor: 21 });
+    expect(ids(hook)).toEqual([22]);
+    expect(hook.result.current.log.cursor).toBe(21);
+  });
+
   it('첫 연결의 최신 기록을 기다리는 동안에도 synced가 아니다', async () => {
     const hook = await setup();
     await connect();
@@ -463,7 +492,30 @@ describe('종료된 방송 (FE-D163)', () => {
     await advance(SPREAD_MS);
     await calls[1]!.resolve(page([60, 59, 58], true));
     expect(ids(hook)).toEqual(Array.from({ length: 51 }, (_, i) => 10 + i));
-    expect(hook.result.current.log.cursor).toBe(10);
+    // 실시간으로만 받은 구간은 빠짐없다고 볼 수 없으므로 이전 기록은 새 페이지부터 이어 받는다(FE-D224)
+    expect(hook.result.current.log.cursor).toBe(58);
+  });
+
+  it('기록을 끝까지 받은 화면에서 놓친 TEXT도 종료 뒤 이전 기록으로 받는다. 후원 메시지만 있는 페이지도 지나간다', async () => {
+    const hook = await setup();
+    await connect();
+    await calls[0]!.resolve(page([2, 1]));
+    expect(hook.result.current.log.cursor).toBeNull();
+    // 3(TEXT)과 4·5(DONATION)의 실시간 전달이 빠졌다
+    await live(6);
+    hook.rerender({ ended: true });
+    await advance(SPREAD_MS);
+    await calls[1]!.resolve(page([7, 6], true));
+    expect(ids(hook)).toEqual([1, 2, 6, 7]);
+    act(() => hook.result.current.loadOlder());
+    expect(calls[2]!.before).toBe(6);
+    await calls[2]!.resolve({ items: [donationMessage(5), donationMessage(4)], hasNext: true, nextCursor: 4 });
+    expect(ids(hook)).toEqual([1, 2, 6, 7]);
+    act(() => hook.result.current.loadOlder());
+    expect(calls[3]!.before).toBe(4);
+    await calls[3]!.resolve(page([3, 2, 1]));
+    expect(ids(hook)).toEqual([1, 2, 3, 6, 7]);
+    expect(hook.result.current.log.cursor).toBeNull();
   });
 
   it('복구하지 못한 연결이 ENDED가 되면 이어짐을 보장할 수 없으므로 먼저 받은 기록을 내린다', async () => {
@@ -480,6 +532,26 @@ describe('종료된 방송 (FE-D163)', () => {
     await calls[2]!.resolve(page([60, 59, 58], true));
     expect(ids(hook)).toEqual([58, 59, 60]);
     expect(hook.result.current.log.cursor).toBe(58);
+  });
+
+  it('복구를 마친 연결 뒤 다음 연결의 복구가 실패한 채 끝나도, 이전 연결이 받은 위치에 닿으면 기록을 두고 새 페이지부터 이어 받는다', async () => {
+    const hook = await setup();
+    await connect();
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    await calls[0]!.resolve(page([40, 39], true));
+    await live(50); // 41~49의 실시간 전달이 빠졌다
+    await chat.disconnect();
+    await advance(1_000);
+    await connect();
+    await calls[1]!.reject();
+    hook.rerender({ ended: true });
+    await advance(SPREAD_MS);
+    await calls[2]!.resolve(page(range(45, 52).reverse(), true));
+    expect(ids(hook)).toEqual([39, 40, ...range(45, 52)]);
+    act(() => hook.result.current.loadOlder());
+    expect(calls[3]!.before).toBe(45);
+    await calls[3]!.resolve(page(range(38, 44).reverse(), true));
+    expect(ids(hook)).toEqual(range(38, 52));
   });
 
   it('마지막 조회를 기다리는 동안 다시 시도를 눌러도 조회는 한 번이다', async () => {

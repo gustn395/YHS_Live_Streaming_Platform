@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
  * CH-T001(CH-D007·CH-D010): 일반 메시지 생성과 같은 clientMessageId 재전송 판정. 논리 삭제된 메시지의 판정·본문 미노출은 저장소
  * 테스트가 실제 DB 행으로 본다.
  *
- * <p>CH-T023(CH-D035 (4)): TEXT 메시지의 삭제 권한.
+ * <p>CH-T023(CH-D035 (4)): TEXT 메시지의 삭제 권한. CH-T055·CH-T056(CH-D071·CH-D076): 후원 메시지의 생성과 삭제 권한.
  */
 class ChatMessageTest {
 
@@ -73,6 +73,44 @@ class ChatMessageTest {
         assertThat(message().canBeDeletedBy(SENDER, owner)).isTrue();
         assertThat(message().canBeDeletedBy(owner, owner)).isTrue();
         assertThat(message().canBeDeletedBy(40L, owner)).isFalse();
+    }
+
+    @Test
+    void createsDonationMessageByDonorWithoutClientMessageId() {
+        ChatMessage message = ChatMessage.donation(BROADCAST, SENDER, 50L, 1000L, MessageContent.of("응원"), NOW);
+
+        assertThat(message.getMessageType()).isEqualTo(MessageType.DONATION);
+        assertThat(message.getBroadcastId()).isEqualTo(BROADCAST);
+        assertThat(message.getSenderId()).isEqualTo(SENDER);
+        assertThat(message.getClientMessageId()).isNull();
+        assertThat(message.getDonationId()).isEqualTo(50L);
+        assertThat(message.getDonationAmount()).isEqualTo(1000L);
+        assertThat(message.visibleContent()).contains("응원");
+        assertThat(message.getCreatedAt()).isEqualTo(Instant.parse("2026-12-13T09:00:00.123456Z"));
+    }
+
+    @Test
+    void donationMayHaveNoContent() {
+        ChatMessage message = ChatMessage.donation(BROADCAST, SENDER, 50L, 1000L, null, NOW);
+
+        assertThat(message.visibleContent()).isEmpty();
+        assertThat(message.isDeleted()).isFalse();
+    }
+
+    @Test
+    void textHasNoDonationValues() {
+        assertThat(message().getDonationId()).isNull();
+        assertThat(message().getDonationAmount()).isNull();
+    }
+
+    @Test
+    void onlyDonorAndBroadcastOwnerCanDeleteDonation() {
+        long owner = 30L;
+        ChatMessage donation = ChatMessage.donation(BROADCAST, SENDER, 50L, 1000L, null, NOW);
+
+        assertThat(donation.canBeDeletedBy(SENDER, owner)).isTrue();
+        assertThat(donation.canBeDeletedBy(owner, owner)).isTrue();
+        assertThat(donation.canBeDeletedBy(40L, owner)).isFalse();
     }
 
     @Test

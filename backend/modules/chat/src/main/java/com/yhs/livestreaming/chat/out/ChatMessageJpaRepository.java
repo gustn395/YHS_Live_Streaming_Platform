@@ -22,6 +22,8 @@ interface ChatMessageJpaRepository extends JpaRepository<ChatMessage, Long> {
 
     Optional<ChatMessage> findBySenderIdAndClientMessageId(Long senderId, UUID clientMessageId);
 
+    Optional<ChatMessage> findByDonationId(long donationId);
+
     /**
      * 이 트랜잭션에만 적용되는 잠금 대기 한도(CH-D021). {@code set_config(..., true)}는 {@code SET LOCAL}과 같아 커밋·롤백 때 원래 값으로
      * 돌아간다. 값은 {@code <정수>ms} 형식이다.

@@ -35,7 +35,7 @@
 
 | 필요 | 담당 | 시점 | 상태 |
 | --- | --- | --- | --- |
-| 후원 확정 소비 포트 구현(후원 메시지 저장, 결과 반환) | Chat(CH-BE-12) | DN-BE-05 병합 뒤 | 대기([DN-D013](decisions.md#1-확정-결정), Chat 세부는 [CH-U14](../chat/decisions.md#2-미결)) |
+| 후원 확정 소비 포트 구현(후원 메시지 저장, 결과 반환) | Chat(CH-BE-12) | DN-BE-05 병합 뒤 | 진행 중(Issue #257, [DN-D013](decisions.md#1-확정-결정), Chat 세부는 [CH-D071~CH-D078](../chat/decisions.md#1-확정-결정)) |
 | 후원 메시지 화면 | Chat(CH-FE-06) | CH-BE-12 뒤 | 대기 |
 | 방송 상세 화면의 후원 영역 | Donation(DN-FE-03), 화면 파일은 frontend | DN-FE-03 | 대기([BC-D013](../broadcast/decisions.md#1-확정-결정)) |
 
@@ -83,7 +83,7 @@
 
 ## 2. As-Is
 
-2026-12-25 코드 기준(DN-W02 #240, DN-W03 #242, DN-W04 #245, DN-W05 #249, DN-W06 #253, DN-W07 #254, DN-W08 #256). 후원 주문의 생성·조회·결제 포기와 Toss 승인·후원 확정·Outbox 저장, 결제 대사, Outbox 전달기, 공개 후원 목록·합계, Toss Webhook 수신과 조회 예약이 있다. 소비 포트 구현체(Chat, CH-BE-12)가 아직 없어 앱에서는 전달이 보류된다([DN-D042](decisions.md#1-확정-결정)).
+2026-12-25 코드 기준(DN-W02 #240, DN-W03 #242, DN-W04 #245, DN-W05 #249, DN-W06 #253, DN-W07 #254, DN-W08 #256). 후원 주문의 생성·조회·결제 포기와 Toss 승인·후원 확정·Outbox 저장, 결제 대사, Outbox 전달기, 공개 후원 목록·합계, Toss Webhook 수신과 조회 예약이 있다. 소비 포트는 Chat의 `ChatDonationService`가 구현한다(CH-BE-12 #257).
 
 - 빌드: [modules/donation/build.gradle.kts](../../backend/modules/donation/build.gradle.kts) — global·broadcast·member 의존, Swagger 어노테이션(springdoc), Redis, 영속성·Redis 테스트 의존.
 - `domain`: `DonationMessage`(메시지 규칙, [DN-D021](decisions.md#1-확정-결정)), `InvalidDonationMessageException`(거부 사유), `DonationAmount`(허용 금액), `DonationOrderStatus`(8개), `DonationOrder`(Entity, setter 없음. `paymentKey`·거절 코드는 읽기만 하고 저장소의 조건부 UPDATE로만 쓴다),
@@ -124,7 +124,7 @@
   `DonationOrderSchemaTest`, `DonationOrderRepositoryAdapterTest`, `DonationSettlementPersistenceTest`, `DonationReconciliationPersistenceTest`, `DonationReconciliationMigrationTest`, `DonationOutboxDispatchPersistenceTest`, `DonationLookupRequestPersistenceTest`(일곱은 Testcontainers PostgreSQL), `LookupScheduleTest`, `DonationReconciliationPropertiesTest`, `DonationWebhookPropertiesTest`, `DonationLookupRequestServiceTest`, `TossWebhookControllerTest`, `DonationReconciliationOffNoticeTest`, `DonationReconciliationRunnerTest`, `OutboxBackoffTest`, `DonationOutboxPropertiesTest`, `DonationOutboxDispatchRunnerTest`,
   `RedisDonationOrderRateLimiterTest`(Testcontainers Redis)와 app의 `DonationOrderApiIntegrationTest`, `DonationOrderConcurrencyIntegrationTest`(겹친 트랜잭션을 실제 DB 잠금으로 만든다), `DonationOrderRedisUnavailableIntegrationTest`,
   `DonationConfirmIntegrationTest`(결제는 `StubPaymentGateway` 대역, 경합·저장 실패·대사 복구 포함),
-  `DonationOutboxDispatchIntegrationTest`(소비자는 대역), `DonationOutboxHeldIntegrationTest`(소비자 없음), `DonationWebhookIntegrationTest`(수신·보안 체인, 본문 상한은 실제 HTTP 서버), `DonationWebhookPoolIntegrationTest`(실제 커넥션 풀에서 Webhook 점유 중, 합계와 Webhook이 함께 점유 중의 결제), `DonationOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
+  `DonationOutboxDispatchIntegrationTest`(소비자는 대역. 실제 Chat 연결은 app `chat.ChatDonationIntegrationTest`), `DonationWebhookIntegrationTest`(수신·보안 체인, 본문 상한은 실제 HTTP 서버), `DonationWebhookPoolIntegrationTest`(실제 커넥션 풀에서 Webhook 점유 중, 합계와 Webhook이 함께 점유 중의 결제), `DonationOpenApiIntegrationTest`. 모듈 경계는 app의 `ModuleBoundaryTest`가 검사한다.
 
 공개 후원 조회(DN-W07):
 
@@ -168,7 +168,7 @@ Toss 클라이언트(DN-W02):
 ## 3. 공개 API
 
 - `donation.app.api.DonationCompletedEvent`: Outbox에 저장하는 페이로드 계약(1.7).
-- `donation.app.api.DonationCompletedConsumer`·`DonationDeliveryResult`: 후원 확정 이벤트의 소비 포트와 결과([DN-D043](decisions.md#1-확정-결정)). 구현체가 지킬 조건은 인터페이스 Javadoc에 있다. 아직 구현한 모듈은 없다(Chat CH-BE-12 예정).
+- `donation.app.api.DonationCompletedConsumer`·`DonationDeliveryResult`: 후원 확정 이벤트의 소비 포트와 결과([DN-D043](decisions.md#1-확정-결정)). 구현체가 지킬 조건은 인터페이스 Javadoc에 있다. 구현체는 chat의 `ChatDonationService`다([chat module](../chat/module.md) 2장).
 
 ## 4. 다른 모듈 의존
 
