@@ -40,11 +40,11 @@
 | 트리거·권한 | `pull_request`(→ main), `push`(main), `workflow_dispatch`. paths 필터 없음. 권한 `contents: read`만, secret 없음 |
 | Job | `e2e-changes`(5분) → `e2e-run`(25분, `e2e == 'run'`일 때) → `e2e-ci`(Gate, 5분, `if: always()`) |
 | 동시 실행 | PR: 그룹 `e2e-ci-pr-<PR 번호>`, 이전 실행 취소. main push·수동: 그룹 `e2e-ci-run-<run_id>`, 취소·대체 없음 |
-| 서버 | compose(`yhs-e2e`, 비밀번호는 실행마다 생성) → `:app:bootWar` → 실행 WAR 1개 선택 → HIBP 스텁(`/healthz`) → OIDC 스텁(18098, `/healthz`) → 실제 Google OAuth 호스트 4개를 `/etc/hosts`에서 loopback으로 고정·`getent ahosts` 확인 → Google 엔드포인트 설정 사전 검사(`oidc_env_check.py`, Endpoint별 완전 일치) → Backend(`/actuator/health`) → `npm run build` → `vite preview`(`localhost:4173`, `--strictPort`, `/`·`/api/v1/auth/csrf` 확인) → 4173·18099·18098 loopback 확인. FE-09 추가분의 기준은 frontend test-spec FE-T072 |
+| 서버 | compose(`yhs-e2e`, 비밀번호는 실행마다 생성) → `:app:bootWar` → 실행 WAR 1개 선택 → HIBP 스텁(`/healthz`) → OIDC 스텁(18098, `/healthz`) → Toss 승인 스텁(18097, `/healthz`) → 실제 Google OAuth 호스트 4개와 Toss 호스트 2개를 `/etc/hosts`에서 loopback으로 고정·`getent ahosts` 확인 → Google 엔드포인트 설정 사전 검사(`oidc_env_check.py`, Endpoint별 완전 일치) → Backend(`/actuator/health`) → `npm run build` → `vite preview`(`localhost:4173`, `--strictPort`, `/`·`/api/v1/auth/csrf` 확인) → 4173·18099·18098·18097 loopback 확인. FE-09 추가분의 기준은 frontend test-spec FE-T072, Toss 추가분은 [FE-D238](../frontend/donation/decisions.md#1-확정-결정) |
 | 실행 범위 | 실행 전 `playwright test --list --reporter=json`으로 필수 집합을 만든다. PR은 `--grep-invert @slow`, 그 밖은 전체. 결과 JSON은 `PLAYWRIGHT_JSON_OUTPUT_FILE`로 list 출력과 분리한다 |
 | 결과 검증 | `e2e_report.py`(0건·skipped·flaky·unexpected·필수 누락·범위 밖 실행·PR의 @slow·FULL의 @slow 미실행 → 실패, 실행 수와 `@google`이 아닌 실행 수 `hibp_min_ok`를 출력), `hibp_stub_check.py`(정상 호출 ≥ `hibp_min_ok`, 예상 밖 요청 0), `oidc_stub_check.py`(OIDC 프로토콜 호출 기준, FE-T072 (4)) |
 | 로그 | `log_filter.py`(Allowlist): Playwright 결과·집계 줄만, 실패 때 Backend 최대 200줄·postgres·redis 최대 50줄. Mailpit 로그·환경변수는 출력하지 않는다. Artifact 없음 |
-| Cleanup | `if: always()`, 3분, 항상 exit 0. 프로세스(preview·Backend·HIBP·OIDC 스텁) 종료 → `down` 전에 이 프로젝트 컨테이너의 Mounts에서 Docker 볼륨 이름을 모음(bind mount 제외) → `compose down -v` → 컨테이너 0개, 모은 볼륨이 남지 않음, 프로젝트 라벨 볼륨 0개, 4173·18080·18099·18098 닫힘 → 작업 폴더·Playwright 결과 폴더 삭제(`/etc/hosts` 차단은 되돌리지 않는다. 호스트 러너는 Job 뒤 버려진다). Docker 조회 실패는 성공으로 보지 않는다. 실패 항목은 warning과 Step Summary |
+| Cleanup | `if: always()`, 3분, 항상 exit 0. 프로세스(preview·Backend·HIBP·OIDC·Toss 스텁) 종료 → `down` 전에 이 프로젝트 컨테이너의 Mounts에서 Docker 볼륨 이름을 모음(bind mount 제외) → `compose down -v` → 컨테이너 0개, 모은 볼륨이 남지 않음, 프로젝트 라벨 볼륨 0개, 4173·18080·18099·18098·18097 닫힘 → 작업 폴더·Playwright 결과 폴더 삭제(`/etc/hosts` 차단은 되돌리지 않는다. 호스트 러너는 Job 뒤 버려진다). Docker 조회 실패는 성공으로 보지 않는다. 실패 항목은 warning과 Step Summary |
 | 실패 진단 | `if: failure()`. `failed_step.py`가 Step `id`·outcome(고정 토큰)으로 첫 실패 단계를 Step Summary에 적는다(찾지 못하면 "확인 불가"). compose 상태·로그는 비밀 생성 전 실패에서도 보이도록 `ps`·`logs`·`down`에만 임시 비밀번호 값을 준다(compose up·Backend·실제 DB 인증에는 쓰지 않는다) |
 
 - Step 시간 제한: Q8에 정한 Step 외에는 준비·비밀·WAR 선택·loopback·목록·결과 검증·스텁 검증 각 1분, JDK·Gradle·Node·`npm ci`·build
@@ -165,3 +165,4 @@ FE-U12다. Q14의 전환 조건을 모두 채운 뒤 사용자가 웹 UI에서 �
 | 2026-11-29 | 상태를 완료로, 6장에 L3·L4 기록(L4는 사용자 확인 근거). FE-05(Issue #35) 문서 변경 때 함께 반영 |
 | 2026-11-30 | 2장에 OIDC 스텁·실제 Google 차단·Google 엔드포인트 사전 검사·OIDC 호출 검사·`hibp_min_ok` 반영, 6.1 FE-U12 조건 점검표 추가(FE-09, Issue #50, FE-D071~FE-D073) |
 | 2026-12-01 | 6.1 "E2E 전용 경로 분류" 행 정정: FE-09 PR CI로는 확인할 수 없어 FE-U12 이월(FE-09 CodeRabbit 리뷰 반영) |
+| 2026-12-26 | 2장에 Toss 승인 스텁과 실제 Toss 호스트 차단 반영(DN-FE-04, Issue #269, FE-D237·FE-D238). 로그인·OTP 제한 50회는 `e2e-ci.yml` 환경값 |

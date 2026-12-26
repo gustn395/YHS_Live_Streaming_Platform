@@ -35,6 +35,20 @@ FE donation 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | 2026-12-26 | 〃 두 창 사이의 완료 신호와 실제 Backend의 내역·합계 표시 확인([FE-D230](decisions.md#1-확정-결정)) | 수동(Playwright Chromium 스크립트, 로컬 Backend) | 통과. 아래 "후원 내역 실측" |
 | 2026-12-26 | 〃 결정 번호 이동(FE-D225~FE-D230, 코드는 주석과 테스트 이름만 변경) 뒤 전체 검증 | `npx vitest run --maxWorkers=2` 2회, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 1회차 2,972건 중 1건 실패(출력을 남기지 않아 어떤 테스트인지 확인하지 못했다). 2회차 통과: 139개 파일, 2,972건. 나머지 명령 통과 |
 | 2026-12-26 | 〃 main ef4afd6(DN-BE-07, CH-BE-12) 병합 뒤 전체 검증 | `npx vitest run --maxWorkers=2` 2회, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 1회차 3,002건 중 5건 실패: `eslintBoundaries.test.ts`의 "shared → features" 1건과 `SignupForm.test.tsx` 4건이 5초 제한 초과. 두 파일만 실행하면 96건 통과, 2회차 통과: 139개 파일, 3,002건. 나머지 명령 통과. 두 테스트와 회원가입 코드·ESLint 설정은 바꾸지 않았다(원인 미확정. 다른 Java 프로세스가 함께 실행 중이었다). Backend 테스트는 실행하지 않았다 |
+| 2026-12-26 | DN-FE-04(Issue #269, 미커밋 작업 트리, 기준 main 9004ac9) 승인 스텁 | `npx vitest run e2e/support/tossStub.test.ts` | 구현 전 실패(모듈 없음), 구현 뒤 16건 통과 |
+| 2026-12-26 | 〃 E2E-24(위젯 대역 전후) | `npx playwright test --grep E2E-24` | 위젯 요청을 차단한 상태에서는 결제 수단을 불러오지 못해 실패, 대역을 넣은 뒤 통과 |
+| 2026-12-26 | 〃 초기화 없이 E2E-24 → PR 범위 → Full 연속 실행 | `npx playwright test`(범위별) | 1건·14건 통과, Full은 24건 중 1건 실패: 로그인이 10분에 51회가 되어 제한(50회)에 걸렸다. 제한은 올리지 않았다([FE-D237](decisions.md#1-확정-결정) (3)) |
+| 2026-12-26 | 〃 실행마다 빈 Redis DB와 새 Backend로 격리한 같은 순서 | 〃 | 통과: 1건, 14건, 24건. Full의 요청은 가입 26·로그인 32·OTP 32회. 스텁이 받은 승인은 실행마다 1건이고 어긋난 요청은 0건 |
+| 2026-12-26 | 〃 | `npx vitest run --maxWorkers=2`, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 통과: 140개 파일, 3,045건. 나머지 명령 통과 |
+| 2026-12-26 | 〃 CI 감지·Gate·스텁 검사 | `python -B -I .github/ci/run_tests.py` | 통과: 256건(건너뜀 6) |
+| 2026-12-26 | 〃 Caddy 로그의 `paymentKey` 가리기(FE-D241) | 임시 Caddy 컨테이너, `smoke-device.sh`(LAN HTTPS, 컨테이너 Caddy) | 수정 전 접근 로그 2줄·오류 로그 1줄의 `Referer`에 가짜 값이 남았다. 수정 뒤 0건. smoke는 PASS 109, FAIL 0, SKIP 0 |
+| 2026-12-26 | 〃 Caddy 핸들러 로그의 `paymentKey`(보안 검토에서 발견) | 임시 Caddy 컨테이너와 응답 도중 연결을 끊는 upstream | 수정 전 `http.handlers.reverse_proxy` 경고 1줄의 요청 주소와 `Referer`에 가짜 값이 남았다. `default` 로그에도 필터를 넣은 뒤 0건. 접근·오류 로그도 다시 확인해 0건. 수정 뒤 smoke를 다시 실행해 PASS 109, FAIL 0, SKIP 0(이 경우는 smoke에 없다) |
+| 2026-12-26 | 〃 코드 리뷰 반영(취소 주소의 주문 ID 제거, 새로고침 뒤 스텁 재확인) 뒤 | `npx vitest run e2e/support`, `npm run typecheck`, `npx eslint e2e`, 격리한 E2E-24와 Full E2E | 통과: 128건, 1건, 24건. 나머지 명령 통과 |
+| 2026-12-26 | 〃 PC Chrome 실제 Toss 테스트 결제(LAN HTTPS, 퀵계좌이체, 13,700원) | Playwright로 조작한 실제 Chrome | 통과. 아래 "통합 수동 회귀" |
+| 2026-12-26 | 〃 Android Chrome 159 실제 Toss 테스트 결제(실기기, LAN HTTPS, 퀵계좌이체, 15,200원·16,300원) | 수동 | 통과. 아래 "통합 수동 회귀" |
+| 2026-12-26 | 〃 커밋 전 1회차 | `./gradlew :app:build`, `npx vitest run --maxWorkers=2`, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | `:app:build` 실패: 1,693건 중 `chatload.ServerProcessTest` 1건. 자식 서버의 내장 Tomcat이 임시 폴더의 JSP `scratchDir`를 `unusable`로 판정해 기동하지 못했다(그 이유는 미확정). 이 클래스만 3회 실행하면 모두 통과. Vitest는 3,045건 중 1건 실패(출력을 남기지 않아 어떤 테스트인지 확인하지 못했다). 나머지 명령 통과 |
+| 2026-12-26 | 〃 커밋 전 2회차(코드 변경 없음) | `npx vitest run --maxWorkers=2`, `./gradlew :app:build` | Vitest 통과: 140개 파일, 3,045건. `:app:build` 실패: 1,693건 중 2건(1회차와 다른 테스트). `DonationApiContractIntegrationTest.createMatchesTheDocument`는 Redis 연결 실패로 503(연결이 끊긴 이유는 미확정), `StreamingStopApiIntegrationTest.connectionOfSessionFailedBySignalIsStillKicked`는 `now must not be before startedAt`으로 500 |
+| 2026-12-26 | 〃 위 두 클래스만 3회 | `./gradlew :app:test --tests '*StreamingStopApiIntegrationTest' --tests '*DonationApiContractIntegrationTest' --rerun` | Donation은 3회 모두 16건 통과. Streaming은 3회 모두 실패(17건 중 2·1·2건, 실패한 테스트는 회차마다 다름). 테스트 준비 SQL이 `started_at`을 DB의 `now()`로 넣고 곧바로 Java 시계로 종료한다. 이 PC의 Java 17 시계는 최대 15.7ms씩 건너뛰어 바뀌는 것을 측정했다. 종료 시각이 시작 시각보다 이르게 읽힌 것으로 본다. Backend 코드와 이 테스트는 main과 같고, 수정은 별도 Issue로 둔다([FE-D242](decisions.md#1-확정-결정)) |
 
 ### Toss 실측 (2026-12-24)
 
@@ -60,6 +74,42 @@ FE donation 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 - 다른 방송을 연 창은 목록·합계를 다시 요청하지 않았다.
 - 폭 320·1280px에서 50자 닉네임과 300자 메시지가 넘치지 않고 줄바꿈된다.
 - 확인하지 못한 것: 실제 Toss 결제·승인부터 이어지는 갱신(주문을 SQL로 완료 상태로 만들어 승인 요청이 없었다). DN-FE-04에서 확인한다([FE-T118](test-spec.md#1-요구사항과-합격-기준)). Chromium 외 브라우저와 실기기는 미실행.
+
+### 통합 수동 회귀 (2026-12-26, DN-FE-04)
+
+Donation 요구사항과의 대응: DN-T021(결제위젯 결제)은 이 회귀, DN-T038은 E2E-24와 이 회귀, DN-T027은 실제 경로에서 메시지가 1건인지만 E2E-24와 이 회귀로 확인했다. 같은 이벤트의 중복 전달은 여기서 만들지 않았고 CH-W13의 통합 테스트가 확인한다([chat regression-log](../../chat/regression-log.md)).
+
+환경: LAN HTTPS(컨테이너 Caddy), 로컬 Backend, 문서 예제용 테스트 키. LIVE는 SQL로 만들고 송출하지 않았다. 송출 상태 대사만 끄고 결제 대사와 Outbox 전달기는 켰다([FE-D240](decisions.md#1-확정-결정)).
+
+PC Chrome(인증서 경고를 무시하는 자동 조작. 인증서 체인은 smoke가 따로 확인했다):
+
+- 결제창을 닫으면 실패 화면으로 가지 않고 결제 화면 안에 `USER_CANCEL` 안내가 나온다. 주문은 PENDING이고, 같은 주문으로 결제창을 다시 열어 결제를 마쳤다. 실패 화면의 "이어서 결제하기"를 확인한 것이 아니다.
+- 승인 요청은 1회이고 주문은 `COMPLETED`, 후원은 1건이다. 후원자 화면의 내역·합계는 자동으로, 방송자 화면은 새로고침 버튼 뒤에 13,700원·1건이 됐다. 채팅 후원 메시지는 두 화면에 실시간으로 1건씩 나타났다.
+- 완료 화면과 방송 화면을 새로고침해도 승인·후원·채팅이 늘지 않았다. Backend와 Caddy 로그에 실제 `paymentKey`와 테스트 키가 없다.
+- 결제위젯의 수단은 퀵계좌이체, 신용·체크카드, 토스페이, 페이코, 카카오페이, 네이버페이다. 가상계좌는 보이지 않았다([DN-D067](../../donation/decisions.md#1-확정-결정)).
+- 결제창이 닫힌 직후 자동 조작의 첫 클릭이 페이지에 전달되지 않은 적이 있다. 포인터를 천천히 움직이거나 키보드를 쓰면 한 번에 열렸고, 전달되지 않은 클릭은 `document`에도 오지 않았다. 화면 코드의 문제로 보지 않는다.
+
+Android Chrome 159(사용자가 조작, 서버 쪽은 DB·Caddy 로그·방송자 브라우저로 확인):
+
+- 1회차(15,200원): 취소 없이 결제했다. 승인 1회, 후원·채팅 1건씩이고 완료 화면을 새로고침해도 늘지 않았다. 방송자 브라우저를 미리 닫아 그 화면의 실시간 표시는 보지 못했다.
+- 2회차(16,300원): Toss 결제창의 `<`로 나오자 실패 화면(`/fail`)으로 이동했다. "이어서 결제하기"로 같은 주문을 결제해 승인 1회, 주문 `COMPLETED`, 후원 1건이 됐다([FE-D213](decisions.md#1-확정-결정)의 실제 Toss 확인).
+- 2회차에서 휴대폰의 내역·합계와 채팅 메시지 1건은 새로고침 없이 나타났고(사용자 확인. 그동안 휴대폰의 채팅 연결은 유지됐다), 방송자 화면은 새로고침 버튼 뒤에 16,300원·1건이 됐다. 채팅 메시지는 방송자 브라우저에 실시간으로 1건 왔고 새로고침 뒤에도 1건이다.
+- Backend와 Caddy 로그에 실제 `paymentKey`와 시크릿 키가 없다.
+- 확인하지 못한 것: 퀵계좌이체 외 수단, iPhone Safari 등 다른 기기와 브라우저, 실제 송출 중의 후원, 실제 Webhook([DN-T067](../../donation/test-spec.md#1-요구사항과-합격-기준)).
+
+### Caddy 연결 중단 로그 재현 (2026-12-26, DN-FE-04)
+
+자동화하지 않은 수동 절차다(smoke는 이 경우를 만들지 않는다). 값은 모두 가짜다.
+
+1. `127.0.0.1:18555`에 TCP 서버를 띄운다. 요청을 받으면 `Content-Length: 1000`인 200 응답의 본문 7바이트만 보내고 0.3초 뒤 연결을 끊는다.
+2. `caddy:2.11.9-alpine` 임시 컨테이너에 `Caddyfile.device`를 `/etc/caddy/Caddyfile`로 붙이고 `DEVICE_ORIGIN_HOST=127.0.0.1`, `BACKEND_PORT=18555`, 포트 `127.0.0.1:18444:8443`으로 띄운다.
+3. `curl -sk "https://127.0.0.1:18444/api/v1/x?code=smkFAKEcode" -H "Referer: https://127.0.0.1:18444/app/donations/1/success?paymentKey=smkFAKEpay"`를 보낸다. 상태는 200이지만 본문이 중간에 끊긴다.
+4. `docker logs`에서 `smkFAKE`가 있는 줄을 세고, `http.handlers.reverse_proxy`의 `aborting with incomplete response` 줄을 본다.
+
+| | `smkFAKE`가 남은 줄 | 경고 줄의 요청 주소 | 경고 줄의 `Referer` |
+| --- | --- | --- | --- |
+| 수정 전(`default` 로그에 필터 없음) | 1 | `/api/v1/x?code=smkFAKEcode` | `…/success?paymentKey=smkFAKEpay` |
+| 수정 뒤(접근·오류 로그와 같은 필터) | 0 | `/api/v1/x?<redacted>` | `…/success?<redacted>` |
 
 ### 의존성 (2026-12-24, [FE-D008](../decisions.md#1-확정-결정)·[FE-D204](../decisions.md#1-확정-결정))
 
