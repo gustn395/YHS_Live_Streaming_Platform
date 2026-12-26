@@ -62,10 +62,11 @@ function start(payment: DonationPayment | null = PAYMENT, marks: OrderMarks = NO
   const check = deferred<[]>();
   const onMarks = vi.fn<(marks: OrderMarks) => void>();
   const onPaymentDiscard = vi.fn();
-  const session = createConfirmSession({ payment, marks, canConfirm, confirm: confirm.call, check: check.call, onMarks, onPaymentDiscard });
+  const onCompleted = vi.fn<(order: DonationOrder) => void>();
+  const session = createConfirmSession({ payment, marks, canConfirm, confirm: confirm.call, check: check.call, onMarks, onPaymentDiscard, onCompleted });
   const stop = session.subscribe(() => undefined);
   cleanups.push(stop);
-  return { session, confirm, check, onMarks, onPaymentDiscard, stop, view: (): ConfirmView => session.getView() };
+  return { session, confirm, check, onMarks, onPaymentDiscard, onCompleted, stop, view: (): ConfirmView => session.getView() };
 }
 /** 202를 받아 처리 중이 된 화면. */
 async function processing() {
@@ -74,6 +75,43 @@ async function processing() {
   return s;
 }
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+describe('완료 알림 (FE-D227)', () => {
+  it('승인 응답이 COMPLETED면 화면을 바꾼 뒤 그 주문을 한 번 알린다', async () => {
+    const s = start();
+    s.onCompleted.mockImplementation(() => expect(s.view()).toEqual({ kind: 'order', order: order('COMPLETED'), mismatch: false }));
+    await s.confirm.settle('COMPLETED');
+    expect(s.onCompleted.mock.calls).toEqual([[order('COMPLETED')]]);
+    expect(s.view()).toEqual({ kind: 'order', order: order('COMPLETED'), mismatch: false });
+    expect(s.check.call).not.toHaveBeenCalled();
+  });
+
+  it('처리 중에는 알리지 않고, 조회로 COMPLETED를 확인하면 알린다', async () => {
+    const s = await processing();
+    await wait(CHECK_INTERVAL_MS);
+    await s.check.settle('UNKNOWN');
+    expect(s.onCompleted).not.toHaveBeenCalled();
+    await wait(CHECK_INTERVAL_MS);
+    await s.check.settle('COMPLETED');
+    expect(s.onCompleted).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['PENDING', 'FAILED', 'CANCELED', 'EXPIRED', 'REFUNDED'] as const)('%s는 알리지 않는다', async (status) => {
+    const s = start(null);
+    await s.check.settle(status);
+    expect(s.onCompleted).not.toHaveBeenCalled();
+  });
+
+  it('결과를 알 수 없거나 화면을 떠난 뒤의 응답은 알리지 않는다', async () => {
+    const unknown = start();
+    await unknown.confirm.settle(TIMEOUT);
+    expect(unknown.onCompleted).not.toHaveBeenCalled();
+    const left = start();
+    left.stop();
+    await left.confirm.settle('COMPLETED');
+    expect(left.onCompleted).not.toHaveBeenCalled();
+  });
+});
 
 describe('승인 요청 (FE-D215)', () => {
   it('구독하면 한 번 승인하고, 다시 구독해도(StrictMode) 더 보내지 않는다. 완료면 끝이다', async () => {

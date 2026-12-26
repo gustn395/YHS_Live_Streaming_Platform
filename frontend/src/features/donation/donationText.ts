@@ -77,6 +77,26 @@ export const DONATION_TEXT = {
   stillPending: '이 후원은 아직 결제되지 않았습니다.',
   refunded: '결제가 취소된 후원입니다.',
 
+  /** 방송 상세의 후원 영역(FE-D225~FE-D228). 같은 화면에 다른 영역의 버튼이 있어 이름에 대상을 넣는다. */
+  history: {
+    title: '후원 내역',
+    refresh: '후원 내역 새로고침',
+    loading: '후원 내역을 불러오는 중입니다.',
+    empty: '아직 후원이 없습니다.',
+    more: '후원 더 보기',
+    loadError: '후원 내역을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    stale: '후원 내역을 새로 불러오지 못했습니다. 보이는 내역이 최신이 아닐 수 있습니다.',
+    moreError: '다음 후원을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    moreRetry: '후원 더 보기 다시 시도',
+    retry: '후원 내역 다시 시도',
+    summary: (totalAmount: number, donationCount: number) => `합계 ${totalAmount.toLocaleString('ko-KR')}원 · ${donationCount.toLocaleString('ko-KR')}건`,
+    summaryLoading: '후원 합계를 불러오는 중입니다.',
+    summaryError: '후원 합계를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    summaryStale: '후원 합계를 새로 불러오지 못했습니다. 보이는 합계가 최신이 아닐 수 있습니다.',
+    summaryRetry: '후원 합계 다시 시도',
+    amount: (amount: number) => `${amount.toLocaleString('ko-KR')}원`,
+  },
+
   failure: {
     unknown: '주문 결과를 확인하지 못했습니다. 다시 시도해 주세요. 같은 내용이면 주문이 중복되지 않습니다.',
     notSaved: '요청을 처리하지 못했습니다. 다시 시도해 주세요.',

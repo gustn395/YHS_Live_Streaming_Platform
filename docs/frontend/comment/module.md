@@ -10,7 +10,7 @@ FE comment 모듈(comment Backend 계약을 쓰는 화면)의 설계·현재 상
 
 | 구성 | 설계 | 근거 |
 | --- | --- | --- |
-| 위치 | 방송 상세의 맨 아래(방송 정보 다음), 네 방송 상태 모두 | [FE-D176](decisions.md#1-확정-결정) |
+| 위치 | 방송 상세의 맨 아래(후원 영역 다음, 후원 영역이 없는 READY에서는 방송 정보 다음), 네 방송 상태 모두 | [FE-D176](decisions.md#1-확정-결정), [FE-D225](../donation/decisions.md#1-확정-결정) |
 | 조회 | 공통 API Client, 인증 영향 범위 `none`, 자동 재시도 없음 | [FE-D010](../decisions.md#1-확정-결정), [FE-D007](../decisions.md#1-확정-결정) |
 | 상태 | 컴포넌트 지역 상태(페이지 포함), 이전 요청 취소·늦은 응답 무시 | [FE-D177](decisions.md#1-확정-결정), [FE-D181](../decisions.md#1-확정-결정) |
 | 갱신·방송 삭제 | 첫 진입·페이지 이동·버튼과 쓰기 뒤(1.2)에만 조회. 방송 없음은 상위 화면에 알리기만 함 | [FE-D178](decisions.md#1-확정-결정) |
@@ -79,7 +79,7 @@ FE comment 모듈(comment Backend 계약을 쓰는 화면)의 설계·현재 상
   Hook은 어느 요청이 끝났는지·어느 페이지를 보일지·실패 여부만 갖는다. 예외로 쓰기 뒤 앞 페이지로 옮기는 동안에는 시작할 때 보이던 목록을 표시용으로 붙잡아 둔다(지금 페이지의 캐시가 빈 응답으로 바뀌기 때문).
   전체 수가 잠시 목록보다 적어도 전체 페이지 수는 현재 페이지보다 작게 보이지 않는다. 빈 목록 안내와 전체 수가 잠깐 어긋나는 것은 막지 않으며 다시 조회하면 맞는다.
 - 방송 없음([FE-D178](decisions.md#1-확정-결정)): `isBroadcastNotFound`(broadcast 기능이 공개한 판정 함수, 채팅·시청자 수와 같이 씀)가 참일 때만 `onBroadcastNotFound`를 부른다. `BroadcastDetailPage`가 여기에 `confirmDeleted`를 넘겨 화면 전체를 끝낸다.
-- 화면(`CommentSection.tsx`): `BroadcastDetailPage`에서 방송 정보 다음에 둔다([FE-D176](decisions.md#1-확정-결정)). 상세 영역의 `key`로 방송마다 새로 마운트된다.
+- 화면(`CommentSection.tsx`): `BroadcastDetailPage`에서 후원 영역 다음, 맨 아래에 둔다([FE-D176](decisions.md#1-확정-결정), [FE-D225](../donation/decisions.md#1-확정-결정)). 상세 영역의 `key`로 방송마다 새로 마운트된다.
   - 제목 옆에 전체 댓글 수를 보인다. 버튼 이름은 같은 화면의 방송 "새로고침"과 구분되게 "댓글 새로고침"·"댓글 다시 시도"다.
   - 조회 중 이전 목록 유지, 이전/다음의 `aria-disabled`, 상주 `role="status"`, 포커스 복구는 방송 목록과 같은 방식이다([FE-D094](../broadcast/decisions.md#1-확정-결정), [FE-D096](../broadcast/decisions.md#1-확정-결정), [FE-D098](../broadcast/decisions.md#1-확정-결정)).
     누른 "댓글 다시 시도"가 사라질 때는 조회가 끝나기를 기다리지 않고 바로 결과 영역으로 포커스를 옮긴다.

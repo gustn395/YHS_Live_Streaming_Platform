@@ -15,6 +15,8 @@ import { startPlayback, type MediaConnectionState, type PlaybackOptions, type Se
 import { CHAT_TEXT } from '../../features/chat/chatText';
 import { SPREAD_MS } from '../../features/chat/useChatLog';
 import { COMMENT_TEXT } from '../../features/comment/commentText';
+import { publishDonationCompleted } from '../../features/donation/donationSignal';
+import { DONATION_TEXT } from '../../features/donation/donationText';
 import { VIEWER_TEXT, WATCH_TEXT } from '../../features/streaming/watchText';
 import { createFakeBroadcastChannelClass } from '../../test/fakeBroadcastChannel';
 import { createFakeLocks } from '../../test/fakeLocks';
@@ -32,6 +34,8 @@ const DETAIL = '*/api/v1/broadcasts/:id';
 const LIST = '*/api/v1/broadcasts';
 const ME = '*/api/v1/members/me';
 const COMMENTS = '*/api/v1/broadcasts/:id/comments';
+const DONATIONS = '*/api/v1/broadcasts/:id/donations';
+const DONATION_SUMMARY = '*/api/v1/broadcasts/:id/donations/summary';
 const REFRESH = '*/api/v1/auth/refresh';
 const PROBLEM = { 'Content-Type': 'application/problem+json' };
 const T = BROADCAST_DETAIL_TEXT;
@@ -173,6 +177,9 @@ beforeEach(() => {
     }),
     // 댓글(FE-T111)은 기본으로 없다
     http.get(COMMENTS, () => HttpResponse.json({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
+    // 후원(FE-T117)은 기본으로 없다
+    http.get(DONATIONS, () => HttpResponse.json({ items: [], nextCursor: null, hasNext: false })),
+    http.get(DONATION_SUMMARY, () => HttpResponse.json({ totalAmount: 0, donationCount: 0 })),
   );
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date(at('10:06:00')));
@@ -1698,6 +1705,120 @@ describe('채팅 패널 (FE-T105, FE-T107)', () => {
       await advance(DETAIL_POLL_MS);
       expect(await screen.findByRole('button', { name: C.deleteLabel('시청자') })).toBeInTheDocument();
     });
+  });
+});
+
+// 후원 영역 안의 표시·갱신·오류는 DonationSection.test.tsx가 본다. 여기서는 상세 화면과의 연결만 본다.
+describe('후원 영역 (FE-T117)', () => {
+  const D = DONATION_TEXT.history;
+  const section = () => screen.queryByRole('region', { name: D.title });
+  let donationCalls: string[];
+  /** 방송 ID별 후원 한 건. 목록·합계 응답은 바꿔 줄 수 있다. */
+  function onDonations(list?: (id: string) => Response | Promise<Response>, summary?: () => Response) {
+    donationCalls = [];
+    server.use(
+      http.get(DONATIONS, ({ params, request }) => {
+        const id = String(params.id);
+        donationCalls.push(`목록:${id}${new URL(request.url).search}`);
+        return (
+          list?.(id) ??
+          HttpResponse.json({
+            items: [{ donationId: 1, donorNickname: '후원자', amount: 5000, message: `방송 ${id} 응원`, completedAt: at('09:40:00') }],
+            nextCursor: null,
+            hasNext: false,
+          })
+        );
+      }),
+      http.get(DONATION_SUMMARY, ({ params }) => {
+        donationCalls.push(`합계:${String(params.id)}`);
+        return summary?.() ?? HttpResponse.json({ totalAmount: 5000, donationCount: 1 });
+      }),
+    );
+  }
+
+  it.each([
+    ['LIVE', live],
+    ['INTERRUPTED', interrupted('10:08:00')],
+    ['ENDED', ended],
+  ])('%s 방송의 방송 정보와 댓글 사이에 비로그인으로도 보인다', async (_status, over) => {
+    onDonations();
+    onDetail(() => HttpResponse.json(body(5, over)));
+    renderApp('/broadcasts/5');
+    expect(await screen.findByText('방송 5 응원')).toBeInTheDocument();
+    expect(await screen.findByText(D.summary(5000, 1))).toBeInTheDocument();
+    expect(donationCalls.sort()).toEqual(['목록:5', '합계:5']);
+    const order = [screen.getByText('설명 5'), section()!, screen.getByRole('region', { name: COMMENT_TEXT.title })];
+    expect([...order].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))).toEqual(order);
+  });
+
+  it('READY 방송에는 보이지 않고 요청하지 않는다. LIVE로 바뀌면 조회한다', async () => {
+    onDonations();
+    onDetail((n) => HttpResponse.json(body(5, n === 1 ? {} : live)));
+    renderApp('/broadcasts/5');
+    expect(await screen.findByRole('region', { name: COMMENT_TEXT.title })).toBeInTheDocument();
+    expect(section()).toBeNull();
+    expect(donationCalls).toEqual([]);
+    await advance(DETAIL_POLL_MS);
+    expect(await screen.findByText('방송 5 응원')).toBeInTheDocument();
+  });
+
+  it('상세를 polling하고 새로고침해도 후원은 다시 조회하지 않고, 같은 방송의 완료 신호에는 다시 조회한다', async () => {
+    const tabs = createFakeBroadcastChannelClass();
+    vi.stubGlobal('BroadcastChannel', tabs.Channel);
+    onDonations();
+    onDetail(() => HttpResponse.json(body(5, live)));
+    const { user } = renderApp('/broadcasts/5');
+    await screen.findByText('방송 5 응원');
+    await advance(DETAIL_POLL_MS * 2);
+    await user.click(screen.getByRole('button', { name: T.refresh }));
+    await settle();
+    expect(calls.length).toBeGreaterThan(2);
+    expect(donationCalls).toHaveLength(2);
+    act(() => publishDonationCompleted(5));
+    await waitFor(() => expect(donationCalls).toHaveLength(4));
+  });
+
+  it('후원 조회가 BROADCAST_NOT_FOUND면 화면 전체를 찾을 수 없음으로 바꾸고 상세 조회를 끝낸다', async () => {
+    const slow = deferred();
+    onDonations(() => slow.promise);
+    onDetail(() => HttpResponse.json(body(5, live)));
+    renderApp('/broadcasts/5');
+    await waitFor(() => expect(section()).not.toBeNull());
+    slow.resolve(notFound());
+    expect(await screen.findByText(T.notFound)).toBeInTheDocument();
+    expect(section()).toBeNull();
+    expect(screen.queryByRole('region', { name: COMMENT_TEXT.title })).toBeNull();
+    const detailCalls = calls.length;
+    await advance(DETAIL_POLL_MS * 2);
+    expect(calls).toHaveLength(detailCalls);
+  });
+
+  it('후원 조회가 모두 실패해도 상세·채팅·댓글은 그대로이고 자동으로 다시 시도하지 않는다', async () => {
+    onDonations(serverError, serverError);
+    onDetail(() => HttpResponse.json(body(5, live)));
+    renderApp('/broadcasts/5');
+    expect(await screen.findByText(D.loadError)).toBeInTheDocument();
+    expect(await screen.findByText(D.summaryError)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '방송 5' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: CHAT_TEXT.title })).toBeInTheDocument();
+    expect(await screen.findByText(COMMENT_TEXT.empty)).toBeInTheDocument();
+    expect(screen.queryByText(T.notFound)).toBeNull();
+    await advance(DETAIL_POLL_MS * 2);
+    expect(donationCalls).toHaveLength(2);
+  });
+
+  it('방송이 바뀌면 새 방송의 후원을 조회하고, 이전 방송의 늦은 BROADCAST_NOT_FOUND는 새 방송을 닫지 않는다', async () => {
+    const slow = deferred();
+    onDonations((id) => (id === '5' ? slow.promise : (undefined as unknown as Response)));
+    onDetail((_n, id) => HttpResponse.json(body(Number(id), live)));
+    const { router } = renderApp('/broadcasts/5');
+    await waitFor(() => expect(donationCalls).toContain('목록:5'));
+    await act(() => router.navigate('/broadcasts/6'));
+    expect(await screen.findByText('방송 6 응원')).toBeInTheDocument();
+    slow.resolve(notFound());
+    await settle();
+    expect(screen.queryByText(T.notFound)).toBeNull();
+    expect(screen.getByText('방송 6 응원')).toBeInTheDocument();
   });
 });
 

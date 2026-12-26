@@ -37,7 +37,7 @@
 | --- | --- | --- | --- |
 | 후원 확정 소비 포트 구현(후원 메시지 저장, 결과 반환) | Chat(CH-BE-12) | DN-BE-05 병합 뒤 | 대기([DN-D013](decisions.md#1-확정-결정), Chat 세부는 [CH-U14](../chat/decisions.md#2-미결)) |
 | 후원 메시지 화면 | Chat(CH-FE-06) | CH-BE-12 뒤 | 대기 |
-| 방송 상세 화면의 후원 영역 | Donation(DN-FE-03), 화면 파일은 frontend | DN-FE-03 | 대기([BC-D013](../broadcast/decisions.md#1-확정-결정)) |
+| 방송 상세 화면의 후원 영역 | Donation(DN-FE-03), 화면 파일은 frontend | DN-FE-03 | 진행 중(Issue #260, [BC-D013](../broadcast/decisions.md#1-확정-결정)) |
 
 ### 1.4 데이터 모델
 

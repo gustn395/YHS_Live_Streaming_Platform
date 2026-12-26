@@ -35,13 +35,15 @@ interface Options {
   onMarks: (marks: OrderMarks) => void;
   /** paymentKey가 더 필요 없다(성공을 뜻하지 않는다). 이 세션 밖에 남은 값도 버린다. */
   onPaymentDiscard: () => void;
+  /** 서버가 COMPLETED로 확인했다(FE-D227). 화면을 완료로 바꾼 뒤에 부르며, 던지지 않아야 한다. */
+  onCompleted: (order: DonationOrder) => void;
 }
 
 /**
  * 주문 한 건의 승인과 결과 확인(FE-D215~FE-D218, FE-D221, FE-D222). 구독하면 시작하고 구독이 끝나면 예약과 늦은 결과를 버린다. StrictMode가 다시
  * 구독해도 승인은 한 번이다. 요청은 승인과 조회를 합쳐 한 번에 하나다.
  */
-export function createConfirmSession({ payment: received, marks, canConfirm, confirm: sendConfirm, check: sendCheck, onMarks, onPaymentDiscard }: Options) {
+export function createConfirmSession({ payment: received, marks, canConfirm, confirm: sendConfirm, check: sendCheck, onMarks, onPaymentDiscard, onCompleted }: Options) {
   let payment: DonationPayment | null = !canConfirm || hasOrderMark(marks) ? null : received;
   let view: ConfirmView = { kind: payment === null ? 'checking' : 'confirming' };
   /** 202를 받았다. 최종 상태 전에는 조회가 PENDING이어도 처리 중이다. */
@@ -110,6 +112,7 @@ export function createConfirmSession({ payment: received, marks, canConfirm, con
       onMarks({ accepted, mismatch });
     }
     show({ kind: 'order', order, mismatch });
+    if (order.status === 'COMPLETED') onCompleted(order);
   };
 
   const check = async () => {
