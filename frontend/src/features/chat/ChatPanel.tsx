@@ -21,6 +21,19 @@ interface ChatLineProps {
   actions: Pick<ChatDelete, 'ask' | 'cancel' | 'confirm'>;
 }
 
+/** 후원 메시지의 내용(FE-D231). 닉네임과 메시지의 글 방향이 옆의 금액 자리를 바꾸지 않게 bdi로 격리한다. */
+function DonationBody({ message }: { message: ChatMessage }) {
+  return (
+    <>
+      <span className={styles.donationLabel}>{CHAT_TEXT.donation}</span> <bdi className={styles.donor}>{message.senderNickname}</bdi>{' '}
+      <span className={styles.amount} data-part="amount">
+        {CHAT_TEXT.donationAmount(message.donationAmount!)}
+      </span>{' '}
+      {message.content !== null && <bdi data-part="content">{message.content}</bdi>}{' '}
+    </>
+  );
+}
+
 /** 본문과 닉네임은 사용자가 쓴 값이다. React 텍스트로만 넣어 HTML로 해석하지 않는다(CHAT-19). */
 const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLineProps) {
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -45,10 +58,19 @@ const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLine
     action();
   };
 
+  const donation = message.messageType === 'DONATION';
+  const deleteLabel = donation ? CHAT_TEXT.donationDeleteLabel : CHAT_TEXT.deleteLabel;
+  const deleteConfirm = donation ? CHAT_TEXT.donationDeleteConfirm : CHAT_TEXT.deleteConfirm;
   return (
-    <li className={styles.message} data-message-id={message.messageId}>
-      <span className={styles.nickname}>{message.senderNickname}</span>
-      <span data-part="content">{message.content}</span>
+    <li className={donation ? `${styles.message} ${styles.donation}` : styles.message} data-message-id={message.messageId}>
+      {donation ? (
+        <DonationBody message={message} />
+      ) : (
+        <>
+          <span className={styles.nickname}>{message.senderNickname}</span>
+          <span data-part="content">{message.content}</span>
+        </>
+      )}
       <time className={styles.time} dateTime={message.createdAt}>
         {BROADCAST_TIME_FORMAT.format(new Date(message.createdAt))}
       </time>
@@ -57,7 +79,7 @@ const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLine
           ref={deleteRef}
           type="button"
           className={styles.lineButton}
-          aria-label={deletion === 'deleting' ? CHAT_TEXT.deleting : CHAT_TEXT.deleteLabel(message.senderNickname)}
+          aria-label={deletion === 'deleting' ? CHAT_TEXT.deleting : deleteLabel(message.senderNickname)}
           aria-disabled={deletion === 'deleting'}
           onClick={() => deletion === 'available' && actions.ask(message.messageId)}
         >
@@ -65,8 +87,8 @@ const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLine
         </button>
       )}
       {deletion === 'confirming' && (
-        <span role="group" aria-label={CHAT_TEXT.deleteConfirm} className={styles.confirm}>
-          <span>{CHAT_TEXT.deleteConfirm}</span>
+        <span role="group" aria-label={deleteConfirm} className={styles.confirm}>
+          <span>{deleteConfirm}</span>
           <button ref={cancelRef} type="button" className={styles.lineButton} onClick={() => close(actions.cancel)}>
             {CHAT_TEXT.deleteCancel}
           </button>
@@ -89,7 +111,7 @@ function connectionNotice(connection: ChatConnectionView): string {
 export interface ChatPanelProps {
   client: ApiClient;
   broadcastId: number;
-  /** 방송 소유자. 소유자는 모든 메시지의 삭제 버튼을 본다(FE-D160 (1)). */
+  /** 방송 소유자. 소유자는 후원 메시지를 포함한 모든 메시지의 삭제 버튼을 본다(FE-D160 (1), FE-D232). */
   ownerId: number;
   /** 방송 상세 조회의 상태(FE-D158 (3)). */
   status: BroadcastStatus;
@@ -115,6 +137,7 @@ export function ChatPanel({ client, broadcastId, ownerId, status, loginHref, onS
   const memberId = auth.status === 'authenticated' ? principalMemberId(auth.principal) : null;
   const { confirming, deleting, failure, ask, cancel, confirm } = useChatDelete(client, broadcastId, `${auth.epoch}:${memberId}`, remove);
   const actions = useMemo(() => ({ ask, cancel, confirm }), [ask, cancel, confirm]);
+  // 후원 메시지는 senderId가 null이라 후원자 본인도 버튼을 보지 못하고 방송 소유자만 본다(FE-D232)
   const deletionOf = ({ messageId, senderId }: ChatMessage): ChatLineProps['deletion'] => {
     if (memberId === null || (memberId !== senderId && memberId !== ownerId)) return 'none';
     return deleting.has(messageId) ? 'deleting' : confirming === messageId ? 'confirming' : 'available';

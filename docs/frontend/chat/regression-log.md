@@ -256,3 +256,19 @@ GitHub 공개 API로 조회한 push 실행 결과다. Full E2E 23건의 첫 main
 | CH-D077 반영 뒤(01:13~01:15) | `npx vitest run`, `npm run build` | 136파일 2911건 통과, build 종료 코드 0 |
 | 자체 리뷰 뒤 재연결 테스트 1건 추가(01:18) | `npx vitest run src/features/chat`, `npx tsc -b --noEmit`, `npx eslint src/features/chat` | 388건 통과, 0 / 0. FE-T128 |
 | 최종 코드(01:53~01:56) | `npx vitest run`, `npx tsc -b --noEmit`, `npx eslint .`, `npm run build` | 136파일 2912건 통과, 나머지는 모두 종료 코드 0. 로컬 E2E는 미실행 |
+
+### 2026-12-26 CH-FE-06(Issue #263) 후원 메시지 표시·삭제 — 브랜치 `feature/263-frontend-chat-donation-messages`, 기준 커밋 ef4afd6 + 작업 트리(커밋 전), Backend 무변경
+
+| 단계 | 명령·조건 | 결과 |
+| --- | --- | --- |
+| 구현 전 | `npx vitest run src/features/chat`(새 테스트와 [FE-D231](decisions.md#1-확정-결정)에 맞춰 바꾼 기대값) | 의도한 실패 25건(후원 메시지가 목록에 없음), 통과 380건 |
+| 구현 뒤 | 같은 명령 | 404건 통과, 1건 실패. 기대값 하나를 새 규칙으로 바꾸지 않은 테스트 누락이라 고쳤다(제품 결함 아님) |
+| Fixture 구현 전 | `npx vitest run e2e/support src/features/chat` | 의도한 실패 10건(`insertDonationMessage` 없음), 통과 507건 → 구현 뒤 517건 통과 |
+| 로컬 E2E | CH-FE-05와 같은 실행 조건(이 브랜치의 `:app:bootWar`, `oidc_env_check` `passed=True`, 이전 `yhs-e2e` Volume 유지). `npx playwright test e2e/chat.spec.ts` | 4건 통과(1.5분): E2E-20 19.5s, E2E-21 10.2s, E2E-22 27.5s, E2E-23 27.9s |
+| Fixture 실제 DB 확인 | E2E-22가 남긴 행 조회와 잘못된 대상 3회(소유자 본인, 없는 방송, 없는 회원) | 후원 ID 9×10^18과 그 다음 값, 작성자는 소유자가 아닌 회원, `donations`·`donation_outbox` 0건. 잘못된 대상은 3회 모두 psql 종료 코드 3(롤백), 행 수 그대로 |
+| 320px 화면 | 실제 화면에 기록 조회 응답만 바꿔 넣음(50자 닉네임, 공백 없는 120자 메시지, 역방향 문자), 밝은·어두운 화면 | 페이지·패널·목록 가로 넘침 0. 글자 대비 최솟값은 밝은 화면 6.81:1, 어두운 화면 5.68:1. 역방향 문자는 금액의 방향을 바꾸지 않음 |
+| 정적 검사·전체 Vitest·빌드 | `npm run lint`, `npm run typecheck`, `npx vitest run`, `npm run build` | 0 / 0 / 136파일 2939건 통과 / 0 |
+| 자체 리뷰 반영(16:12~16:16) | [FE-D223](decisions.md#1-확정-결정) (3)의 기존 테스트에 회원까지 같은 DONATION 단언을 더함(후원의 `senderId`가 null이라 회원 비교만으로 통과했음). E2E-22의 후원 넘침 확인에 "패널이 화면 밖으로 나가지 않음"을 더함. 이어서 위 E2E·정적 검사·전체 Vitest·빌드를 다시 실행 | TEXT 조건을 지우면 새 단언만 실패(1건), 복원 뒤 통과. E2E 4건 통과(1.5분), 0 / 0 / 136파일 2939건 통과 / 0 |
+| 미실행 | — | 로컬 Full E2E(GitHub CI에서 확인), Backend 테스트(무변경), 실제 후원부터의 실시간 전파(DN-FE-04) |
+
+E2E가 끝난 뒤 직접 띄운 프로세스를 종료하고 컨테이너를 중지했다(Volume 유지).

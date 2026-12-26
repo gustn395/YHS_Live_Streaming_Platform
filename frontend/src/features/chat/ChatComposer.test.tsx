@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../shared/api/apiError';
-import { chatMessage, createChatHarness, historyPage, memberAuth, recoveredPage } from '../../test/chatHarness';
+import { chatMessage, createChatHarness, donationMessage, historyPage, memberAuth, recoveredPage } from '../../test/chatHarness';
 import { FakeWebSocket } from '../../test/fakeStompSocket';
 import { ChatPanel } from './ChatPanel';
 import { CHAT_TEXT as T, SEND_ERROR_TEXT } from './chatText';
@@ -746,6 +746,80 @@ describe('인증 초기화', () => {
     expect(chat.socket().commands()).toEqual(['CONNECT', 'SUBSCRIBE']);
     expect(screen.getByText(T.readOnly)).toBeInTheDocument();
     expect(screen.queryByText(T.checkingLogin)).toBeNull();
+  });
+});
+
+// 후원자는 회원 3이지만 응답에는 회원 ID가 없다(CH-D077). 닉네임이 같아도 본인으로 보지 않는다(FE-D232).
+describe('후원 메시지 삭제 (FE-D232·FE-D233)', () => {
+  const CONFIRM = '이 후원 메시지를 채팅에서 삭제할까요? 후원은 취소되지 않으며, 삭제한 메시지는 되돌릴 수 없습니다.';
+  const DELETE = '나의 후원 메시지 삭제';
+  const history = { ...historyPage([]), items: [donationMessage(12, { senderNickname: '나', content: '응원' }), chatMessage(11, { senderNickname: '나' })] };
+  const confirmDelete = async () => {
+    press(DELETE);
+    press(T.delete);
+    await act(async () => {});
+  };
+
+  it.each([
+    ['후원자 본인', { auth: memberAuth(3) }],
+    ['다른 회원', { auth: memberAuth(4) }],
+    ['비로그인', {}],
+  ])('%s에게는 삭제 버튼이 없다', async (_who, options) => {
+    await open(options, history);
+    expect(texts()).toEqual(['메시지 11', '응원']);
+    expect(button(/후원 메시지 삭제$/)).toBeNull();
+  });
+
+  it('방송 소유자는 후원 전용 문구를 확인한다. 취소하면 요청하지 않는다', async () => {
+    await open({ auth: memberAuth(9) }, history);
+    press(DELETE);
+    expect(screen.getByRole('group', { name: CONFIRM })).toHaveTextContent(CONFIRM);
+    press(T.deleteCancel);
+    expect(screen.queryByText(CONFIRM)).toBeNull();
+    expect(chat.deletes).toHaveLength(0);
+    expect(button(DELETE)).toHaveFocus();
+  });
+
+  it('소유자가 지운 후원 메시지는 늦은 실시간 메시지로 다시 보이지 않는다', async () => {
+    await open({ auth: memberAuth(9) }, history);
+    await confirmDelete();
+    expect(chat.deletes.map((d) => d.path)).toEqual(['/v1/broadcasts/7/chats/12']);
+    await chat.deletes[0]!.resolve();
+    await chat.deleted(12);
+    await chat.live(12, donationMessage(12, { content: '응원' }));
+    expect(texts()).toEqual(['메시지 11']);
+  });
+
+  it('소유자가 보는 TEXT의 버튼 이름과 확인 문구는 그대로다', async () => {
+    await open({ auth: memberAuth(9) }, history);
+    press('나의 채팅 삭제');
+    expect(screen.getByRole('group', { name: '이 채팅을 삭제할까요? 되돌릴 수 없습니다.' })).toBeInTheDocument();
+    expect(screen.queryByText(CONFIRM)).toBeNull();
+  });
+});
+
+// FE-D223 (3): 같은 문구의 후원이 목록에 보여도 내 채팅의 전송 성공이 아니다
+describe('같은 문구의 후원과 전송 결과 (FE-D223)', () => {
+  const donation = (messageId: number) => donationMessage(messageId, { senderNickname: '나', content: '응원' });
+
+  it('실시간 후원으로는 전송을 끝내지 않고, 내 TEXT가 돌아와야 끝낸다', async () => {
+    await open();
+    await send('응원');
+    await chat.live(11, donation(11));
+    expect(texts()).toEqual(['메시지 9', '메시지 10', '응원']);
+    expect(input()).toHaveValue('응원');
+    expect(button(T.sending)).toBeInTheDocument();
+    await echo(12, '응원');
+    expect(input()).toHaveValue('');
+  });
+
+  it('결과 확인 조회에 후원만 있으면 성공으로 보지 않고 다시 보내기를 보인다', async () => {
+    await open();
+    await send('응원');
+    await wait(SEND_RESULT_WAIT_MS);
+    await chat.calls[1]!.resolve({ ...historyPage([]), items: [donation(11), chatMessage(10)] });
+    expect(input()).toHaveValue('응원');
+    expect(button(T.resend)).toBeInTheDocument();
   });
 });
 

@@ -72,7 +72,7 @@
 - 파일별([FE-D090](decisions.md#1-확정-결정)): 공통 요구사항 43건·E2E 6건(E2E-04~E2E-08, E2E-ENV)·수동 1건(M-01), [member](member/test-spec.md#2-집계) 요구사항 37건·E2E 10건·수동 2건, [broadcast](broadcast/test-spec.md#2-집계) 요구사항 6건·E2E 0건·수동 1건. 합은 위 FE 전체 집계와 같다(아래 streaming 구현 전 행 제외).
   Vitest 수는 FE 전체로만 센다(모듈 화면의 테스트 파일이 공통 `app/`에도 있다).
 - [streaming](streaming/test-spec.md#2-집계) 요구사항 11건(FE-T093~FE-T103)은 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #97, [FE-D109](decisions.md#1-확정-결정)). 이 중 FE-T099(#112)와 FE-T093~FE-T095(#115)를 구현했다.
-- [chat](chat/test-spec.md#2-집계) 요구사항(FE-T104~FE-T110, FE-T127, FE-T128)도 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #136, [FE-D137](decisions.md#1-확정-결정)). 이 중 FE-T104를 CH-FE-01(#154)에서 구현했고, 그 E2E-20은 위 E2E 수에 넣었다. FE-T105는 CH-FE-02(#158)에서 구현했고 E2E-21도 위 E2E 수에 넣었다.
+- [chat](chat/test-spec.md#2-집계) 요구사항(FE-T104~FE-T110, FE-T127, FE-T128)도 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #136, [FE-D137](decisions.md#1-확정-결정)). 이 중 FE-T104를 CH-FE-01(#154)에서 구현했고, 그 E2E-20은 위 E2E 수에 넣었다. FE-T105는 CH-FE-02(#158)에서 구현했고 E2E-21도 위 E2E 수에 넣었다. FE-T110은 CH-FE-06(#263)에서 구현했다(E2E-22에 단계를 더했고 E2E 수는 그대로다).
 - [comment](comment/test-spec.md#2-집계) 요구사항 4건(FE-T111~FE-T114)도 위 92건에 넣지 않았다. FE-T111~FE-T113은 원문 추적용으로 먼저 만든 행이고(Issue #150, [FE-D139](decisions.md#1-확정-결정)), FE-T114는 CM-FE-06(#201)에서 더했다. 이 중 FE-T111을 CM-FE-01(#191)에서, FE-T112를 CM-FE-02(#195)에서, FE-T114를 CM-FE-06(#201)에서 구현했다(E2E-21에 단계를 더하거나 바꿨고 E2E 수는 그대로다).
 - [member](member/test-spec.md#2-집계) FE-T119는 Refactoring RF-10(#220)에서 더한 행이라 위 92건과 파일별 member 37건에 넣지 않았다([FE-D200](member/decisions.md#1-확정-결정)). E2E-09에 단계를 더했고 E2E 수는 그대로다.
 - [donation](donation/test-spec.md#2-집계) 요구사항 4건(FE-T115~FE-T118)도 원문 추적용으로 먼저 만든 행이라 위 92건에 넣지 않았다(Issue #213, [FE-D197](decisions.md#1-확정-결정)).

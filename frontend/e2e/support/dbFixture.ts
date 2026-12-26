@@ -203,6 +203,43 @@ END
 $fixture$;
 `;
 
+/**
+ * 후원 메시지 한 건 준비(E2E-22, FE-D234 (4)). chat_messages에만 넣고 Donation 거래·Outbox는 읽지도 바꾸지도 않는다.
+ * 유형별 필수 값(CH-D071): client_message_id는 비우고, 금액은 양수, 메시지가 없으면 content는 NULL이다. 작성자는 방송 소유자가 아닌 실제 회원이다(DN-D004).
+ * donation_id는 BIGINT UNIQUE다. Donation이 1부터 발급하는 값과 겹치지 않게 9×10^18부터 쓰고, 이미 넣은 값이 있으면 그 다음 값을 쓴다.
+ * 실시간 전파는 일어나지 않는다. 화면이 연결되기 전에 불러야 CH-D008의 저장 순서와 어긋나지 않는다.
+ */
+const DONATION_MESSAGE_SQL = `
+SELECT set_config('e2e.broadcast_id', :'broadcast_id', true),
+       set_config('e2e.donor_id', :'donor_id', true),
+       set_config('e2e.amount', :'amount', true),
+       set_config('e2e.content', :'content', true);
+DO $fixture$
+DECLARE
+  b_id     bigint := current_setting('e2e.broadcast_id')::bigint;
+  d_id     bigint := current_setting('e2e.donor_id')::bigint;
+  won      bigint := current_setting('e2e.amount')::bigint;
+  first_id bigint := 9000000000000000000;
+BEGIN
+  IF current_database() <> 'yhs' THEN
+    RAISE EXCEPTION 'Fixture 대상이 E2E DB(yhs)가 아님: %', current_database();
+  END IF;
+  PERFORM 1 FROM broadcasts WHERE id = b_id AND owner_id <> d_id AND deleted_at IS NULL;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Fixture 대상 방송 없음(미삭제이고 후원자가 소유자가 아닌 방송이어야 함)';
+  END IF;
+  PERFORM 1 FROM members WHERE id = d_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Fixture 후원자 회원 없음';
+  END IF;
+  INSERT INTO chat_messages (broadcast_id, sender_id, message_type, content, donation_id, donation_amount, created_at)
+  SELECT b_id, d_id, 'DONATION', NULLIF(current_setting('e2e.content'), ''), COALESCE(MAX(donation_id) + 1, first_id), won, now()
+    FROM chat_messages
+   WHERE donation_id >= first_id;
+END
+$fixture$;
+`;
+
 /** 댓글 Fixture 한 번에 넣을 수 있는 최대 건수. 목록 size 상한(CM-D014)과 같고, 페이지 넘김 확인(21건)에 충분하다. */
 export const MAX_FIXTURE_COMMENTS = 100;
 
@@ -358,6 +395,25 @@ export async function insertChatHistory(
   await runFixtureSql(
     CHAT_HISTORY_SQL,
     { broadcast_id: String(target.broadcastId), sender_id: String(target.senderId), message_count: String(target.count) },
+    run,
+  );
+}
+
+/** 그 테스트가 만든 방송에 다른 회원이 후원한 메시지 한 건을 넣는다. content가 null이면 메시지 없는 후원이다. */
+export async function insertDonationMessage(
+  target: { broadcastId: number; donorId: number; amount: number; content: string | null },
+  run: DockerRunner = runDocker,
+): Promise<void> {
+  assertSafeId('방송 ID', target.broadcastId);
+  assertSafeId('회원 ID', target.donorId);
+  assertSafeId('후원 금액', target.amount);
+  const { content } = target;
+  if (content !== null && (content === '' || content !== content.trim() || [...content].length > 300)) {
+    throw new Error('Fixture 입력 오류: 후원 메시지는 앞뒤 공백 없는 1~300자여야 합니다');
+  }
+  await runFixtureSql(
+    DONATION_MESSAGE_SQL,
+    { broadcast_id: String(target.broadcastId), donor_id: String(target.donorId), amount: String(target.amount), content: content ?? '' },
     run,
   );
 }
