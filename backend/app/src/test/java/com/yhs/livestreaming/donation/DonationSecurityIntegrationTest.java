@@ -132,6 +132,8 @@ class DonationSecurityIntegrationTest {
         Map<String, Object> registered = new TreeMap<>();
         mappings.getHandlerMethods().forEach((mapping, handler) -> {
             if (handler.getBeanType().getPackageName().startsWith("com.yhs.livestreaming.donation")) {
+                assertThat(mapping.getMethodsCondition().getMethods())
+                        .as("HTTP 메서드를 정하지 않아 표와 비교할 수 없는 API: %s %s", mapping.getPatternValues(), handler).isNotEmpty();
                 mapping.getMethodsCondition().getMethods().forEach(method -> mapping.getPatternValues()
                         .forEach(path -> registered.put(method + " " + path, handler)));
             }

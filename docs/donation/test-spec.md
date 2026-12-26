@@ -95,7 +95,7 @@
 | 구분 | 수 |
 | --- | --- |
 | DN-T 전체 | 73 (BE 합격 기준 69, FE 추적 4. DN-T039~DN-T042는 DN-W03(Issue #242), DN-T043~DN-T045는 DN-W04(Issue #245), DN-T046~DN-T055는 DN-W05(Issue #249), DN-T056~DN-T060은 DN-W06(Issue #253), DN-T061~DN-T067·DN-T069·DN-T070은 DN-W08(Issue #256), DN-T068은 DN-W07(Issue #254), DN-T071~DN-T073은 DN-W09(Issue #262)에서 추가) |
-| 실행 | 66 전체(DN-T001~T020·T022~T026·T028~T034·T039~T066·T068~T073), 2 일부(DN-T021의 DN-W02 몫, DN-T027의 CH-W13 몫. 둘 다 나머지는 DN-FE-04). DN-T035~T037은 FE에서 FE-T115~FE-T117로 실행했고 실기기는 미실행이다([FE 집계](../frontend/donation/test-spec.md#2-집계)). 미실행 2(DN-T038은 DN-FE-04, DN-T067은 별도 승인). DN-T032에서 대조하지 않은 응답과 요청 본문은 [regression-log 4장](regression-log.md#4-api-문서-대조-범위dn-w09), DN-T016·DN-T073의 한계는 [3장](regression-log.md#3-구버전-롤백과-재배포dn-w09)에 있다 |
+| 실행 | 65 전체(DN-T001~T020·T022~T026·T028~T031·T033·T034·T039~T066·T068~T073), 3 일부(DN-T021의 DN-W02 몫과 DN-T027의 CH-W13 몫. 둘 다 나머지는 DN-FE-04. DN-T032는 요청 본문, 500, 로그인 세션 저장소 장애 503이 미검증이다. 합계의 동시 실행 한도 503 `DONATION_SUMMARY_BUSY`와 주문 생성의 요청 제한 저장소 503은 검증했다. 자세한 범위는 [regression-log 4장](regression-log.md#4-api-문서-대조-범위dn-w09)). 이 모듈에서 실행하지 않은 것 5(DN-T035~T038·T067): DN-T035~T037은 FE에서 FE-T115~FE-T117로 실행했고 실기기는 미실행이다([FE 집계](../frontend/donation/test-spec.md#2-집계)). DN-T038(DN-FE-04)과 DN-T067(별도 승인)은 미실행이다. DN-T016·DN-T073의 한계는 [3장](regression-log.md#3-구버전-롤백과-재배포dn-w09)에 있다 |
 | 원문 기능 요구사항 D-01~D-12 | 12/12 추적 |
 | 원문 테스트 명세 DON-01~DON-20 | 20/20 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |

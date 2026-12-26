@@ -120,6 +120,7 @@
 | 2026-12-26 16:33~16:41 | (#262 DN-W09 자체 리뷰 반영 뒤 최종 코드) 경합 테스트가 예약 조회의 실행과 부분 취소 뒤 미확정을 직접 확인하게 고치고, 변형 2개(부분 취소 주문 확정, 예약 조회 생략)로 `DonationPathRaceIntegrationTest`, 이어서 16:06과 같은 범위 | 변형은 모두 실패로 잡음(예약 조회 생략은 9건). 전체는 통과: app 316, donation 760, 실패·건너뜀 0 | 순서를 정하지 않은 5개 시나리오는 시점이 맞아야 결함을 잡는다. 순서를 정한 18개 조합이 주된 검출 수단이다 |
 | 2026-12-26 16:57~17:40 | (#262 DN-W09 Commit 직전, 최종 코드) `:app:build --rerun-tasks`. 이어서 main `ef4afd6`의 저장소 밖 사본에 새 테스트를 얹어 같은 명령 | 둘 다 통과, war 생성: 브랜치 app 1,681(21분 4초), main 사본 app 1,692. 실패·건너뜀 0 | 이 뒤 바뀐 파일은 이 기록뿐이다. DN-T067(실제 Webhook 실측)과 로컬 E2E는 미실행 |
 | 2026-12-26 17:48~17:54 | (#262 DN-W09, main `085eb65` 병합 결과) `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*ChatDonation*' --tests '*ModuleBoundaryTest' --tests '*OpenApiSnapshotTest' --rerun`, `:modules:donation:test --rerun` | 통과: app 328, donation 760, 실패·건너뜀 0 | 병합 뒤 `:app:build`는 다시 실행하지 않았다. 병합 결과의 `backend/` 추적 파일 1,119개와 `docs/api/openapi.json`이 위 `ef4afd6` 사본과 같고(줄바꿈 차이 제외), 사본에만 있는 backend 파일이 없음을 확인했다 |
+| 2026-12-26 18:12~18:40 | (#262 DN-W09, CodeRabbit 리뷰 반영: HTTP 메서드를 정하지 않은 API와 `$ref` 옆 규칙을 놓치지 않게 함) `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*ChatDonation*' --tests '*ModuleBoundaryTest' --tests '*OpenApiSnapshotTest' --rerun`, `:app:build` | 통과: 앞 명령 app 329, build app 1,693(19분 55초). 실패·건너뜀 0 | 수정 전에는 저장소 밖 사본에 메서드 없는 매핑을 더해도 통과했고 수정 뒤에는 경로와 핸들러를 적고 실패했다. `$ref` 옆 규칙의 새 테스트도 수정 전에 실패했다. 이 뒤 바뀐 파일은 이 기록뿐이다. donation 모듈 테스트는 입력이 같아 다시 실행하지 않았다 |
 
 ## 2. 공개 후원 조회의 실행 계획(DN-W07)
 

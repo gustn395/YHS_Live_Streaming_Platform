@@ -87,6 +87,8 @@ final class OpenApiResponseCheck {
 
     private void compare(String at, Map<String, Object> schema, Object value, List<String> found) {
         if (schema.containsKey("$ref")) {
+            schema.keySet().stream().filter(key -> !key.equals("$ref") && !ANNOTATIONS.contains(key))
+                    .forEach(key -> found.add(at + ": $ref 옆에서 비교하지 않는 규칙 " + key));
             String name = ((String) schema.get("$ref")).substring("#/components/schemas/".length());
             compare(at, child(child(child(document, "components"), "schemas"), name), value, found);
             return;

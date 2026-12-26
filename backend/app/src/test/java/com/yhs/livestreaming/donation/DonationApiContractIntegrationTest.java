@@ -318,6 +318,26 @@ class DonationApiContractIntegrationTest {
                 .singleElement().asString().startsWith(expected);
     }
 
+    /** 참조 옆의 설명은 받아들이고 그 밖의 규칙은 거부한다. 참조 대상의 검사는 그대로 한다. */
+    @Test
+    void theCheckRejectsARuleNextToAReference() throws Exception {
+        MockHttpServletResponse response = perform(get(LIST, broadcast));
+        String body = response.getContentAsString(StandardCharsets.UTF_8);
+        Map<String, Object> documented = contract.response("GET", LIST, "200");
+        Map<String, Object> schema = JsonPath.<List<Map<String, Object>>>read(documented, "$.content.*.schema").get(0);
+        assertThat(schema).containsOnlyKeys("$ref");
+
+        schema.put("description", "설명");
+        assertThat(contract.problems(documented, response.getContentType(), body)).isEmpty();
+
+        schema.put("minProperties", 99);
+        schema.put("type", "string"); // 다른 곳에서는 아는 규칙이지만 참조 옆에서는 비교하지 않는다
+        assertThat(contract.problems(documented, response.getContentType(), body.replace("\"hasNext\":false", "\"hasNext\":null")))
+                .hasSize(3)
+                .contains("$: $ref 옆에서 비교하지 않는 규칙 minProperties", "$: $ref 옆에서 비교하지 않는 규칙 type")
+                .anyMatch(problem -> problem.startsWith("$.hasNext: 타입이"));
+    }
+
     @Test
     void theCheckFindsAnUnknownStatusValue() throws Exception {
         String body = perform(get(READ, order("PENDING")).with(member(donor))).getContentAsString(StandardCharsets.UTF_8);
