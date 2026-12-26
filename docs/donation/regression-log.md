@@ -112,6 +112,15 @@
 | 2026-12-26 00:11~00:13 | (#256 DN-W08) 합계·Webhook 한도를 하나씩 100으로 바꾼 변형 2개로 `DonationWebhookPoolIntegrationTest` | 2개 모두 실패로 잡음 | 되돌린 코드는 해시로 확인했다 |
 | 2026-12-26 00:18 | (#256 DN-W08) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:compileLoadTestJava :app:test --tests 'com.yhs.livestreaming.donation.*' --tests 'com.yhs.livestreaming.security.*' --tests 'com.yhs.livestreaming.openapi.*' --tests '*ModuleBoundaryTest' --tests '*SecurityChainIntegrationTest'` | 통과(4분 50초): donation 760, app 308 | 공개 GET 2개·Webhook 전용 체인·OpenAPI 제외 회귀 포함 |
 | 2026-12-26 00:44 | (#256 DN-W08 Commit 직전, 자체 리뷰 반영 뒤 최종 코드) `:modules:donation:cleanTest :modules:donation:test :app:cleanTest :app:build` | 통과(21분 57초): donation 760, app 1,634, 실패·건너뜀 0, war 생성 | 이 뒤 바뀐 파일은 이 기록뿐이다. 로컬 E2E와 DN-T067(실제 Webhook 실측)은 미실행 |
+| 2026-12-26 15:36~15:46 | (#262 DN-W09) 새 통합 테스트 6개 클래스를 하나씩 작성하며 실행 | 통과: `DonationHttpPaymentIntegrationTest` 4, `DonationPathRaceIntegrationTest` 23, `DonationCancellationPublicViewIntegrationTest` 1, `DonationSecurityIntegrationTest` 3, `DonationApiContractIntegrationTest` 15, `DonationRestartIntegrationTest` 1 | DN-T071·T072와 DN-T011·T012·T016·T018·T019·T023·T024·T031~T034·T048·T053·T055의 DN-W09 몫. 이미 구현된 동작이라 처음부터 통과했다(컴파일 오류 1회 수정). 검출력은 아래 변형으로 확인했다. 운영 코드 변경 없음, 제품 결함 0건 |
+| 2026-12-26 15:47~16:02 | (#262 DN-W09) 저장소 밖 사본에서 보호 코드를 하나씩 바꾼 변형 14개로 관련 테스트 실행: 부분 취소 주문 확정, 끝난 주문 재확정, 불확실 결과의 COMPLETED 덮어쓰기, 부분 취소의 공개 조회 포함, 누적 전액 취소 미인식, 멈춘 주문 재조회, 예약 조회 생략, 고착 복구 생략, `ALREADY_EXISTS` 미완료 처리, Webhook 체인 확대, 소유자 미확인, null 필드 생략, 카드사 거절 미인식, UNKNOWN 미확정 | 14개 모두 실패로 잡음 | 저장소 코드는 바꾸지 않았다 |
+| 2026-12-26 16:03~16:05 | (#262 DN-W09) 롤백·재배포 검증(DN-T073). 저장소 밖 스크립트로 `70a48ea`와 `709ffe5`의 WAR를 임시 PostgreSQL 17·Redis 7.4 컨테이너에 차례로 기동 | 32개 항목 모두 통과. 세부와 한계는 [3장](#3-구버전-롤백과-재배포dn-w09) | 앞선 2회는 스크립트 오류(Java 경로, 대역이 chunked 본문을 읽지 못함)로 중단해 고친 뒤 처음부터 다시 실행했다 |
+| 2026-12-26 16:06~16:11 | (#262 DN-W09) `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*ModuleBoundaryTest' :modules:donation:test --rerun` | 통과(5분 20초): app 316, donation 760, 실패·건너뜀 0 | 새 테스트 47건의 클래스별 시간 합은 약 56초다. 이어서 경합·재시작 테스트만 3회 더 반복해 모두 통과 |
+| 2026-12-26 16:20~16:24 | (#262 DN-W09) main `ef4afd6`(#257 병합, 실제 Chat 소비자 포함)의 저장소 밖 사본에 새 테스트를 얹어 `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*ModuleBoundaryTest'` | 통과: 315 | 브랜치에는 아직 main을 병합하지 않았다. DN-T067(실제 Webhook 실측), 로컬 E2E, `:app:build`는 미실행 |
+| 2026-12-26 16:33~16:41 | (#262 DN-W09 자체 리뷰 반영 뒤 최종 코드) 경합 테스트가 예약 조회의 실행과 부분 취소 뒤 미확정을 직접 확인하게 고치고, 변형 2개(부분 취소 주문 확정, 예약 조회 생략)로 `DonationPathRaceIntegrationTest`, 이어서 16:06과 같은 범위 | 변형은 모두 실패로 잡음(예약 조회 생략은 9건). 전체는 통과: app 316, donation 760, 실패·건너뜀 0 | 순서를 정하지 않은 5개 시나리오는 시점이 맞아야 결함을 잡는다. 순서를 정한 18개 조합이 주된 검출 수단이다 |
+| 2026-12-26 16:57~17:40 | (#262 DN-W09 Commit 직전, 최종 코드) `:app:build --rerun-tasks`. 이어서 main `ef4afd6`의 저장소 밖 사본에 새 테스트를 얹어 같은 명령 | 둘 다 통과, war 생성: 브랜치 app 1,681(21분 4초), main 사본 app 1,692. 실패·건너뜀 0 | 이 뒤 바뀐 파일은 이 기록뿐이다. DN-T067(실제 Webhook 실측)과 로컬 E2E는 미실행 |
+| 2026-12-26 17:48~17:54 | (#262 DN-W09, main `085eb65` 병합 결과) `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*ChatDonation*' --tests '*ModuleBoundaryTest' --tests '*OpenApiSnapshotTest' --rerun`, `:modules:donation:test --rerun` | 통과: app 328, donation 760, 실패·건너뜀 0 | 병합 뒤 `:app:build`는 다시 실행하지 않았다. 병합 결과의 `backend/` 추적 파일 1,119개와 `docs/api/openapi.json`이 위 `ef4afd6` 사본과 같고(줄바꿈 차이 제외), 사본에만 있는 backend 파일이 없음을 확인했다 |
+| 2026-12-26 18:12~18:40 | (#262 DN-W09, CodeRabbit 리뷰 반영: HTTP 메서드를 정하지 않은 API와 `$ref` 옆 규칙을 놓치지 않게 함) `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*ChatDonation*' --tests '*ModuleBoundaryTest' --tests '*OpenApiSnapshotTest' --rerun`, `:app:build` | 통과: 앞 명령 app 329, build app 1,693(19분 55초). 실패·건너뜀 0 | 수정 전에는 저장소 밖 사본에 메서드 없는 매핑을 더해도 통과했고 수정 뒤에는 경로와 핸들러를 적고 실패했다. `$ref` 옆 규칙의 새 테스트도 수정 전에 실패했다. 이 뒤 바뀐 파일은 이 기록뿐이다. donation 모듈 테스트는 입력이 같아 다시 실행하지 않았다 |
 
 ## 2. 공개 후원 조회의 실행 계획(DN-W07)
 
@@ -143,3 +152,28 @@
 - **판단: 채택.** 목록은 방송 크기와 페이지 깊이에 관계없이 필요한 행만 읽는다. 인덱스 크기는 9.9MB(테이블 31MB)다.
 - **대가**: 후원이 100,000건인 방송의 합계는 반복 실행에서 범용 계획이 주문을 한 건씩 찾아 약 2~3배 느려진다. 10,000건 이하에서는 빨라지거나 같다. 합계는 공개 후원 전체를 읽는 설계라 방송의 후원 수에 비례한다.
 - 범용 계획의 목록 조회도 같은 인덱스를 쓴다(첫 페이지 0.15ms, 90,000건 뒤 0.21ms). 쓰기 비용은 재지 않았다.
+
+## 3. 구버전 롤백과 재배포(DN-W09)
+
+2026-12-26 실행. [PROGRESS 3장](PROGRESS.md#3-배포-전-확인)의 절차와 거기 적힌 SQL ①·②를 문서에서 그대로 읽어 실행했다. 앱은 WAR를 별도 프로세스로 띄웠고, 결제·메일·유출 비밀번호 확인은 로컬 대역과 가짜 키를 썼다. 주문은 회원가입·로그인을 거쳐 API로 만들었다.
+
+| 단계 | 확인한 것 |
+| --- | --- |
+| 신버전(`709ffe5`) | 대사가 [DN-D041](decisions.md#1-확정-결정)로 멈춘 주문, 재조회 중인 UNKNOWN, 정상 COMPLETED, 정기 조회가 끝난 COMPLETED를 만들었다. 이 상태에서 SQL ①은 0행이다 |
+| 구버전(`70a48ea`) | 최신 스키마에서 기동한다. Flyway는 "스키마 버전이 더 새것"이라는 WARN만 남긴다. 기존 행을 바꾸지 않고, 주문 조회·승인(UNKNOWN·COMPLETED·FAILED)·취소가 동작하며 결제를 조회하지 않는다 |
+| 보정 | SQL ①은 구버전이 만든 UNKNOWN 1건·COMPLETED 2건만 고른다. ②는 그 주문의 `unknown_since`·`next_lookup_at`만 바꾼다. 정상 일정, 멈춘 주문, 끝난 거래, 거래 정보, 후원·Outbox 행은 그대로다. ②를 다시 실행하면 0건이다 |
+| 신버전 재기동 | 스케줄러가 UNKNOWN을 확정하고(후원·Outbox 각 1건) 외부 취소를 REFUNDED로 반영했다. 멈춘 주문과 차례가 아닌 주문은 조회하지 않았고 승인을 다시 요청하지 않았다. 공개 합계는 취소된 후원만 뺀 값이다 |
+
+한계:
+
+- 외부 취소 반영은 시험 주문의 확정 시각을 이틀 앞당겨 확인했다. 다른 COMPLETED는 일정이 확정 + 1일로 채워진 것만 확인했다. 실제로 하루가 지난 뒤의 조회는 확인하지 않았다. 정기 조회가 끝난 거래도 확정 시각을 31일 앞당겨 만들었다.
+- 두 버전 모두 프로세스를 강제로 종료하고 DB 연결이 0인 것을 확인했다. 정상 종료 절차와 외부 트래픽 차단은 이 검증에 없다.
+- `DonationRestartIntegrationTest`는 같은 JVM에서 Spring 컨텍스트를 닫고 새로 띄운다. 요청·전달 처리 중 프로세스가 강제로 끝나는 순간은 재현하지 않는다([DN-D063](decisions.md#1-확정-결정) (4)). 고착 시간 2분은 선점 시각을 앞당겨 대신했다.
+
+## 4. API 문서 대조 범위(DN-W09)
+
+`DonationApiContractIntegrationTest`가 [DN-D064](decisions.md#1-확정-결정)에 따라 대조한 범위다. API마다 문서의 상태 코드와 대조한 상태 코드를 비교해, 아래 제외 외에 빠진 것이 있으면 테스트가 실패한다.
+
+- 대조: 공개 문서의 Donation API 6개. 성공 응답(200·201·202), 400·401·403·404·409·429, 주문 생성의 요청 제한 저장소 503, 합계의 동시 실행 한도 503.
+- 제외: 모든 API의 500, 주문 조회·취소·승인의 503(로그인 세션 저장소 장애). 주문 생성의 503 가운데 로그인 세션 저장소 장애도 확인하지 않았다.
+- 한 상태 코드에 오류 코드가 여럿이면 대표만 확인했다. 요청 본문의 스키마는 대조하지 않는다.

@@ -18,10 +18,10 @@ main에 있어야 하는 작업이다. 구현 Issue(DN-W02~DN-W09, DN-FE-01~04)�
 | DN-W03 | DN-BE-02 | D-02, D-04 | 주문 스키마·생성·조회·결제 포기(CANCELED), 자격·금액 검증 | DN-W00, RF-09 | 생성·거부 규칙과 상태 전이 테스트, 멱등성·요청 제한·만료 테스트, API 계약 일치([DN-D003](decisions.md#1-확정-결정)~[DN-D005](decisions.md#1-확정-결정)). 결정: DN-U02 → [DN-D020](decisions.md#1-확정-결정)~[DN-D024](decisions.md#1-확정-결정) | #242 | 완료(PR #244) |
 | DN-W04 | DN-BE-03 | D-03, D-06, D-07, D-10 | donations·Outbox 스키마, 승인(선점 → Toss → 확정), 공통 후원 확정 로직, 이벤트 페이로드 계약 | DN-W02, DN-W03 | 동시·중복 승인이 1건만 확정, 확정과 Outbox가 원자적, 금액 변조 거부. 승인 선점 때 `expiresAt`으로 만료 검사([DN-D006](decisions.md#1-확정-결정), [DN-D013](decisions.md#1-확정-결정) (3), [DN-D020](decisions.md#1-확정-결정) (4)). 결정: DN-U03 → [DN-D026](decisions.md#1-확정-결정)~[DN-D030](decisions.md#1-확정-결정) | #245 | 완료(PR #247) |
 | DN-W05 | DN-BE-04 | D-08 | 대사 스케줄러: 만료, 고착 → UNKNOWN, 저장된 `paymentKey` 조회로 확정(공통 확정 로직 재사용), 전액 취소 → REFUNDED, 부분 취소 정책 확정 | DN-W04 | 승인 후 DB 실패·타임아웃·재시작에서 중복 확정 없이 복구, 부분 취소 오판정 없음([DN-D008](decisions.md#1-확정-결정), [DN-D010](decisions.md#1-확정-결정)). 결정: DN-U04·DN-U05 → [DN-D031](decisions.md#1-확정-결정)~[DN-D041](decisions.md#1-확정-결정) | #249 | 완료(PR #251) |
-| DN-W06 | DN-BE-05 | D-10, D-11 | 소비 포트(`donation.app.api`), Outbox 전달기(백오프·24시간 기한·SENT·FAILED), 모듈 경계 검사 규칙 | DN-W04 | 소비자 대역으로 SENT 정의·재전달("이미 있음") 처리·기한·영구 거부 검증(실제 채팅 메시지 1건은 CH-W13·DN-FE-04, DN-T027. [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정)). 병합하면 chat CH-W13(CH-BE-12) 차단 해제. 결정: DN-U06 → [DN-D042](decisions.md#1-확정-결정)~[DN-D047](decisions.md#1-확정-결정) | #253 | 진행 중 |
-| DN-W07 | DN-BE-06 | D-09 | 방송별 후원 목록·합계 공개 API | DN-W04 | 원본 거래와 일치, REFUNDED·부분 취소·삭제 방송 제외, 계약 일치([DN-D015](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정)), OpenAPI 스냅샷·FE 생성 타입 갱신, 조회 실행 계획 기록. #253(DN-BE-05)을 먼저 병합한다(마이그레이션 버전 순서). 결정: DN-U07 → [DN-D048](decisions.md#1-확정-결정)~[DN-D053](decisions.md#1-확정-결정), 리뷰 대응 [DN-D059](decisions.md#1-확정-결정) | #254 | 진행 중 |
-| DN-W08 | DN-BE-07 | — | Webhook: 전용 보안 체인, 저장된 `paymentKey` 재조회 트리거로 대사 로직 재사용 | DN-W05 | 위조·중복 Webhook이 PG 조회 결과대로만 반영, 다른 경로의 보안 영향 없음([DN-D009](decisions.md#1-확정-결정)), 조회가 중단된 주문은 PG를 조회하지 않음([DN-D041](decisions.md#1-확정-결정) (4)). 결정: DN-U08 → [DN-D054](decisions.md#1-확정-결정)~[DN-D058](decisions.md#1-확정-결정), [DN-D060](decisions.md#1-확정-결정), [DN-D061](decisions.md#1-확정-결정) | #256 | 진행 중 |
-| DN-W09 | DN-BE-08 | D-12 | BE 통합 검증: 승인·대사·Webhook 경합, 재시작 복구, 보안, Swagger 일치 | DN-W05~DN-W08 | 교차 시나리오 통과, regression-log 기록 | — | 대기 |
+| DN-W06 | DN-BE-05 | D-10, D-11 | 소비 포트(`donation.app.api`), Outbox 전달기(백오프·24시간 기한·SENT·FAILED), 모듈 경계 검사 규칙 | DN-W04 | 소비자 대역으로 SENT 정의·재전달("이미 있음") 처리·기한·영구 거부 검증(실제 채팅 메시지 1건은 CH-W13·DN-FE-04, DN-T027. [DN-D011](decisions.md#1-확정-결정)~[DN-D014](decisions.md#1-확정-결정)). 병합하면 chat CH-W13(CH-BE-12) 차단 해제. 결정: DN-U06 → [DN-D042](decisions.md#1-확정-결정)~[DN-D047](decisions.md#1-확정-결정) | #253 | 완료(PR #255) |
+| DN-W07 | DN-BE-06 | D-09 | 방송별 후원 목록·합계 공개 API | DN-W04 | 원본 거래와 일치, REFUNDED·부분 취소·삭제 방송 제외, 계약 일치([DN-D015](decisions.md#1-확정-결정), [DN-D007](decisions.md#1-확정-결정)), OpenAPI 스냅샷·FE 생성 타입 갱신, 조회 실행 계획 기록. #253(DN-BE-05)을 먼저 병합한다(마이그레이션 버전 순서). 결정: DN-U07 → [DN-D048](decisions.md#1-확정-결정)~[DN-D053](decisions.md#1-확정-결정), 리뷰 대응 [DN-D059](decisions.md#1-확정-결정) | #254 | 완료(PR #258) |
+| DN-W08 | DN-BE-07 | — | Webhook: 전용 보안 체인, 저장된 `paymentKey` 재조회 트리거로 대사 로직 재사용 | DN-W05 | 위조·중복 Webhook이 PG 조회 결과대로만 반영, 다른 경로의 보안 영향 없음([DN-D009](decisions.md#1-확정-결정)), 조회가 중단된 주문은 PG를 조회하지 않음([DN-D041](decisions.md#1-확정-결정) (4)). 결정: DN-U08 → [DN-D054](decisions.md#1-확정-결정)~[DN-D058](decisions.md#1-확정-결정), [DN-D060](decisions.md#1-확정-결정), [DN-D061](decisions.md#1-확정-결정) | #256 | 완료(PR #259) |
+| DN-W09 | DN-BE-08 | D-12 | BE 통합 검증: 승인·대사·Webhook 경합, 재시작 복구, 보안, Swagger 일치 | DN-W05~DN-W08 | 교차 시나리오 통과(DN-T071·DN-T072 포함), 롤백·재배포 절차 실행(DN-T073), regression-log 기록. 결정: [DN-D062](decisions.md#1-확정-결정)~[DN-D065](decisions.md#1-확정-결정) | #262 | 진행 중 |
 
 기존 작업(broadcast 계획에서 넘어온 행, [broadcast PROGRESS](../broadcast/PROGRESS.md)):
 
@@ -63,7 +63,7 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 1. 외부 트래픽을 막고 신버전을 종료한다. 처음 배포 1번과 같이 연결이 남지 않았는지 확인한 뒤 구버전을 기동한다.
 2. 추가된 컬럼과 Flyway 이력은 지우지 않는다. 구버전이 도는 동안에는 대사가 돌지 않는다.
-3. 확인하지 않은 점: 이 스키마에서 구버전이 실제로 기동하는지는 실행해 보지 않았다. 롤백 전에 확인한다.
+3. `70a48ea`는 `V20261227_1`까지 적용된 스키마에서 기동과 주문 처리를 확인했다([regression-log 3장](regression-log.md#3-구버전-롤백과-재배포dn-w09)). 그 뒤에 마이그레이션이 추가됐거나 다른 버전으로 되돌리면 롤백 전에 다시 확인한다.
 
 **롤백 뒤 다시 배포**
 
