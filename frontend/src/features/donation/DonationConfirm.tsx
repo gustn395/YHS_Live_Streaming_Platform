@@ -5,6 +5,7 @@ import { RetryableError } from '../../shared/ui/RetryableError';
 import { createConfirmSession, type ConfirmView } from './confirmSession';
 import { confirmDonationOrder, fetchDonationOrder, type DonationOrder, type DonationPayment } from './donationApi';
 import { isEndedStatus } from './donationOutcome';
+import { publishDonationCompleted } from './donationSignal';
 import { DONATION_TEXT } from './donationText';
 import { OrderResult } from './OrderResult';
 import type { OrderMarks } from './paymentReturn';
@@ -34,6 +35,7 @@ export function DonationConfirm({ client, clientKey, orderId, payment, marks, on
       check: () => fetchDonationOrder(client, orderId),
       onMarks,
       onPaymentDiscard,
+      onCompleted: (order) => publishDonationCompleted(order.broadcastId),
     }),
   );
   const view = useSyncExternalStore(session.subscribe, session.getView);
