@@ -53,7 +53,7 @@ class DonationReconciliationPropertiesTest {
         PaymentGateway gateway = mock(PaymentGateway.class);
         given(gateway.maxApprovalTime()).willReturn(maxApprovalTime);
         return new DonationReconciliationService(mock(DonationOrderRepository.class),
-                mock(DonationSettlementService.class), gateway,
+                mock(DonationSettlementService.class), mock(DonationLookupRequestService.class), gateway,
                 new DonationReconciliationProperties(null, stuckAfter, null), mock(PlatformTransactionManager.class),
                 Clock.systemUTC());
     }

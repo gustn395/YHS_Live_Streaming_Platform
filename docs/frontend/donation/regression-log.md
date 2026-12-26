@@ -34,6 +34,7 @@ FE donation 모듈에서 실제로 실행한 테스트 결과만 적는다. 작�
 | 2026-12-26 | 〃 코드 리뷰 반영(합계 로딩 안내를 status 영역으로 이동, 취소한 "더 보기"의 늦은 결과 확인 보강) 뒤 전체 검증 | `npx vitest run --maxWorkers=2`, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 통과: 139개 파일, 2,972건. 나머지 명령 통과. 로딩 안내 2건은 수정 전 실패를 확인했고, 늦은 결과를 버리는 검사를 지우면 보강한 테스트가 실패한다 |
 | 2026-12-26 | 〃 두 창 사이의 완료 신호와 실제 Backend의 내역·합계 표시 확인([FE-D230](decisions.md#1-확정-결정)) | 수동(Playwright Chromium 스크립트, 로컬 Backend) | 통과. 아래 "후원 내역 실측" |
 | 2026-12-26 | 〃 결정 번호 이동(FE-D225~FE-D230, 코드는 주석과 테스트 이름만 변경) 뒤 전체 검증 | `npx vitest run --maxWorkers=2` 2회, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 1회차 2,972건 중 1건 실패(출력을 남기지 않아 어떤 테스트인지 확인하지 못했다). 2회차 통과: 139개 파일, 2,972건. 나머지 명령 통과 |
+| 2026-12-26 | 〃 main ef4afd6(DN-BE-07, CH-BE-12) 병합 뒤 전체 검증 | `npx vitest run --maxWorkers=2` 2회, `npx tsc -b --noEmit`, `npm run lint`, `npm run build` | 1회차 3,002건 중 5건 실패: `eslintBoundaries.test.ts`의 "shared → features" 1건과 `SignupForm.test.tsx` 4건이 5초 제한 초과. 두 파일만 실행하면 96건 통과, 2회차 통과: 139개 파일, 3,002건. 나머지 명령 통과. 두 테스트와 회원가입 코드·ESLint 설정은 바꾸지 않았다(원인 미확정. 다른 Java 프로세스가 함께 실행 중이었다). Backend 테스트는 실행하지 않았다 |
 
 ### Toss 실측 (2026-12-24)
 

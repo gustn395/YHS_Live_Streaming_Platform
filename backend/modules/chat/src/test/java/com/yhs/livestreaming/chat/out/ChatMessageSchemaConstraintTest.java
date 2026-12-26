@@ -22,9 +22,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * CH-T001: Flyway 스키마 제약(V20261213_1). 엔티티를 거치지 않고 SQL로 넣어 DB가 스스로 막는지 본다. TEXT만 허용·작성자와
- * clientMessageId 필수(CH-D010), 멱등 UNIQUE(CH-D007), ID 명시 삽입 금지·시퀀스 CACHE 1(CH-D008), 닉네임·후원 컬럼 없음
- * (CH-D009·CH-D010), 조회·만료 인덱스.
+ * CH-T001·CH-T055: Flyway 스키마 제약. 엔티티를 거치지 않고 SQL로 넣어 DB가 스스로 막는지 본다. 유형별 필수 값(CH-D071), 작성자 필수,
+ * 멱등 UNIQUE(CH-D007·CH-D071), ID 명시 삽입 금지·시퀀스 CACHE 1(CH-D008), 닉네임 컬럼·다른 모듈로 가는 FK 없음(CH-D009·CH-D071),
+ * 조회·만료 인덱스.
  */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -53,6 +53,18 @@ class ChatMessageSchemaConstraintTest {
                 """, senderId, clientMessageId, type, content, Timestamp.from(T0));
     }
 
+    private void insertDonation(UUID clientMessageId, String content, Long donationId, Long amount) {
+        insertAny("DONATION", clientMessageId, content, donationId, amount);
+    }
+
+    private void insertAny(String type, UUID clientMessageId, String content, Long donationId, Long amount) {
+        jdbc.update("""
+                INSERT INTO chat_messages (broadcast_id, sender_id, client_message_id, message_type, content,
+                    donation_id, donation_amount, created_at)
+                VALUES (10, 20, ?, ?, ?, ?, ?, ?)
+                """, clientMessageId, type, content, donationId, amount, Timestamp.from(T0));
+    }
+
     private static String sqlState(Throwable thrown) {
         for (Throwable t = thrown; t != null; t = t.getCause()) {
             if (t instanceof SQLException e) {
@@ -79,13 +91,48 @@ class ChatMessageSchemaConstraintTest {
     @Test
     void requiresSenderAndClientMessageId() {
         assertThat(stateOf(() -> insert(null, UUID.randomUUID(), "TEXT", "a"))).isEqualTo("23502");
-        assertThat(stateOf(() -> insert(20L, null, "TEXT", "a"))).isEqualTo("23502");
+        assertThat(stateOf(() -> insert(20L, null, "TEXT", "a"))).isEqualTo("23514");
     }
 
     @Test
-    void allowsOnlyTextType() {
+    void rejectsUnknownType() {
         assertThat(stateOf(() -> insert(20L, UUID.randomUUID(), "SYSTEM", "a"))).isEqualTo("23514");
-        assertThat(stateOf(() -> insert(20L, UUID.randomUUID(), "DONATION", "a"))).isEqualTo("23514");
+    }
+
+    @Test
+    void textRequiresContentAndHasNoDonationValues() { // CH-T055 (1)
+        assertThat(stateOf(() -> insert(20L, UUID.randomUUID(), "TEXT", null))).isEqualTo("23514");
+        assertThat(stateOf(() -> insertAny("TEXT", UUID.randomUUID(), "a", 1L, null))).isEqualTo("23514");
+        assertThat(stateOf(() -> insertAny("TEXT", UUID.randomUUID(), "a", null, 1000L))).isEqualTo("23514");
+    }
+
+    @Test
+    void acceptsDonationWithOrWithoutContent() { // CH-T055 (2)
+        assertThat(stateOf(() -> insertDonation(null, "응원합니다", 1L, 1000L))).isEqualTo("OK");
+        assertThat(stateOf(() -> insertDonation(null, null, 2L, 1L))).isEqualTo("OK");
+    }
+
+    @Test
+    void donationRequiresValidIdAndAmountAndNoClientMessageId() { // CH-T055 (1)
+        assertThat(stateOf(() -> insertDonation(null, "a", null, 1000L))).isEqualTo("23514");
+        assertThat(stateOf(() -> insertDonation(null, "a", 0L, 1000L))).isEqualTo("23514");
+        assertThat(stateOf(() -> insertDonation(null, "a", 1L, null))).isEqualTo("23514");
+        assertThat(stateOf(() -> insertDonation(null, "a", 1L, 0L))).isEqualTo("23514");
+        assertThat(stateOf(() -> insertDonation(UUID.randomUUID(), "a", 1L, 1000L))).isEqualTo("23514");
+        assertThat(stateOf(() -> insertDonation(null, "", 1L, 1000L))).isEqualTo("23514");
+    }
+
+    @Test
+    void donationIdIsUnique() {
+        insertDonation(null, "a", 1L, 1000L);
+
+        assertThat(stateOf(() -> insertDonation(null, "b", 1L, 2000L))).isEqualTo("23505");
+    }
+
+    @Test
+    void hasNoForeignKeyToOtherModules() {
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_constraint WHERE conrelid = 'chat_messages'::regclass "
+                + "AND contype = 'f'", Long.class)).isZero();
     }
 
     @Test
@@ -125,13 +172,13 @@ class ChatMessageSchemaConstraintTest {
     }
 
     @Test
-    void hasNoNicknameDonationOrUpdatedAtColumns() {
+    void hasNoNicknameOrUpdatedAtColumns() {
         List<String> columns = jdbc.queryForList("""
                 SELECT column_name FROM information_schema.columns WHERE table_name = 'chat_messages'
                 """, String.class);
 
         assertThat(columns).containsExactlyInAnyOrder("id", "broadcast_id", "sender_id", "client_message_id",
-                "message_type", "content", "created_at", "deleted_at");
+                "message_type", "content", "donation_id", "donation_amount", "created_at", "deleted_at");
     }
 
     @Test

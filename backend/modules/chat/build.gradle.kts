@@ -11,6 +11,8 @@ dependencies {
     // 기록 조회(CH-BE-02). 경계는 app ModuleBoundaryTest가 검사한다
     implementation(project(":modules:broadcast"))
     implementation(project(":modules:member"))
+    // 후원 확정 이벤트의 소비 포트를 구현한다(`donation.app.api`, CH-BE-12, DN-D013). donation은 chat을 참조하지 않는다
+    implementation(project(":modules:donation"))
     // REST Spec(Swagger) 어노테이션(G-D008). broadcast·streaming과 같다
     implementation(libs.springdoc.openapi.starter.webmvc.ui)
     // 실시간 채팅 WebSocket/STOMP(CH-D015~D017, README 6장 Chat 시점). Simple Broker, SockJS 미사용

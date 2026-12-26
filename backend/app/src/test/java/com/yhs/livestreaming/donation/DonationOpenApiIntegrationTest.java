@@ -64,6 +64,12 @@ class DonationOpenApiIntegrationTest {
     }
 
     @Test
+    void theWebhookIsNotDocumented() throws Exception { // DN-D054 (1)
+        docs.andExpect(jsonPath("$.paths.keys()", Matchers.hasItem("/api/v1/donations/orders")))
+                .andExpect(jsonPath("$.paths.keys()", Matchers.not(Matchers.hasItem(Matchers.containsString("webhook")))));
+    }
+
+    @Test
     void createSpecDocumentsEveryResponse() throws Exception {
         expectCookieAndCsrf(CREATE);
         docs.andExpect(jsonPath(CREATE + ".responses.keys()", Matchers.containsInAnyOrder("200", "201", "400", "401",

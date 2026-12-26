@@ -81,13 +81,16 @@
 
 ### chat
 
-구현 중인 확정 규칙이다(메시지 도메인·저장 기반 CH-BE-01, 기록 조회 CH-BE-02, WebSocket 연결·인증·인가 CH-BE-03, 메시지 작성·전파 CH-BE-04, 전송 제한 CH-BE-05, 방송 상태 알림 CH-BE-06, 메시지 삭제 CH-BE-07, 재연결·누락 복구 CH-BE-08, 채팅 접속자 수 CH-BE-09, 만료 삭제 CH-BE-10, 구독·연결 제한 CH-BE-13, outbound 과부하 보호 CH-BE-14). 기획안 원문([source-plan.md](chat/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([CH-D001](chat/decisions.md#1-확정-결정)). 이유·이력은 [chat decisions.md](chat/decisions.md#1-확정-결정)에 둔다.
+구현 중인 확정 규칙이다(메시지 도메인·저장 기반 CH-BE-01, 기록 조회 CH-BE-02, WebSocket 연결·인증·인가 CH-BE-03, 메시지 작성·전파 CH-BE-04, 전송 제한 CH-BE-05, 방송 상태 알림 CH-BE-06, 메시지 삭제 CH-BE-07, 재연결·누락 복구 CH-BE-08, 채팅 접속자 수 CH-BE-09, 만료 삭제 CH-BE-10, 구독·연결 제한 CH-BE-13, outbound 과부하 보호 CH-BE-14, 후원 메시지 CH-BE-12). 기획안 원문([source-plan.md](chat/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([CH-D001](chat/decisions.md#1-확정-결정)). 이유·이력은 [chat decisions.md](chat/decisions.md#1-확정-결정)에 둔다.
 
 - 메시지 본문은 제어 문자·짝 없는 surrogate를 거부하고(앞뒤 공백 제거 전 검사), 앞뒤 공백을 지운 뒤 비어 있지 않고 300자(코드 포인트) 이하여야 한다. 규칙은 Domain 한 곳에만 둔다([CH-D006](chat/decisions.md#1-확정-결정)).
 - 같은 회원의 같은 clientMessageId 재전송은 방송·본문이 같으면 기존 메시지 한 건으로 처리하고 다르면 거부한다. 논리 삭제된 메시지는 되살리거나 다시 내보내지 않는다([CH-D007](chat/decisions.md#1-확정-결정)).
 - 같은 방송 안에서 메시지 ID 순서는 커밋 순서와 같다(방송별 저장 직렬화). 이것은 STOMP 전파 순서를 보장하지 않는다([CH-D008](chat/decisions.md#1-확정-결정)).
 - 발신자 닉네임은 저장하지 않고 표시할 때 회원 정보에서 조회한다. 닉네임 변경·탈퇴 익명화는 다음 조회·전파부터 반영된다([CH-D009](chat/decisions.md#1-확정-결정)).
-- 메시지 유형은 현재 일반 메시지(TEXT)만 있다. 후원·시스템 메시지는 그 기능의 Issue가 추가한다([CH-D010](chat/decisions.md#1-확정-결정)).
+- 메시지 유형은 일반 메시지(TEXT)와 후원 메시지(DONATION)다. 시스템 메시지는 그 기능의 Issue가 추가한다([CH-D010](chat/decisions.md#1-확정-결정), [CH-D071](chat/decisions.md#1-확정-결정)).
+- 확정된 후원 하나는 후원 메시지 한 건이 된다. 작성자는 후원자이고 금액을 함께 보이며, 메시지 없는 후원은 본문이 없다. 삭제되지 않은 방송이면 방송 상태와 관계없이 저장하고 알린다. 일반 메시지의 전송 제한은 적용하지 않는다([CH-D071](chat/decisions.md#1-확정-결정)~[CH-D073](chat/decisions.md#1-확정-결정)).
+- 후원 메시지는 후원자의 닉네임만 공개하고 회원 ID는 공개하지 않는다. 회원 ID로 여러 방송의 후원을 묶지 못하게 하는 것이며 익명을 보장하지는 않는다([CH-D077](chat/decisions.md#1-확정-결정)).
+- 같은 후원이 다시 전달돼도 후원 메시지를 새로 만들거나 다시 알리지 않고, 지운 메시지를 되살리지 않는다. 후원 확정 시각이 보관기간을 지난 후원은 메시지로 만들지 않는다([CH-D074](chat/decisions.md#1-확정-결정)).
 - 채팅 기록은 비로그인으로 조회한다. LIVE·INTERRUPTED·ENDED 방송은 기록을, READY 방송은 빈 목록을 주고, 없는 방송과 삭제된 방송은 구분하지 않고 찾을 수 없음으로 응답한다([CH-D011](chat/decisions.md#1-확정-결정)).
 - 기록은 메시지 ID 커서로 최신부터 과거 방향으로 페이지를 나눈다(기본 30건, 최대 100건). 논리 삭제·보관기간 만료 메시지는 나오지 않는다([CH-D012](chat/decisions.md#1-확정-결정)).
 - 보관기간(기본 30일)이 지난 메시지는 물리 삭제 전에도 조회되지 않으며, 조회와 만료 삭제는 같은 기준을 쓴다([CH-D013](chat/decisions.md#1-확정-결정)).
@@ -104,7 +107,7 @@
 - 저장된 메시지의 실시간 전파가 실패해도 저장 실패로 알리지 않고, 기록 조회로 복구한다. 자동 재전파는 하지 않는다([CH-D024](chat/decisions.md#1-확정-결정)).
 - 방송 시작·중단·복구·종료·삭제는 커밋 뒤 채팅 구독자에게 알린다. 알림은 순서와 전달을 보장하지 않는 보조 수단이고 최종 기준은 서버의 현재 방송 상태다. 알림 실패는 방송 상태 변경에 영향을 주지 않는다([CH-D028](chat/decisions.md#1-확정-결정), [CH-D029](chat/decisions.md#1-확정-결정), [CH-D032](chat/decisions.md#1-확정-결정)).
 - 방송이 삭제돼도 채팅 연결은 끊지 않고 메시지도 바로 지우지 않는다. 메시지는 생성 시각 기준 보관기간이 지나면 정리한다([CH-D030](chat/decisions.md#1-확정-결정), [CH-D031](chat/decisions.md#1-확정-결정)).
-- 메시지는 작성자와 그 방송 소유자만 지울 수 있고 관리자 역할만으로는 지울 수 없다. 삭제는 논리 삭제이며, 권한 있는 회원이 이미 지운 메시지를 다시 지워도 성공으로 응답하고 아무것도 바꾸지 않는다([CH-D034](chat/decisions.md#1-확정-결정), [CH-D035](chat/decisions.md#1-확정-결정)).
+- 메시지는 작성자와 그 방송 소유자만 지울 수 있고 관리자 역할만으로는 지울 수 없다. 삭제는 논리 삭제이며, 권한 있는 회원이 이미 지운 메시지를 다시 지워도 성공으로 응답하고 아무것도 바꾸지 않는다([CH-D034](chat/decisions.md#1-확정-결정), [CH-D035](chat/decisions.md#1-확정-결정)). 후원 메시지도 같고(작성자는 후원자), 지워도 후원 거래와 공개 후원 내역은 바뀌지 않는다([CH-D076](chat/decisions.md#1-확정-결정)).
 - 삭제되지 않은 방송이면 종료 뒤에도 메시지를 지울 수 있다. 없는 메시지·다른 방송의 메시지·만료 메시지는 구분하지 않고 찾을 수 없음으로 응답한다([CH-D035](chat/decisions.md#1-확정-결정)).
 - 메시지 삭제는 커밋 뒤 채팅 구독자에게 한 번 알린다. 알림이 실패해도 삭제는 유지되고 다시 보내지 않으며, 수신은 보장하지 않는다([CH-D037](chat/decisions.md#1-확정-결정)).
 - 클라이언트는 삭제 알림을 받은 메시지를 다시 표시하지 않는다. 이것은 삭제된 본문이 네트워크로 전송되지 않는다는 보장이 아니다([CH-D038](chat/decisions.md#1-확정-결정)).
@@ -133,7 +136,7 @@
 
 ### donation
 
-확정 규칙이다. 주문 생성·조회·결제 포기(DN-W03)와 결제 승인·후원 확정·Outbox 저장(DN-W04)은 구현을 마쳤고, 대사는 DN-W05(Issue #249), Outbox 전달기는 DN-W06(Issue #253), 공개 후원 내역·합계는 DN-W07(Issue #254)이 구현했다. 나머지는 후속 작업이다. 구현 완료는 main 병합 완료를 뜻하지 않으며, 작업별 병합 상태는 [donation PROGRESS](donation/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](donation/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([DN-D001](donation/decisions.md#1-확정-결정)). 이유·이력은 [donation decisions.md](donation/decisions.md#1-확정-결정)에 둔다.
+확정 규칙이다. 주문 생성·조회·결제 포기(DN-W03)와 결제 승인·후원 확정·Outbox 저장(DN-W04)은 구현을 마쳤고, 대사는 DN-W05(Issue #249), Outbox 전달기는 DN-W06(Issue #253), 공개 후원 내역·합계는 DN-W07(Issue #254), Toss Webhook 수신과 조회 예약은 DN-W08(Issue #256)이 구현했다. 나머지는 후속 작업이다. 구현 완료는 main 병합 완료를 뜻하지 않으며, 작업별 병합 상태는 [donation PROGRESS](donation/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](donation/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([DN-D001](donation/decisions.md#1-확정-결정)). 이유·이력은 [donation decisions.md](donation/decisions.md#1-확정-결정)에 둔다.
 
 - 로그인 회원만 LIVE 방송에 후원 주문을 만든다. 수신자는 방송 소유자로 서버가 정하고, 본인 방송에는 후원하지 않으며, 주문 생성 때 후원자·수신자가 모두 ACTIVE여야 한다. 금액은 KRW 정수 1,000~1,000,000원, 메시지는 300자 이하다([DN-D004](donation/decisions.md#1-확정-결정)).
 - 주문은 생성 뒤 30분(설정값)이 지나면 만료이고, 만료된 PENDING 주문은 DB 상태가 아직 PENDING이어도 결제 포기와 승인을 받지 않는다([DN-D020](donation/decisions.md#1-확정-결정)). 이미 CANCELED인 주문의 결제 포기 재요청은 만료와 관계없이 200과 현재 주문을 돌려준다([DN-D024](donation/decisions.md#1-확정-결정)). 주문 생성은 회원당 횟수와 시간 창으로 제한하고(기본값 10분에 10회, 둘 다 설정으로 바꾼다) Redis 장애 때는 503으로 거부한다([DN-D022](donation/decisions.md#1-확정-결정)). 같은 후원자가 같은 `clientRequestId`로 같은 내용을 다시 보내면 새 주문을 만들지 않고 기존 주문을 돌려주며, 내용이 다르면 409로 거부한다([DN-D023](donation/decisions.md#1-확정-결정)). 다른 회원의 주문은 없는 주문과 구분하지 않는다([DN-D024](donation/decisions.md#1-확정-결정)).
@@ -142,6 +145,7 @@
 - 승인 응답은 완료 200, 처리 중(APPROVING·UNKNOWN) 202, 명확한 거절 409다. 202를 받은 화면은 새 주문이나 승인 재호출 없이 기존 주문을 조회해 결과를 확인한다. 요청의 금액·`paymentKey`가 주문과 다르면 Toss를 호출하지 않고 409로 거부한다([DN-D026](donation/decisions.md#1-확정-결정)). 승인 결과가 주문과 맞지 않으면 확정하지 않고 UNKNOWN으로 둔다([DN-D027](donation/decisions.md#1-확정-결정)). 선점 뒤 결과를 저장하지 못하면 마지막으로 확인된 상태(APPROVING)를 202로 알린다([DN-D028](donation/decisions.md#1-확정-결정)). 후원 완료 시각은 PG 승인 시각이 아니라 서비스가 후원을 확정한 시각이다([DN-D030](donation/decisions.md#1-확정-결정)).
 - Webhook 입력은 신뢰하지 않고 서버 주문과 PG 조회 결과로만 판단한다([DN-D009](donation/decisions.md#1-확정-결정)). 환불·부분 취소 기능은 없고, Toss 쪽 전액 취소가 감지되면 REFUNDED로 바꿔 거래 행은 남기고 합계에서 뺀다([DN-D010](donation/decisions.md#1-확정-결정)). 확정 전에 전액 취소된 주문은 승인됐던 근거가 충분할 때만 후원 행 없이 REFUNDED가 된다([DN-D034](donation/decisions.md#1-확정-결정)). 외부 부분 취소는 주문 상태를 바꾸지 않고 최초 감지 시각만 남기며, 그 후원은 공개 내역·합계에서 통째로 빼고 남은 금액도 반영하지 않는다([DN-D035](donation/decisions.md#1-확정-결정)). 나눠서 모두 취소해 남은 금액이 0이면 전액 취소로 본다([DN-D037](donation/decisions.md#1-확정-결정)).
 - 대사는 만료된 PENDING을 EXPIRED로, 오래된 APPROVING을 UNKNOWN으로 바꾸고 UNKNOWN을 PG 조회로 확정한다([DN-D031](donation/decisions.md#1-확정-결정)). UNKNOWN 주문은 조회한 결제가 주문과 일치하고 결제 상태가 ABORTED·EXPIRED일 때만 FAILED가 되고, 시간이 지났다고 자동으로 종결하지 않는다([DN-D032](donation/decisions.md#1-확정-결정), [DN-D033](donation/decisions.md#1-확정-결정)). 다른 주문의 결제로 확인된 UNKNOWN 주문은 상태를 그대로 두고 PG 조회만 멈추며, Webhook으로도 다시 조회하지 않는다([DN-D041](donation/decisions.md#1-확정-결정)). COMPLETED 주문은 전액 취소가 확인될 때만 상태가 바뀌며, 자동 조회는 확정 뒤 30일 동안이다([DN-D034](donation/decisions.md#1-확정-결정)).
+- Webhook은 결제 조회를 예약만 하고 조회와 반영은 대사가 한다. 발신자를 확인할 수 없으므로 예약 여부와 관계없이 같은 응답을 주고, 상태 변경의 근거로 쓰지 않는다([DN-D054](donation/decisions.md#1-확정-결정), [DN-D055](donation/decisions.md#1-확정-결정), [DN-D058](donation/decisions.md#1-확정-결정)). Webhook으로 더하는 조회는 주문마다 10분(설정값)에 한 번이고, 정기 조회의 일정을 바꾸지 않으며 정기 조회 뒤에 한다([DN-D056](donation/decisions.md#1-확정-결정)). 정기 조회가 남지 않은 완료 거래는 예약한 조회가 실패하면 첫 수신부터 24시간까지 다시 시도한다([DN-D057](donation/decisions.md#1-확정-결정)). 서버마다 동시에 저장하는 예약은 2건(설정값)이고 넘으면 예약하지 않고 503을 보낸다([DN-D060](donation/decisions.md#1-확정-결정)). 대사가 꺼져 있어도 예약은 저장하며, 처리되지 않는다는 것을 기동할 때 WARN으로 알린다([DN-D061](donation/decisions.md#1-확정-결정)).
 - 가상계좌는 지원하지 않는다([DN-D036](donation/decisions.md#1-확정-결정)).
 - 후원 확정 이벤트는 Donation이 소유한 Outbox로 Chat에 전달한다([G-D024](#3-공통-결정-이력), [DN-D011](donation/decisions.md#1-확정-결정)~[DN-D014](donation/decisions.md#1-확정-결정)). 새 전달은 후원 확정 뒤 24시간 안에만 시작하므로([DN-D044](donation/decisions.md#1-확정-결정)) 기한을 넘기거나 영구 거부되면 알림이 전달되지 않을 수 있고, 알림 실패는 결제 상태를 바꾸지 않는다. 전달 직전에 외부 전액·부분 취소가 감지돼 있으면 보내지 않으며, 이미 보낸 알림은 회수하지 않는다([DN-D046](donation/decisions.md#1-확정-결정)). Chat의 소비 포트 구현(CH-BE-12) 전에는 전달을 보류한다([DN-D042](donation/decisions.md#1-확정-결정)).
 - 공개 후원 내역·합계는 주문이 COMPLETED이고 부분 취소가 감지되지 않은 후원만 포함한다([DN-D015](donation/decisions.md#1-확정-결정), [DN-D050](donation/decisions.md#1-확정-결정)). 내역은 최신순 커서로 페이지를 나누고(기본 20건, 최대 100건) 전체 수는 합계가 준다([DN-D048](donation/decisions.md#1-확정-결정)). 없는 방송과 삭제된 방송은 구분하지 않고 404다([DN-D051](donation/decisions.md#1-확정-결정)). 후원자 닉네임은 조회 시점의 값을 보이고, 회원 데이터가 없으면 '알 수 없는 회원'으로 보인다([DN-D052](donation/decisions.md#1-확정-결정)). 회원 ID는 내보내지 않는다([DN-D053](donation/decisions.md#1-확정-결정)). 합계는 서버마다 동시에 실행하는 수를 제한하고(기본 2건, 모든 방송 공통) 넘으면 기다리지 않고 503으로 거부한다([DN-D059](donation/decisions.md#1-확정-결정)).

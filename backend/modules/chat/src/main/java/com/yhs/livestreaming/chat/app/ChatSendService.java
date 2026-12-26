@@ -9,7 +9,6 @@ import com.yhs.livestreaming.chat.domain.MessageContent;
 import com.yhs.livestreaming.chat.domain.RetryMatch;
 import com.yhs.livestreaming.global.error.CommonErrorCode;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
-import com.yhs.livestreaming.member.app.api.MemberSummary;
 import java.time.Clock;
 import java.util.Objects;
 import java.util.Optional;
@@ -47,8 +46,7 @@ public class ChatSendService {
 
     private final ChatMessageRepository messages;
     private final BroadcastQueryApi broadcasts;
-    private final MemberQueryApi members;
-    private final ChatMessagePublisher publisher;
+    private final ChatMessagePropagator propagator;
     private final ChatSendRateLimiter rateLimiter;
     private final ChatSendOverloadPolicy overload;
     private final TransactionTemplate transaction;
@@ -59,8 +57,7 @@ public class ChatSendService {
                            ChatSendOverloadPolicy overload, PlatformTransactionManager transactions, Clock clock) {
         this.messages = messages;
         this.broadcasts = broadcasts;
-        this.members = members;
-        this.publisher = publisher;
+        this.propagator = new ChatMessagePropagator(members, publisher, log);
         this.rateLimiter = rateLimiter;
         this.overload = overload;
         this.transaction = new TransactionTemplate(transactions);
@@ -97,7 +94,7 @@ public class ChatSendService {
         if (saved.isEmpty()) {
             return ChatSendResult.DUPLICATE;
         }
-        propagate(saved.get());
+        propagator.propagate(saved.get());
         return ChatSendResult.SENT;
     }
 
@@ -141,23 +138,5 @@ public class ChatSendService {
         }
         return Optional.of(messages.append(ChatMessage.text(command.broadcastId(), command.senderId(),
                 command.clientMessageId(), content, clock.instant())));
-    }
-
-    private void propagate(ChatMessage message) {
-        try {
-            Optional<String> nickname = members.findById(message.getSenderId()).map(MemberSummary::nickname);
-            if (nickname.isEmpty()) {
-                logPropagationFailure(message);
-                return;
-            }
-            publisher.publish(ChatHistoryItem.of(message, nickname.get()));
-        } catch (RuntimeException failure) {
-            logPropagationFailure(message); // 예외 메시지·스택에 본문이 섞일 수 있어 남기지 않는다
-        }
-    }
-
-    private static void logPropagationFailure(ChatMessage message) {
-        log.warn("chat message propagation failed after commit: broadcastId={}, messageId={}",
-                message.getBroadcastId(), message.getId());
     }
 }

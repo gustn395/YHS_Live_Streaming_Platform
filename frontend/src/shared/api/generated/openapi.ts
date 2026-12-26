@@ -1031,10 +1031,10 @@ export interface components {
              */
             broadcastId: number;
             /**
-             * @description 본문
+             * @description 본문. 메시지 없는 후원만 null이다
              * @example 안녕하세요!
              */
-            content: string;
+            content: string | null;
             /**
              * Format: date-time
              * @description 생성 시각(UTC)
@@ -1043,22 +1043,28 @@ export interface components {
             createdAt: string;
             /**
              * Format: int64
+             * @description 후원 금액(원). TEXT는 null이다
+             * @example 5000
+             */
+            donationAmount: number | null;
+            /**
+             * Format: int64
              * @description 메시지 ID. 화면 중복 제거와 커서 기준
              * @example 1001
              */
             messageId: number;
             /**
-             * @description 메시지 유형. 현재 TEXT만 있다
+             * @description 메시지 유형. TEXT는 회원이 보낸 메시지, DONATION은 후원 메시지
              * @example TEXT
              * @enum {string}
              */
-            messageType: "TEXT";
+            messageType: "TEXT" | "DONATION";
             /**
              * Format: int64
-             * @description 작성자 회원 ID
+             * @description 작성자 회원 ID. 후원 메시지는 공개하지 않아 null이다
              * @example 3
              */
-            senderId: number;
+            senderId: number | null;
             /**
              * @description 작성자 닉네임(조회 시점의 현재 닉네임, CH-D009)
              * @example 시청자01

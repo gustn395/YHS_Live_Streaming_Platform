@@ -27,6 +27,9 @@ public interface ChatMessageRepository {
     /** 멱등 키로 기존 메시지를 찾는다(논리 삭제된 메시지 포함). */
     Optional<ChatMessage> findBySenderAndClientMessageId(long senderId, UUID clientMessageId);
 
+    /** 후원 ID로 기존 후원 메시지를 찾는다(논리 삭제된 메시지 포함). 호출자는 {@link #lockBroadcast}를 먼저 부른다(CH-D074). */
+    Optional<ChatMessage> findByDonationId(long donationId);
+
     Optional<ChatMessage> findById(long id);
 
     /**
