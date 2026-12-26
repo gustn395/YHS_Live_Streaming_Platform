@@ -143,7 +143,7 @@ class ChatSendServiceTest {
         assertThat(result).isEqualTo(ChatSendResult.SENT);
         assertThat(events).containsExactly("limit", "begin", "lock", "find", "status", "append", "commit", "publish");
         ChatHistoryItem item = published.get(0);
-        assertThat(item).isEqualTo(new ChatHistoryItem(1001L, BROADCAST, SENDER, "시청자01", MessageType.TEXT, "안녕하세요!",
+        assertThat(item).isEqualTo(new ChatHistoryItem(1001L, BROADCAST, SENDER, "시청자01", MessageType.TEXT, "안녕하세요!", null,
                 Instant.parse("2026-12-14T10:00:00.123456Z")));
     }
 

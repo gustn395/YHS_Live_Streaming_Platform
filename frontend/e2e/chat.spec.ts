@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { devices, expect, test, type Page, type WebSocket, type WebSocketRoute } from '@playwright/test';
 import { createReadyBroadcast } from './support/broadcasts';
-import { advanceBroadcastState, applyBroadcastState, insertChatHistory } from './support/dbFixture';
+import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertDonationMessage } from './support/dbFixture';
 import { buildChatClientBundle, type ChatClientBundle } from './support/chatClientBundle';
 import { readE2eEnv } from './support/env';
 import { ACCESS_COOKIE, REFRESH_COOKIE, logInToApp } from './support/session';
@@ -531,7 +531,8 @@ test('E2E-21 비로그인 시청자가 이전 기록을 불러오고 실시간 �
  * E2E-22 채팅 작성·삭제(FE-T106, FE-D161). 두 회원이 서로 다른 브라우저에서 제품 화면만으로 보내고 받고 지운다.
  * 오류 code·순서 역전·복원은 Vitest(ChatComposer.test.tsx)가 확인한다.
  * CH-FE-05 확장(FE-T109): 비로그인 모바일 화면(FE-D192 (2))과 회원 단위 전송 제한(FE-D194)을 같은 방송에서 이어서 본다. 로그인은 2회 그대로다.
- * 한계: 모바일은 Chromium 에뮬레이션이고, 전송 제한은 테스트용 STOMP 연결로 소진한다(사용자 행동과 다름).
+ * CH-FE-06 확장(FE-T110, FE-D234): 화면을 열기 전에 넣은 시청자의 후원 메시지 2건을 세 화면이 기록으로 보고, 소유자만 지울 수 있다. 모두 지운 뒤의 빈 기록 확인은 그대로다.
+ * 한계: 모바일은 Chromium 에뮬레이션이고, 전송 제한은 테스트용 STOMP 연결로 소진한다(사용자 행동과 다름). 후원 메시지는 SQL Fixture라 실시간 전파는 확인하지 않는다.
  */
 test('E2E-22 로그인 회원이 채팅을 보내고, 작성자와 방송 소유자가 지우면 두 화면에서 사라진다', async ({ page: owner, browser }) => {
   // 전송 제한 창(10초)을 비우는 대기와 소진(약 6초)이 있어 기본 30초보다 길게 둔다
@@ -547,6 +548,11 @@ test('E2E-22 로그인 회원이 채팅을 보내고, 작성자와 방송 소유
   try {
     const viewer = await viewerContext.newPage();
     await logInToApp(viewer);
+    const donorId = await viewer.evaluate(async () => ((await (await fetch('/api/v1/members/me')).json()) as { memberId: number }).memberId);
+    // 공백 없는 영문 300자는 줄바꿈 규칙이 없으면 한 줄로 늘어난다
+    const donationText = 'd'.repeat(300);
+    await insertDonationMessage({ broadcastId, donorId, amount: 1_000_000, content: donationText });
+    await insertDonationMessage({ broadcastId, donorId, amount: 5_000, content: null });
     const mobile = await mobileContext.newPage();
     const ownerFrames = recordChatFrames(owner);
     const viewerFrames = recordChatFrames(viewer);
@@ -605,6 +611,34 @@ test('E2E-22 로그인 회원이 채팅을 보내고, 작성자와 방송 소유
 
     await test.step('작성자가 자기 메시지를 지운다', () => remove(viewer, '작성자가 지울 채팅'));
     await test.step('방송 소유자가 다른 회원의 메시지를 지운다', () => remove(owner, '소유자가 지울 채팅'));
+
+    const donationLine = (page: Page, amount: string) => page.getByRole('log').getByRole('listitem').filter({ has: page.getByText(amount, { exact: true }) });
+
+    await test.step('후원 메시지가 세 화면에 금액과 함께 보이고, 모바일에서 가로로 넘치지 않는다 (FE-D231)', async () => {
+      for (const page of [viewer, owner, mobile]) {
+        await expect(donationLine(page, '1,000,000원')).toHaveCount(1);
+        await expect(donationLine(page, '1,000,000원')).toContainText(/^후원 .+ 1,000,000원 d{300} /);
+        await expect(donationLine(page, '5,000원')).toHaveCount(1);
+        await expect(donationLine(page, '5,000원').locator('[data-part="content"]')).toHaveCount(0);
+      }
+      const overflow = await mobile.getByRole('region', { name: '실시간 채팅' }).evaluate((el) => {
+        const log = el.querySelector('[role="log"]')!;
+        return { panel: el.scrollWidth - el.clientWidth, log: log.scrollWidth - log.clientWidth, pastViewport: el.getBoundingClientRect().right > window.innerWidth };
+      });
+      expect(overflow, '패널·목록이 가로로 넘치지 않고 패널이 화면 밖으로 나가지 않음').toEqual({ panel: 0, log: 0, pastViewport: false });
+    });
+
+    await test.step('후원자와 비로그인 화면에는 후원 메시지의 삭제 버튼이 없고, 소유자가 전용 문구를 확인해 지우면 세 화면에서 사라진다 (FE-D232·FE-D233)', async () => {
+      const deleteButton = (page: Page) => page.getByRole('button', { name: /의 후원 메시지 삭제$/ });
+      await expect(deleteButton(owner)).toHaveCount(2);
+      for (const page of [viewer, mobile]) await expect(deleteButton(page)).toHaveCount(0);
+      for (const amount of ['1,000,000원', '5,000원']) {
+        await donationLine(owner, amount).getByRole('button', { name: /의 후원 메시지 삭제$/ }).click();
+        await expect(donationLine(owner, amount)).toContainText('이 후원 메시지를 채팅에서 삭제할까요? 후원은 취소되지 않으며, 삭제한 메시지는 되돌릴 수 없습니다.');
+        await donationLine(owner, amount).getByRole('button', { name: '삭제', exact: true }).click();
+        for (const page of [viewer, owner, mobile]) await expect(donationLine(page, amount)).toHaveCount(0);
+      }
+    });
 
     await test.step('새로고침해도 지운 메시지는 보이지 않고, 연결은 거부되지 않았다', async () => {
       expect([...ownerFrames.received, ...viewerFrames.received].map(command)).not.toContain('ERROR');

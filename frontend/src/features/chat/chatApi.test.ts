@@ -13,8 +13,10 @@ const ITEM = {
   senderNickname: '시청자01',
   messageType: 'TEXT',
   content: '안녕하세요!',
+  donationAmount: null,
   createdAt: '2026-11-17T01:00:00Z',
 };
+const DONATION = { ...ITEM, messageId: 1002, senderId: null, messageType: 'DONATION', content: null, donationAmount: 5000 };
 const CHATS = '*/api/v1/broadcasts/10/chats';
 
 async function failureOf(promise: Promise<unknown>) {
@@ -81,6 +83,37 @@ describe('fetchChatHistory', () => {
     ['hasNext=false인데 nextCursor 있음', { items: [ITEM], nextCursor: 1001, hasNext: false }],
   ])('응답 형식 오류(%s)는 공통 오류 invalid-response다', async (_name, body) => {
     server.use(http.get(CHATS, () => HttpResponse.json(body as never)));
+
+    expect((await failureOf(fetchChatHistory(createApiClient(), 10))).kind).toBe('invalid-response');
+  });
+
+  // FE-T127
+  it('본문이 있거나 없는 후원 메시지가 섞인 페이지를 읽는다', async () => {
+    const items = [DONATION, ITEM, { ...DONATION, messageId: 1000, content: '응원' }];
+    server.use(http.get(CHATS, () => HttpResponse.json({ items, nextCursor: 1000, hasNext: true })));
+
+    await expect(fetchChatHistory(createApiClient(), 10)).resolves.toEqual({ items, nextCursor: 1000, hasNext: true });
+  });
+
+  it('donationAmount가 없는 TEXT(후원 이전 Backend의 응답)도 null로 읽는다', async () => {
+    const old = { ...ITEM, donationAmount: undefined }; // JSON으로 바꾸면 필드가 없다
+    server.use(http.get(CHATS, () => HttpResponse.json({ items: [old], nextCursor: null, hasNext: false })));
+
+    await expect(fetchChatHistory(createApiClient(), 10)).resolves.toMatchObject({ items: [{ messageId: 1001, donationAmount: null }] });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['본문이 null인 TEXT', { ...ITEM, content: null }],
+    ['회원 ID가 null인 TEXT', { ...ITEM, senderId: null }],
+    ['회원 ID가 있는 DONATION', { ...DONATION, senderId: 3 }],
+    ['회원 ID 필드가 없는 DONATION', { ...DONATION, senderId: undefined }],
+    ['금액이 있는 TEXT', { ...ITEM, donationAmount: 5000 }],
+    ['금액이 없는 DONATION', { ...DONATION, donationAmount: null }],
+    ['금액이 0인 DONATION', { ...DONATION, donationAmount: 0 }],
+    ['본문이 문자열도 null도 아닌 DONATION', { ...DONATION, content: 5 }],
+    ['모르는 유형', { ...ITEM, messageType: 'SYSTEM' }],
+  ])('%s는 형식 오류다', async (_name, item) => {
+    server.use(http.get(CHATS, () => HttpResponse.json({ items: [item], nextCursor: null, hasNext: false })));
 
     expect((await failureOf(fetchChatHistory(createApiClient(), 10))).kind).toBe('invalid-response');
   });

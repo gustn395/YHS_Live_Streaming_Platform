@@ -8,6 +8,7 @@ import { useBroadcastDetail } from '../../features/broadcast/useBroadcastDetail'
 import { ChatPanel } from '../../features/chat/ChatPanel';
 import { CommentSection } from '../../features/comment/CommentSection';
 import { DonationEntryLink } from '../../features/donation/DonationEntryLink';
+import { DonationSection } from '../../features/donation/DonationSection';
 import { MemberProfileProvider } from '../../features/profile/MemberProfileProvider';
 import { ViewerCount } from '../../features/streaming/ViewerCount';
 import { WatchPlayer } from '../../features/streaming/WatchPlayer';
@@ -105,6 +106,8 @@ function DetailSection({ id }: { id: number }) {
             />
           </MemberProfileProvider>
           <BroadcastDetailBody broadcast={view.broadcast} autoRefresh={!view.stale} />
+          {/* 후원 내역도 방송 없음을 알리기만 한다(FE-D228). 상세 갱신과 따로 조회한다(FE-D226) */}
+          <DonationSection client={apiClient} broadcastId={id} status={view.broadcast.status} onBroadcastNotFound={confirmDeleted} />
           {/* 댓글은 방송 없음을 알리기만 한다. 방송 삭제로 확정해 화면 전체를 끝내는 것은 이 화면이다(FE-D178) */}
           <CommentSection client={apiClient} broadcastId={id} loginHref={loginHref} onBroadcastNotFound={confirmDeleted} />
         </article>

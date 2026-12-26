@@ -36,17 +36,26 @@ Backend 계약은 [donation module](../../donation/module.md) 2.1의 승인·조
 
 ### 1.3 후원 내역 (DN-FE-03)
 
-세부는 [DN-U09](../../donation/decisions.md#2-미결)에서 정한다.
+Backend 계약은 [donation module](../../donation/module.md) 2장의 공개 목록·합계 REST이고 바꾸지 않는다.
+
+| 구성 | 설계 | 근거 |
+| --- | --- | --- |
+| 위치·표시 | 방송 정보와 댓글 사이. LIVE·INTERRUPTED·ENDED, 비로그인과 키 없는 빌드 포함 | [FE-D225](decisions.md#1-확정-결정) |
+| 목록 | "더 보기"로 20건씩, 갱신은 첫 페이지만 받아 성공했을 때 목록과 커서를 함께 교체 | [FE-D226](decisions.md#1-확정-결정) |
+| 완료 신호 | 결과 화면이 COMPLETED를 확인하면 `broadcastId`만 발행, 같은 방송 화면이 재조회 | [FE-D227](decisions.md#1-확정-결정) |
+| 실패·방송 삭제 | 목록과 합계를 따로 처리, 실패한 API만 다시 시도, 방송 없음은 상위 화면에 알림 | [FE-D228](decisions.md#1-확정-결정) |
+| 조회 | 공개 목록·합계만 TanStack Query | [FE-D229](decisions.md#1-확정-결정) |
 
 ## 2. As-Is
 
-DN-FE-01(Issue #246)·DN-FE-02(Issue #250) 구현 상태다. 코드는 `frontend/src/features/donation/`, 화면은 `frontend/src/app/pages/`, 앱 전체에 두는 `DonationMarkOwner.tsx`는 `frontend/src/app/`에 있다.
+DN-FE-01(Issue #246)·DN-FE-02(Issue #250)·DN-FE-03(Issue #260) 구현 상태다. 코드는 `frontend/src/features/donation/`, 화면은 `frontend/src/app/pages/`, 앱 전체에 두는 `DonationMarkOwner.tsx`는 `frontend/src/app/`에 있다.
 
 ### 2.1 화면과 경로
 
 | 경로 | 화면 | 내용 |
 | --- | --- | --- |
 | `/broadcasts/:id` | `DonationEntryLink` | LIVE이고 본인 방송이 아닐 때 후원 링크. 클릭하면 `popup,noopener`(720×800, Toss PC 결제 오버레이가 650×650이라 그보다 넓게)로 한 번 열고 수동 새 탭 링크를 보인다 |
+| 〃 | `DonationSection` | READY가 아니면 방송 정보와 댓글 사이에 후원 합계와 내역을 보인다(2.5) |
 | `/app/broadcasts/:id/donation` | `DonationPage` → `DonationScreen` | 들어올 때 방송 상세를 한 번 조회해 자격 확인 → 입력(`DonationForm`) → 결제(`PaymentSection`) → 끝난 주문 안내(`OrderResult`) |
 | `/app/donations/:orderId/fail` | `DonationFailPage` → `DonationFailure` | 사용자가 취소하거나 이어서 결제한다(2.2). 들어온 것만으로는 취소하지 않는다. Toss의 `message`는 표시하지 않는다. 202·불일치 표시가 있는 주문이면 결과 화면으로 `replace` 이동한다 |
 | `/app/donations/:orderId/success` | `DonationSuccessPage` → `DonationConfirm` | 승인을 요청하고 결과를 보인다(2.4) |
@@ -82,15 +91,28 @@ DN-FE-01(Issue #246)·DN-FE-02(Issue #250) 구현 상태다. 코드는 `frontend
 - 불일치 화면은 끝난 주문이어도 "다시 후원하기"를 보이지 않는다. REFUNDED는 결제가 취소됐다고만 안내한다.
 - 한계: 표시는 탭별이라 새 탭에 주소를 직접 열면 없다. 202를 받기 전에 새로고침하거나 로그인이 만료돼도 없다. 이때 PENDING이면 이어서 결제할 수 있지만 같은 주문만 쓴다. 불일치 표시가 있는 탭에서는 같은 주문의 올바른 성공 주소를 열어도 승인하지 않는다.
 
+### 2.5 후원 내역·합계
+
+- `publicDonationApi.ts`: 목록·합계를 인증과 무관한 요청(`authScope: none`)으로 조회하고 응답 형식을 검사한다. `hasNext`와 `nextCursor`가 맞지 않으면 형식 오류다.
+- `donationQueries.ts`: Key는 `['donation', 'list' | 'summary', 방송 ID]`다. 목록은 펼친 페이지를 한 캐시에 순서대로 둔다.
+- `usePublicDonations.ts`: 조회 시점을 정한다. 목록과 합계가 같은 진행 규칙(`useFetchState`)을 따로 하나씩 가진다. 화면은 캐시를 구독만 하므로(`enabled: false`) 자동 조회가 없다.
+  - 갱신은 `queryClient.infiniteQuery`의 `pages: 1`이다. 펼친 수와 관계없이 첫 페이지만 요청하고 성공했을 때만 캐시를 그 한 페이지로 바꾼다(5.108.6 기준).
+  - "더 보기" 중에 새로고침이나 완료 신호가 오면 그 요청을 취소하고 바로 첫 페이지를 조회한다. 첫 조회·갱신 중의 신호는 끝난 뒤 한 번으로 합치고, 그때의 새로고침 클릭은 무시한다.
+  - 다시 들어오면 캐시가 남아 있어도 첫 응답 전에는 보이지 않는다.
+- `donationSignal.ts`: 채널 `yhs-donation`에 `{ broadcastId }`만 보낸다. `confirmSession`이 COMPLETED를 화면에 반영한 뒤 `DonationConfirm`이 발행한다. 채널이 없거나 생성·발행·닫기가 실패해도 예외를 밖으로 내지 않아 완료 화면은 그대로다.
+- 실패 안내: 갱신 실패 안내는 다음 갱신이 성공할 때까지 남는다. "더 보기" 실패는 목록 아래에 따로 보이고 같은 버튼으로 다시 시도한다.
+- 한계: 신호는 같은 브라우저 안에서만 간다. 다른 시청자는 새로고침해야 새 후원을 본다. 완료 화면을 새로고침하면 신호가 다시 가지만 재조회할 뿐이다.
+
 ## 3. 공개 API
 
 - 해당 없음. 다른 feature가 쓰지 않아 `index.ts`를 두지 않는다.
 
 ## 4. 다른 모듈 의존
 
-- feature: `auth`(인증 상태·회원 ID), `broadcast`(상태 타입). 화면은 `broadcast`의 상세 Query를 쓴다.
+- feature: `auth`(인증 상태·회원 ID), `broadcast`(상태 타입). 화면은 `broadcast`의 상세 Query를 쓴다. 후원 영역은 `broadcast`의 방송 없음 판정(`isBroadcastNotFound`)과 시각 형식을 쓴다.
 - 외부: `@tosspayments/tosspayments-sdk` 2.11.0(정확한 버전). 실행 중 `https://js.tosspayments.com`에서 스크립트를 받는다.
 
 ## 5. 데이터 모델
 
+- 공개 후원 목록·합계는 Query 캐시에만 있다(2.5).
 - 주문·`clientRequestId`·입력·`paymentKey`는 화면 메모리에만 있다. `history.state`에는 주문 ID와 표시만, `sessionStorage`에는 여기에 회원 번호를 더해 둔다(2.4).

@@ -40,7 +40,7 @@
 | DN-T024 | 삭제된 방송 | 없는 방송과 삭제된 방송의 공개 내역·합계는 모두 404 `BROADCAST_NOT_FOUND`이고 거래 데이터는 남는다 | B-05(broadcast) | [DN-D007](decisions.md#1-확정-결정), [DN-D051](decisions.md#1-확정-결정) | DN-W07, DN-W09 |
 | DN-T025 | Outbox 전달 | 소비자 대역이 저장 결과(생성됨·이미 있음)를 돌려주면 SENT로 표시하고, 예외나 null이면 PENDING을 유지해 재시도한다. null은 계약 위반임을 알 수 있는 로그를 남긴다. 부르는 동안 DB 트랜잭션과 Outbox 행 잠금이 없다. SENT 저장이 실패하거나 서버가 꺼진 뒤 같은 행을 재전달해 "이미 있음"을 받아도 SENT로 끝난다(실제 채팅 메시지 수는 DN-T027) | D-10, 7장, DON-16 | [DN-D011](decisions.md#1-확정-결정), [DN-D012](decisions.md#1-확정-결정), [DN-D043](decisions.md#1-확정-결정) | DN-W06 |
 | DN-T026 | 재시도 기한·종결 | 새 시도의 시작 기한은 Outbox 최초 생성 시각 기준 24시간이고 전달 직전·재시작 뒤에도 같다. 대상을 고른 뒤 기한이 지나면 부르지 않고, 기한 안에 시작한 호출은 기한 뒤에 성공해도 SENT다. 기한 초과·영구 거부는 FAILED와 사유로 끝나고 WARN 로그가 남는다 | 5.4 | [DN-D014](decisions.md#1-확정-결정), [DN-D044](decisions.md#1-확정-결정) | DN-W06 |
-| DN-T027 | Chat 중복 이벤트 | 같은 후원 이벤트가 여러 번 전달돼도 실제 채팅 후원 메시지는 1건이다. Chat 소비자 구현 뒤 검증하며 Chat 쪽 합격 기준은 [CH-T031](../chat/test-spec.md#1-요구사항과-합격-기준) | D-10, DON-17 | [DN-D012](decisions.md#1-확정-결정), [CH-U14](../chat/decisions.md#2-미결) | CH-W13, DN-FE-04 |
+| DN-T027 | Chat 중복 이벤트 | 같은 후원 이벤트가 여러 번 전달돼도 실제 채팅 후원 메시지는 1건이다. Chat 소비자 구현 뒤 검증하며 Chat 쪽 합격 기준은 [CH-T031](../chat/test-spec.md#1-요구사항과-합격-기준) | D-10, DON-17 | [DN-D012](decisions.md#1-확정-결정), [CH-D074](../chat/decisions.md#1-확정-결정) | CH-W13, DN-FE-04 |
 | DN-T028 | 알림 실패 격리 | 전달 실패·FAILED가 주문·후원 상태를 바꾸지 않는다 | D-10 | [DN-D011](decisions.md#1-확정-결정) | DN-W06 |
 | DN-T029 | 모듈 경계 | Donation은 Chat을 참조하지 않고, 다른 모듈은 `donation.app.api`만 참조하며, `donation.app.api`는 내부 타입을 드러내지 않는다(모듈 경계 검사) | 6장 | [DN-D013](decisions.md#1-확정-결정), [G-D015](../policy.md#3-공통-결정-이력) | DN-W03, DN-W06 |
 | DN-T030 | Webhook 처리 | Webhook 입력값을 그대로 반영하지 않고 저장된 `paymentKey`의 PG 조회 결과로만 상태를 바꾼다. 위조·중복·순서 역전 수신에도 결과가 같다. 자동 조회가 중단된 주문은 PG를 조회하지 않는다 | 4.6, D-06, D-11 | [DN-D009](decisions.md#1-확정-결정), [DN-D017](decisions.md#1-확정-결정), [DN-D041](decisions.md#1-확정-결정) | DN-W08 |
@@ -90,12 +90,12 @@
 
 ## 2. 집계
 
-2026-12-26 DN-W09(Issue #262) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
+2026-12-26 DN-W09(Issue #262)와 chat CH-W13(Issue #257) 기록 기준. 실행 결과는 [regression-log.md](regression-log.md)에 둔다.
 
 | 구분 | 수 |
 | --- | --- |
 | DN-T 전체 | 73 (BE 합격 기준 69, FE 추적 4. DN-T039~DN-T042는 DN-W03(Issue #242), DN-T043~DN-T045는 DN-W04(Issue #245), DN-T046~DN-T055는 DN-W05(Issue #249), DN-T056~DN-T060은 DN-W06(Issue #253), DN-T061~DN-T067·DN-T069·DN-T070은 DN-W08(Issue #256), DN-T068은 DN-W07(Issue #254), DN-T071~DN-T073은 DN-W09(Issue #262)에서 추가) |
-| 실행 | 65 전체(DN-T001~T020·T022~T026·T028·T030~T034·T039~T066·T068~T073), 2 일부(DN-T021의 DN-W02 몫, DN-T029의 Chat 구현 전 몫(실제 구현체는 CH-W13)). DN-T032에서 대조하지 않은 응답과 요청 본문은 [regression-log 4장](regression-log.md#4-api-문서-대조-범위dn-w09), DN-T016·DN-T073의 한계는 [3장](regression-log.md#3-구버전-롤백과-재배포dn-w09)에 있다. 나머지는 미실행 |
+| 실행 | 66 전체(DN-T001~T020·T022~T026·T028~T034·T039~T066·T068~T073), 2 일부(DN-T021의 DN-W02 몫, DN-T027의 CH-W13 몫. 둘 다 나머지는 DN-FE-04). DN-T035~T037은 FE에서 FE-T115~FE-T117로 실행했고 실기기는 미실행이다([FE 집계](../frontend/donation/test-spec.md#2-집계)). 미실행 2(DN-T038은 DN-FE-04, DN-T067은 별도 승인). DN-T032에서 대조하지 않은 응답과 요청 본문은 [regression-log 4장](regression-log.md#4-api-문서-대조-범위dn-w09), DN-T016·DN-T073의 한계는 [3장](regression-log.md#3-구버전-롤백과-재배포dn-w09)에 있다 |
 | 원문 기능 요구사항 D-01~D-12 | 12/12 추적 |
 | 원문 테스트 명세 DON-01~DON-20 | 20/20 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |

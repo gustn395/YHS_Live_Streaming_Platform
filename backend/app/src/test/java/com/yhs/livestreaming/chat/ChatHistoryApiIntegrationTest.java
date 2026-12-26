@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -95,6 +96,12 @@ class ChatHistoryApiIntegrationTest {
                 """, Long.class, broadcastId, senderId, UUID.randomUUID(), content, ageSeconds);
     }
 
+    private long insertDonation(long broadcastId, long donorId, long donationId, long ageSeconds) {
+        return jdbc.queryForObject("INSERT INTO chat_messages (broadcast_id, sender_id, message_type, donation_id, "
+                + "donation_amount, created_at) VALUES (?, ?, 'DONATION', ?, 5000, now() - make_interval(secs => ?)) "
+                + "RETURNING id", Long.class, broadcastId, donorId, donationId, ageSeconds);
+    }
+
     private ResultActions getChats(long broadcastId, String query) throws Exception {
         return mockMvc.perform(get("/api/v1/broadcasts/" + broadcastId + "/chats" + query));
     }
@@ -125,9 +132,9 @@ class ChatHistoryApiIntegrationTest {
         assertThat(JsonPath.<Object>read(body, "$.nextCursor")).isNull();
         Map<String, Object> item = JsonPath.read(body, "$.items[1]");
         assertThat(item).containsOnlyKeys("messageId", "broadcastId", "senderId", "senderNickname", "messageType",
-                "content", "createdAt");
+                "content", "donationAmount", "createdAt");
         assertThat(item).containsEntry("senderNickname", "시청자").containsEntry("messageType", "TEXT")
-                .containsEntry("content", "처음");
+                .containsEntry("content", "처음").containsEntry("donationAmount", null);
         assertThat(((Number) item.get("broadcastId")).longValue()).isEqualTo(broadcast);
         assertThat(((Number) item.get("senderId")).longValue()).isEqualTo(viewer);
     }
@@ -350,6 +357,44 @@ class ChatHistoryApiIntegrationTest {
         assertThat(ids(last)).containsExactly(arrived);
         assertThat(JsonPath.<Boolean>read(last, "$.hasNext")).isFalse();
         assertThat(JsonPath.<Object>read(last, "$.nextCursor")).isNull();
+    }
+
+    @Test
+    void mixedDonationsKeepCursorOrderAndNicknamesInBothDirections() throws Exception { // CH-T055 (4)
+        long owner = insertMember("owner01", "방송자");
+        long donor = insertMember("donor01", "후원자");
+        long broadcast = insertBroadcast(owner, "LIVE");
+        List<Long> saved = new ArrayList<>();
+        for (int i = 0; i < 6; i++) { // TEXT, 후원, 후원, TEXT, 후원, 후원
+            saved.add(i % 3 == 0 ? insertMessage(broadcast, owner, "m" + i, 100 - i)
+                    : insertDonation(broadcast, donor, i, 100 - i));
+        }
+
+        List<Long> newestFirst = new ArrayList<>(saved);
+        Collections.reverse(newestFirst);
+        List<Long> older = new ArrayList<>();
+        String page = okBody(broadcast, "?size=2");
+        assertThat(JsonPath.<List<String>>read(page, "$.items[*].messageType")).containsOnly("DONATION");
+        older.addAll(ids(page));
+        while (JsonPath.<Boolean>read(page, "$.hasNext")) {
+            page = okBody(broadcast, "?size=2&before=" + JsonPath.<Number>read(page, "$.nextCursor"));
+            older.addAll(ids(page));
+        }
+        assertThat(older).containsExactlyElementsOf(newestFirst);
+
+        List<Long> newer = new ArrayList<>();
+        page = okBody(broadcast, "?size=2&after=0");
+        newer.addAll(ids(page));
+        while (JsonPath.<Boolean>read(page, "$.hasNext")) {
+            page = okBody(broadcast, "?size=2&after=" + JsonPath.<Number>read(page, "$.nextCursor"));
+            newer.addAll(ids(page));
+        }
+        assertThat(newer).containsExactlyElementsOf(saved);
+
+        assertThat(JsonPath.<List<String>>read(okBody(broadcast, ""), "$.items[*].senderNickname"))
+                .containsExactly("후원자", "후원자", "방송자", "후원자", "후원자", "방송자");
+        assertThat(JsonPath.<List<Number>>read(okBody(broadcast, ""), "$.items[*].senderId"))
+                .containsExactly(null, null, (int) owner, null, null, (int) owner); // CH-D077
     }
 
     @Test

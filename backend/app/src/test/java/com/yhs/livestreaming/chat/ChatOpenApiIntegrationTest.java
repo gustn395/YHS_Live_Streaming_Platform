@@ -94,7 +94,12 @@ class ChatOpenApiIntegrationTest {
                 .andExpect(jsonPath(RESPONSE + ".hasNext").exists())
                 .andExpect(jsonPath(RESPONSE + ".keys()", Matchers.hasSize(3)))
                 .andExpect(jsonPath(ITEM + ".keys()", Matchers.containsInAnyOrder("messageId", "broadcastId",
-                        "senderId", "senderNickname", "messageType", "content", "createdAt")));
+                        "senderId", "senderNickname", "messageType", "content", "donationAmount", "createdAt")))
+                .andExpect(jsonPath(ITEM + ".messageType.enum", Matchers.containsInAnyOrder("TEXT", "DONATION")))
+                .andExpect(jsonPath("$.components.schemas.ChatMessageResponse.required", Matchers.hasItem("senderId")))
+                .andExpect(jsonPath(ITEM + ".senderId.type", Matchers.containsInAnyOrder("integer", "null")))
+                .andExpect(jsonPath(ITEM + ".content.type", Matchers.containsInAnyOrder("string", "null")))
+                .andExpect(jsonPath(ITEM + ".donationAmount.type", Matchers.containsInAnyOrder("integer", "null")));
     }
 
     @Test

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatMessage, historyPage } from '../../test/chatHarness';
+import { chatMessage, donationMessage, historyPage } from '../../test/chatHarness';
 import { contentLength, findSentMessage, isSentMessage, parseSendError, stripContent, type SendAttempt } from './chatSend';
 
 // FE-T106: 입력 규칙(FE-D157 (1)), 성공 추정(FE-D155 (2)), 개인 오류 형식(CH-D022).
@@ -57,6 +57,14 @@ describe('성공 추정', () => {
     expect(isSentMessage(chatMessage(10, { content: '안녕' }), attempt())).toBe(false);
     expect(isSentMessage(chatMessage(11, { content: '안녕', senderId: 4 }), attempt())).toBe(false);
     expect(isSentMessage(chatMessage(11, { content: '안녕!' }), attempt())).toBe(false);
+  });
+
+  it('같은 회원이 같은 본문으로 한 후원은 내 전송으로 보지 않는다(FE-D223 (3))', () => {
+    const donation = donationMessage(11, { content: '안녕' });
+    expect(isSentMessage(donation, attempt())).toBe(false);
+    expect(findSentMessage({ ...historyPage([]), items: [donation] }, attempt())).toBeNull();
+    // 후원의 senderId는 null(CH-D077)이라 위는 회원 비교만으로도 걸린다. 회원이 같아도 유형으로 거르는지 따로 확인한다
+    expect(isSentMessage({ ...donation, senderId: attempt().senderId }, attempt())).toBe(false);
   });
 
   it('기준이 없어도 전송 뒤 도착한 실시간 메시지로는 판정하지만 REST 조회로는 판정하지 않는다', () => {
