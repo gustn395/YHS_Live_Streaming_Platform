@@ -8,7 +8,7 @@
   [modules/comment/build.gradle.kts](../../backend/modules/comment/build.gradle.kts) 주석(댓글: 방송·영상 댓글).
 - 방송별 일반 댓글의 작성·조회·수정·삭제를 제공한다. 댓글 데이터와 그 생명주기를 소유하고, 방송 상태·회원 인증·실시간 채팅·결제·녹화는
   소유하지 않는다(기획안 [source-plan.md](source-plan.md) 6장, 경계 요지는 [module.md](module.md) 1장). 실시간 채팅과 별개이며 Chat의
-  보관기간이 적용되지 않는다. 다시보기 화면의 댓글은 [CM-U12](decisions.md#2-미결)에서 정한다.
+  보관기간이 적용되지 않는다. 다시보기 화면에는 댓글을 보이지 않는다([CM-D028](decisions.md#1-확정-결정)).
 
 ## 2. 액터
 

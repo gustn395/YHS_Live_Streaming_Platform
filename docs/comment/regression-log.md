@@ -60,10 +60,10 @@
 
 일부만 실행돼 있던 항목을 CM-W06 담당분과 대조한 결과다([CM-D026](decisions.md#1-확정-결정) (7)). 근거 실행은 1장 2026-12-18 19:40 행이다.
 
-| ID | CM-W06 몫 | 충족한 테스트 | 판단 |
+| CM-W06 몫 | ID | 충족한 테스트 | 판단 |
 | --- | --- | --- | --- |
-| CM-T002 | 실제 DB의 목록 SQL(성능 검증은 범위 밖, CM-D021) | `CommentListPlanTest` | 기존 테스트로 충족 |
-| CM-T021 | 다른 방송 URL의 댓글 변경이 404 | `CommentChangeApiIntegrationTest` `missingCommentAndCommentOfAnotherBroadcastAreTheSameNotFound` | 기존 테스트로 충족 |
-| CM-T029 | 4개 API의 OpenAPI 응답 키·오류 코드 | `CommentOpenApiIntegrationTest` | 기존 테스트로 충족 |
-| CM-T030 | comment 모듈 경계 | `ModuleBoundaryTest` | 기존 테스트로 충족 |
-| CM-T023 | 이벤트와 관계없는 차단 | `CommentBroadcastDeleteRaceIntegrationTest` `deletionBlocksNewRequestsRightAfterCommitAndKeepsCommentRows` | 커밋 직후 첫 요청부터 404다. comment 운영 코드에 이벤트 리스너가 없음은 `backend/modules/comment/src/main`에서 `EventListener`·`ApplicationListener` 검색 0건으로 확인했다(2026-12-18). 이벤트 지연·누락 재현은 하지 않았다 |
+| 실제 DB의 목록 SQL(성능 검증은 범위 밖, CM-D021) | CM-T002 | `CommentListPlanTest` | 기존 테스트로 충족 |
+| 다른 방송 URL의 댓글 변경이 404 | CM-T021 | `CommentChangeApiIntegrationTest` `missingCommentAndCommentOfAnotherBroadcastAreTheSameNotFound` | 기존 테스트로 충족 |
+| 4개 API의 OpenAPI 응답 키·오류 코드 | CM-T029 | `CommentOpenApiIntegrationTest` | 기존 테스트로 충족 |
+| comment 모듈 경계 | CM-T030 | `ModuleBoundaryTest` | 기존 테스트로 충족 |
+| 이벤트와 관계없는 차단 | CM-T023 | `CommentBroadcastDeleteRaceIntegrationTest` `deletionBlocksNewRequestsRightAfterCommitAndKeepsCommentRows` | 커밋 직후 첫 요청부터 404다. comment 운영 코드에 이벤트 리스너가 없음은 `backend/modules/comment/src/main`에서 `EventListener`·`ApplicationListener` 검색 0건으로 확인했다(2026-12-18). 이벤트 지연·누락 재현은 하지 않았다 |

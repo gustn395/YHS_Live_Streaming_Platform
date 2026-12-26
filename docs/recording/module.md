@@ -4,15 +4,66 @@
 
 ## 1. To-Be 설계
 
-- 미정 (결정 전)
+결정 원문은 [decisions.md](decisions.md)에 두고 여기에는 구조와 ID만 적는다. 미결의 후보안은 적지 않고 결정한 Issue가 이 절을 고친다([RC-D001](decisions.md#1-확정-결정) (4)).
+기획안 원문은 [source-plan.md](source-plan.md)이고, 3~5장의 예정 내용도 이 절에 둔다.
+
+### 1.1 책임과 경계
+
+- 소유·비소유는 [CONTEXT.md](CONTEXT.md) 1장. 패키지는 [backend/README.md 5장](../../backend/README.md#5-모듈과-패키지-규칙)을 따른다.
+- 다른 모듈의 Entity·Repository를 쓰지 않고 공개 계약과 ID만 쓴다. Recording과 Chat은 서로 의존하지 않는다([RC-D002](decisions.md#1-확정-결정)).
+
+### 1.2 다른 모듈 계약
+
+| 상대 | 쓰는 것 | 상태 |
+| --- | --- | --- |
+| broadcast | 상태 이벤트(시작·중단·재개·종료·삭제) 소비. 신호로만 쓴다([RC-D009](decisions.md#1-확정-결정)) | 계약 있음 |
+| broadcast | `BroadcastQueryApi.findStatusByStreamPathId`로 파일 경로를 방송에 연결([BC-D073](../broadcast/decisions.md#1-확정-결정), [BC-D079](../broadcast/decisions.md#1-확정-결정)) | 계약 있음 |
+| broadcast | 제목·시작·종료 시각의 단건·일괄 조회, 대사 대상 조회([RC-U05](decisions.md#2-미결)) | 없음. RC-BE-02가 추가 |
+| streaming | Java 계약은 쓰지 않는다. MediaMTX 설정과 녹화 Hook은 기존 송출 설정과 맞춘다([RC-D015](decisions.md#1-확정-결정)) | RC-BE-03에서 추가 |
+| chat | 직접 쓰지 않는다. React가 시각 기준 채팅 조회와 타임라인을 조합한다([CH-D079](../chat/decisions.md#1-확정-결정)) | 조회 기능 없음. RC-BE-09가 추가 |
+
+### 1.3 처리 흐름
+
+```text
+MediaMTX 녹화 파일 ─ Hook ─┐
+방송 이벤트 ───────────────┼─→ DB 작업 상태 → 파일 마감 확인 → 병합·재생 검증·타임라인 → 업로드·확인 → 공개
+주기 대사 ─────────────────┘                                  (단계마다 다시 실행해도 결과가 같다)
+```
+
+- 기준은 DB 작업 상태다. 이벤트·Hook·대사는 같은 처리를 시작하는 입구이고, 동시에 와도 한 번만 처리한다([RC-D009](decisions.md#1-확정-결정), [RC-D010](decisions.md#1-확정-결정)).
+- 파일 처리와 Storage 호출은 DB 트랜잭션 밖에서 한다([RC-D010](decisions.md#1-확정-결정)).
+- 검증을 통과하지 못한 영상은 공개하지 않고 이유를 남긴다([RC-D006](decisions.md#1-확정-결정)).
+- 삭제·만료의 공개 차단은 조회할 때 판정하고, 객체 삭제는 뒤에 재시도한다([RC-D012](decisions.md#1-확정-결정), [RC-D013](decisions.md#1-확정-결정)).
+
+### 1.4 REST API(원안)
+
+원문 4.1의 경로다. 응답·오류 코드·소유자용 조회 경로는 RC-BE-07([RC-U10](decisions.md#2-미결))과 RC-BE-08에서 정한다.
+
+| Method | 경로 | 기능 | 권한 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/recordings` | 다시보기 목록 | 공개 |
+| GET | `/api/v1/recordings/{id}` | 다시보기 상세 | 공개 |
+| GET | `/api/v1/broadcasts/{id}/recordings` | 방송별 다시보기 | 공개 |
+| GET | `/api/v1/recordings/{id}/playback` | 서명 URL. 타임라인을 여기에 담을지는 RC-BE-07에서 정한다 | 공개 |
+| DELETE | `/api/v1/recordings/{id}` | 다시보기 삭제 | 소유자 |
+
+### 1.5 데이터 모델 요구
+
+테이블·컬럼·상태 이름은 RC-BE-03([RC-U06](decisions.md#2-미결))에서 정한다. 원안은 원문 3장이다.
+
+- 녹화: 방송마다 최대 하나이고 DB 차원에서도 중복 생성을 막는다. 제약조건은 RC-BE-03에서 정한다([RC-D003](decisions.md#1-확정-결정)), 소유자 ID, 작업 상태와 시도 횟수·이유, 최종 객체 위치·길이·크기, 방송 종료 시각 기준 만료 판정에 필요한 값.
+- 구간: 녹화 안에서 순서가 유일하고 같은 파일을 두 번 등록하지 않는다. 송출 세션 ID는 필수가 아니다([RC-D003](decisions.md#1-확정-결정)).
+- 타임라인: 영상 위치와 실제 시각의 대응. 정밀도는 [RC-U02](decisions.md#2-미결).
+- 다른 모듈 테이블로 가는 FK는 두지 않는다.
 
 ## 2. As-Is
 
-2026-11-25 저장소 기준.
+2026-12-26 저장소 기준. 구현한 기능이 없다.
 
 - 빌드: [modules/recording/build.gradle.kts](../../backend/modules/recording/build.gradle.kts) — `yhs.domain-module-conventions`만 적용, 추가 의존성 없음.
 - 코드: `com.yhs.livestreaming.recording` 기본 패키지의 `package-info.java`만 있다. 계층 패키지(`in`·`app`·`domain`·`out`)는 아직 없다.
 - 테스트: 없음.
+- MediaMTX: 재생 서버를 껐고 녹화 설정이 없어 기본값(녹화 안 함)이다([mediamtx.yml](../../infrastructure/mediamtx/mediamtx.yml)). 녹화 볼륨도 없다([compose.yml](../../infrastructure/docker/streaming/compose.yml)).
 
 ## 3. 공개 API
 
@@ -24,4 +75,4 @@
 
 ## 5. 데이터 모델
 
-- 미정 (결정 전)
+- 해당 없음 (구현 전)

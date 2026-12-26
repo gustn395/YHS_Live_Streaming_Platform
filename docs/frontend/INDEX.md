@@ -19,6 +19,7 @@ frontend(React SPA) 공통 문서의 시작점이다. FE 모듈 문서는 `docs/
 | [chat/INDEX.md](chat/INDEX.md) | FE chat 모듈 문서(chat Backend 계약 화면, 같은 7종, [FE-D137](decisions.md#1-확정-결정)) |
 | [comment/INDEX.md](comment/INDEX.md) | FE comment 모듈 문서(comment Backend 계약 화면, 같은 7종, [FE-D139](decisions.md#1-확정-결정)) |
 | [donation/INDEX.md](donation/INDEX.md) | FE donation 모듈 문서(donation Backend 계약·결제위젯 화면, 같은 7종, [FE-D197](decisions.md#1-확정-결정)) |
+| [recording/INDEX.md](recording/INDEX.md) | FE recording 모듈 문서(다시보기·녹화 관리·Chat Replay 화면, 같은 7종, [FE-D236](decisions.md#1-확정-결정)) |
 
 ## 2. 읽는 순서
 
@@ -36,7 +37,7 @@ frontend(React SPA) 공통 문서의 시작점이다. FE 모듈 문서는 `docs/
 | 구현 계획·구현 | [module.md](module.md), [test-spec.md](test-spec.md), [AGENTS.md](../../frontend/AGENTS.md), [decisions.md](decisions.md) 1장 |
 | 테스트 결과 기록 | [regression-log.md](regression-log.md), [test-spec.md](test-spec.md) |
 | 진행 상태 확인 | [PROGRESS.md](PROGRESS.md) |
-| 모듈 화면(member·broadcast·streaming·chat·comment·donation) 작업 | 해당 모듈 INDEX([member](member/INDEX.md)·[broadcast](broadcast/INDEX.md)·[streaming](streaming/INDEX.md)·[chat](chat/INDEX.md)·[comment](comment/INDEX.md)·[donation](donation/INDEX.md)), 공통 결정은 이 문서의 표 |
+| 모듈 화면(member·broadcast·streaming·chat·comment·donation·recording) 작업 | 해당 모듈 INDEX([member](member/INDEX.md)·[broadcast](broadcast/INDEX.md)·[streaming](streaming/INDEX.md)·[chat](chat/INDEX.md)·[comment](comment/INDEX.md)·[donation](donation/INDEX.md)·[recording](recording/INDEX.md)), 공통 결정은 이 문서의 표 |
 
 ## 4. 원본 관계
 

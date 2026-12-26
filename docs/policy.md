@@ -150,6 +150,19 @@
 - 후원 확정 이벤트는 Donation이 소유한 Outbox로 Chat에 전달한다([G-D024](#3-공통-결정-이력), [DN-D011](donation/decisions.md#1-확정-결정)~[DN-D014](donation/decisions.md#1-확정-결정)). 새 전달은 후원 확정 뒤 24시간 안에만 시작하므로([DN-D044](donation/decisions.md#1-확정-결정)) 기한을 넘기거나 영구 거부되면 알림이 전달되지 않을 수 있고, 알림 실패는 결제 상태를 바꾸지 않는다. 전달 직전에 외부 전액·부분 취소가 감지돼 있으면 보내지 않으며, 이미 보낸 알림은 회수하지 않는다([DN-D046](donation/decisions.md#1-확정-결정)). Chat의 소비 포트 구현(CH-BE-12) 전에는 전달을 보류한다([DN-D042](donation/decisions.md#1-확정-결정)).
 - 공개 후원 내역·합계는 주문이 COMPLETED이고 부분 취소가 감지되지 않은 후원만 포함한다([DN-D015](donation/decisions.md#1-확정-결정), [DN-D050](donation/decisions.md#1-확정-결정)). 내역은 최신순 커서로 페이지를 나누고(기본 20건, 최대 100건) 전체 수는 합계가 준다([DN-D048](donation/decisions.md#1-확정-결정)). 없는 방송과 삭제된 방송은 구분하지 않고 404다([DN-D051](donation/decisions.md#1-확정-결정)). 후원자 닉네임은 조회 시점의 값을 보이고, 회원 데이터가 없으면 '알 수 없는 회원'으로 보인다([DN-D052](donation/decisions.md#1-확정-결정)). 회원 ID는 내보내지 않는다([DN-D053](donation/decisions.md#1-확정-결정)). 합계는 서버마다 동시에 실행하는 수를 제한하고(기본 2건, 모든 방송 공통) 넘으면 기다리지 않고 503으로 거부한다([DN-D059](donation/decisions.md#1-확정-결정)).
 
+### recording
+
+확정 규칙이고 아직 구현하지 않았다. 작업별 상태는 [recording PROGRESS](recording/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](recording/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([RC-D001](recording/decisions.md#1-확정-결정)). 수치와 세부 정책은 [미결](recording/decisions.md#2-미결)이다.
+
+- 모든 방송을 자동 녹화하고 처리와 검증이 끝나면 자동 공개한다. 방송 하나에 녹화(다시보기)는 최대 하나이고 DB 차원에서도 중복 생성을 막는다. 재연결 구간은 같은 녹화에 이어진다([RC-D003](recording/decisions.md#1-확정-결정)).
+- 전체 용량이나 로컬 디스크가 위험하면 신규 녹화를 제한하고 라이브와 기존 다시보기는 유지한다([RC-D014](recording/decisions.md#1-확정-결정)). 진행 중 녹화의 마감은 [미결](recording/decisions.md#2-미결)(RC-U04)이다.
+- 녹화 실패, H264 미지원, 한도 초과, 디스크 부족은 라이브 송출·시청을 막지 않는다([RC-D004](recording/decisions.md#1-확정-결정), [RC-D014](recording/decisions.md#1-확정-결정)).
+- 다시보기는 MP4 파일 하나이고 송출이 없던 구간은 건너뛴다([RC-D005](recording/decisions.md#1-확정-결정)). 유실·손상이 확인된 영상은 공개하지 않고 방송자에게 이유를 보인다([RC-D006](recording/decisions.md#1-확정-결정)). 한도까지만 녹화된 영상은 "일부 녹화"로 공개한다([RC-D014](recording/decisions.md#1-확정-결정)).
+- 영상은 비공개 객체로 저장하고 짧은 서명 URL로만 재생한다. 응답에 내부 경로와 상세 오류를 내보내지 않는다([RC-D007](recording/decisions.md#1-확정-결정), [RC-D008](recording/decisions.md#1-확정-결정)).
+- 처리의 기준은 DB 작업 상태이고 이벤트와 Hook은 신호다. 유실은 대사로 복구하며, 같은 작업을 다시 실행해도 결과가 같아야 한다([RC-D009](recording/decisions.md#1-확정-결정), [RC-D010](recording/decisions.md#1-확정-결정)).
+- 방송을 삭제하면 다시보기도 삭제한다. 다시보기만 삭제하는 것은 소유자만 하고 방송·채팅·댓글은 남는다([RC-D012](recording/decisions.md#1-확정-결정)). 다시보기는 방송 종료 시각부터 30일 뒤 만료된다([RC-D013](recording/decisions.md#1-확정-결정)). 삭제와 만료는 물리 삭제를 기다리지 않고 공개 조회와 새 URL 발급을 막는다. 이미 발급한 URL은 그 유효 시간까지 남을 수 있다.
+- 다시보기에는 댓글을 보이지 않고 당시 채팅을 영상 위치에 맞춰 보인다([RC-D016](recording/decisions.md#1-확정-결정)). 채팅 보관은 Chat의 30일 규칙을 그대로 따르므로 영상보다 먼저 사라질 수 있다([RC-D017](recording/decisions.md#1-확정-결정)).
+
 ## 3. 공통 결정 이력
 
 | ID | 결정 | 이유 | 출처·날짜 |

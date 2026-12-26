@@ -1,6 +1,6 @@
 # frontend/streaming — PROGRESS
 
-FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별칭 ST-FE-01~07, 선행·완료 기준)은 [streaming PROGRESS](../../streaming/PROGRESS.md) "Frontend" 표이고(CH-FE-07의 계획은 [chat PROGRESS](../../chat/PROGRESS.md) "Frontend" 표, [CH-D033](../../chat/decisions.md#1-확정-결정)),
+FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계획(별칭 ST-FE-01~07, 선행·완료 기준)은 [streaming PROGRESS](../../streaming/PROGRESS.md) "Frontend" 표이고(CH-FE-07의 계획은 [chat PROGRESS](../../chat/PROGRESS.md) "Frontend" 표, [CH-D033](../../chat/decisions.md#1-확정-결정), RC-FE-01의 계획은 [recording PROGRESS](../../recording/PROGRESS.md) "Frontend" 표, [FE-D235](decisions.md#1-확정-결정)),
 `FE-W##`는 착수 순서대로 받아([공통 PROGRESS](../PROGRESS.md) 1장) 1장에 행을 더한다([FE-D091](../decisions.md#1-확정-결정) (2)). 작성 규칙: [docs/INDEX.md 4장](../../INDEX.md#4-작성-규칙)
 
 ## 1. 작업 상태
