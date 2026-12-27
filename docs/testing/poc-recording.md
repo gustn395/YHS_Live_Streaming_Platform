@@ -30,7 +30,7 @@
 | Q3 | SeaweedFS를 먼저, Issue를 끝내기 전에 R2를 수동으로 확인한다. R2는 테스트 전용 비공개 버킷과 최소 권한을 쓰고 끝나면 객체와 미완료 업로드를 정리한다. 분할 업로드의 상세 장애 복구는 RC-BE-05에 둔다 |
 | Q4 | 자동 측정 뒤 PC·Android를 각 1회 확인한다. VP8 비교, 녹화 ON/OFF 비교, 진행 중 마감 때의 연결·파일·다른 경로 영향을 본다 |
 
-- 데이터 합계 10GB, 저장 드라이브 여유 15GB 미만, 시스템 드라이브 여유 8GB 미만이면 중단한다. `scripts/guard.py`가 시작 전 예상 사용량과 실행 중 5초 간격으로 검사했다. 리뷰 전까지 최대 사용량은 3.69GB였고 중단은 없었다.
+- 데이터 합계 10GB, 저장 드라이브 여유 15GB 미만, 시스템 드라이브 여유 8GB 미만이면 중단한다. `scripts/guard.py`가 시작 전 예상 사용량과 실행 중 5초 간격으로 검사했다. 리뷰 전까지 최대 사용량은 3.69GB였고 중단은 없었다. 단 측정 당시에는 감싼 명령이 도는 동안만 검사했다. 컨테이너는 그 밖의 시간에도 녹화할 수 있었고, 실기기 송출(11장)은 감시 없이 녹화됐다. 지금은 녹화기가 켜져 있는 시간 전체를 감시한다(3장).
 - 기술적 제약(실측)과 실험하지 못한 것을 구분한다. 필수 항목은 "미검증" 기록만으로 끝내지 않는다.
 - FFmpeg는 3회 개별값과 중앙값을 적는다. 시각은 저장 정밀도·측정 해상도·실제 오차를 나눠 적는다.
 - 서명 URL의 쿼리는 로그·예외·디버그·자동화 실패 로그에 남기지 않는다. Control API와 Storage 관리 인터페이스는 localhost나 컨테이너 안에만 둔다.
@@ -63,12 +63,20 @@
 
 대표 입력도 브라우저의 대역폭 조절로 시작 뒤 1080p에서 720p로 바뀐다. 즉 해상도 변경을 포함한 입력이다.
 
+준비: Docker Desktop, Python 3.12, Node(버전은 [frontend/package.json](../../frontend/package.json)), 설치된 Chrome, `PATH`에 있는 `ffmpeg`·`ffprobe`(타임라인·병합·집계가 호스트에서 쓴다).
+
 ```bash
 cd poc/recording
 cp .env.example .env          # 값을 채운다
-docker compose up -d
+npm ci --prefix ../../frontend   # live.mjs 등이 frontend의 Playwright를 쓴다
 pip install -r scripts/requirements.txt
+ffmpeg -version && ffprobe -version
 python -m unittest discover -s scripts/tests
+python scripts/guard.py --extra-gb 2 --serve   # 컨테이너를 켜고 감시한다. 켜 둔 채 아래는 다른 창에서 실행하고, 끝나면 Ctrl+C
+```
+
+```bash
+cd poc/recording
 python scripts/guard.py --extra-gb 0.3 -- node scripts/live.mjs '{"name":"base10","stream":"rec-base10","codec":"video/H264","plan":[{"sec":150},{"gap":20},{"sec":150},{"gap":60},{"sec":150},{"gap":170},{"sec":150}]}'
 python scripts/guard.py --extra-gb 1.5 -- python scripts/merge.py rec-base10
 python scripts/timeline.py rec-base10 data/merged/rec-base10-copy-container.mp4
@@ -80,14 +88,23 @@ python scripts/storage.py seaweedfs data/merged/rec-base10-copy-container.mp4 --
 
 나머지 측정은 `live.mjs`의 입력만 다르다. 모두 `guard.py`를 거쳐 실행한다.
 
+**디스크 감시**: 녹화기는 `guard.py --serve`로만 켠다. 자동 측정과 실기기 송출 모두 그동안에만 한다.
+
+- 감시기는 디스크를 확인할 때마다 `data/guard/heartbeat`를 바꿔 쓴다. 컨테이너의 `guarded.sh`는 이 신호를 받은 뒤 MediaMTX를 시작하고, 30초 동안 바뀌지 않으면 MediaMTX를 정상 종료한다(10초 안에 끝나지 않으면 강제 종료). 감시기가 강제 종료되거나 멈춰도, `docker compose up`을 직접 실행해도 감시 없는 녹화가 계속되지 않는다.
+- 종료 코드 91은 한도에 닿아 중지했고 남은 컨테이너가 없음을 확인했다는 뜻이다. 92는 확인하지 못했다는 뜻이라 직접 확인해야 한다.
+- 확인(2026-12-27, 디스크를 채우지 않고 모의 조건): 감시 없이 켜면 MediaMTX가 시작되지 않고 30초 뒤 컨테이너가 끝났다. 송출 중 감시기를 강제 종료하자 26.5초 뒤 녹화가 멈췄고, 파일은 완료 Hook과 함께 정상 마감됐다(42.84초, 그동안 8.2MB 증가). 측정값을 10GB로 바꾸자 종료 코드 91로 끝났고 실행 중인 컨테이너가 없었다. 종료 코드 92는 단위 테스트로만 확인했다.
+- 남는 틈: 감시기가 죽은 뒤 최대 30여 초는 녹화된다. 병합을 감싼 감시기만 죽으면 FFmpeg는 끝까지 돌 수 있지만, 결과 크기는 시작 전에 확인한다. 단 `--extra-gb`로 준 예상 사용량이 맞을 때만 그렇다.
+
+**Storage 정리 복구**: `storage.py`는 만들기 전에 버킷과 접두사를 `data/pending/`에 남기고 정리를 확인한 뒤 지운다. 강제 종료로 기록이 남으면 그 실행이 끝난 것을 확인하고 `python scripts/storage.py cleanup data/pending/<기록>.json`으로 그 실행의 데이터만 지운다. 로컬 데이터라면 SeaweedFS가 켜져 있어야 한다. 한도에 닿아 `--serve`로 켤 수 없으면 녹화기 없이 `docker compose up -d seaweedfs`로 켜고, 정리한 뒤 끈다. 정리를 확인하지 못하면 기록이 그대로 남는다. SeaweedFS에서 업로드 중과 업로드 뒤에 강제 종료해 확인했다. 해당 실행의 객체와 미완료 업로드만 지워졌고, 같은 버킷의 다른 객체와 다른 실행의 데이터는 남았다.
+
 | 측정 | 입력 |
 | --- | --- |
 | 음성 오차 | `{"name":"audio","stream":"rec-audio","codec":"video/H264","plan":[{"sec":12},{"gap":3}, …12회, {"sec":60}]}` 뒤 `merge.py rec-audio --only copy --runs 1`, `timeline.py` |
 | ON/OFF(7장) | `{"name":"onoff-rec-1","stream":"rec-onoff1","codec":"video/H264","view":true,"usage":true,"plan":[{"sec":60}]}`. OFF는 `onoff-norec-1`·`norec-onoff1`(`norec-*`는 녹화하지 않는 경로). 요약은 `python scripts/onoff.py` |
 | 60분 | `{"name":"long60","stream":"rec-long60","codec":"video/H264","usage":true,"plan":[{"sec":3600}]}` |
 | 마감과 대조(8장) | 방송 2개(a·b)를 동시에 `"view":true,"plan":[{"sec":75}]`. 마감할 때만 a에 `"api":[{"at":18,"method":"POST","path":"/v3/config/paths/add/live/<이름>","body":{"record":false}},{"at":70,"method":"DELETE","path":"/v3/config/paths/delete/live/<이름>"}]` |
-| 강제 종료·재시작 | 송출 중 `docker kill`(강제 종료), `docker compose restart mediamtx`(재시작) |
-| 초기 재시작 집계 | 컨테이너를 지우기 전에 `python scripts/startup.py`(컨테이너 로그를 읽는다) |
+| 강제 종료·재시작 | 송출 중 `docker kill`(강제 종료), `docker compose restart mediamtx`(재시작). 지금은 감시 신호를 기다리느라 재시작이 몇 초 늦다 |
+| 초기 재시작 집계 | 컨테이너를 지우기 전에 `python scripts/startup.py`(컨테이너 로그를 읽는다). 저장해 둔 로그는 `--log <파일>`로 읽는다 |
 
 ## 4. 코덱과 녹화 트랙
 
@@ -164,7 +181,7 @@ python scripts/storage.py seaweedfs data/merged/rec-base10-copy-container.mp4 --
   - 한계: long60에서 무늬를 읽지 못한 94개 프레임은 오차를 모르고, 송출 PC는 1대다. 60분 녹화의 음성은 1초를 넘지 않는다고 단정할 수 없다.
 - **구간 안 변화**: 정상 구간은 3ms 이하다. 유실·재시작 뒤에는 성립하지 않는다. long60의 두 번째 파일은 처음 10초 -159ms, 마지막 10초 +5ms, 구간 중앙값 4ms였다.
 - **`useAbsoluteTimestamp: true`**(12회): 영상 오차가 -5~+2ms로 줄지만 **세션마다 시작 약 2.2초가 녹화되지 않고**, 방송자 기기의 시계를 믿게 된다.
-- **오프셋 계산**: 구간의 시작 위치는 병합에 쓰는 것과 같은 길이(ffprobe `format.duration`)로 누적해야 한다. 완료 Hook의 길이는 다를 수 있다(`rec-audio` 13개 중 3개, 최대 223ms: 파일 60.823초, Hook 60.6초). 위치를 부동소수점으로 더하면 12.06+12.268이 24.328보다 아주 조금 커져 경계의 첫 프레임이 앞 구간으로 넘어간다. 측정 도구에서 실제로 생겼고 µs로 반올림해 고쳤다.
+- **오프셋 계산**: 구간의 시작 위치는 병합에 쓰는 것과 같은 길이(ffprobe `format.duration`)로 누적해야 한다. 완료 Hook의 길이는 다를 수 있다(`rec-audio` 13개 중 3개, 최대 223ms: 파일 60.823초, Hook 60.6초). 위치를 부동소수점으로 더하면 12.06+12.268이 24.328보다 아주 조금 커져 경계의 첫 프레임이 앞 구간으로 넘어간다. 측정 도구에서 실제로 생겼고 µs로 반올림해 고쳤다. 구간의 끝도 다음 구간의 시작값을 그대로 써야 경계의 프레임이 두 번 세이지 않는다. 이 문제를 고친 뒤 같은 원자료 8개(위 표의 입력과 `rec-audio`)를 수정 전후 코드로 다시 계산했다. `rec-audio`에서 두 번 세던 프레임 1개만 빠졌고, 이 장의 수치와 합격 판정은 바뀌지 않았다.
 - encode의 세로 구간에서 3.3초 오차가 읽혔지만 무늬를 잘못 읽었을 가능성이 있어 값으로 쓰지 않는다. encode는 비용 때문에 후보가 아니다.
 
 ## 7. 녹화 ON/OFF
@@ -261,7 +278,7 @@ MediaMTX 1.22.0부터 Control API가 경로별 `recording` 상태를 준다(릴�
 | 만료된 URL | 403 `AccessDenied` | 403 `ExpiredRequest` |
 | 만료 응답의 CORS 헤더 | 있음 | **없음** |
 | 미완료 분할 업로드 | 객체 목록에 안 보임, 중단하면 0개 | 같음 |
-| 삭제 뒤 유효한 URL | 404 `NoSuchKey`, 다시 삭제해도 성공 | 같음 |
+| 삭제 뒤 유효한 URL | 404 `NoSuchKey`, 다시 삭제해도 성공(새로 발급한 URL로 삭제 전 206까지 확인) | 같음(삭제 전 접근은 따로 재지 않음) |
 | Chrome 재생·탐색·재발급 뒤 같은 위치 복구 | 통과 | 통과 |
 
 **URL 만료 뒤 탐색(각 2회, 90% 위치로 이동)**
@@ -276,11 +293,11 @@ R2의 31초·30회와 `crossorigin` 비교는 당시 임시 스크립트로 쟀�
 R2의 만료 응답에는 CORS 헤더가 없어 브라우저가 403을 읽지 못하고 네트워크 오류로 다룬다. `crossorigin`을 빼도 다른 규칙(ORB)에 막혀 32초가 걸렸다(1회).
 RC-FE-02에 주는 뜻: `error`를 기다려 재발급하면 약 30초 멈춘다. 만료 전에 다시 발급해야 하고, SeaweedFS만 쓰는 CI는 이 차이를 잡지 못한다. 처음 연 요청으로 이미 받는 중인 재생은 만료 뒤에도 이어질 수 있다.
 
-**유출 점검**: SDK 디버그 로그와 브라우저 실패 로그까지 켜고 검사했다. 처음에는 SDK 디버그 로그의 서명 값이 가려지지 않아 고쳤고, 다시 검사해 0건이었다(콘솔 출력으로 확인, 결과 파일은 없음). 결과 파일에 키·서명이 남지 않았고, 두 Storage의 실험 객체와 미완료 업로드는 0개로 정리했다.
+**유출 점검**: SDK 디버그 로그와 브라우저 실패 로그까지 켜고 검사했다. 처음에는 SDK 디버그 로그의 서명 값이 가려지지 않아 고쳤다. 그 뒤의 첫 점검은 브라우저가 서명 URL까지 갔다가 실패했는지 확인하지 않아 브라우저 로그의 근거로 쓸 수 없다. 의도한 URL에서 실패했다는 표시를 확인하도록 고치고 SeaweedFS로 다시 검사해 0건이었다(2026-12-27). R2로는 다시 하지 않았다. 결과 파일에 키·서명이 남지 않았고, 두 Storage의 실험 객체와 미완료 업로드는 0개로 정리했다.
 
 ## 11. 실기기
 
-사용자 확인, 2026-12-26 23:22~23:30. 같은 Wi-Fi, 녹화 켬.
+사용자 확인, 2026-12-26 23:22~23:30. 같은 Wi-Fi, 녹화 켬. 디스크 감시는 없었다(1장).
 
 | 항목 | 결과 | 녹화 파일 |
 | --- | --- | --- |
@@ -308,5 +325,6 @@ Android 송출 중 가로로 돌리는 절차를 안내했지만 녹화 해상�
 | 여러 방송 동시 녹화의 디스크·CPU | 범위 밖 | RC-BE-10 |
 | 분할 업로드의 중단·이어 올리기 | Q3 결정 | RC-BE-05 |
 | Android에서 R2 URL 재생 | 자동 측정은 PC Chrome만 | RC-FE-05 |
+| R2 재확인: 브라우저 단계까지 확인한 유출 점검, 삭제 전 접근 확인을 포함한 삭제 검사, 강제 종료 뒤 `cleanup`, 만료 뒤 약 31초(원자료 없음) | 측정 도구를 고치기 전에 R2 테스트 키를 폐기했다. SeaweedFS와 테스트 대역으로만 확인했다 | RC-BE-05 |
 | iOS Safari(Opus 음성 MP4 재생 포함) | 기기 없음 | RC-FE-05에서 미검증으로 기록([RC-D020](../recording/decisions.md#1-확정-결정)) |
 | MediaMTX 1.22 이상 | 저장소의 고정 버전이 1.21.4 | 버전을 올릴 때 |

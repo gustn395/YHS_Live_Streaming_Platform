@@ -7,6 +7,8 @@ name: yhs-recording-poc
 services:
   mediamtx:
     image: bluenviron/mediamtx:1.21.4-ffmpeg
+    # 감시 신호가 30초 끊기면 녹화기를 멈춘다. scripts/guard.py --serve 없이 켜면 녹화기가 시작되지 않는다.
+    entrypoint: ["sh", "/guarded.sh", "/guard/heartbeat", "30", "/mediamtx"]
     environment:
       MTX_WEBRTCADDITIONALHOSTS: ${POC_LAN_IP:?POC_LAN_IP를 .env에 설정하세요}
       # 브라우저에 알리는 ICE 포트가 이 값이므로 호스트 포트와 같아야 한다.
@@ -15,6 +17,8 @@ services:
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
       - ./hook.sh:/hook.sh:ro
+      - ./guarded.sh:/guarded.sh:ro
+      - ./data/guard:/guard:ro
       - ./data/recordings:/recordings
       - ./data/hooks:/hooks
     ports:

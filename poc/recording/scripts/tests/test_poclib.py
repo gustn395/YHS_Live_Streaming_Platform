@@ -133,6 +133,17 @@ class SegmentBoundary(unittest.TestCase):
         line = poclib.Timeline([(1000.0, 12.06), (1015.0, 12.268), (1030.0, 12.14)])
         self.assertEqual(line.time_at(24.328), 1030.0)
 
+    def test_every_position_is_counted_in_exactly_one_segment(self):
+        line = poclib.Timeline([(1000.0, 12.06), (1015.0, 12.268), (1030.0, 12.14)])
+        for position in (0.0, 12.06, 24.327, 24.328, 24.4):
+            inside = [i for i in range(3) if line.span(i)[0] <= position < line.span(i)[1]]
+            self.assertEqual(1, len(inside), position)
+            self.assertEqual(line.starts[inside[0]] + position - line.offsets[inside[0]], line.time_at(position))
+
+    def test_the_last_segment_ends_at_its_own_length(self):
+        line = poclib.Timeline([(1000.0, 10.0), (1030.0, 5.0)])
+        self.assertEqual((10.0, 15.0), line.span(1))
+
 
 class ToneClock(unittest.TestCase):
     """신호음의 높이로 몇 초의 신호음인지 구분한다. 1초 넘는 음성 오차가 접혀 작게 보이지 않아야 한다."""

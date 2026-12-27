@@ -69,6 +69,11 @@ class Timeline:
         self.lengths = [length for _, length in segments]
         self.offsets = [round(sum(self.lengths[:i]), 6) for i in range(len(segments))]
 
+    def span(self, i: int) -> tuple[float, float]:
+        """구간의 영상 위치 [시작, 끝). 끝은 다음 구간의 시작과 같은 값이라 경계의 프레임이 두 번 세이지 않는다."""
+        end = self.offsets[i + 1] if i + 1 < len(self.offsets) else self.offsets[i] + self.lengths[i]
+        return self.offsets[i], end
+
     def time_at(self, position: float) -> float:
         i = max(bisect_right(self.offsets, position) - 1, 0)
         return self.starts[i] + position - self.offsets[i]

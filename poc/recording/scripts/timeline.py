@@ -98,7 +98,8 @@ def main():
     recorded = [statistics.median((name * 1000 + p * 1000 - ms) for p, ms in clocks(s, 300)[0] if ms is not None) for name, s in zip(names, sources)]
     parts = []
     for i, offset in enumerate(line.offsets):
-        errors = [line.time_at(p) * 1000 - ms for p, ms in readable if offset <= p < offset + lengths[i]]
+        start, end = line.span(i)
+        errors = [line.time_at(p) * 1000 - ms for p, ms in readable if start <= p < end]
         parts.append({"segment": i, "offset": round(offset, 3), "length": lengths[i], "header_minus_filename_us": round((headers[i]["ntp_ns"] / 1e9 - names[i]) * 1e6, 1),
                       "error_ms": summary(errors) if errors else None,
                       "first_10s": summary(errors[:300]) if errors else None, "last_10s": summary(errors[-300:]) if errors else None})
@@ -112,7 +113,8 @@ def main():
         parts[i]["audio_error_ms"] = summary([e for _, e in heard]) if heard else None
         # 끝자리를 읽은 신호음의 비율. 1이 아니면 나머지는 ±0.5초로 접힌 값이라 1초 기준을 판정할 수 없다.
         parts[i]["audio_unfolded"] = [sum(digit is not None for _, digit in inside), len(inside)]
-        seen = [(p, line.time_at(p) * 1000 - ms) for p, ms in readable if offset <= p < offset + lengths[i]]
+        start, end = line.span(i)
+        seen = [(p, line.time_at(p) * 1000 - ms) for p, ms in readable if start <= p < end]
         far = lambda values: max((abs(e) for p, e in values if all(p < a - 2 or p > b + 2 for a, b in frozen)), default=None)
         parts[i]["max_abs_ms"] = {"video": round(max(abs(e) for _, e in seen), 1), "audio": round(max(abs(e) for _, e in heard), 1) if heard else None,
                                   "video_far_from_freeze": far(seen), "audio_far_from_freeze": far(heard)}

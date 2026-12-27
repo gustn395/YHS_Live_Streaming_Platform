@@ -14,7 +14,15 @@ try {
   const page = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
   const requests = [];
   page.on('response', (r) => { if (r.url().includes('X-Amz-')) requests.push([r.status(), r.request().headers().range ?? null]); });
-  if (job.fail) await page.goto(job.short.replace(/:\d+\//, ':9/'), { timeout: 5000 });
+  if (job.fail) {
+    // 유출 점검: 열 수 없는 포트로 바꾼 서명 URL에서 일부러 실패한다. 표시가 있어야 의도한 URL까지 갔다가 실패한 것이다.
+    const broken = new URL(job.short);
+    broken.port = '9';
+    const error = await page.goto(broken.href, { timeout: 5000 }).then(() => null, (e) => e);
+    if (!error) throw new Error('실패해야 할 탐색이 성공했다');
+    console.log(JSON.stringify({ leakProbe: 'navigation_failed', urlInError: String(error.stack).includes('X-Amz-Signature=') }));
+    throw error;
+  }
   await page.goto(`${job.origin}/auto/video.html`);
   const result = await page.evaluate((o) => window.poc.check(o), { short: job.short, long: job.long, waitMs: 15000 });
   const statuses = {};
