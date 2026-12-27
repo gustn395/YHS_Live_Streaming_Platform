@@ -176,6 +176,89 @@ class ChatHistoryServiceTest {
         assertBusiness(() -> service().findHistoryAfter(BROADCAST, 0, null), "BROADCAST_NOT_FOUND");
     }
 
+    // ---- 시각 기준 조회(CH-D080~CH-D082, CH-T059·CH-T061)
+
+    private static final Instant FROM = Instant.parse("2026-12-13T00:00:00Z");
+
+    @Test
+    void fromReadsAscendingPageStartingAtTheFirstVisibleId() {
+        messages.firstVisibleId = 6L;
+        stubAscendingRows(6, 4);
+
+        ChatHistoryPage page = service().findHistoryFrom(BROADCAST, FROM, 3);
+
+        assertThat(page.items()).extracting(ChatHistoryItem::messageId).containsExactly(6L, 7L, 8L);
+        assertThat(page.hasNext()).isTrue();
+        assertThat(page.nextCursor()).isEqualTo(8L);
+        assertThat(messages.lastAfter).isEqualTo(5L);
+        assertThat(messages.lastLimit).isEqualTo(4);
+    }
+
+    /** REST의 after 규칙(0 이상)과 관계없이, 시작 ID가 1이면 내부 after는 0이다. */
+    @Test
+    void fromStartingAtIdOneReadsAfterZero() {
+        messages.firstVisibleId = 1L;
+        stubAscendingRows(1, 1);
+
+        assertThat(service().findHistoryFrom(BROADCAST, FROM, null).items())
+                .extracting(ChatHistoryItem::messageId).containsExactly(1L);
+        assertThat(messages.lastAfter).isZero();
+    }
+
+    @Test
+    void fromWithoutAMatchingMessageIsAnEmptyPageWithoutSecondQuery() {
+        stubAscendingRows(1, 1);
+
+        ChatHistoryPage page = service().findHistoryFrom(BROADCAST, FROM, null);
+
+        assertThat(page).isEqualTo(ChatHistoryPage.empty());
+        assertThat(messages.lastFrom).isEqualTo(FROM);
+        assertThat(messages.calls).isZero();
+        assertThat(members.calls).isZero();
+    }
+
+    /** 두 SQL이 요청에서 한 번 계산한 만료 기준을 같이 쓴다. 조회하는 동안 시계가 흘러도 판정이 바뀌지 않는다(CH-D082 (2)). */
+    @Test
+    void fromUsesOneExpiryCutoffForBothQueries() {
+        messages.firstVisibleId = 6L;
+        messages.afterFirstVisibleId = () -> clock.now = NOW.plus(Duration.ofDays(1));
+        stubAscendingRows(6, 1);
+
+        service().findHistoryFrom(BROADCAST, FROM, null);
+
+        Instant cutoff = Instant.parse("2026-11-14T00:00:00.123456Z");
+        assertThat(messages.firstCutoff).isEqualTo(cutoff);
+        assertThat(messages.lastCutoff).isEqualTo(cutoff);
+        assertThat(clock.calls).isEqualTo(1);
+    }
+
+    @Test
+    void fromIsTruncatedToMicroseconds() {
+        service().findHistoryFrom(BROADCAST, Instant.parse("2026-12-13T00:00:00.123456999Z"), null);
+
+        assertThat(messages.lastFrom).isEqualTo(Instant.parse("2026-12-13T00:00:00.123456Z"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0", "101"})
+    void invalidSizeWithFromIsRejectedBeforeBroadcastLookup(int size) {
+        assertBusiness(() -> service().findHistoryFrom(BROADCAST, FROM, size), CommonErrorCode.INVALID_INPUT.code());
+        assertThat(broadcasts.calls).isZero();
+        assertThat(messages.lastFrom).isNull();
+    }
+
+    @Test
+    void fromFollowsBroadcastStateRules() {
+        messages.firstVisibleId = 1L;
+        stubAscendingRows(1, 1);
+        broadcasts.state = BroadcastState.READY;
+        assertThat(service().findHistoryFrom(BROADCAST, FROM, null).items()).isEmpty();
+        assertThat(messages.lastFrom).isNull();
+
+        broadcasts.state = null;
+        assertBusiness(() -> service().findHistoryFrom(BROADCAST, FROM, null), "BROADCAST_NOT_FOUND");
+    }
+
     // ---- 파라미터(CH-D012 (1)(2), ④ 설계 세부 Q2: 검증이 먼저다)
 
     @ParameterizedTest
@@ -330,6 +413,10 @@ class ChatHistoryServiceTest {
         Long lastAfter;
         Instant lastCutoff;
         int lastLimit;
+        Long firstVisibleId;
+        Instant lastFrom;
+        Instant firstCutoff;
+        Runnable afterFirstVisibleId = () -> { };
 
         @Override
         public List<ChatMessage> findHistory(long broadcastId, Long beforeMessageId, Instant expiryCutoff, int limit) {
@@ -345,6 +432,14 @@ class ChatHistoryServiceTest {
         public List<ChatMessage> findHistoryAfter(long broadcastId, long afterMessageId, Instant expiryCutoff, int limit) {
             lastAfter = afterMessageId;
             return findHistory(broadcastId, null, expiryCutoff, limit);
+        }
+
+        @Override
+        public Optional<Long> findFirstVisibleIdFrom(long broadcastId, Instant from, Instant expiryCutoff) {
+            lastFrom = from;
+            firstCutoff = expiryCutoff;
+            afterFirstVisibleId.run();
+            return Optional.ofNullable(firstVisibleId);
         }
 
         @Override

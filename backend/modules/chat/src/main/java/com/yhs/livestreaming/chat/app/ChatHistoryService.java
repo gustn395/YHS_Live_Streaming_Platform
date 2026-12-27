@@ -10,6 +10,7 @@ import com.yhs.livestreaming.member.app.api.MemberQueryApi;
 import com.yhs.livestreaming.member.app.api.MemberSummary;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 채팅 기록 조회(CH-D011~CH-D014, 이후 방향은 CH-D040). 순서: 파라미터 검증(400) → 방송 상태(404·READY 빈 목록) → 만료 기준 시각 1회 계산 → size+1건 조회 →
+ * 채팅 기록 조회(CH-D011~CH-D014, 이후 방향은 CH-D040, 시각 기준은 CH-D080). 순서: 파라미터 검증(400) → 방송 상태(404·READY 빈 목록) → 만료 기준 시각 1회 계산 → size+1건 조회 →
  * 반환할 메시지의 작성자 닉네임 일괄 조회. 비로그인으로 부를 수 있다.
  */
 @Service
@@ -78,6 +79,26 @@ public class ChatHistoryService {
         }
         return page(broadcastId, size,
                 (cutoff, limit) -> messages.findHistoryAfter(broadcastId, afterMessageId, cutoff, limit));
+    }
+
+    /**
+     * {@code from} 이후의 첫 메시지부터 messageId 오름차순 한 페이지를 돌려준다(CH-D080). 다음 페이지는 {@link #findHistoryAfter}로 읽는다.
+     * 상태별 응답·제외 조건·닉네임은 {@link #findHistory}와 같다.
+     *
+     * <p>SQL은 둘이다. 시작 위치는 첫 SQL 시점 기준이고 다시 찾지 않는다. 둘째 SQL도 같은 만료 기준과 삭제 제외 조건을 쓰므로, 그 사이에 시작
+     * 메시지가 지워져도 뒤의 메시지는 빠지지 않는다(CH-D082 (4)). 서버 시각이 역전됐으면 {@code from}보다 이른 메시지가 섞일 수 있다.
+     *
+     * @param from 이 시각 이후(같은 시각 포함). 저장 시각과 같은 정밀도로 마이크로초 아래를 버린 뒤 비교한다(CH-D081 (2))
+     * @param size 1~100, 없으면 30
+     * @throws BusinessException {@link #findHistory}와 같다
+     * @throws IllegalStateException {@link #findHistory}와 같다
+     */
+    @Transactional(readOnly = true)
+    public ChatHistoryPage findHistoryFrom(long broadcastId, Instant from, Integer size) {
+        Instant start = from.truncatedTo(ChronoUnit.MICROS);
+        return page(broadcastId, size, (cutoff, limit) -> messages.findFirstVisibleIdFrom(broadcastId, start, cutoff)
+                .map(firstId -> messages.findHistoryAfter(broadcastId, firstId - 1, cutoff, limit))
+                .orElseGet(List::of));
     }
 
     /** 방향별 저장소 조회. 만료 기준 시각과 읽을 건수(size+1)를 받는다. */

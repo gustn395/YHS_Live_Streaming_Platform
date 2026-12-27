@@ -54,6 +54,12 @@ public interface ChatMessageRepository {
     List<ChatMessage> findHistoryAfter(long broadcastId, long afterMessageId, Instant expiryCutoff, int limit);
 
     /**
+     * 시각 기준 조회의 시작 위치(CH-D080 (1)). 논리 삭제되지 않았고 {@code created_at > expiryCutoff}이며 {@code created_at >= from}인 것 중 가장
+     * 작은 messageId다. 부르는 시점에 커밋된 상태로 판정한다. 시각이 역전된 메시지가 있으면 가장 이른 시각의 메시지와 다를 수 있다.
+     */
+    Optional<Long> findFirstVisibleIdFrom(long broadcastId, Instant from, Instant expiryCutoff);
+
+    /**
      * 만료 메시지 한 묶음을 물리 삭제한다(CH-D051). {@code created_at <= expiryCutoff}인 것을 논리 삭제 여부·방송과 관계없이 생성 시각,
      * 같으면 messageId가 작은 것부터 최대 {@code limit}건 지운다. 호출자 트랜잭션 안에서만 부른다(없으면 예외).
      *

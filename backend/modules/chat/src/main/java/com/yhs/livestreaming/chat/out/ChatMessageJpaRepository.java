@@ -79,6 +79,16 @@ interface ChatMessageJpaRepository extends JpaRepository<ChatMessage, Long> {
     List<ChatMessage> findVisibleAfter(@Param("broadcastId") long broadcastId, @Param("after") long after,
                                        @Param("cutoff") Instant cutoff, Limit limit);
 
+    /**
+     * {@code from} 이후(같은 시각 포함)의 첫 ID(CH-D080). 제외 조건과 {@code between}을 쓰는 이유는 {@link #findLatestVisible}과 같다.
+     * {@code created_at}으로 정렬하지 않는다: 시각이 역전된 메시지가 있으면 가장 작은 ID가 아닌 메시지가 나와 앞의 메시지가 빠진다(CH-D082 (1)).
+     */
+    @Query("select m.id from ChatMessage m where m.broadcastId between :broadcastId and :broadcastId"
+            + " and m.deletedAt is null and m.createdAt > :cutoff and m.createdAt >= :from"
+            + " order by m.broadcastId asc, m.id asc")
+    List<Long> findVisibleIdsFrom(@Param("broadcastId") long broadcastId, @Param("from") Instant from,
+                                  @Param("cutoff") Instant cutoff, Limit limit);
+
     /** 시각이 같아도 유일한 id가 순서를 정하므로 대상이 항상 하나로 정해진다. 인덱스 (created_at)을 쓴다. */
     @Modifying
     @Query(value = DELETE_EXPIRED, nativeQuery = true)

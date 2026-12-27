@@ -105,6 +105,11 @@ public class ChatMessageRepositoryAdapter implements ChatMessageRepository {
     }
 
     @Override
+    public Optional<Long> findFirstVisibleIdFrom(long broadcastId, Instant from, Instant expiryCutoff) {
+        return jpa.findVisibleIdsFrom(broadcastId, from, expiryCutoff, Limit.of(1)).stream().findFirst();
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public int deleteExpired(Instant expiryCutoff, int limit) {
         return jpa.deleteExpired(expiryCutoff, limit);
