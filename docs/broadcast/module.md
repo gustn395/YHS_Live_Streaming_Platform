@@ -78,7 +78,8 @@
   Sort가 없는지는 `BroadcastPublicListOrderIndexTest`가 확인한다([RF-D025](../refactoring/decisions.md#1-확정-결정) (3)).
   `V20261227_3__broadcast_started_order_index.sql`(RC-BE-02, Issue #276) — 시작한 방송 조회 인덱스 `ix_broadcasts_started_order`(`started_at`, `id`,
   조건 `deleted_at IS NULL AND started_at IS NOT NULL`). `BroadcastInfoJpaRepository.findStarted`의 조건·정렬을 바꾸면 인덱스도 함께 바꾼다. 선택되는 계획에
-  Sort가 없는지는 `BroadcastStartedOrderIndexTest`가 확인한다([BC-D083](decisions.md#1-확정-결정)). 만드는 동안 `broadcasts` 쓰기가 잠긴다(`CONCURRENTLY` 아님, 기존 인덱스와 같은 방식).
+  Sort가 없는지는 `BroadcastStartedOrderIndexTest`가 확인한다([BC-D083](decisions.md#1-확정-결정)). 만드는 동안 `broadcasts` 쓰기가 잠긴다(`CONCURRENTLY` 아님, 기존 인덱스와 같은 방식). 이 파일에만 잠금 대기와 문장 시간의 상한을 두며,
+  넘으면 새 앱의 기동이 실패한다([BC-D084](decisions.md#1-확정-결정), `BroadcastStartedOrderMigrationTimeoutTest`).
 - 방송 정보 조회(RC-BE-02, Issue #276): app `BroadcastInfoQueryService`가 `BroadcastInfoQueryApi`를 구현한다(읽기 전용 트랜잭션). 개수 상한·빈 입력·중복 제거와 시각의 마이크로초 절삭만 맡는다.
   포트 `BroadcastInfoRepository` ← out `BroadcastInfoRepositoryAdapter`·`BroadcastInfoJpaRepository`(CRUD 없는 `Repository`, 엔티티 대신 컬럼을 읽는 JPQL 2개).
   `findStarted`는 `startedAt >= 커서 시각`을 따로 두어 인덱스의 시작 위치로 쓰고, 같은 시각의 이미 읽은 행은 `startedAt > 커서 시각 or id > 커서 ID`로 뺀다([BC-D082](decisions.md#1-확정-결정)).
@@ -172,7 +173,7 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 | `BroadcastTransitionApi` | `confirmPublish(broadcastId, memberId, streamSessionId)`(INTERRUPTED면 재연결), `interrupt(broadcastId, streamSessionId)`, `end(broadcastId, memberId)` → `BroadcastTransitionResult`(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·CONFLICT). 호출자 트랜잭션 밖에서만 호출 | BC-D050·D052~D054, BC-D059·D060 |
 | `BroadcastQueryApi` | `findStatus(broadcastId)` → `Optional<BroadcastStatusView>`(broadcastId·ownerId·status·reconnectDeadlineAt·streamPathId), `findStatusByStreamPathId(streamPathId)` → 같은 결과(논리 삭제 제외, 형식이 소문자 hex 32자가 아니면 조회 없이 비어 있음), `checkPublishAllowance(broadcastId, memberId)` → `PublishAllowance`(ALLOWED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·ALREADY_LIVE·ENDED·RECONNECT_DEADLINE_PASSED). `streamPathId`는 REST 응답에 내보내지 않는다. `findLiveBroadcasts(afterBroadcastId, limit)` → `List<LiveBroadcast>`(broadcastId·activeStreamSessionId, 논리 삭제 제외, 방송 ID 순서로 시작 위치 다음부터 준 개수까지) | BC-D055·D056, BC-D073, BC-D075 |
 | `ActiveStreamLookup`(포트, streaming 구현) | `findActiveStream(broadcastId, streamSessionId)` → `ActiveStreamStatus`(ACTIVE·INACTIVE·UNAVAILABLE), 그 세션의 활성 여부(BC-W10에서 세션 단위로 변경) | BC-D057, BC-D063 |
-| `BroadcastInfoQueryApi`(RC-BE-02 / Issue #276) | `findOverview(broadcastId)` → `Optional<BroadcastOverview>`(broadcastId·title·startedAt·endedAt), `findOverviews(broadcastIds)` → `List<BroadcastOverview>`(중복 포함 최대 100개, 순서 미보장), `findStartedBroadcasts(afterStartedAt, afterBroadcastId, startedBefore, limit)` → `List<StartedBroadcast>`(broadcastId·ownerId·streamPathId·startedAt·endedAt, (시작 시각, 방송 ID) 오름차순, 상한 미만, 1~100개). `streamPathId`는 REST 응답에 내보내지 않는다 | BC-D080~D082 |
+| `BroadcastInfoQueryApi`(RC-BE-02 / Issue #276) | `findOverview(broadcastId)` → `Optional<BroadcastOverview>`(broadcastId·title·startedAt·endedAt), `findOverviews(broadcastIds)` → `List<BroadcastOverview>`(중복 포함 최대 100개, 순서 미보장), `findStartedBroadcasts(afterStartedAt, afterBroadcastId, startedBefore, limit)` → `List<StartedBroadcast>`(broadcastId·ownerId·streamPathId·startedAt·endedAt, (시작 시각, 방송 ID) 오름차순, `startedBefore` 미만. `limit`은 1~100이고 반환은 0~`limit`개다. 조건에 맞는 방송이 없거나 끝까지 읽었으면 빈 목록). `streamPathId`는 REST 응답에 내보내지 않는다 | BC-D080~D082 |
 | 이벤트 | `BroadcastStartedEvent`·`BroadcastInterruptedEvent`·`BroadcastResumedEvent`·`BroadcastEndedEvent`(eventId·broadcastId·ownerId·streamSessionId·occurredAt) | BC-D058·D061 |
 
 | Method | 경로 | 인증 | 응답 |
