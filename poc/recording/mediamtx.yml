@@ -1,0 +1,57 @@
+# 녹화 POC 설정(MediaMTX 1.21.4). 적지 않은 항목은 기본값이다.
+logLevel: debug
+logDestinations: [stdout]
+
+# 인증 없는 송출·시청. 신뢰하는 LAN에서만 쓴다. Control API는 호스트의 127.0.0.1(컨테이너에서는 게이트웨이 주소)만 허용한다.
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+      - action: read
+  - user: any
+    pass:
+    ips: ["127.0.0.1", "10.240.0.1"]
+    permissions:
+      - action: api
+
+api: true
+apiAddress: :9997
+
+rtsp: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+playback: false
+
+webrtc: true
+webrtcAddress: :8889
+webrtcEncryption: false
+webrtcAllowOrigins: []
+webrtcTrustedProxies: ["10.240.0.0/24"]
+webrtcLocalTCPAddress: ""
+webrtcIPsFromInterfaces: false
+webrtcAdditionalHosts: []
+webrtcICEServers2: []
+
+pathDefaults:
+  source: publisher
+  overridePublisher: false
+  recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z
+  recordFormat: fmp4
+  recordPartDuration: 1s
+  recordSegmentDuration: 1h
+  # 업로드 전 원본이 지워지지 않게 자동 삭제를 끈다(RC-D014 (3)).
+  recordDeleteAfter: 0s
+  runOnRecordSegmentCreate: sh /hook.sh create
+  runOnRecordSegmentComplete: sh /hook.sh complete
+
+paths:
+  # norec-*는 녹화하지 않고(ON/OFF 비교), 나머지는 녹화한다.
+  "~^live/norec-[A-Za-z0-9_-]+$":
+    record: false
+  "~^live/rec-[A-Za-z0-9_-]+$":
+    record: true
