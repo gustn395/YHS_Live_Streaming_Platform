@@ -53,7 +53,10 @@ class ChatOpenApiIntegrationTest {
                         Matchers.containsString("BROADCAST_NOT_FOUND")))
                 .andExpect(jsonPath(HISTORY + ".responses['500']" + PROBLEM).value(PROBLEM_REF))
                 .andExpect(jsonPath(HISTORY + ".responses['500'].description",
-                        Matchers.containsString("COMMON_INTERNAL_ERROR")));
+                        Matchers.containsString("COMMON_INTERNAL_ERROR")))
+                .andExpect(jsonPath(HISTORY + ".responses['503']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(HISTORY + ".responses['503'].description",
+                        Matchers.containsString("CHAT_HISTORY_BUSY")));
     }
 
     @Test

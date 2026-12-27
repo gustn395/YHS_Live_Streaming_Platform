@@ -15,17 +15,20 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
 import java.util.stream.Collectors;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 채팅 기록 조회(CH-D011~CH-D014, 이후 방향은 CH-D040, 시각 기준은 CH-D080). 순서: 파라미터 검증(400) → 방송 상태(404·READY 빈 목록) → 만료 기준 시각 1회 계산 → size+1건 조회 →
+ * 채팅 기록 조회(CH-D011~CH-D014, 이후 방향은 CH-D040, 시각 기준은 CH-D080). 순서: 파라미터 검증(400) → 시각 기준 조회만 동시 실행 허가(503, CH-D083) → 방송 상태(404·READY 빈 목록) → 만료 기준 시각 1회 계산 → size+1건 조회 →
  * 반환할 메시지의 작성자 닉네임 일괄 조회. 비로그인으로 부를 수 있다.
  */
 @Service
-@EnableConfigurationProperties(ChatRetentionProperties.class)
+@EnableConfigurationProperties({ChatRetentionProperties.class, ChatHistoryProperties.class})
 public class ChatHistoryService {
 
     static final int DEFAULT_SIZE = 30;
@@ -35,14 +38,20 @@ public class ChatHistoryService {
     private final BroadcastQueryApi broadcasts;
     private final MemberQueryApi members;
     private final ChatRetentionProperties retention;
+    private final Semaphore fromPermits;
+    private final TransactionTemplate fromTransaction;
     private final Clock clock;
 
     public ChatHistoryService(ChatMessageRepository messages, BroadcastQueryApi broadcasts, MemberQueryApi members,
-                              ChatRetentionProperties retention, Clock clock) {
+                              ChatRetentionProperties retention, ChatHistoryProperties properties,
+                              PlatformTransactionManager transactionManager, Clock clock) {
         this.messages = messages;
         this.broadcasts = broadcasts;
         this.members = members;
         this.retention = retention;
+        this.fromPermits = new Semaphore(properties.fromMaxConcurrent());
+        this.fromTransaction = new TransactionTemplate(transactionManager);
+        this.fromTransaction.setReadOnly(true);
         this.clock = clock;
     }
 
@@ -88,17 +97,28 @@ public class ChatHistoryService {
      * <p>SQL은 둘이다. 시작 위치는 첫 SQL 시점 기준이고 다시 찾지 않는다. 둘째 SQL도 같은 만료 기준과 삭제 제외 조건을 쓰므로, 그 사이에 시작
      * 메시지가 지워져도 뒤의 메시지는 빠지지 않는다(CH-D082 (4)). 서버 시각이 역전됐으면 {@code from}보다 이른 메시지가 섞일 수 있다.
      *
+     * <p>동시 실행 한도(CH-D083)가 있다. 허가를 얻은 뒤에 트랜잭션을 시작해 거부된 요청은 DB 커넥션을 얻지 않고, 트랜잭션이 끝난 뒤에 허가를 돌려준다.
+     * 메서드에 {@code @Transactional}을 붙이면 프록시가 허가보다 먼저 트랜잭션을 시작하므로 붙이지 않는다. 트랜잭션 안에서 부르지 않는다.
+     *
      * @param from 이 시각 이후(같은 시각 포함). 저장 시각과 같은 정밀도로 마이크로초 아래를 버린 뒤 비교한다(CH-D081 (2))
      * @param size 1~100, 없으면 30
-     * @throws BusinessException {@link #findHistory}와 같다
+     * @throws BusinessException {@link #findHistory}와 같다. 한도를 넘으면 기다리지 않고 503 {@code CHAT_HISTORY_BUSY}이며 방송 확인보다 먼저다
      * @throws IllegalStateException {@link #findHistory}와 같다
      */
-    @Transactional(readOnly = true)
     public ChatHistoryPage findHistoryFrom(long broadcastId, Instant from, Integer size) {
+        int pageSize = validSize(size); // DB 없이 판정할 수 있는 입력 오류는 한도와 관계없이 400이다
         Instant start = from.truncatedTo(ChronoUnit.MICROS);
-        return page(broadcastId, size, (cutoff, limit) -> messages.findFirstVisibleIdFrom(broadcastId, start, cutoff)
-                .map(firstId -> messages.findHistoryAfter(broadcastId, firstId - 1, cutoff, limit))
-                .orElseGet(List::of));
+        if (!fromPermits.tryAcquire()) {
+            throw new BusinessException(ChatErrorCode.HISTORY_BUSY, ChatErrorCode.HISTORY_BUSY.detail());
+        }
+        try {
+            return fromTransaction.execute(status -> page(broadcastId, pageSize,
+                    (cutoff, limit) -> messages.findFirstVisibleIdFrom(broadcastId, start, cutoff)
+                            .map(firstId -> messages.findHistoryAfter(broadcastId, firstId - 1, cutoff, limit))
+                            .orElseGet(List::of)));
+        } finally {
+            fromPermits.release();
+        }
     }
 
     /** 방향별 저장소 조회. 만료 기준 시각과 읽을 건수(size+1)를 받는다. */

@@ -431,9 +431,11 @@ class ChatHistoryApiIntegrationTest {
                 Long.class, broadcastId, senderId, createdAt);
     }
 
-    /** 오늘 0시(UTC)를 기준으로 한 시각. 보관기간 안에 두려고 날짜를 고정하지 않는다. */
-    private static String today(String time) {
-        return LocalDate.now(ZoneOffset.UTC) + "T" + time + "Z";
+    /** 보관기간 안에 두려고 실행한 날짜를 쓴다. 테스트마다 한 번만 읽어, 자정(UTC)을 넘겨도 저장과 조회의 날짜가 같다. */
+    private final LocalDate today = LocalDate.now(ZoneOffset.UTC);
+
+    private String today(String time) {
+        return today + "T" + time + "Z";
     }
 
     private List<Long> walkFrom(long broadcastId, String from, int size) throws Exception {

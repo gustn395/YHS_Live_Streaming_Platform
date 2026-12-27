@@ -47,7 +47,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * 시각 기준 조회의 두 SQL 사이에 메시지가 지워지는 경우(CH-D082 (3)(4), CH-T061 (2)). 시작 위치를 찾은 직후 다른 트랜잭션이 커밋하도록 저장소를
- * 감싸 순서를 고정한다. 서비스는 운영과 같은 읽기 전용·기본 격리 수준 트랜잭션에서 부른다.
+ * 감싸 순서를 고정한다. 트랜잭션은 운영과 같이 서비스가 직접 연다.
  */
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -115,11 +115,10 @@ class ChatHistoryFromConcurrencyTest {
                     }
                 });
         ChatHistoryService service = new ChatHistoryService(wrapped, broadcasts, members,
-                new ChatRetentionProperties(Duration.ofDays(30)), Clock.fixed(FROM.plusSeconds(3600), ZoneOffset.UTC));
-        TransactionTemplate request = new TransactionTemplate(transactionManager);
-        request.setReadOnly(true);
+                new ChatRetentionProperties(Duration.ofDays(30)), new ChatHistoryProperties(null), transactionManager,
+                Clock.fixed(FROM.plusSeconds(3600), ZoneOffset.UTC));
 
-        ChatHistoryPage page = request.execute(status -> service.findHistoryFrom(BROADCAST, FROM, null));
+        ChatHistoryPage page = service.findHistoryFrom(BROADCAST, FROM, null);
 
         assertThat(interrupted).hasValue(1);
         return page.items().stream().map(ChatHistoryItem::messageId).toList();

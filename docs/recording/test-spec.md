@@ -52,7 +52,7 @@ FE 화면 합격 기준의 원본은 FE-T이고 이 표는 원문 추적과 링�
 | RC-T037 | 객체 삭제 재시도 | Storage 삭제가 실패하면 상태를 남기고 다시 시도해 결국 정리한다 | R-10, 5.4 | [RC-D012](decisions.md#1-확정-결정), [RC-D013](decisions.md#1-확정-결정), [RC-U11](decisions.md#2-미결) | RC-W09 |
 | RC-T038 | 30일 만료 | `endedAt`부터 30일이 되는 시각부터 공개 조회와 새 URL 발급이 막힌다. 물리 삭제 성공 여부와 관계없다 | R-12 | [RC-D013](decisions.md#1-확정-결정) | RC-W08, RC-W09 |
 | RC-T039 | OpenAPI 일치 | 공개 API와 소유자 API의 명세가 실제 요청·응답·오류와 일치하고 내부 Hook은 공개 문서에 없다 | 4.4, REC-19, 10장-5 | [RC-D008](decisions.md#1-확정-결정) | RC-W08, RC-W11 |
-| RC-T040 | Chat 시각 기준 조회(추적) | 특정 시각부터의 채팅을 누락·중복 없이 이어서 읽는다. 합격 기준 원본은 chat [CH-T059~CH-T061](../chat/test-spec.md#1-요구사항과-합격-기준)이다 | — | [RC-D016](decisions.md#1-확정-결정), [RC-U12](decisions.md#2-미결) | RC-W10 |
+| RC-T040 | Chat 시각 기준 조회(추적) | 특정 시각부터의 채팅을 누락·중복 없이 이어서 읽는다. 합격 기준 원본은 chat [CH-T059~CH-T062](../chat/test-spec.md#1-요구사항과-합격-기준)이다 | — | [RC-D016](decisions.md#1-확정-결정), [RC-U12](decisions.md#2-미결) | RC-W10 |
 | RC-T041 | 모듈 경계 | Recording은 다른 모듈의 내부 패키지를 참조하지 않고, Recording과 Chat 사이에 의존이 없다 | 6장 | [RC-D002](decisions.md#1-확정-결정) | RC-W11 |
 | RC-T042 | BE 통합 흐름 | 정상·재연결·이벤트 유실·재시작·삭제·만료를 실제 PostgreSQL과 SeaweedFS로 이어서 확인하고 처리 시간과 디스크 사용량을 기록한다 | 10장-2, 10장-3, 10장-4 | [RC-D020](decisions.md#1-확정-결정) | RC-W11 |
 | RC-T043 | H264 우선 송출(FE 추적) | [FE-T129](../frontend/streaming/test-spec.md#1-요구사항과-합격-기준) | REC-17, REC-18, 10장-1 | [RC-D004](decisions.md#1-확정-결정) | RC-FE-01, RC-FE-02 |

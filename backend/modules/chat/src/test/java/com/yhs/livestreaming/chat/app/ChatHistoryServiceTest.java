@@ -30,10 +30,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
 
 /**
  * 기록 조회 유스케이스(CH-D011~CH-D014). 방송 상태별 응답(CH-T005), 파라미터 검증과 순서, size+1·hasNext·nextCursor 경계(CH-T002),
@@ -51,8 +58,17 @@ class ChatHistoryServiceTest {
     private final FakeMembers members = new FakeMembers();
     private final CountingClock clock = new CountingClock(NOW);
 
+    private final List<String> transactions = new ArrayList<>();
+
     private ChatHistoryService service(Duration retention) {
-        return new ChatHistoryService(messages, broadcasts, members, new ChatRetentionProperties(retention), clock);
+        return new ChatHistoryService(messages, broadcasts, members, new ChatRetentionProperties(retention),
+                new ChatHistoryProperties(null), new RecordingTransactionManager(transactions), clock);
+    }
+
+    /** 시각 기준 조회를 동시에 {@code limit}건만 받는 서비스. */
+    private ChatHistoryService limited(int limit, PlatformTransactionManager transactionManager) {
+        return new ChatHistoryService(messages, broadcasts, members, new ChatRetentionProperties(null),
+                new ChatHistoryProperties(limit), transactionManager, clock);
     }
 
     private ChatHistoryService service() {
@@ -257,6 +273,130 @@ class ChatHistoryServiceTest {
 
         broadcasts.state = null;
         assertBusiness(() -> service().findHistoryFrom(BROADCAST, FROM, null), "BROADCAST_NOT_FOUND");
+    }
+
+    // ---- 시각 기준 조회의 동시 실행 제한(CH-D083, CH-T062). 조회나 트랜잭션 처리 도중에 다시 불러 허가를 쥔 상태를 만든다
+
+    /** 허가 획득 → 트랜잭션 시작 → 종료 → 허가 반환. 시작 직전과 종료 직후에도 허가를 쥐고 있어야 다른 요청이 거부된다. */
+    @Test
+    void fromHoldsThePermitFromBeforeTheTransactionUntilItHasEnded() {
+        List<String> events = new ArrayList<>();
+        AtomicReference<ChatHistoryService> target = new AtomicReference<>();
+        AtomicBoolean readOnly = new AtomicBoolean();
+        target.set(limited(1, new RecordingTransactionManager(events) {
+            private boolean probing;
+
+            private void probe() {
+                if (probing) {
+                    return;
+                }
+                probing = true;
+                try {
+                    target.get().findHistoryFrom(BROADCAST, FROM, null);
+                    events.add("entered");
+                } catch (BusinessException rejected) {
+                    events.add(rejected.errorCode().code());
+                } finally {
+                    probing = false;
+                }
+            }
+
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                probe();
+                readOnly.set(definition.isReadOnly());
+                return super.getTransaction(definition);
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {
+                super.commit(status);
+                probe();
+            }
+        }));
+
+        target.get().findHistoryFrom(BROADCAST, FROM, null);
+
+        assertThat(events).containsExactly("CHAT_HISTORY_BUSY", "begin", "commit", "CHAT_HISTORY_BUSY");
+        assertThat(readOnly).isTrue();
+    }
+
+    /** 거부된 요청은 트랜잭션도 방송 조회도 시작하지 않는다. 거부가 남의 허가를 돌려주면 두 번째 시도가 통과한다. */
+    @Test
+    void rejectedFromUsesNoTransactionAndReturnsNoPermit() {
+        ChatHistoryService service = limited(1, new RecordingTransactionManager(transactions));
+        messages.afterFirstVisibleId = () -> {
+            assertBusiness(() -> service.findHistoryFrom(BROADCAST, FROM, null), "CHAT_HISTORY_BUSY");
+            assertBusiness(() -> service.findHistoryFrom(BROADCAST, FROM, null), "CHAT_HISTORY_BUSY");
+        };
+
+        service.findHistoryFrom(BROADCAST, FROM, null);
+
+        assertThat(transactions).containsExactly("begin", "commit");
+        assertThat(broadcasts.calls).isEqualTo(1);
+        assertThat(ChatErrorCode.HISTORY_BUSY.status().value()).isEqualTo(503);
+    }
+
+    /** DB 없이 판정할 수 있는 잘못된 입력은 허용량이 없어도 400이다. */
+    @ParameterizedTest
+    @CsvSource({"0", "101"})
+    void invalidSizeIsRejectedAsInputEvenWithoutAPermit(int size) {
+        ChatHistoryService service = limited(1, new RecordingTransactionManager(transactions));
+        AtomicInteger checked = new AtomicInteger();
+        messages.afterFirstVisibleId = () -> {
+            assertBusiness(() -> service.findHistoryFrom(BROADCAST, FROM, size), CommonErrorCode.INVALID_INPUT.code());
+            checked.incrementAndGet();
+        };
+
+        service.findHistoryFrom(BROADCAST, FROM, null);
+
+        assertThat(checked).hasValue(1);
+    }
+
+    @Test
+    void latestBeforeAndAfterAreNotLimited() {
+        ChatHistoryService service = limited(1, new RecordingTransactionManager(transactions));
+        stubRows(5, 1);
+        List<Integer> sizes = new ArrayList<>();
+        messages.afterFirstVisibleId = () -> {
+            sizes.add(service.findHistory(BROADCAST, null, null).items().size());
+            sizes.add(service.findHistory(BROADCAST, 9L, null).items().size());
+            sizes.add(service.findHistoryAfter(BROADCAST, 1L, null).items().size());
+        };
+
+        service.findHistoryFrom(BROADCAST, FROM, null);
+
+        assertThat(sizes).containsExactly(1, 1, 1);
+    }
+
+    @Test
+    void thePermitIsReturnedAfterNotFoundAndFailures() {
+        AtomicBoolean noConnection = new AtomicBoolean();
+        ChatHistoryService service = limited(1, new RecordingTransactionManager(transactions) {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                if (noConnection.get()) {
+                    throw new CannotCreateTransactionException("연결 없음");
+                }
+                return super.getTransaction(definition);
+            }
+        });
+
+        broadcasts.state = null;
+        assertBusiness(() -> service.findHistoryFrom(BROADCAST, FROM, null), "BROADCAST_NOT_FOUND");
+        broadcasts.state = BroadcastState.LIVE;
+        messages.afterFirstVisibleId = () -> {
+            throw new IllegalStateException("조회 실패");
+        };
+        assertThatThrownBy(() -> service.findHistoryFrom(BROADCAST, FROM, null)).hasMessage("조회 실패");
+        messages.afterFirstVisibleId = () -> { };
+        noConnection.set(true);
+        assertThatThrownBy(() -> service.findHistoryFrom(BROADCAST, FROM, null))
+                .isInstanceOf(CannotCreateTransactionException.class);
+        noConnection.set(false);
+
+        assertThat(service.findHistoryFrom(BROADCAST, FROM, null)).isEqualTo(ChatHistoryPage.empty());
+        assertThat(transactions).containsExactly("begin", "rollback", "begin", "rollback", "begin", "commit");
     }
 
     // ---- 파라미터(CH-D012 (1)(2), ④ 설계 세부 Q2: 검증이 먼저다)

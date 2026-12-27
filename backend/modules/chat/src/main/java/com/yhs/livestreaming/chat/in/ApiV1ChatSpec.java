@@ -48,6 +48,9 @@ public interface ApiV1ChatSpec {
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "500", description = "메시지 작성자 회원을 찾을 수 없음(데이터 손상, CH-D014). "
                     + "code=COMMON_INTERNAL_ERROR",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "from 조회의 동시 실행 한도 초과. from을 준 요청에만 나온다. 기다리지 않고 거부하며 "
+                    + "잠시 뒤 다시 조회할 수 있다. 곧바로 되풀이하지 않는다. code=CHAT_HISTORY_BUSY",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
     })
     ResponseEntity<ChatHistoryResponse> getHistory(
