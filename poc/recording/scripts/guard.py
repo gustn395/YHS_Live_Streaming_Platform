@@ -4,6 +4,7 @@
   python poc/recording/scripts/guard.py --extra-gb 2 -- <명령> [인자...]   명령이 도는 동안 감시한다
 
 - 녹화기는 --serve로만 켠다. 자동·실기기 측정은 그동안 다른 창에서 한다. 그래서 녹화할 수 있는 시간 전체가 감시된다.
+- 같은 프로젝트를 동시에 두 번 켜는 것은 지원하지 않는다. 이미 실행 중이면 --serve는 시작하지 않고, 실행 중인 컨테이너도 건드리지 않는다.
 - 감시기가 비정상 종료하면 정리 코드가 돌지 않는다. 그때는 신호(data/guard/heartbeat)가 끊겨 컨테이너의 guarded.sh가 녹화기를 멈춘다.
 
 - 시작 전: 현재 사용량에 예상 추가 사용량(--extra-gb)을 더해 기준을 넘으면 시작하지 않는다.
@@ -27,6 +28,8 @@ from poclib import GB, disk_problems
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 PROJECT = "yhs-recording-poc"
+PROJECT_LABEL, SERVICE_LABEL = "com.docker.compose.project", "com.docker.compose.service"
+SERVICES = {"mediamtx", "caddy", "seaweedfs", "ffmpeg"}  # compose.yml의 서비스와 merge.py가 같은 라벨로 띄우는 ffmpeg
 HEARTBEAT = DATA / "guard/heartbeat"
 REFUSED, STOPPED, STOP_FAILED = 90, 91, 92
 peak = {"data": 0}
@@ -48,19 +51,24 @@ def docker(*args):
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=60)
 
 
-def stop_containers(docker=docker):
-    """이 POC의 컨테이너를 멈추고, 남은 것이 없음을 확인했을 때만 True. 실행 위치나 .env에 기대지 않도록 이름으로 찾는다."""
-    def running():
-        listed = docker("ps", "-q", "--filter", f"name=^{PROJECT}-")
-        if listed.returncode:
-            raise OSError(listed.stderr.strip() or "docker ps 실패")
-        return listed.stdout.split()
+def project_containers(docker=docker):
+    """실행 중인 이 POC의 컨테이너 [ID, 서비스]. Compose 프로젝트 라벨이 정확히 같은 것만 센다. 조회하지 못하면 OSError."""
+    listed = docker("ps", "--filter", f"label={PROJECT_LABEL}={PROJECT}", "--format", f'{{{{.ID}}}} {{{{.Label "{SERVICE_LABEL}"}}}}')
+    if listed.returncode:
+        raise OSError(listed.stderr.strip() or "docker ps 실패")
+    return [line.split() for line in listed.stdout.splitlines() if line.strip()]
 
+
+def stop_containers(docker=docker):
+    """이 POC의 컨테이너를 멈추고, 남은 것이 없음을 확인했을 때만 True.
+
+    아는 서비스만 멈춘다. 같은 프로젝트의 모르는 서비스는 멈추지 않고 확인 실패로 알린다."""
     try:
-        found = running()
-        if found:
-            docker("stop", "-t", "5", *found)
-        return not found or not running()
+        found = project_containers(docker)
+        owned = [row[0] for row in found if row[1:] and row[1] in SERVICES]
+        if owned:
+            docker("stop", "-t", "5", *owned)
+        return not found or not project_containers(docker)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"[guard] 컨테이너를 확인하지 못함: {type(e).__name__}: {e}", file=sys.stderr)
         return False
@@ -72,13 +80,14 @@ def write_beat():
 
 
 def start_containers():
-    return subprocess.run(["docker", "compose", "up", "-d"], cwd=ROOT).returncode
+    # COMPOSE_PROJECT_NAME이 있으면 compose.yml의 name보다 우선해 라벨이 달라지므로 이름을 고정한다.
+    return subprocess.run(["docker", "compose", "-p", PROJECT, "up", "-d"], cwd=ROOT).returncode
 
 
 def confirm(stopped, code):
     if stopped:
         return code
-    print(f"[guard] 컨테이너가 멈췄는지 확인하지 못했다. 직접 확인한다: docker ps --filter name={PROJECT}", file=sys.stderr)
+    print(f"[guard] 컨테이너가 멈췄는지 확인하지 못했다. 직접 확인한다: docker ps --filter label={PROJECT_LABEL}={PROJECT}", file=sys.stderr)
     return STOP_FAILED
 
 
@@ -123,11 +132,19 @@ def run(command, extra=0, measure=measure_disk, on_breach=stop_containers, inter
         process.wait()
 
 
-def serve(extra, start=start_containers, stop=stop_containers, measure=measure_disk, beat=write_beat, interval=5.0):
+def serve(extra, running=project_containers, start=start_containers, stop=stop_containers, measure=measure_disk, beat=write_beat, interval=5.0):
     """컨테이너를 켜고 Ctrl+C까지 감시한다. 어떻게 끝나든 컨테이너를 끄고 확인한다."""
     problems = disk_problems(*measure(), extra=extra)
     if problems:
         print(f"[guard] 시작하지 않음: {problems}", file=sys.stderr)
+        return REFUSED
+    try:
+        found = running()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"[guard] 시작하지 않음: 실행 중인 컨테이너를 확인하지 못함: {type(e).__name__}: {e}", file=sys.stderr)
+        return REFUSED
+    if found:  # 이어받으면 끝날 때 다른 실행의 컨테이너까지 멈춘다.
+        print(f"[guard] 시작하지 않음: {PROJECT} 컨테이너 {len(found)}개가 이미 실행 중이다. 쓰는 중이 아니면 멈추고 다시 실행한다: docker stop {' '.join(row[0] for row in found)}", file=sys.stderr)
         return REFUSED
     try:
         code = start()

@@ -14,12 +14,20 @@ import threading
 import time
 from pathlib import Path
 
+from guard import PROJECT, PROJECT_LABEL, SERVICE_LABEL
+
 DATA = Path(__file__).resolve().parents[1] / "data"
 IMAGE = "bluenviron/mediamtx:1.21.4-ffmpeg"
 CONTAINER = "yhs-recording-poc-ffmpeg"
 FAST = ["-movflags", "+faststart"]
 # 해상도가 바뀌는 입력도 받도록 재인코딩만 크기를 맞춘다.
 SCALE = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1"
+
+
+def container_ffmpeg():
+    """Compose가 띄우지 않으므로 guard.py가 멈출 대상으로 알아보게 같은 라벨을 붙인다."""
+    return ["docker", "run", "--rm", "--name", CONTAINER, "--label", f"{PROJECT_LABEL}={PROJECT}", "--label", f"{SERVICE_LABEL}=ffmpeg",
+            "--network", "none", "-v", f"{DATA.as_posix()}:/data", "--entrypoint", "ffmpeg", IMAGE]
 
 
 def steps(name, inputs, work, out):
@@ -88,8 +96,7 @@ def run_once(name, sources, where, stream):
         for args in steps(name, inputs, f"{base}/tmp", f"{base}/merged/{target.name}"):
             ffmpeg = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-y", "-benchmark", *args]
             if where == "container":
-                ffmpeg = ["docker", "run", "--rm", "--name", CONTAINER, "--network", "none", "-v", f"{DATA.as_posix()}:/data",
-                          "--entrypoint", "ffmpeg", IMAGE, *ffmpeg[1:]]
+                ffmpeg = [*container_ffmpeg(), *ffmpeg[1:]]
             result = subprocess.run(ffmpeg, capture_output=True, text=True, encoding="utf-8", errors="replace")
             log += result.stderr
             code = code or result.returncode

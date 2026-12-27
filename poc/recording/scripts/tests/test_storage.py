@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from boto3.exceptions import S3UploadFailedError
 from botocore.exceptions import ClientError
@@ -56,7 +57,8 @@ class Recovery(unittest.TestCase):
         self.addCleanup(quiet.__exit__, None, None, None)
 
     def recover(self, s3, record, endpoint="https://a.example"):
-        return storage.recover(record, connect=lambda target: s3, endpoint_of=lambda target: endpoint)
+        with mock.patch.object(storage, "env", return_value={"R2_ENDPOINT": endpoint}):
+            return storage.recover(record, connect=lambda target, config: s3)
 
     def test_record_holds_no_credentials_or_signed_url(self):
         record = storage.save_record("r2", "bucket", "rc-be-01/x/", "https://a.example", self.folder)
@@ -86,13 +88,13 @@ class Recovery(unittest.TestCase):
 
     def test_removes_the_seaweedfs_bucket_made_for_the_run(self):
         s3 = FakeS3({"recording-poc-1": {"rc-be-01/x/final.mp4"}, "keep": set()})
-        record = storage.save_record("seaweedfs", "recording-poc-1", "rc-be-01/x/", "https://a.example", self.folder)
+        record = storage.save_record("seaweedfs", "recording-poc-1", "rc-be-01/x/", "http://127.0.0.1:8343", self.folder)
         self.assertEqual(0, self.recover(s3, record))
         self.assertEqual({"keep"}, set(s3.buckets))
         self.assertFalse(record.exists())
 
     def test_a_seaweedfs_run_killed_before_its_bucket_was_made_is_clean(self):
-        record = storage.save_record("seaweedfs", "recording-poc-1", "rc-be-01/x/", "https://a.example", self.folder)
+        record = storage.save_record("seaweedfs", "recording-poc-1", "rc-be-01/x/", "http://127.0.0.1:8343", self.folder)
         self.assertEqual(0, self.recover(FakeS3({}), record))
         self.assertFalse(record.exists())
 
@@ -104,10 +106,59 @@ class Recovery(unittest.TestCase):
 
 class InputFile(unittest.TestCase):
     def test_a_missing_file_fails_before_anything_is_created(self):
-        def connect(target):
+        def connect(target, config):
             raise AssertionError("파일을 확인하기 전에 Storage에 접속했다")
         with self.assertRaises(OSError):
             storage.measure("seaweedfs", Path("없는 파일.mp4"), connect=connect)
+
+
+class SettingsSnapshot(unittest.TestCase):
+    """명령이 도는 동안 .env가 바뀌어도 처음 읽은 설정으로 접속하고, 같은 설정을 기록한다."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "data/results").mkdir(parents=True)
+        self.file = self.root / "a.mp4"
+        self.file.write_bytes(b"x")
+        self.endpoints = []
+        settings = [{"R2_ENDPOINT": f"https://{n}.example", "R2_BUCKET": f"bucket-{n}", "R2_ACCESS_KEY": n, "R2_SECRET_KEY": n, "POC_LAN_IP": f"{n}.lan", "POC_HTTPS_PORT": "1"} for n in "abcdefgh"]
+        for patch in (mock.patch.object(storage, "env", side_effect=settings), mock.patch.object(storage, "ROOT", self.root),
+                      mock.patch.dict(storage.results, clear=True), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
+            patch.__enter__()
+            self.addCleanup(patch.__exit__, None, None, None)
+
+    def connect(self, s3):
+        def connect(*args):
+            self.endpoints.append(storage.client(*args).meta.endpoint_url)  # 실제 클라이언트가 향하는 주소
+            return s3
+        return connect
+
+    def test_a_run_records_the_storage_it_connected_to(self):
+        s3 = FakeS3({"bucket-a": set()})
+        s3.upload_file = mock.Mock(side_effect=RuntimeError("업로드 실패"))
+        with mock.patch.object(storage, "save_record", wraps=lambda *args: self.save(*args)):
+            with self.assertRaisesRegex(RuntimeError, "업로드 실패"):
+                storage.measure("r2", self.file, connect=self.connect(s3))
+        self.assertEqual(["https://a.example"], self.endpoints)
+        self.assertEqual(("bucket-a", storage.fingerprint("https://a.example")), (self.saved["bucket"], self.saved["endpoint_sha256"]))
+
+    def save(self, *args, original=storage.save_record):
+        path = original(*args, self.root / "pending")
+        self.saved = json.loads(path.read_text(encoding="utf-8"))
+        return path
+
+    def test_recovery_cleans_the_storage_it_checked(self):
+        s3 = FakeS3({"bucket-a": {"rc-be-01/x/final.mp4"}})
+        record = storage.save_record("r2", "bucket-a", "rc-be-01/x/", "https://a.example", self.root)
+        self.assertEqual(0, storage.recover(record, connect=self.connect(s3)))
+        self.assertEqual(["https://a.example"], self.endpoints)
+
+    def test_the_leak_check_uses_the_same_settings(self):
+        with mock.patch.object(storage, "leak_check", return_value=0) as check:
+            storage.measure("r2", self.file, only_leak_check=True, connect=self.connect(FakeS3({})))
+        self.assertEqual((["https://a.example"], "bucket-a", "https://a.lan:1"), (self.endpoints, check.call_args.args[1], check.call_args.args[-1]))
 
 
 class LeakVerdict(unittest.TestCase):

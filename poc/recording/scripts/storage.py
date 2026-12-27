@@ -40,8 +40,8 @@ def env():
     return dict(line.split("=", 1) for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines() if "=" in line and not line.startswith("#"))
 
 
-def page_origin():
-    return f"https://{env()['POC_LAN_IP']}:{env()['POC_HTTPS_PORT']}"
+def page_origin(config):
+    return f"https://{config['POC_LAN_IP']}:{config['POC_HTTPS_PORT']}"
 
 
 def record(name, value):
@@ -67,14 +67,14 @@ def error_code(body):
     return found.group(1).decode() if found else None
 
 
-def endpoint_for(target):
-    return "http://127.0.0.1:8343" if target == "seaweedfs" else env()["R2_ENDPOINT"]
+def endpoint_for(target, config):
+    return "http://127.0.0.1:8343" if target == "seaweedfs" else config["R2_ENDPOINT"]
 
 
-def client(target):
+def client(target, config):
     names, region = (("POC_S3_ACCESS_KEY", "POC_S3_SECRET_KEY"), "us-east-1") if target == "seaweedfs" else (("R2_ACCESS_KEY", "R2_SECRET_KEY"), "auto")
-    key, secret = (env()[name] for name in names)
-    return boto3.client("s3", endpoint_url=endpoint_for(target), aws_access_key_id=key, aws_secret_access_key=secret, region_name=region,
+    key, secret = (config[name] for name in names)
+    return boto3.client("s3", endpoint_url=endpoint_for(target, config), aws_access_key_id=key, aws_secret_access_key=secret, region_name=region,
                         config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, retries={"max_attempts": 2}))
 
 
@@ -117,12 +117,13 @@ def clean_run(s3, target, bucket, prefix, path):
     return clean
 
 
-def recover(path, connect=client, endpoint_of=endpoint_for):
+def recover(path, connect=client):
+    config = env()  # 한 번만 읽는다. 확인한 접속 주소와 실제로 정리하는 곳이 달라지지 않는다.
     run = json.loads(path.read_text(encoding="utf-8"))
-    if fingerprint(endpoint_of(run["target"])) != run["endpoint_sha256"]:
+    if fingerprint(endpoint_for(run["target"], config)) != run["endpoint_sha256"]:
         print("기록을 남긴 Storage와 지금 .env의 접속 주소가 다르다. 정리하지 않는다.", file=sys.stderr)
         return 1
-    return 0 if clean_run(connect(run["target"]), run["target"], run["bucket"], run["prefix"], path) else 1
+    return 0 if clean_run(connect(run["target"], config), run["target"], run["bucket"], run["prefix"], path) else 1
 
 
 def deletion_check(sign, fetch, delete):
@@ -149,16 +150,17 @@ def main():
 def measure(target, file, only_leak_check=False, connect=client):
     # 읽을 수 없는 파일이면 버킷을 만들기 전에 끝난다.
     size, digest = file.stat().st_size, hashlib.sha256(file.read_bytes()).hexdigest()
-    s3 = connect(target)
+    config = env()  # 한 번만 읽는다. 접속한 곳과 실행 기록이 달라지지 않는다.
+    s3, origin = connect(target, config), page_origin(config)
     # SeaweedFS는 매번 새 버킷을 쓴다. 앞 실행의 CORS 설정이 남으면 cors_before가 기본값이 아니다.
-    bucket = f"recording-poc-{uuid.uuid4().hex[:8]}" if target == "seaweedfs" else env()["R2_BUCKET"]
+    bucket = f"recording-poc-{uuid.uuid4().hex[:8]}" if target == "seaweedfs" else config["R2_BUCKET"]
     prefix = f"rc-be-01/{uuid.uuid4().hex}/"
     key = prefix + "final.mp4"
     sign = lambda k, seconds: s3.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": k}, ExpiresIn=seconds)
     if only_leak_check:
-        return leak_check(s3, bucket, key, sign)
-    origin, clean = page_origin(), False
-    path = save_record(target, bucket, prefix, endpoint_for(target))
+        return leak_check(s3, bucket, key, sign, origin)
+    clean = False
+    path = save_record(target, bucket, prefix, endpoint_for(target, config))
     try:
         if target == "seaweedfs":
             s3.create_bucket(Bucket=bucket)
@@ -271,7 +273,7 @@ def leak_problems(stdout, returncode, found, other):
     return problems
 
 
-def leak_check(s3, bucket, key, sign):
+def leak_check(s3, bucket, key, sign, origin):
     """SDK 디버그 로그, 예외 Traceback, 브라우저 자동화 실패를 일부러 만들고 서명 값이 남는지 본다."""
     stream = io.StringIO()
     handler = logging.StreamHandler(stream)
@@ -290,7 +292,7 @@ def leak_check(s3, bucket, key, sign):
         broken.head_object(Bucket=bucket, Key=key)
     except BotoCoreError:
         logging.exception("연결 실패")
-    done = subprocess.run(["node", str(ROOT / "scripts/play-url.mjs")], input=json.dumps({"origin": page_origin(), "short": url, "long": url, "fail": True}),
+    done = subprocess.run(["node", str(ROOT / "scripts/play-url.mjs")], input=json.dumps({"origin": origin, "short": url, "long": url, "fail": True}),
                           capture_output=True, text=True, encoding="utf-8", timeout=120)
     text = stream.getvalue() + done.stdout + done.stderr
     signature = re.search(r"X-Amz-Signature=(\w+)", url).group(1)
