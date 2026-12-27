@@ -187,7 +187,7 @@ Caddy 판정 순서(이 설명이 원본이다. 앞에서 끝난 요청은 뒤�
 ② `/internal`·`/v3`·`/actuator`(대소문자 무관)와 `.`으로 시작하는 세그먼트 404 → ③ WHIP/WHEP와 Location 세션(3장 표) MediaMTX, 그 밖의 `/live/*` 404 →
 ④ `/api/*`·`/manage` 계열 Spring(OAuth 시작·콜백 포함)과 채팅 WebSocket `/ws/chat` 하나(정확히 일치, Upgrade 전달, [CH-D019](../chat/decisions.md#1-확정-결정)) → ⑤ `/ca/root.crt`는 `DEVICE_CA_DOWNLOAD=on`일 때만, 그 밖의 `/ca/*` 404 → ⑥ 나머지는 React dist,
 없는 경로는 `index.html`(SPA fallback, `/assets/*` 밖은 `Cache-Control: no-store`). Caddy 데이터 디렉터리(CA 개인 키)는 `/srv` 밖 볼륨에만 있다.
-Caddy 로그 수준은 기본(INFO)으로 둔다. DEBUG에서는 가림 필터 밖의 reverse_proxy 핸들러 로그가 요청 URI(세션 값·쿼리)를 남긴다.
+Caddy 로그 수준은 기본(INFO)으로 둔다. reverse_proxy 핸들러 로그는 INFO에서도 응답을 전달하다 연결이 끊기면 요청 URI와 `Referer`를 남기므로 접근·오류 로그와 같은 필터로 가린다(smoke는 이 경우를 만들지 않는다). DEBUG는 다른 필드까지 남길 수 있어 쓰지 않는다.
 
 ### 5.1 시작·종료
 
@@ -285,7 +285,7 @@ DEVICE_ENV_FILE=.env.device bash infrastructure/docker/streaming/host-caddy.sh s
    응답이 아닌지, 데이터 디렉터리·소스 이름 경로에 원본 내용이 없는지, `/ca/root.crt`가 `DEVICE_CA_DOWNLOAD`대로인지(기본 404)
 6. 같은 PC에서 LAN IP의 내부 포트(2019·8889·Control API·DB·Redis·Mailpit·Spring, `SMOKE_INTERNAL_PORTS`)에 연결되지 않음. 대조군은 HTTPS 포트.
    **설정 근거**이며 다른 기기·외부망에서 본 **실측 근거**가 아니다(5.3)
-7. Caddy 로그: 가짜 Bearer·쿠키·쿼리 값·Location 세션 값이 접근 로그와 upstream 장애 오류 로그(이 스택의 mediamtx를 잠시 멈춰 502를 만든다)에 없고
+7. Caddy 로그: 가짜 Bearer·쿠키·요청 주소와 `Referer`의 쿼리 값(결제 성공 Redirect의 `paymentKey`, [FE-D241](../frontend/donation/decisions.md#1-확정-결정))·Location 세션 값이 접근 로그와 upstream 장애 오류 로그(이 스택의 mediamtx를 잠시 멈춰 502를 만든다)에 없고
    응답 Location 헤더가 없음
 8. (`SMOKE_MAILPIT_URL`이 있을 때) 테스트 계정 두 개(A·B) 가입(Backend는 HIBP 스텁 필요)·로그인·OTP → A의 `PATCH /api/v1/members/me`가 `X-XSRF-TOKEN` 없이 403,
    있으면 200 → A 방송의 송출 준비 `publishUrl`이 같은 출처인지, B가 A 방송 송출 준비를 하면 4xx(자격증명 없음), B 자기 방송의 자격증명으로 A 경로에

@@ -38,9 +38,9 @@ FE 화면 합격 기준의 원본은 FE-T이고 이 표는 원문 추적과 링�
 | RC-T023 | 트랜잭션 분리 | FFmpeg 실행과 Storage 호출 중에 DB 트랜잭션이 열려 있지 않다 | — | [RC-D010](decisions.md#1-확정-결정) | RC-W05, RC-W06 |
 | RC-T024 | 이벤트 유실 복구 | 시작·종료 이벤트가 유실돼도 대사가 복구한다. 녹화 행이 없는 방송도 포함한다. 복구할 수 없으면 이유와 시도 횟수가 남는다 | R-11, 5.5, 7장 | [RC-D009](decisions.md#1-확정-결정), [RC-U09](decisions.md#2-미결) | RC-W07 |
 | RC-T025 | 재시작 복구 | 처리 단계마다 강제 종료한 뒤 다시 시작해도 작업이 끝까지 진행된다 | R-11, REC-12, 5.5, 10장-4 | [RC-D009](decisions.md#1-확정-결정), [RC-D010](decisions.md#1-확정-결정) | RC-W07, RC-W11 |
-| RC-T026 | 긴 중단 뒤 복구 | 대사 주기나 고정된 최근 기간보다 오래 멈췄다 다시 시작해도 복구 대상이 빠지지 않는다 | — | [RC-D009](decisions.md#1-확정-결정), [RC-U05](decisions.md#2-미결), [RC-U09](decisions.md#2-미결) | RC-W03, RC-W07 |
+| RC-T026 | 긴 중단 뒤 복구 | 대사 주기나 고정된 최근 기간보다 오래 멈췄다 다시 시작해도 복구 대상이 빠지지 않는다 | — | [RC-D009](decisions.md#1-확정-결정), [BC-D082](../broadcast/decisions.md#1-확정-결정), [RC-U09](decisions.md#2-미결) | RC-W03, RC-W07 |
 | RC-T027 | 동시 처리 | 이벤트와 대사가 동시에 같은 녹화를 잡아도 한 번만 처리하고, 멈춘 작업은 회수된다 | R-04, REC-13 | [RC-D010](decisions.md#1-확정-결정), [RC-U09](decisions.md#2-미결) | RC-W07 |
-| RC-T028 | Broadcast 조회 계약(추적) | 제목·시작·종료 시각의 단건·일괄 조회(N+1 없음)와 대사 대상 조회. 합격 기준 원본은 RC-BE-02가 broadcast test-spec에 더한다 | R-08 | [RC-D002](decisions.md#1-확정-결정), [RC-U05](decisions.md#2-미결) | RC-W03 |
+| RC-T028 | Broadcast 조회 계약(추적) | 제목·시작·종료 시각의 단건·일괄 조회(N+1 없음)와 시작한 방송 조회. 합격 기준 원본은 broadcast [BC-T082~BC-T084](../broadcast/test-spec.md#1-요구사항과-합격-기준) | R-08 | [RC-D002](decisions.md#1-확정-결정), [BC-D080](../broadcast/decisions.md#1-확정-결정)~[BC-D083](../broadcast/decisions.md#1-확정-결정) | RC-W03 |
 | RC-T029 | 공개 목록 | 비로그인 사용자가 공개된 다시보기만 제목·방송자·시각·길이와 함께 페이지로 본다. 방송별 조회도 같다 | R-08, REC-08, 4.1, 10장-3 | [RC-D008](decisions.md#1-확정-결정), [RC-U10](decisions.md#2-미결) | RC-W08 |
 | RC-T030 | 상세와 재생 정보 | 공개된 다시보기의 상세와 재생 URL을 비로그인으로 받는다. 공개 전 영상은 받을 수 없다 | R-09, REC-09, 4.4, 10장-3 | [RC-D008](decisions.md#1-확정-결정), [RC-U10](decisions.md#2-미결) | RC-W08 |
 | RC-T031 | 권한과 비노출 | 소유자용 상태·이유는 비로그인과 타인에게 거부된다. 응답에 내부 경로, Storage·FFmpeg 상세 오류가 없다 | 5.4, 4.4 | [RC-D008](decisions.md#1-확정-결정) | RC-W08 |

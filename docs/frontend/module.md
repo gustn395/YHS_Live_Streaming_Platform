@@ -95,13 +95,15 @@ BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a3
   `oidcStub.ts`(가짜 OIDC 공급자, Node 내장 `http`·`crypto`, 127.0.0.1, `OIDC_STUB_*` 기본값 없음, `/authorize`·`/authorize/decision`·`/token`·`/jwks`·`/healthz`,
   메모리 RSA 키·RS256 ID Token, 1회용 요청 ID·code, 횟수만 담는 통계 파일, FE-T071), `google.spec.ts`(E2E-12·13, `@google`, 실제 Google 호스트 요청을
   context route로 중단·0건 단언, E2E-13은 `browser.newContext()` 2개로 격리, 콜백 302 Location은 경로·쿼리만 비교).
+  후원 E2E(DN-FE-04 #269, [FE-D238](donation/decisions.md#1-확정-결정)): `donation.spec.ts`(E2E-24), `tossWidgetStub.ts`(Toss 스크립트 응답을 바꾸고 그 밖의 Toss 요청은 중단), `tossStub.ts`(결제 승인·조회 스텁, Node 내장 `http`,
+  127.0.0.1, `TOSS_STUB_PORT`). 스텁 주소 `E2E_TOSS_STUB_URL`은 이 테스트만 읽는다(`readTossStubUrl`. 실미디어 E2E도 쓰는 globalSetup은 확인하지 않는다).
   ESLint는 e2e가 앱 소스(`src`)를 import하지 못하게 막는다. 예외는 채팅 E2E 테스트 번들 진입 파일 `e2e/support/chatClientEntry.ts` 한 파일이다([FE-D146](chat/decisions.md#1-확정-결정) (3), CH-FE-01 #154, [chat module](chat/module.md) 2장). 서버 묶음은 `infrastructure/docker/e2e/compose.yml`(프로젝트 `yhs-e2e`, postgres·redis·mailpit
   고정 태그, `127.0.0.1` 15432·16379·11025·18025, 볼륨 선언 없음 — postgres·redis 이미지가 익명 볼륨을 선언해 초기화는 `down -v`, 비밀번호 `${E2E_POSTGRES_PASSWORD:?}`,
   healthcheck 2초 간격).
 - E2E CI: `.github/workflows/e2e-ci.yml`(Gate `e2e-ci`, 처음에는 필수 체크 아님 [FE-U12](decisions.md#2-미결)). 구성·판정·로그·Cleanup의 원본은
   [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 2~3장이다. GitHub 실행 기록은 같은 문서 6장이다. FE-09에서 더한 단계: `Start OIDC stub`(18098),
-  `Block real Google OAuth hosts`(`/etc/hosts` loopback 고정 + `getent ahosts` 확인), `Check OIDC endpoint settings`(`.github/ci/oidc_env_check.py`, Endpoint별 완전 일치, `SPRING_APPLICATION_JSON`·JVM 옵션의 oauth 덮어쓰기 금지),
-  `Verify OIDC stub calls`(`.github/ci/oidc_stub_check.py`), HIBP 최소 호출은 `e2e_report.py`의 `hibp_min_ok`(`@google` 제외), loopback 점검 포트 18098 추가(기준 FE-T072).
+  `Block real Google OAuth and Toss hosts`(`/etc/hosts` loopback 고정 + `getent ahosts` 확인), `Check OIDC endpoint settings`(`.github/ci/oidc_env_check.py`, Endpoint별 완전 일치, `SPRING_APPLICATION_JSON`·JVM 옵션의 oauth 덮어쓰기 금지),
+  `Verify OIDC stub calls`(`.github/ci/oidc_stub_check.py`), HIBP 최소 호출은 `e2e_report.py`의 `hibp_min_ok`(`@google` 제외), loopback 점검 포트 18098 추가(기준 FE-T072). DN-FE-04에서 더한 단계: `Start Toss approval stub`(18097), 위 호스트 차단에 Toss 2개, loopback 점검 포트 18097.
 - API Client(`src/shared/api/apiClient.ts`): `createApiClient()`가 Axios 인스턴스를 감싼다. 인스턴스 보안 기본값 `AXIOS_SECURITY_DEFAULTS`
   (`baseURL: '/api'`, `allowAbsoluteUrls: false`, `withXSRFToken: false`, XSRF 쿠키·헤더 이름 빈 값, `withCredentials: false`, XHR 어댑터),
   `clarifyTimeoutError`. 요청 옵션은 `ApiRequest`(method·path·authScope 필수, timeoutMs·signal·data·params)뿐이다. 경로 검증

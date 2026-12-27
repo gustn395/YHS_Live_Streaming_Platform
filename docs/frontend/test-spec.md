@@ -33,7 +33,7 @@
 | FE-T023 | Retry-After 파싱 | 1 이상의 안전한 정수 초만 `retryAfterSeconds`로 둔다. 누락·0·음수·소수·문자·HTTP-date·안전 정수 초과는 없음 | FE-D025, FE-D031 | `apiClient.csrf.test.ts`(Retry-After) |
 | FE-T032 | 로그인 성공 전환 | Reducer `LOGIN_SUCCEEDED`: `unauthenticated`(최초·세션 상실 뒤)·`authenticated`에서 세대 +1·주체 교체, `initializing`·다른 세대는 같은 참조. Provider `completeLogin`: 초기화 결과 전이면 false·반영 없음, 성공하면 세대 관리(sessionScope)와 같은 세대로 전이, 로그인 전 세대 session 요청 취소, 로그인 뒤 401은 같은 세대로 세션 상실 반영 | FE-D034, FE-D011, FE-D016 | `authState.test.ts`(LOGIN_SUCCEEDED), `AuthProvider.test.tsx`(로그인 성공 전환) |
 | FE-T040 | HIBP 스텁 계약(CI E2E) | Backend HibpPwnedPasswordsClient와 같은 `GET /range/{대문자 16진수 5자}` + `Add-Padding: true` + `User-Agent: yhs-live-streaming-backend`에만 200과 건수 0인 패딩 줄(Backend 정규식 `[0-9A-Fa-f]{35}:\d+`에 맞음, "유출 없음")을 준다. 소문자·길이·16진수 아님·쿼리·헤더 누락·다른 값·GET 아님은 400, 다른 경로는 404이고 unexpected로 센다. `/healthz`는 200이고 정상 호출로 세지 않는다. 통계(`ok`·`unexpected`·`health`)는 기동 때 0으로 초기화하고 요청마다 원자적으로 다시 써서 서버가 떠 있는 동안에도 최신이다. 127.0.0.1에만 바인드하고 포트가 쓰이고 있으면 실패한다. 실제 HIBP로 대신 요청하지 않는다 | FE-D044 (4), fe06 Q5 | `e2e/support/hibpStub.test.ts` |
-| FE-T041 | E2E CI | E2E 대상 변경(fe06 3장)이 있으면 `e2e-ci` Workflow가 서버를 띄워 PR은 `@slow`(E2E-03·09·10·11·14~19)를 뺀 E2E 13건(01·02·04~08·12·13·20~23), main push·수동 실행은 전체 23건(01~23, FE-D059·FE-D070·FE-D071·FE-D078·FE-D085·FE-D107·[FE-D146](chat/decisions.md#1-확정-결정)·[FE-D153](chat/decisions.md#1-확정-결정)·[FE-D161](chat/decisions.md#1-확정-결정). E2E-16~19는 BC-FE-03 #87, 로컬 Full 통과 2026-12-06. E2E-20은 chat CH-FE-01 #154([chat test-spec](chat/test-spec.md)), GitHub 실행은 PR 이후. E2E-21은 CH-FE-02 #158, 로컬 통과 2026-12-15, GitHub 실행은 PR 이후. E2E-22는 CH-FE-03 #168, 로컬 통과 2026-12-15, GitHub 실행은 PR 이후. E2E-23은 CH-FE-04 #172([FE-D169](chat/decisions.md#1-확정-결정)), 로컬 통과 2026-12-16, GitHub 실행은 PR 이후)을 실행한다. 건수는 실행 전 목록으로 만든 필수 집합에서 동적으로 정하고 Workflow에 적지 않는다. 0건·skipped·flaky·unexpected·필수 누락·범위 밖 실행이면 실패, HIBP 스텁 정상 호출이 `@google`이 아닌 실행 수(`hibp_min_ok`)보다 적거나 예상 밖 요청이 있으면 실패, OIDC 스텁 설정 사전 검사·차단 확인·호출 검사(FE-T072)가 실패하면 실패, 하나라도 실패하면 Gate `e2e-ci`가 FAILED다. 공개 로그에는 결과·집계 줄과 거른 제한 로그만 남고 Artifact가 없다. 실패하면 Step Summary에 첫 실패 단계(고정 이름)를 남긴다. GitHub 실행 검증은 fe06 Q15 범위(L3 구현 PR, L4 main push)이고 나머지는 FE-U12 | FE-D044, FE-D071, FE-D078, FE-D085, FE-D107, FE-D146, FE-D153, FE-D161, fe06 Q1~Q13·Q15 | `.github/ci/tests/`(감지·Gate·결과 검증·로그 필터·스텁 검증·실패 단계), `.github/workflows/e2e-ci.yml` |
+| FE-T041 | E2E CI | E2E 대상 변경(fe06 3장)이 있으면 `e2e-ci` Workflow가 서버를 띄워 PR은 `@slow`(E2E-03·09·10·11·14~19)를 뺀 E2E 14건(01·02·04~08·12·13·20~24), main push·수동 실행은 전체 24건(01~24, [FE-D237](donation/decisions.md#1-확정-결정), FE-D059·FE-D070·FE-D071·FE-D078·FE-D085·FE-D107·[FE-D146](chat/decisions.md#1-확정-결정)·[FE-D153](chat/decisions.md#1-확정-결정)·[FE-D161](chat/decisions.md#1-확정-결정). E2E-16~19는 BC-FE-03 #87, 로컬 Full 통과 2026-12-06. E2E-20은 chat CH-FE-01 #154([chat test-spec](chat/test-spec.md)), GitHub 실행은 PR 이후. E2E-21은 CH-FE-02 #158, 로컬 통과 2026-12-15, GitHub 실행은 PR 이후. E2E-22는 CH-FE-03 #168, 로컬 통과 2026-12-15, GitHub 실행은 PR 이후. E2E-23은 CH-FE-04 #172([FE-D169](chat/decisions.md#1-확정-결정)), 로컬 통과 2026-12-16, GitHub 실행은 PR 이후. E2E-24는 DN-FE-04 #269([donation test-spec](donation/test-spec.md)), GitHub 실행은 PR 이후)을 실행한다. 건수는 실행 전 목록으로 만든 필수 집합에서 동적으로 정하고 Workflow에 적지 않는다. 0건·skipped·flaky·unexpected·필수 누락·범위 밖 실행이면 실패, HIBP 스텁 정상 호출이 `@google`이 아닌 실행 수(`hibp_min_ok`)보다 적거나 예상 밖 요청이 있으면 실패, OIDC 스텁 설정 사전 검사·차단 확인·호출 검사(FE-T072)가 실패하면 실패, 하나라도 실패하면 Gate `e2e-ci`가 FAILED다. 공개 로그에는 결과·집계 줄과 거른 제한 로그만 남고 Artifact가 없다. 실패하면 Step Summary에 첫 실패 단계(고정 이름)를 남긴다. GitHub 실행 검증은 fe06 Q15 범위(L3 구현 PR, L4 main push)이고 나머지는 FE-U12 | FE-D044, FE-D071, FE-D078, FE-D085, FE-D107, FE-D146, FE-D153, FE-D161, fe06 Q1~Q13·Q15 | `.github/ci/tests/`(감지·Gate·결과 검증·로그 필터·스텁 검증·실패 단계), `.github/workflows/e2e-ci.yml` |
 | FE-T042 | 공통 인증 잠금 | 같은 이름의 Exclusive 잠금으로 직렬화한다. 잠금을 쥔 절차 안의 호출은 다시 얻지 않는다(중첩 없음). 대기 30초를 넘으면 `lock-timeout` 실패로 끝나고 fn을 실행하지 않는다. 보유 25초를 넘으면 fn에 넘긴 signal이 abort된다. `steal` 옵션을 쓰지 않는다. Web Locks가 없으면 미지원으로 알린다 | FE-D046 | `authLock.test.ts` |
 | FE-T043 | 인증 확인 절차(정상) | 잠금 안에서 `/me` 200이면 Refresh 없음. 401이면 Refresh → `/me` 다시 → principal(`memberId`·`role`). 같은 탭·같은 세대의 동시 확인은 Promise 하나를 공유하고, 세대가 다르면 공유하지 않는다. 잠금 뒤 `/me` 재확인으로 다른 탭이 갱신한 뒤에는 Refresh하지 않는다. 미지원 환경은 잠금 없이 `/me`만 하고 Refresh하지 않는다 | FE-D045, FE-D046, FE-D050 | `refreshCoordinator.test.ts` |
 | FE-T044 | 인증 확인 절차(실패·결과 불명) | Refresh 401 → 미인증(세션 종료), 403 DISABLED → 계정 사용 중지, 429·503 `COMMON_RATE_LIMIT_UNAVAILABLE` → 일시 장애, 403 CSRF → 일시 장애(FE-D021), timeout·network·보유 상한 abort·500·503 `AUTH_SESSION_STORE_UNAVAILABLE`·그 밖 5xx·2xx 형식 오류 → 결과 불명(공유 표시). 잠금 대기 실패·Refresh 전 `/me` 실패·Refresh 전송 전 실패(CSRF 토큰 확보 실패)·Refresh 성공 뒤 `/me` 실패는 결과 불명이 아니다. Refresh가 필요한 확인은 진행 중인 `/me` 전용 확인 결과를 재사용하지 않는다. 진행 중·결과 불명 표시가 있으면(다른 탭이 남긴 것 포함) Refresh를 보내지 않고 `/me` 401이면 재인증 필요. `/me` 200은 표시를 지우지 않는다. `/me`나 Refresh 응답의 `memberId`가 다르면 재인증 필요. 로그인 알림 확인(`allowRefresh: false`)은 `/me` 401에서 Refresh하지 않는다. 잠금 획득 뒤·Refresh 직전·반영 직전에 세대가 바뀌면 중단 | FE-D046, FE-D048, FE-D049, FE-D050 | `refreshCoordinator.test.ts` |
@@ -62,10 +62,10 @@
 
 ## 2. 집계
 
-- 요구사항 92건(FE-T001~FE-T092(FE-T086은 BC-BE-06 #75 브랜치에서 구현·통과, Merge 전. FE-T087~FE-T092는 BC-FE-02 #83 Vitest 구현·통과, 커밋 전), FE-T018·FE-T041·FE-T072의 GitHub 실행 검증은 PR 이후) + E2E 24건(E2E-01~23, E2E-ENV. E2E-16~19는 BC-FE-03 #87, 커밋 전. E2E-20은 chat CH-FE-01 #154, E2E-21은 CH-FE-02 #158, E2E-22는 CH-FE-03 #168, E2E-23은 CH-FE-04 #172) + 수동 5건(M-01~M-05).
-  Vitest 최신 전체 실행은 104파일 2113건(2026-12-16 CH-FE-04 #172)이다. 이전 기록: 102파일 2020건(2026-12-15 CH-FE-03 #168), 78파일 1340건(2026-12-06 BC-FE-03 #87 Commit 전 전체 실행, 이번 추가는 `e2e/support/dbFixture.test.ts` 12건. 그 전 기록 77파일 1317건은 2026-12-05 BC-FE-02 #83 Commit 직전 수치이고, PR #85 Merge까지 늘어 main ea03952 기준 77파일 1328건(이번 1340건 − 12건)이다. 아래 영역별 수는 직전 74파일 1246건 기준이고 이번에 features/broadcast·app이 늘었다: shared/api 156, shared/time 8, features/auth 325, features/login 44, features/otp 65, features/signup 133, features/profile 50,
-  features/password 90, features/withdrawal 60, features/broadcast 25, app 189, src/test 25, scripts 14, e2e/support 62). E2E는 Playwright 23건(E2E-20~23은 [chat](chat/test-spec.md#2-집계), Issue #154·#158·#168·#172)이고 CI 실행 범위는 [FE-D044](decisions.md#1-확정-결정) (2)와
-  [FE-D059](member/decisions.md#1-확정-결정)·[FE-D070](member/decisions.md#1-확정-결정)·[FE-D071](member/decisions.md#1-확정-결정)·[FE-D078](member/decisions.md#1-확정-결정)·[FE-D085](member/decisions.md#1-확정-결정)·[FE-D107](decisions.md#1-확정-결정)·[FE-D146](chat/decisions.md#1-확정-결정)·[FE-D153](chat/decisions.md#1-확정-결정)·[FE-D161](chat/decisions.md#1-확정-결정)이다(PR 13건, FULL 23건, [FE-D169](chat/decisions.md#1-확정-결정)).
+- 요구사항 92건(FE-T001~FE-T092(FE-T086은 BC-BE-06 #75 브랜치에서 구현·통과, Merge 전. FE-T087~FE-T092는 BC-FE-02 #83 Vitest 구현·통과, 커밋 전), FE-T018·FE-T041·FE-T072의 GitHub 실행 검증은 PR 이후) + E2E 25건(E2E-01~24, E2E-ENV. E2E-16~19는 BC-FE-03 #87, 커밋 전. E2E-20은 chat CH-FE-01 #154, E2E-21은 CH-FE-02 #158, E2E-22는 CH-FE-03 #168, E2E-23은 CH-FE-04 #172) + 수동 5건(M-01~M-05).
+  Vitest 최신 전체 실행은 [donation regression-log](donation/regression-log.md#1-실행-기록)의 DN-FE-04 행이다. 이전 기록: 104파일 2113건(2026-12-16 CH-FE-04 #172), 102파일 2020건(2026-12-15 CH-FE-03 #168), 78파일 1340건(2026-12-06 BC-FE-03 #87 Commit 전 전체 실행, 이번 추가는 `e2e/support/dbFixture.test.ts` 12건. 그 전 기록 77파일 1317건은 2026-12-05 BC-FE-02 #83 Commit 직전 수치이고, PR #85 Merge까지 늘어 main ea03952 기준 77파일 1328건(이번 1340건 − 12건)이다. 아래 영역별 수는 직전 74파일 1246건 기준이고 이번에 features/broadcast·app이 늘었다: shared/api 156, shared/time 8, features/auth 325, features/login 44, features/otp 65, features/signup 133, features/profile 50,
+  features/password 90, features/withdrawal 60, features/broadcast 25, app 189, src/test 25, scripts 14, e2e/support 62). E2E는 Playwright 24건(E2E-20~23은 [chat](chat/test-spec.md#2-집계), Issue #154·#158·#168·#172, E2E-24는 [donation](donation/test-spec.md#2-집계), Issue #269)이고 CI 실행 범위는 [FE-D044](decisions.md#1-확정-결정) (2)와
+  [FE-D059](member/decisions.md#1-확정-결정)·[FE-D070](member/decisions.md#1-확정-결정)·[FE-D071](member/decisions.md#1-확정-결정)·[FE-D078](member/decisions.md#1-확정-결정)·[FE-D085](member/decisions.md#1-확정-결정)·[FE-D107](decisions.md#1-확정-결정)·[FE-D146](chat/decisions.md#1-확정-결정)·[FE-D153](chat/decisions.md#1-확정-결정)·[FE-D161](chat/decisions.md#1-확정-결정)이다(PR 14건, FULL 24건, [FE-D169](chat/decisions.md#1-확정-결정)).
   CI 스크립트 unittest(`.github/ci/tests/`)는 [fe06-e2e-ci.md](../testing/fe06-e2e-ci.md) 4장 L1·L2다.
   FE-T001은 명령 실행으로 검증한다. 실행 결과는 [regression-log.md](regression-log.md).
 
@@ -93,7 +93,7 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
 2. 환경변수(새 PowerShell 창, 실행할 때마다 새로 만든다): `E2E_POSTGRES_PASSWORD`와 Backend 키 3종(`AUTH_JWT_KEY`, `MEMBER_OTP_HMAC_KEY`,
    `MEMBER_PASSWORD_PEPPER_KEY`, 서로 다른 값)은 아래처럼 256bit 난수를 Base64로 만든다. 키 ID(`*_KEY_ID`)는 아무 식별자(예: `e2e`).
    `$b=[byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)`
-   MediaMTX 인증 비밀 2종(`STREAMING_MEDIAMTX_AUTH_SECRET`, `STREAMING_MEDIAMTX_API_SECRET`, 서로 다른 값, 없으면 Backend 기동 실패)은 Base64가 아닌 hex로 만든다(E2E는 MediaMTX를 띄우지 않지만 Backend가 요구한다). Toss 시크릿 키 `TOSS_PAYMENTS_SECRET_KEY`(없으면 Backend 기동 실패, [DN-D019](../donation/decisions.md#1-확정-결정))는 `test_gsk_` 뒤에 hex 난수를 붙인 가짜 값이다(E2E는 Toss를 부르지 않는다).
+   MediaMTX 인증 비밀 2종(`STREAMING_MEDIAMTX_AUTH_SECRET`, `STREAMING_MEDIAMTX_API_SECRET`, 서로 다른 값, 없으면 Backend 기동 실패)은 Base64가 아닌 hex로 만든다(E2E는 MediaMTX를 띄우지 않지만 Backend가 요구한다). Toss 시크릿 키 `TOSS_PAYMENTS_SECRET_KEY`(없으면 Backend 기동 실패, [DN-D019](../donation/decisions.md#1-확정-결정))는 `test_gsk_` 뒤에 hex 난수를 붙인 가짜 값이다. 승인 요청은 4번의 스텁이 받는다. `TOSS_PAYMENTS_BASEURL=http://127.0.0.1:18097`을 빠뜨리면 Backend가 실제 Toss로 요청하므로 반드시 넣는다([FE-D238](donation/decisions.md#1-확정-결정)).
    `STREAMING_RECONCILIATION_ENABLED=false`도 넣는다. 켜 두면 송출 세션 없이 LIVE를 만드는 E2E-18 Fixture를 Streaming 대사([ST-D040](../streaming/decisions.md#1-확정-결정))가 INTERRUPTED로 바꾼다.
    `$b=[byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') })`
    Backend 변수 이름과 형식의 원본은 [backend/README.md 4장](../../backend/README.md#4-설정과-환경변수)이다. E2E 값: DB
@@ -101,7 +101,7 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
    메일 `127.0.0.1:11025`(`MEMBER_SMTP_AUTH=false`, `MEMBER_SMTP_STARTTLS=false`), OTP 메일 보내는 주소 `MEMBER_OTP_MAIL_FROM=no-reply@e2e.test`(기본값 없는 필수 값, 없으면 Backend 기동 실패, MB-D016), `BACKEND_PORT=18080`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`은 더미 값(Secret도 위 방식의 난수),
    `MEMBER_OAUTH_PUBLIC_BASE_URL=http://localhost:5173`, `MEMBER_PASSWORD_RESET_LINK_BASE_URL=http://localhost:5173`(비밀번호 재설정 링크 출처, 기본값 없는 필수 값, MB-D034),
    `CHAT_WEBSOCKET_ALLOWED_ORIGINS=http://localhost:5173`(채팅 WebSocket 허용 출처, 기본값 없는 필수 값, CH-D015),
-   `MEMBER_LIMITS_SIGNUP_MAX=100`(E2E 전용. Full의 가입 24회가 운영 기본값(수치 원본 [MB-D027](../member/decisions.md#1-확정-결정))을 넘어 429가 되는 것을 막는다. 운영 기본값과 그 검증은 바꾸지 않는다).
+   `MEMBER_LIMITS_SIGNUP_MAX=100`(E2E 전용. Full의 가입 26회가 운영 기본값(수치 원본 [MB-D027](../member/decisions.md#1-확정-결정))을 넘어 429가 되는 것을 막는다), `MEMBER_LIMITS_LOGIN_MAX=50`·`MEMBER_LIMITS_OTP_MAX=50`(E2E 전용, [FE-D237](donation/decisions.md#1-확정-결정)). 운영 기본값과 그 검증은 바꾸지 않는다.
    가짜 OIDC 공급자 값(기대값 원본 [FE-T072](#1-요구사항과-합격-기준) (1)): `OIDC_STUB_PORT=18098`, `OIDC_STUB_REDIRECT_URI=http://localhost:5173/api/v1/auth/oauth2/code/google`,
    `MEMBER_OAUTH_GOOGLE_AUTHORIZATIONURI=http://127.0.0.1:18098/authorize`, `MEMBER_OAUTH_GOOGLE_TOKENURI=http://127.0.0.1:18098/token`,
    `MEMBER_OAUTH_GOOGLE_JWKSETURI=http://127.0.0.1:18098/jwks`, `MEMBER_OAUTH_GOOGLE_ISSUERURI=http://127.0.0.1:18098`, `E2E_OIDC_STUB_URL=http://127.0.0.1:18098`.
@@ -110,24 +110,26 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
    지운다. 다른 Docker 프로젝트·볼륨은 건드리지 않으며 `docker system prune`은 쓰지 않는다.
 4. 기동: `docker compose -p yhs-e2e -f infrastructure/docker/e2e/compose.yml up -d --wait`(세 서비스 healthy) → 가짜 OIDC 공급자(새 창,
    2번 값에 `$env:OIDC_STUB_STATS_FILE="$env:TEMP\yhs-e2e-oidc-stats.json"`, `$env:OIDC_STUB_CLIENT_ID=$env:GOOGLE_CLIENT_ID`,
-   `$env:OIDC_STUB_CLIENT_SECRET=$env:GOOGLE_CLIENT_SECRET`를 더해 `node frontend/e2e/support/oidcStub.ts`) → Backend 창에서 기동 전 검사
+   `$env:OIDC_STUB_CLIENT_SECRET=$env:GOOGLE_CLIENT_SECRET`를 더해 `node frontend/e2e/support/oidcStub.ts`) → Toss 승인 스텁(새 창,
+   `$env:TOSS_STUB_PORT='18097'; node frontend/e2e/support/tossStub.ts`, E2E-24만 쓴다) → Backend 창에서 기동 전 검사
    `python -I .github/ci/oidc_env_check.py`(`passed=True`가 아니면 Backend를 띄우지 않는다) → Backend
    `.\backend\gradlew.bat -p backend :app:bootRun --no-daemon`(빈 DB에 Flyway 적용) → Frontend
-   `$env:FRONTEND_API_PROXY_TARGET='http://127.0.0.1:18080'; npm --prefix frontend run dev`. DB를 다시 초기화하면 Backend도 다시 기동한다.
-5. 실행: `$env:E2E_BASE_URL='http://localhost:5173'; $env:E2E_MAILPIT_URL='http://127.0.0.1:18025'; $env:E2E_OIDC_STUB_URL='http://127.0.0.1:18098'`, 그다음 범위별로
+   `$env:FRONTEND_API_PROXY_TARGET='http://127.0.0.1:18080'; $env:FRONTEND_TOSS_CLIENT_KEY='test_gck_e2e0fake'; npm --prefix frontend run dev`(클라이언트 키는 후원 화면을 켜는 가짜 값). DB를 다시 초기화하면 Backend도 다시 기동한다.
+5. 실행: `$env:E2E_BASE_URL='http://localhost:5173'; $env:E2E_MAILPIT_URL='http://127.0.0.1:18025'; $env:E2E_OIDC_STUB_URL='http://127.0.0.1:18098'; $env:E2E_TOSS_STUB_URL='http://127.0.0.1:18097'`, 그다음 범위별로
    - Smoke: `npm --prefix frontend run e2e:smoke`(E2E-01)
-   - 기본: `npm --prefix frontend run e2e -- --grep "E2E-0[12]"`(E2E-01·02. 빠른 확인용이며 CI의 PR 범위와 다르다. CI PR 범위 13건은 `npm --prefix frontend run e2e -- --grep-invert @slow`)
-   - Full: `npm --prefix frontend run e2e`(E2E-01~23. 재발송·OTP 발급 간격 대기로 약 6분, 2026-12-06 로컬 5.3~5.9분). **Commit 전 필수 범위는 Full 1회**다.
+   - 기본: `npm --prefix frontend run e2e -- --grep "E2E-0[12]"`(E2E-01·02. 빠른 확인용이며 CI의 PR 범위와 다르다. CI PR 범위 14건은 `npm --prefix frontend run e2e -- --grep-invert @slow`)
+   - Full: `npm --prefix frontend run e2e`(E2E-01~24. 재발송·OTP 발급 간격 대기로 약 6분, 2026-12-06 로컬 5.3~5.9분). **Commit 전 필수 범위는 Full 1회**다.
    globalSetup은 가짜 OIDC 공급자와, Backend가 Google 로그인을 그 공급자로 시작하는지 확인하고 아니면 테스트를 시작하지 않는다.
-   workers 1·재시도 없음이고, 테스트마다 새 계정·새 Google 테스트 사용자를 만들어 회원별 OTP 제한과 Mailpit 수신함이 섞이지 않는다. 한 실행에서 쓰는 요청은 가입 24·로그인 30(Google 콜백 3, E2E-15의 탈퇴 뒤 로그인 실패 1 포함)·
-   Google 시작 4(globalSetup 1 포함)·OTP 확인·재발송 29회·재설정 요청·확정 각 1회 안팎이다. 가입은 2번의 E2E 전용 설정으로, 나머지는 기본값으로 IP 제한(수치 원본: member [MB-D018](../member/decisions.md#1-확정-결정)·[MB-D027](../member/decisions.md#1-확정-결정)) 안이다. 같은 환경에서 다시 돌릴 때는 3번부터 한다. 제한은 IP당 고정 창(수치 원본: 로그인 1차 인증 [MB-D018](../member/decisions.md#1-확정-결정), Google 시작
+   workers 1·재시도 없음이고, 테스트마다 새 계정·새 Google 테스트 사용자를 만들어 회원별 OTP 제한과 Mailpit 수신함이 섞이지 않는다. 한 실행에서 쓰는 요청은 가입 26·로그인 32(Google 콜백 3, E2E-15의 탈퇴 뒤 로그인 실패 1 포함)·
+   Google 시작 4(globalSetup 1 포함)·OTP 확인·재발송 32회·재설정 요청·확정 각 1회 안팎이다. 가입·로그인·OTP는 2번의 E2E 전용 설정으로, 나머지는 기본값으로 IP 제한(수치 원본: member [MB-D018](../member/decisions.md#1-확정-결정)·[MB-D027](../member/decisions.md#1-확정-결정)) 안이다. 같은 환경에서 다시 돌릴 때는 3번부터 한다. 제한은 IP당 고정 창(수치 원본: 로그인 1차 인증 [MB-D018](../member/decisions.md#1-확정-결정), Google 시작
    [MB-D024](../member/decisions.md#1-확정-결정))이라 초기화 없이 반복하면 걸린다: 위 사용 횟수(Google 콜백은 로그인 1차 인증에 포함, Google 시작은 globalSetup 확인 포함
-   실행당 4회) 기준으로 같은 창 안에서 Full은 로그인 1차 인증 때문에 약 1회, Google 시작만 보면 7회까지 들어간다. 3번의 `down -v`가 Redis 제한을
-   비우므로 반복 실행은 3번부터 하거나 10분 창이 지난 뒤에 한다. globalSetup의 Google 시작 확인과 가입을 뺀 Backend 제한 설정은 그대로 둔다. CI는 실행마다 새 환경이다.
+   실행당 4회) 기준으로 같은 창 안에서 Full은 로그인 1차 인증 때문에 1회, Google 시작만 보면 7회까지 들어간다. E2E-24 → PR 범위 → Full을 초기화 없이
+   이어서 실행하면 Full 중간에 로그인이 50회를 넘어 실패한다(2026-12-26 실측 51회). 제한을 더 올리지 않고 실행마다 격리한다: 3번의 `down -v`부터 다시 하거나, 데이터를
+   남겨야 하면 비어 있는 `SPRING_DATA_REDIS_DATABASE` 번호로 Backend를 다시 띄운다. globalSetup의 Google 시작 확인과 가입·로그인·OTP를 뺀 Backend 제한 설정은 그대로 둔다. CI는 실행마다 새 환경이다.
 6. 실패 조사: 환경을 끄기 **전에** 확인한다. 실패한 테스트의 trace·스크린샷은 OS 임시 폴더 `yhs-e2e/test-results`에만 남는다
    (`npm --prefix frontend exec playwright show-trace <trace.zip>`). trace에는 테스트 비밀번호·OTP가 들어가므로 저장소·Issue·PR에 올리지 않는다.
    HTML 리포트는 만들지 않는다.
-7. 종료: Frontend·Backend·가짜 OIDC 공급자를 끄고 3번과 같은 `down -v`. OIDC 통계는 끄기 전에
+7. 종료: Frontend·Backend·가짜 OIDC 공급자·Toss 승인 스텁을 끄고 3번과 같은 `down -v`. OIDC 통계는 끄기 전에
    `python -I .github/ci/oidc_stub_check.py --stats-file <파일> --min-authorization 3 --min-denied 1 --min-token 2 --min-jwks 1`로 확인할 수 있다(Google E2E를 실행한 경우, 기준 FE-T072 (4)). 통계 파일은 지운다. `docker ps -a --filter label=com.docker.compose.project=yhs-e2e`와
    `docker volume ls --filter label=com.docker.compose.project=yhs-e2e`가 비었는지 확인한다(E2E-ENV).
 8. 선택: HIBP 스텁(FE-T040). 실제 HIBP 대신 CI와 같은 스텁으로 돌릴 때만 쓴다. 이 실행은 실제 HIBP 연동 확인을 대신하지 않는다.
@@ -135,7 +137,7 @@ regression-log에 적는다(CI 수동 실행 결과도 인정, [FE-D044](decisio
    node frontend/e2e/support/hibpStub.ts`를 띄우고, Backend 창에 `$env:MEMBER_PASSWORD_HIBP_BASE_URL='http://127.0.0.1:18099'`를 더한다.
    실행 뒤 통계 파일의 `ok`가 실행한 `@google`이 아닌 테스트 수 이상이고 `unexpected`가 0인지 확인하고(`python -I .github/ci/hibp_stub_check.py
    --stats-file <파일> --min-ok <@google이 아닌 테스트 수>`, Google E2E는 비밀번호 가입이 없다), 스텁 창을 닫고 통계 파일을 지운다.
-9. 남는 위험(로컬): 로컬은 Google 호스트로 가는 요청을 네트워크에서 막지 않는다(차단은 CI의 `/etc/hosts`뿐이다). 4번 기동 전 검사는
+9. 남는 위험(로컬): Toss도 같다. 브라우저의 Toss 요청은 E2E-24가 막지만, 2번의 `TOSS_PAYMENTS_BASEURL`이 빠진 Backend의 승인 요청은 막지 않는다. 로컬은 Google 호스트로 가는 요청을 네트워크에서 막지 않는다(차단은 CI의 `/etc/hosts`뿐이다). 4번 기동 전 검사는
    환경변수·`SPRING_APPLICATION_JSON`·JVM 옵션 환경변수만 보고, globalSetup은 authorization 이동 대상만 확인한다. 그래서 기동 전 검사를 건너뛰었거나
    Gradle·Java 명령줄 인자(`--member.oauth…`, `-D…`)·로컬 설정 파일로 token·JWKS 설정을 덮어썼다면, Google 로그인 E2E나 수동 조작 때 Backend가 실제
    Google token·JWKS 엔드포인트로 서버 간 요청(더미 Client 값·스텁 code)을 **보낸 뒤에야** E2E-12 실패로 드러난다. E2E-12 실패는 그 요청을 막지 않는다

@@ -121,6 +121,11 @@
 | 2026-12-26 16:57~17:40 | (#262 DN-W09 Commit 직전, 최종 코드) `:app:build --rerun-tasks`. 이어서 main `ef4afd6`의 저장소 밖 사본에 새 테스트를 얹어 같은 명령 | 둘 다 통과, war 생성: 브랜치 app 1,681(21분 4초), main 사본 app 1,692. 실패·건너뜀 0 | 이 뒤 바뀐 파일은 이 기록뿐이다. DN-T067(실제 Webhook 실측)과 로컬 E2E는 미실행 |
 | 2026-12-26 17:48~17:54 | (#262 DN-W09, main `085eb65` 병합 결과) `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*ChatDonation*' --tests '*ModuleBoundaryTest' --tests '*OpenApiSnapshotTest' --rerun`, `:modules:donation:test --rerun` | 통과: app 328, donation 760, 실패·건너뜀 0 | 병합 뒤 `:app:build`는 다시 실행하지 않았다. 병합 결과의 `backend/` 추적 파일 1,119개와 `docs/api/openapi.json`이 위 `ef4afd6` 사본과 같고(줄바꿈 차이 제외), 사본에만 있는 backend 파일이 없음을 확인했다 |
 | 2026-12-26 18:12~18:40 | (#262 DN-W09, CodeRabbit 리뷰 반영: HTTP 메서드를 정하지 않은 API와 `$ref` 옆 규칙을 놓치지 않게 함) `:app:test --tests 'com.yhs.livestreaming.donation.*' --tests '*ChatDonation*' --tests '*ModuleBoundaryTest' --tests '*OpenApiSnapshotTest' --rerun`, `:app:build` | 통과: 앞 명령 app 329, build app 1,693(19분 55초). 실패·건너뜀 0 | 수정 전에는 저장소 밖 사본에 메서드 없는 매핑을 더해도 통과했고 수정 뒤에는 경로와 핸들러를 적고 실패했다. `$ref` 옆 규칙의 새 테스트도 수정 전에 실패했다. 이 뒤 바뀐 파일은 이 기록뿐이다. donation 모듈 테스트는 입력이 같아 다시 실행하지 않았다 |
+| 2026-12-26 23:45경 | (#273 DN-W10 수정 전 근거, #269 작업 중 측정) `DonationLookupRequestServiceTest`의 저장소 밖 복사본(클래스 이름만 바꿈)을 한 JVM에서 600회 반복, 추가 CPU 부하 없음 | 실패: 4,200건 중 29건, 모두 수정 전 124행 | PR #271 CI(실행 51956695899)의 Backend 1·2차 실패와 같은 위치다. 가짜 저장소가 신호(`storing.release()`)를 보낸 뒤 `hold`를 읽어, 테스트가 먼저 `hold`를 끄면 멈추지 않고 허가를 반환했다. 운영 코드의 결함이 아니다. 테스트 파일은 PR #259 뒤 바뀌지 않아 수정 전 코드를 다시 반복 실행하지 않았다 |
+| 2026-12-27 00:28~00:29 | (#273 DN-W10) 저장소의 `DonationLookupRequestServiceTest`를 수정 전과 같은 조건으로 600회 반복(첫 실행) | 실패: 4,200건 모두 | 저장소 밖 실행기의 준비 문제다. 새 Worktree에 다른 모듈의 jar가 아직 없어 mock을 만들지 못했다(`NoClassDefFoundError`) |
+| 2026-12-27 00:30~00:32 | (#273 DN-W10) `:modules:donation:test` | 통과(2분 2초): 760, 실패·건너뜀 0 | `hold`를 신호 전에 읽게 고친 뒤다 |
+| 2026-12-27 00:32 | (#273 DN-W10) 저장소의 `DonationLookupRequestServiceTest`(수정한 코드를 컴파일한 클래스)를 수정 전과 같은 조건으로 600회 반복 | 통과: 4,200건 중 실패 0 | 00:28 실행 뒤 테스트 코드는 바꾸지 않았다. 실행기는 저장소에 넣지 않았다 |
+| 2026-12-27 00:47~01:09 | (#273 DN-W10 Commit 직전, 최종 코드) `:app:build` | 통과(21분 38초), war 생성: app 1,693, 실패·건너뜀 0 | 이 뒤에는 CI 설정(`backend-build` 제한 시간)과 문서만 바뀌었다 |
 
 ## 2. 공개 후원 조회의 실행 계획(DN-W07)
 

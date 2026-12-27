@@ -476,9 +476,11 @@ class StreamingReconnectApiIntegrationTest {
                 + "created_at, updated_at) VALUES (?, '제목', ?, 'READY', 0, now(), now()) RETURNING id", Long.class,
                 owner, UUID.randomUUID().toString().replace("-", ""));
         if (!state.equals("READY")) {
-            jdbc.update("UPDATE broadcasts SET status = ?, active_stream_session_id = ?, started_at = now(), "
-                    + "interrupted_at = CASE WHEN ? = 'INTERRUPTED' THEN now() END, "
-                    + "reconnect_deadline_at = CASE WHEN ? = 'INTERRUPTED' THEN now() + interval '3 minutes' END, "
+            // now()는 DB 시계, 전이 시각은 JVM 시계라 역전될 수 있어 시작·중단을 과거로 둔다(마감 = 중단 + 180초)
+            jdbc.update("UPDATE broadcasts SET status = ?, active_stream_session_id = ?, "
+                    + "started_at = now() - interval '2 minutes', "
+                    + "interrupted_at = CASE WHEN ? = 'INTERRUPTED' THEN now() - interval '1 minute' END, "
+                    + "reconnect_deadline_at = CASE WHEN ? = 'INTERRUPTED' THEN now() + interval '2 minutes' END, "
                     + "ended_at = CASE WHEN ? = 'ENDED' THEN now() END WHERE id = ?",
                     state, UUID.randomUUID(), state, state, state, id);
         }

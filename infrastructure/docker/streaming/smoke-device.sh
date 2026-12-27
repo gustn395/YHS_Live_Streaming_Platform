@@ -336,12 +336,16 @@ req GET "/password-reset?token=smk${RUN}q" >/dev/null
 req GET "/api/v1/auth/csrf?code=smk${RUN}c" -H "Cookie: __Host-access_token=smk${RUN}k" >/dev/null
 req POST "/live/$HEX_A/whip?t=smk${RUN}q" -H 'Content-Type: application/sdp' -H "Authorization: Bearer smk${RUN}cred" --data 'v=0' >/dev/null
 req DELETE "/live/$HEX_A/whip/$SESSION_UUID" >/dev/null
+# 결제 성공 Redirect의 paymentKey(FE-D241): 처음 여는 주소와, 그 화면이 보내는 요청의 Referer
+PAY_RETURN="/app/donations/00000000-0000-4000-8000-000000000000/success?paymentKey=smk${RUN}pay&amount=1000"
+req GET "$PAY_RETURN" >/dev/null
+req GET "/api/v1/auth/csrf" -H "Referer: $BASE$PAY_RETURN" >/dev/null
 if [ "${SMOKE_SKIP_UPSTREAM_ERROR:-0}" = "1" ]; then
   sk "upstream 장애 오류 로그(SMOKE_SKIP_UPSTREAM_ERROR=1)"
 else
   if "${COMPOSE[@]}" stop mediamtx >/dev/null 2>&1; then
     MTX_STOPPED=1
-    code=$(req DELETE "/live/$HEX_A/whep/$SESSION_UUID?token=smk${RUN}q")
+    code=$(req DELETE "/live/$HEX_A/whep/$SESSION_UUID?token=smk${RUN}q" -H "Referer: $BASE$PAY_RETURN")
     [ "$code" = "502" ] && ok "mediamtx 정지 중 Location DELETE → 502 (upstream 장애 오류 로그 생성)" || ng "mediamtx 정지 중 Location DELETE → $code (기대 502)"
     "${COMPOSE[@]}" start mediamtx >/dev/null 2>&1 && MTX_STOPPED=0
   else
@@ -355,10 +359,13 @@ else
   "${COMPOSE[@]}" logs --no-color --since "$START_TS" caddy >"$TMP/caddy.log" 2>&1
 fi
 if grep -qE "smk${RUN}|$SESSION_UUID" "$TMP/caddy.log"; then
-  ng "Caddy 로그에 가짜 자격증명·쿠키·쿼리·세션 값이 남음($(grep -cE "smk${RUN}|$SESSION_UUID" "$TMP/caddy.log")줄)"
+  ng "Caddy 로그에 가짜 자격증명·쿠키·쿼리·Referer·세션 값이 남음($(grep -cE "smk${RUN}|$SESSION_UUID" "$TMP/caddy.log")줄)"
 else
-  ok "Caddy 로그에 가짜 자격증명·쿠키·쿼리 값·Location 세션 값 없음"
+  ok "Caddy 로그에 가짜 자격증명·쿠키·쿼리·Referer 쿼리 값·Location 세션 값 없음"
 fi
+# 값이 없는 것만 보면 Referer나 요청 주소를 아예 남기지 않아도 통과한다. 가린 자리가 남았는지도 본다
+grep -q '"Referer":\["[^"]*/success?<redacted>"\]' "$TMP/caddy.log" && ok "Referer는 경로만 남고 쿼리가 가려짐" || ng "가려진 Referer를 찾지 못함"
+grep -q '"uri":"/app/donations/[^"?]*/success?<redacted>"' "$TMP/caddy.log" && ok "결제 성공 주소는 경로만 남고 쿼리가 가려짐" || ng "가려진 결제 성공 주소를 찾지 못함"
 grep -q '"logger":"http.log.access' "$TMP/caddy.log" && ok "접근 로그 기록됨(마스킹 확인 대상 존재)" || ng "접근 로그가 없음(마스킹을 확인할 수 없음)"
 if [ "${SMOKE_SKIP_UPSTREAM_ERROR:-0}" != "1" ]; then
   grep -q '"logger":"http.log.error' "$TMP/caddy.log" && ok "upstream 장애 오류 로그 기록됨(마스킹 확인 대상 존재)" || ng "오류 로그가 없음(upstream 장애 마스킹을 확인할 수 없음)"
