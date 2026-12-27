@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>녹화 POC 자동 송출</title>
+<canvas id="c"></canvas>
+<script type="module">
+// 화면 맨 위에 현재 시각 무늬(poclib.read_clock과 같은 형식)를 그리고, 매초 정각에 신호음을 낸다. 신호음의 높이는 초의 끝자리를 뜻한다(poclib.tone_digit).
+import { negotiate, preferVideoCodec, deleteSession } from '/device/js/common.js';
+
+const canvas = document.getElementById('c');
+const g = canvas.getContext('2d', { alpha: false });
+let pc, sessionUrl, audio, timers = [];
+
+function draw(n) {
+  const { width: w, height: h } = canvas;
+  // 화면 공유와 카메라의 중간쯤 되는 움직임: 이동하는 글자와 도형
+  g.fillStyle = `hsl(${n % 360} 30% 35%)`;
+  g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 40; i += 1) {
+    g.fillStyle = `hsl(${(i * 37 + n) % 360} 70% 55%)`;
+    g.fillRect((i * 97 + n * (3 + (i % 5))) % w, h * 0.1 + ((i * 53 + n * (1 + (i % 3))) % (h * 0.85)), w / 18, h / 14);
+  }
+  g.fillStyle = '#fff';
+  g.font = `${h / 22}px monospace`;
+  for (let i = 0; i < 12; i += 1) g.fillText(`line ${i} frame ${n} ${(n * 7919 + i * 104729) % 1000003}`, w * 0.05, h * (0.15 + i * 0.07));
+  const ms = BigInt(Date.now());
+  const bytes = [...Array(6)].map((_, i) => Number((ms >> BigInt(40 - i * 8)) & 255n));
+  bytes.push(bytes.reduce((a, b) => a ^ b, 0));
+  const row = Math.floor((h * 64) / 1080);
+  for (let i = 0; i < 56; i += 1) {
+    g.fillStyle = (bytes[i >> 3] >> (7 - (i & 7))) & 1 ? '#fff' : '#000';
+    g.fillRect(Math.round((i * w) / 56), 0, Math.ceil(w / 56), row);
+  }
+}
+
+window.poc = {
+  async start({ stream, codec, width, height, hint }) {
+    canvas.width = width;
+    canvas.height = height;
+    let n = 0;
+    draw(n);
+    timers.push(setInterval(() => draw((n += 1)), 1000 / 30));
+    audio = new AudioContext({ sampleRate: 48000 });
+    await audio.resume();
+    const out = audio.createMediaStreamDestination();
+    const gain = audio.createGain();
+    gain.gain.value = 0;
+    const tone = audio.createOscillator();
+    tone.connect(gain).connect(out);
+    tone.start();
+    let next = Math.ceil(Date.now() / 1000) * 1000 + 1000;
+    timers.push(setInterval(() => {
+      while (next < Date.now() + 1500) {
+        const at = audio.currentTime + (next - Date.now()) / 1000;
+        tone.frequency.setValueAtTime(550 + 200 * ((next / 1000) % 10), at - 0.05);
+        gain.gain.setValueAtTime(0.5, at);
+        gain.gain.setValueAtTime(0, at + 0.1);
+        next += 1000;
+      }
+    }, 200));
+    pc = new RTCPeerConnection();
+    const media = canvas.captureStream(30);
+    // 'detail'이면 대역폭이 모자랄 때 해상도 대신 프레임을 줄인다. 비우면 브라우저 기본 동작이다.
+    media.getVideoTracks()[0].contentHint = hint ?? '';
+    const video = pc.addTransceiver(media.getVideoTracks()[0], { direction: 'sendonly', streams: [media] });
+    preferVideoCodec(video, codec, console.log);
+    pc.addTransceiver(out.stream.getAudioTracks()[0], { direction: 'sendonly', streams: [media] });
+    sessionUrl = await negotiate(pc, `${location.origin}/live/${stream}/whip`, console.log);
+  },
+  async stop() {
+    timers.forEach(clearInterval);
+    timers = [];
+    await deleteSession(sessionUrl, console.log);
+    pc?.close();
+    await audio?.close();
+  },
+  async stats() {
+    const report = await pc.getStats();
+    const r = { state: pc.connectionState };
+    report.forEach((s) => {
+      if (s.type === 'outbound-rtp' && s.kind === 'video') {
+        Object.assign(r, { frames: s.framesEncoded, bytes: s.bytesSent, width: s.frameWidth, height: s.frameHeight,
+          limit: s.qualityLimitationReason, encoder: s.encoderImplementation, codec: report.get(s.codecId)?.mimeType,
+          fmtp: report.get(s.codecId)?.sdpFmtpLine, keyFrames: s.keyFramesEncoded });
+      }
+      if (s.type === 'outbound-rtp' && s.kind === 'audio') r.audioCodec = report.get(s.codecId)?.mimeType;
+    });
+    return r;
+  },
+};
+</script>
