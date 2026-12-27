@@ -504,7 +504,7 @@ class ModuleBoundaryTest {
                 .doesNotThrowAnyException();
     }
 
-    /** RF-02 ④ 조건: 영속 저장소 Port 판정은 현재 확인된 14개를 모두 찾고, DB가 아닌 Port는 넣지 않는다. */
+    /** RF-02 ④ 조건: 영속 저장소 Port 판정은 아래 목록을 빠짐없이 찾고, DB가 아닌 Port는 넣지 않는다. */
     @Test
     void persistencePortPredicateFindsExactlyTheDatabasePorts() {
         Set<String> found = PRODUCTION.stream().filter(PERSISTENCE_PORT).map(JavaClass::getSimpleName)
@@ -513,8 +513,9 @@ class ModuleBoundaryTest {
         org.assertj.core.api.Assertions.assertThat(found).containsExactlyInAnyOrder(
                 "MemberRepository", "GoogleAccountRepository", "WithdrawalRepository", "AdminMemberChangeRepository",
                 "AdminMemberQueryRepository", "MemberStatusLockStore", "ExpiredPendingMemberStore",
-                "BroadcastRepository", "StreamSessionRepository", "ChatMessageRepository", "CommentRepository",
-                "DonationOrderRepository", "DonationRepository", "DonationOutboxRepository", "PublicDonationRepository");
+                "BroadcastRepository", "BroadcastInfoRepository", "StreamSessionRepository", "ChatMessageRepository",
+                "CommentRepository", "DonationOrderRepository", "DonationRepository", "DonationOutboxRepository",
+                "PublicDonationRepository");
         org.assertj.core.api.Assertions.assertThat(found).doesNotContain( // in이 정상적으로 쓰는 DB 밖 Port 포함
                 "RequestRateLimiter", "OAuthStateStore", "ChatBroadcastNoticePublisher", "LoginSessionStore",
                 "OtpChallengeStore", "ChatPresenceStore", "MediaSessionReader", "OtpMailSender");
