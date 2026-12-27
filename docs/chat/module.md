@@ -314,7 +314,7 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 - 이후 방향([CH-D040](decisions.md#1-확정-결정)): `ChatHistoryService.findHistoryAfter`가 정렬·커서 방향만 다르고 나머지 처리(상태 판정·만료·size+1·닉네임)를
   `findHistory`와 같이 쓴다. 키가 `(broadcast_id, id)`인 인덱스로 읽는다(둘 중 무엇을 쓸지는 플래너가 정한다. 측정에서는 `ix_chat_messages_replay_start`였다).
 - 시각 기준([CH-D080](decisions.md#1-확정-결정)~[CH-D082](decisions.md#1-확정-결정)): `ChatHistoryService.findHistoryFrom`이 SQL 둘을 쓴다. `findFirstVisibleIdFrom`으로 시작 ID를 찾고(없으면 둘째 SQL 없이 빈 목록),
-  `시작 ID − 1`을 `after`로 넘겨 `findHistoryAfter`와 같은 조회를 한다. 시작 위치는 첫 SQL 시점 기준이며 다시 찾지 않는다. 두 SQL은 같은 만료 기준을 쓰고 잠금·격리 수준은 바꾸지 않는다.
+  `시작 ID − 1`을 `after`로 넘겨 `findHistoryAfter`와 같은 조회를 한다. 시작 위치는 첫 SQL 시점 기준이며 다시 찾지 않는다. 두 SQL은 요청 시작 때(허가를 얻기 전) 계산한 같은 만료 기준을 쓰고 잠금·격리 수준은 바꾸지 않는다.
   `from`은 `@InitBinder("from")`의 `UtcInstantEditor`가 읽는다. 전역 `Instant` 변환은 그대로다. `before`·`after`와 함께 쓰면 방송을 조회하기 전에 400이다. 마이크로초 아래는 서비스가 버린다.
 - 시각 기준 조회의 동시 실행 제한([CH-D083](decisions.md#1-확정-결정)): `findHistoryFrom`만 `Semaphore`(`ChatHistoryProperties`, `chat.history.from-max-concurrent`)의 허가를 얻은 뒤 `TransactionTemplate`(읽기 전용)으로
   트랜잭션을 열고, 끝난 뒤 허가를 돌려준다. `@Transactional`은 쓰지 않는다(이유는 메서드 Javadoc). 호출자는 컨트롤러뿐이고 트랜잭션 밖에서 부른다.

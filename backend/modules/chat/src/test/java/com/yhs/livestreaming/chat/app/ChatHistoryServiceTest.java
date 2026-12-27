@@ -248,6 +248,21 @@ class ChatHistoryServiceTest {
         assertThat(clock.calls).isEqualTo(1);
     }
 
+    /** 만료 기준은 요청 시작 때 정한다. 방송을 조회하는 동안 만료 경계를 지나도 두 SQL은 처음 기준을 쓴다(CH-D082 (2)). */
+    @Test
+    void fromKeepsTheCutoffFromTheRequestStartWhenTimePassesDuringTheBroadcastLookup() {
+        messages.firstVisibleId = 6L;
+        broadcasts.duringFindStatus = () -> clock.now = NOW.plus(Duration.ofDays(1));
+        stubAscendingRows(6, 1);
+
+        service().findHistoryFrom(BROADCAST, FROM, null);
+
+        Instant cutoff = Instant.parse("2026-11-14T00:00:00.123456Z");
+        assertThat(messages.firstCutoff).isEqualTo(cutoff);
+        assertThat(messages.lastCutoff).isEqualTo(cutoff);
+        assertThat(clock.calls).isEqualTo(1);
+    }
+
     @Test
     void fromIsTruncatedToMicroseconds() {
         service().findHistoryFrom(BROADCAST, Instant.parse("2026-12-13T00:00:00.123456999Z"), null);
@@ -621,10 +636,12 @@ class ChatHistoryServiceTest {
     private static final class FakeBroadcasts implements BroadcastQueryApi {
         BroadcastState state = BroadcastState.LIVE;
         int calls;
+        Runnable duringFindStatus = () -> { };
 
         @Override
         public Optional<BroadcastStatusView> findStatus(long broadcastId) {
             calls++;
+            duringFindStatus.run();
             return state == null ? Optional.empty()
                     : Optional.of(new BroadcastStatusView(broadcastId, 1L, state, null, "0".repeat(32)));
         }

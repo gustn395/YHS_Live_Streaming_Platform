@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 채팅 기록 조회(CH-D011~CH-D014, 이후 방향은 CH-D040, 시각 기준은 CH-D080). 순서: 파라미터 검증(400) → 시각 기준 조회만 동시 실행 허가(503, CH-D083) → 방송 상태(404·READY 빈 목록) → 만료 기준 시각 1회 계산 → size+1건 조회 →
+ * 채팅 기록 조회(CH-D011~CH-D014, 이후 방향은 CH-D040, 시각 기준은 CH-D080). 순서: 파라미터 검증(400) → 시각 기준 조회만 동시 실행 허가(503, CH-D083) → 방송 상태(404·READY 빈 목록) → 만료 기준 시각 1회 계산(시각 기준 조회는 허가 전에 계산) → size+1건 조회 →
  * 반환할 메시지의 작성자 닉네임 일괄 조회. 비로그인으로 부를 수 있다.
  */
 @Service
@@ -69,7 +69,7 @@ public class ChatHistoryService {
             throw new BusinessException(CommonErrorCode.INVALID_INPUT, "before는 1 이상이어야 합니다.");
         }
         return page(broadcastId, size,
-                (cutoff, limit) -> messages.findHistory(broadcastId, beforeMessageId, cutoff, limit));
+                limit -> messages.findHistory(broadcastId, beforeMessageId, expiryCutoff(), limit));
     }
 
     /**
@@ -87,7 +87,7 @@ public class ChatHistoryService {
             throw new BusinessException(CommonErrorCode.INVALID_INPUT, "after는 0 이상이어야 합니다.");
         }
         return page(broadcastId, size,
-                (cutoff, limit) -> messages.findHistoryAfter(broadcastId, afterMessageId, cutoff, limit));
+                limit -> messages.findHistoryAfter(broadcastId, afterMessageId, expiryCutoff(), limit));
     }
 
     /**
@@ -108,12 +108,13 @@ public class ChatHistoryService {
     public ChatHistoryPage findHistoryFrom(long broadcastId, Instant from, Integer size) {
         int pageSize = validSize(size); // DB 없이 판정할 수 있는 입력 오류는 한도와 관계없이 400이다
         Instant start = from.truncatedTo(ChronoUnit.MICROS);
+        Instant cutoff = expiryCutoff(); // 커넥션 대기나 방송 조회 중에 시간이 흘러도 요청 시작 때의 기준을 쓴다(CH-D082 (2))
         if (!fromPermits.tryAcquire()) {
             throw new BusinessException(ChatErrorCode.HISTORY_BUSY, ChatErrorCode.HISTORY_BUSY.detail());
         }
         try {
             return fromTransaction.execute(status -> page(broadcastId, pageSize,
-                    (cutoff, limit) -> messages.findFirstVisibleIdFrom(broadcastId, start, cutoff)
+                    limit -> messages.findFirstVisibleIdFrom(broadcastId, start, cutoff)
                             .map(firstId -> messages.findHistoryAfter(broadcastId, firstId - 1, cutoff, limit))
                             .orElseGet(List::of)));
         } finally {
@@ -121,9 +122,9 @@ public class ChatHistoryService {
         }
     }
 
-    /** 방향별 저장소 조회. 만료 기준 시각과 읽을 건수(size+1)를 받는다. */
+    /** 방향별 저장소 조회. 읽을 건수(size+1)를 받는다. */
     private interface PageQuery {
-        List<ChatMessage> find(Instant expiryCutoff, int limit);
+        List<ChatMessage> find(int limit);
     }
 
     private ChatHistoryPage page(long broadcastId, Integer size, PageQuery query) {
@@ -135,7 +136,7 @@ public class ChatHistoryService {
             // READY는 빈 목록이다(CH-D011 (2)). 그 전에 저장된 후원 메시지는 LIVE가 된 뒤 보인다(CH-D073 (4)). 메시지·시각을 읽지 않는다
             return ChatHistoryPage.empty();
         }
-        List<ChatMessage> found = query.find(retention.expiryCutoff(clock.instant()), pageSize + 1);
+        List<ChatMessage> found = query.find(pageSize + 1);
         boolean hasNext = found.size() > pageSize;
         List<ChatMessage> page = hasNext ? found.subList(0, pageSize) : found;
         if (page.isEmpty()) {
@@ -145,6 +146,10 @@ public class ChatHistoryService {
         List<ChatHistoryItem> items = page.stream().map(m -> toItem(m, nicknames)).toList();
         Long nextCursor = hasNext ? items.get(items.size() - 1).messageId() : null;
         return new ChatHistoryPage(items, nextCursor, hasNext);
+    }
+
+    private Instant expiryCutoff() {
+        return retention.expiryCutoff(clock.instant());
     }
 
     private static int validSize(Integer size) {
