@@ -16,7 +16,7 @@
   재인증은 세션·소유자·ACTIVE([BC-D009](decisions.md#1-확정-결정)). 재연결되면 마감을 비우고 중단 시각은 남긴다([BC-D020](decisions.md#1-확정-결정)).
 - 종료: ENDED를 먼저 커밋하고 Streaming이 송출을 끊는다. 중복 종료와 ENDED 이후 Hook은 상태·이벤트 변화가 없다([BC-D008](decisions.md#1-확정-결정)).
 - Streaming 연계: 시작·재연결·종료 API와 Hook 수신은 Streaming이 맡고, Broadcast 공개 계약으로 요청자 memberId·송출 세션 ID와 함께 전이를 요청한다.
-  Broadcast는 MediaMTX를 직접 호출하지 않는다. 공개 계약은 전이 명령과 조회 두 개이고 송출 생명주기 app 서비스가 구현한다([BC-D051](decisions.md#1-확정-결정)).
+  Broadcast는 MediaMTX를 직접 호출하지 않는다. 송출 생명주기 공개 계약은 전이 명령과 조회 두 개이고 송출 생명주기 app 서비스가 구현한다([BC-D051](decisions.md#1-확정-결정)).
   전이 명령(송출 확인·비정상 중단, [BC-D054](decisions.md#1-확정-결정))은 결과 enum으로 업무 결과를 돌려주고([BC-D050](decisions.md#1-확정-결정)),
   호출자 트랜잭션 밖에서 자기 트랜잭션을 commit까지 마치며 낙관적 잠금 충돌은 롤백 뒤 충돌 결과로 돌려준다([BC-D052](decisions.md#1-확정-결정)·[BC-D053](decisions.md#1-확정-결정)).
   조회는 송출 허용([BC-D055](decisions.md#1-확정-결정))과 상태·소유([BC-D056](decisions.md#1-확정-결정)), 대사 포트는 계약만([BC-D057](decisions.md#1-확정-결정)),
@@ -25,6 +25,8 @@
   (조건부 UPDATE 미도입, [BC-D062](decisions.md#1-확정-결정)). 기동 뒤 1회 LIVE 대사는 세션 단위 포트 조회 뒤 같은 세션의 LIVE만 INTERRUPTED로
   바꾼다([BC-D063](decisions.md#1-확정-결정)). 자동 종료는 공용 스케줄러, 대사는 모듈 전용 단일 스레드에서 돈다([BC-D064](decisions.md#1-확정-결정)).
   실패 격리·백오프·포기는 [BC-D065](decisions.md#1-확정-결정), 한 주기 상한·정렬은 [BC-D066](decisions.md#1-확정-결정), 제외 대상 건너뛰기는 [BC-D067](decisions.md#1-확정-결정). 둘 다 내부 app 경로이고 공개 명령을 더하지 않는다.
+- 방송 정보 조회(RC-BE-02, Issue #276, As-Is는 2장): 다른 모듈용 계약 `BroadcastInfoQueryApi`를 따로 두고 내부 저장소 포트 `BroadcastInfoRepository`로 필요한 컬럼만 읽는다([BC-D080](decisions.md#1-확정-결정)).
+  제목·시각의 단건·일괄 조회는 [BC-D081](decisions.md#1-확정-결정), (시작 시각, 방송 ID) 순서의 시작한 방송 조회는 [BC-D082](decisions.md#1-확정-결정), 그 인덱스는 [BC-D083](decisions.md#1-확정-결정).
 - 송출 세션 판정([BC-D008](decisions.md#1-확정-결정)·[BC-D009](decisions.md#1-확정-결정)의 적용): 현재 세션(`active_stream_session_id`)은
   LIVE 전이가 커밋될 때만 바뀐다. 최초 시작이면 그 세션으로 정하고, 재연결이면 새 세션으로 바꾼다. INTERRUPTED·ENDED로 바뀔 때는 마지막
   세션을 그대로 둔다. 요청별 판정은 다음과 같다.
@@ -74,6 +76,13 @@
   (`CASE status LIVE→0 ELSE 1`, `started_at DESC`, `id DESC`, 조건 `deleted_at IS NULL AND status IN ('LIVE','INTERRUPTED')`). 공개 목록 JPQL의
   `PUBLIC_WHERE`·`PUBLIC_ORDER`와 같은 식이라 정렬 없이 앞에서부터 읽는다. 두 상수를 바꾸면 인덱스도 함께 바꾼다. 실제로 선택되는 계획에
   Sort가 없는지는 `BroadcastPublicListOrderIndexTest`가 확인한다([RF-D025](../refactoring/decisions.md#1-확정-결정) (3)).
+  `V20261227_3__broadcast_started_order_index.sql`(RC-BE-02, Issue #276) — 시작한 방송 조회 인덱스 `ix_broadcasts_started_order`(`started_at`, `id`,
+  조건 `deleted_at IS NULL AND started_at IS NOT NULL`). `BroadcastInfoJpaRepository.findStarted`의 조건·정렬을 바꾸면 인덱스도 함께 바꾼다. 선택되는 계획에
+  Sort가 없는지는 `BroadcastStartedOrderIndexTest`가 확인한다([BC-D083](decisions.md#1-확정-결정)). 만드는 동안 `broadcasts` 쓰기가 잠긴다(`CONCURRENTLY` 아님, 기존 인덱스와 같은 방식).
+- 방송 정보 조회(RC-BE-02, Issue #276): app `BroadcastInfoQueryService`가 `BroadcastInfoQueryApi`를 구현한다(읽기 전용 트랜잭션). 개수 상한·빈 입력·중복 제거와 시각의 마이크로초 절삭만 맡는다.
+  포트 `BroadcastInfoRepository` ← out `BroadcastInfoRepositoryAdapter`·`BroadcastInfoJpaRepository`(CRUD 없는 `Repository`, 엔티티 대신 컬럼을 읽는 JPQL 2개).
+  `findStarted`는 `startedAt >= 커서 시각`을 따로 두어 인덱스의 시작 위치로 쓰고, 같은 시각의 이미 읽은 행은 `startedAt > 커서 시각 or id > 커서 ID`로 뺀다([BC-D082](decisions.md#1-확정-결정)).
+  테스트: `BroadcastInfoQueryServiceTest`·`BroadcastInfoRepositoryAdapterTest`·`BroadcastStartedOrderPlanTest`(측정)·`BroadcastStartedOrderIndexTest`(회귀). BC-T082~T084. 쓰는 모듈은 아직 없다.
 - in: `ApiV1BroadcastController`·`ApiV1BroadcastSpec`(3장), DTO `BroadcastCreateRequest`·`BroadcastUpdateRequest`(strip·정규식 검증, ownerId 없음 [BC-D024](decisions.md#1-확정-결정)),
   `BroadcastResponse`·`MyBroadcastResponse`·`MyBroadcastPageResponse`·`PublicBroadcastResponse`·`PublicBroadcastPageResponse`,
   `BroadcastPublicEndpoints`(GET `/api/v1/broadcasts/{id:\d+}`와 GET `/api/v1/broadcasts`만 공개),
@@ -163,6 +172,7 @@ REST(Tag Broadcast, [BC-D025](decisions.md#1-확정-결정)·[BC-D026](decisions
 | `BroadcastTransitionApi` | `confirmPublish(broadcastId, memberId, streamSessionId)`(INTERRUPTED면 재연결), `interrupt(broadcastId, streamSessionId)`, `end(broadcastId, memberId)` → `BroadcastTransitionResult`(CHANGED·ALREADY_APPLIED·STALE_IGNORED·REJECTED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·CONFLICT). 호출자 트랜잭션 밖에서만 호출 | BC-D050·D052~D054, BC-D059·D060 |
 | `BroadcastQueryApi` | `findStatus(broadcastId)` → `Optional<BroadcastStatusView>`(broadcastId·ownerId·status·reconnectDeadlineAt·streamPathId), `findStatusByStreamPathId(streamPathId)` → 같은 결과(논리 삭제 제외, 형식이 소문자 hex 32자가 아니면 조회 없이 비어 있음), `checkPublishAllowance(broadcastId, memberId)` → `PublishAllowance`(ALLOWED·NOT_FOUND·NOT_OWNER·MEMBER_INACTIVE·ALREADY_LIVE·ENDED·RECONNECT_DEADLINE_PASSED). `streamPathId`는 REST 응답에 내보내지 않는다. `findLiveBroadcasts(afterBroadcastId, limit)` → `List<LiveBroadcast>`(broadcastId·activeStreamSessionId, 논리 삭제 제외, 방송 ID 순서로 시작 위치 다음부터 준 개수까지) | BC-D055·D056, BC-D073, BC-D075 |
 | `ActiveStreamLookup`(포트, streaming 구현) | `findActiveStream(broadcastId, streamSessionId)` → `ActiveStreamStatus`(ACTIVE·INACTIVE·UNAVAILABLE), 그 세션의 활성 여부(BC-W10에서 세션 단위로 변경) | BC-D057, BC-D063 |
+| `BroadcastInfoQueryApi`(RC-BE-02 / Issue #276) | `findOverview(broadcastId)` → `Optional<BroadcastOverview>`(broadcastId·title·startedAt·endedAt), `findOverviews(broadcastIds)` → `List<BroadcastOverview>`(중복 포함 최대 100개, 순서 미보장), `findStartedBroadcasts(afterStartedAt, afterBroadcastId, startedBefore, limit)` → `List<StartedBroadcast>`(broadcastId·ownerId·streamPathId·startedAt·endedAt, (시작 시각, 방송 ID) 오름차순, 상한 미만, 1~100개). `streamPathId`는 REST 응답에 내보내지 않는다 | BC-D080~D082 |
 | 이벤트 | `BroadcastStartedEvent`·`BroadcastInterruptedEvent`·`BroadcastResumedEvent`·`BroadcastEndedEvent`(eventId·broadcastId·ownerId·streamSessionId·occurredAt) | BC-D058·D061 |
 
 | Method | 경로 | 인증 | 응답 |
@@ -192,14 +202,14 @@ To-Be([BC-D007](decisions.md#1-확정-결정)). BC-W03까지 구현한 것: broa
 | broadcast → member (BC-W12, Issue #90, PR #92) | `member.app.api`의 `MemberStatusLockApi`(생성 트랜잭션 안에서만 호출, [MB-D049](../member/decisions.md#1-확정-결정)·[BC-D068](decisions.md#1-확정-결정)) |
 | streaming → broadcast | `broadcast.app.api`(상태 전환 명령, 상태·소유·송출 허용 조회). 전이 명령은 트랜잭션 밖에서 호출([BC-D051](decisions.md#1-확정-결정)~[BC-D056](decisions.md#1-확정-결정)) |
 | 포트(broadcast 정의, streaming 구현) | 세션 단위 활성 송출 조회(활성·비활성·조회 불가). 구현체가 없으면 LIVE 대사를 건너뛴다. 계약 정의는 BC-W08, 호출·세션 단위 변경은 BC-W10([BC-D057](decisions.md#1-확정-결정)·[BC-D063](decisions.md#1-확정-결정)) |
-| chat·comment·donation·recording → broadcast | 이벤트 수신, 공개 상태 조회([BC-D015](decisions.md#1-확정-결정)) |
+| chat·comment·donation·recording → broadcast | 이벤트 수신, 공개 상태 조회([BC-D015](decisions.md#1-확정-결정)). recording은 방송 정보 조회 `BroadcastInfoQueryApi`도 쓴다(계약만 구현, 소비는 recording 작업, [BC-D080](decisions.md#1-확정-결정)) |
 
 ## 5. 데이터 모델
 
 To-Be는 [source-plan.md](source-plan.md) 3장 `broadcasts` 표(15열)와 권장 인덱스 3개다. 바뀐 점: `stream_key`는 비밀이 아닌 송출 경로
 식별자이고([BC-D006](decisions.md#1-확정-결정)) 이름·형식은 `stream_path_id`다([BC-D018](decisions.md#1-확정-결정)). 상태별 DB 제약은 [BC-D022](decisions.md#1-확정-결정), 인덱스는 부분
 인덱스 3개다([BC-D023](decisions.md#1-확정-결정)). 그 뒤 성능 근거로 더한 인덱스는 2장 스키마 항목에 적는다(공개 목록 정렬 인덱스는
-[RF-D025](../refactoring/decisions.md#1-확정-결정)). `owner_id`·`active_stream_session_id`는
+[RF-D025](../refactoring/decisions.md#1-확정-결정), 시작한 방송 조회 인덱스는 [BC-D083](decisions.md#1-확정-결정)). `owner_id`·`active_stream_session_id`는
 다른 모듈 데이터를 가리키는 논리 참조이며 FK·JPA 연관을 두지 않는다. 테이블은 BC-W01에서 만들었다(2장).
 
 사용한 세션 기록(BC-W09): 방송 ID·세션 ID, (방송 ID, 세션 ID) UNIQUE, `broadcasts` FK(같은 모듈). 기록 시점·원자성·backfill은 [BC-D059](decisions.md#1-확정-결정).
