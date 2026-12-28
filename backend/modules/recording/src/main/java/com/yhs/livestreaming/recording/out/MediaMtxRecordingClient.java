@@ -49,6 +49,7 @@ public class MediaMtxRecordingClient implements RecordingMediaControl {
 
     private static final String CONFIG_NOT_FOUND = "path configuration not found";
     private static final String PATH_NOT_FOUND = "path not found";
+    private static final String ALREADY_EXISTS = "path already exists";
     private static final Set<String> UNSUPPORTED = Set.of("AV1", "VP9", "VP8", "H265", "MPEG-4 Video",
             "MPEG-1/2 Video", "M-JPEG");
     private static final Set<String> OWN_DIFFERENCES = Set.of("name", "record");
@@ -132,15 +133,37 @@ public class MediaMtxRecordingClient implements RecordingMediaControl {
     public ControlResult ensureStopped(String streamPathId) {
         String path = pathOf(streamPathId);
         Answer existing = send(HttpMethod.GET, "/v3/config/paths/get/" + path, null);
-        if (existing.isOk()) {
-            return Boolean.FALSE.equals(existing.body().get("record")) ? ControlResult.DONE : ControlResult.FOREIGN;
-        }
         if (!existing.isError(404, CONFIG_NOT_FOUND)) {
-            return existing.failure();
+            return judgeExisting(existing);
         }
         // 그 사이 다른 설정이 생겼으면 400으로 거부된다. 다음 회차에 다시 본다
-        Answer added = send(HttpMethod.POST, "/v3/config/paths/add/" + path, Map.of("record", false));
+        Answer added = add(path);
         return added.status() == 200 ? ControlResult.DONE : added.failure();
+    }
+
+    @Override
+    public ControlResult addStop(String streamPathId) {
+        String path = pathOf(streamPathId);
+        Answer added = add(path);
+        if (added.status() == 200) {
+            return ControlResult.DONE;
+        }
+        if (!added.isError(400, ALREADY_EXISTS)) {
+            return added.failure();
+        }
+        // 앞선 요청이 응답만 잃었거나 다른 설정이 있다. 거부된 add는 아무것도 바꾸지 않는다
+        return judgeExisting(send(HttpMethod.GET, "/v3/config/paths/get/" + path, null));
+    }
+
+    private Answer add(String path) {
+        return send(HttpMethod.POST, "/v3/config/paths/add/" + path, Map.of("record", false));
+    }
+
+    private static ControlResult judgeExisting(Answer existing) {
+        if (!existing.isOk()) {
+            return existing.failure();
+        }
+        return Boolean.FALSE.equals(existing.body().get("record")) ? ControlResult.DONE : ControlResult.FOREIGN;
     }
 
     @Override

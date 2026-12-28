@@ -227,6 +227,48 @@ class MediaMtxRecordingClientTest {
         assertThat(configs).isEmpty();
     }
 
+    /** 처음 멈출 때는 요청 하나로 끝낸다(RC-D037). 되풀이해도 결과가 같고 설정을 덮지 않는다. */
+    @Test
+    void addStopSendsOneRequestAndIsIdempotent() {
+        assertThat(client().addStop(HEX)).isEqualTo(ControlResult.DONE);
+        assertThat(requests).containsExactly("POST /v3/config/paths/add/" + PATH);
+
+        assertThat(client().addStop(HEX)).isEqualTo(ControlResult.DONE);
+        assertThat(requests).containsExactly("POST /v3/config/paths/add/" + PATH,
+                "POST /v3/config/paths/add/" + PATH, "GET /v3/config/paths/get/" + PATH);
+        assertThat(configs).containsEntry(PATH, ours());
+    }
+
+    @Test
+    void addStopRecoversWhenItsResponseWasLostOrMediaMtxRestarted() {
+        dropResponse = true;
+        assertThat(client().addStop(HEX)).isEqualTo(ControlResult.UNAVAILABLE);
+        dropResponse = false;
+        assertThat(client().addStop(HEX)).isEqualTo(ControlResult.DONE);
+
+        configs.clear(); // MediaMTX가 재시작하면 설정이 사라진다
+        assertThat(client().ensureStopped(HEX)).isEqualTo(ControlResult.DONE);
+        assertThat(configs).containsEntry(PATH, ours());
+    }
+
+    @Test
+    void addStopKeepsSettingsItDidNotMake() {
+        String foreign = "{\"record\":true,\"maxReaders\":7,\"name\":\"" + PATH + "\"}";
+        configs.put(PATH, foreign);
+
+        assertThat(client().addStop(HEX)).isEqualTo(ControlResult.FOREIGN);
+        assertThat(configs).containsEntry(PATH, foreign);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"401, FAILED", "500, UNAVAILABLE"})
+    void addStopSeparatesRefusalsFromOutages(int status, ControlResult expected) {
+        failStatus = status;
+
+        assertThat(client().addStop(HEX)).isEqualTo(expected);
+        assertThat(requests).as("거부된 요청을 다른 요청으로 되풀이하지 않는다").hasSize(1);
+    }
+
     @Test
     void neverOverwritesOrDeletesSettingsItDidNotMake() {
         String foreign = "{\"record\":true,\"maxReaders\":7,\"name\":\"" + PATH + "\"}";

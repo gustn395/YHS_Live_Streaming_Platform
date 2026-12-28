@@ -3,8 +3,10 @@ package com.yhs.livestreaming.recording.out;
 import com.yhs.livestreaming.recording.domain.Recording;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -14,6 +16,9 @@ import org.springframework.data.repository.query.Param;
 interface RecordingJpaRepository extends JpaRepository<Recording, Long> {
 
     Optional<Recording> findByBroadcastId(long broadcastId);
+
+    @Query("select r.broadcastId from Recording r where r.broadcastId in :broadcastIds")
+    Set<Long> findRecordedBroadcastIds(@Param("broadcastIds") Collection<Long> broadcastIds);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Recording r where r.broadcastId = :broadcastId")

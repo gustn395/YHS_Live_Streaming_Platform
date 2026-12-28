@@ -416,15 +416,40 @@ class RecordingIngestServiceTest {
         assertThat(f.recording().getIngestFinishedAt()).isNull();
     }
 
+    /** 재시작한 Backend는 이전에 잰 시계 차이를 모른다. 제한 전에 시작한 파일인지 가리지 못해 멈추되 남긴다(RC-D035 (4)·(5)). */
+    @Test
+    void aRestartForgetsTheMeasuredClock() {
+        f.pass(Duration.ofSeconds(10));
+        String file = f.writeFile(f.mediaNow(), 10);
+        f.pass(Duration.ofSeconds(60));
+        f.files.usable = OptionalLong.of(1_000_000_000L);
+        f.restart();
+
+        f.created(file);
+
+        assertThat(f.recording().isAdmitted()).isFalse();
+        assertThat(f.recording().getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
+        assertThat(f.files.content).containsKey(file);
+    }
+
     @Test
     void hookOfADeletedExcessFileIsHandledWithoutTheFile() {
         String file = f.writeFile(BOOT, 10);
-        f.completed(file, "5");
-        f.segments().get(0).markExcessDeleted(f.clock.instant());
+        f.created(file);
+        // 완료 Hook으로 마감하면 삭제 표식이 없어도 처리됨으로 답한다. 간접 마감이라야 표식의 효과가 드러난다
+        RecordingSegment segment = f.segments().get(0);
+        segment.close(CloseEvidence.INDIRECT, null, 10, f.clock.instant(), f.clock.instant());
+        f.recordings.save(segment);
         f.files.content.clear();
+        assertThat(f.completed(file, "5")).as("표식이 없으면 파일을 찾는다").isEqualTo(HookResult.RETRY);
 
+        segment.markExcessDeleted(f.clock.instant());
+        f.recordings.save(segment);
+
+        assertThat(f.segments().get(0).getExcessDeletedAt()).isEqualTo(f.clock.instant());
         assertThat(f.completed(file, "5")).isEqualTo(HookResult.HANDLED);
         assertThat(f.created(file)).isEqualTo(HookResult.HANDLED);
+        assertThat(f.segments().get(0).getCloseEvidence()).isEqualTo(CloseEvidence.INDIRECT);
     }
 
     @Test

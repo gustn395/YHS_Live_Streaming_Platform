@@ -100,7 +100,7 @@ public class BroadcastRepositoryAdapter implements BroadcastRepository {
         return toReconcileTargets(jpa.findLiveTargets());
     }
 
-    /** Streaming 대사용(BC-D075): 방송 ID 순서의 LIVE 한 묶음. */
+    /** 다른 모듈의 LIVE 조회용(BC-D075, BC-D085): 방송 ID 순서의 LIVE 한 묶음. */
     @Override
     public List<ReconcileTarget> findLiveAfter(long afterId, int limit) {
         return toReconcileTargets(jpa.findLiveAfter(afterId, Limit.of(limit)));

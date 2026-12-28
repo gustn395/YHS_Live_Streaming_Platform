@@ -209,6 +209,17 @@ class RecordingStorePersistenceTest {
         assertThat(recordings.findOpen()).extracting(Recording::getId).containsExactly(saved.getId());
     }
 
+    @Test
+    void findsWhichBroadcastsHaveARecording() {
+        for (long id : new long[] {10, 11, 12}) {
+            store.register(new BroadcastStatusView(id, 20, BroadcastState.LIVE, null, String.format("%032x", id)),
+                    Admission.allowed(), List.of());
+        }
+
+        assertThat(recordings.findRecordedBroadcastIds(List.of(9L, 10L, 12L))).containsExactlyInAnyOrder(10L, 12L);
+        assertThat(recordings.findRecordedBroadcastIds(List.of(9L))).isEmpty();
+    }
+
     @RepeatedTest(5)
     void concurrentHooksMakeOneRecordingAndOneSegmentPerFile() throws Exception {
         List<Runnable> works = new ArrayList<>();

@@ -15,6 +15,12 @@ public interface RecordingMediaControl {
     /** 그 경로에 녹화 중지 설정이 있게 한다. 이미 있으면 그대로 두고, 다른 명시적 설정이 있으면 덮어쓰지 않는다. */
     ControlResult ensureStopped(String streamPathId);
 
+    /**
+     * 아직 멈춘 적 없는 경로를 멈춘다. {@link #ensureStopped}와 결과는 같고, 설정을 더하는 요청부터 보내 보통 요청 하나로 끝난다.
+     * 여러 스레드가 서로 다른 경로로 함께 불러도 된다.
+     */
+    ControlResult addStop(String streamPathId);
+
     /** 우리가 만든 중지 설정만 지운다. 이미 없으면 DONE이다. */
     ControlResult removeStop(String streamPathId);
 }

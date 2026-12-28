@@ -4,8 +4,10 @@ import com.yhs.livestreaming.recording.app.RecordingRepository;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
 import java.time.Clock;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.stereotype.Repository;
 
 /** {@link RecordingRepository}의 JPA 구현. */
@@ -31,6 +33,11 @@ public class RecordingRepositoryAdapter implements RecordingRepository {
     @Override
     public Optional<Recording> findByBroadcastId(long broadcastId) {
         return recordings.findByBroadcastId(broadcastId);
+    }
+
+    @Override
+    public Set<Long> findRecordedBroadcastIds(Collection<Long> broadcastIds) {
+        return recordings.findRecordedBroadcastIds(broadcastIds);
     }
 
     @Override

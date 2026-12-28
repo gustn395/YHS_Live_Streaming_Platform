@@ -2,8 +2,10 @@ package com.yhs.livestreaming.recording.app;
 
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /** 녹화·구간 저장소. {@code lock*}과 저장은 트랜잭션 안에서만 부른다. */
 public interface RecordingRepository {
@@ -12,6 +14,9 @@ public interface RecordingRepository {
     void insertIfAbsent(Recording recording);
 
     Optional<Recording> findByBroadcastId(long broadcastId);
+
+    /** 주어진 방송 가운데 녹화가 있는 방송. */
+    Set<Long> findRecordedBroadcastIds(Collection<Long> broadcastIds);
 
     Optional<Recording> lockByBroadcastId(long broadcastId);
 

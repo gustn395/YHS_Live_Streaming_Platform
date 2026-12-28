@@ -19,13 +19,26 @@ final class RecordingFailureLog {
         this.nanos = nanos;
     }
 
-    synchronized void warn(String kind, long broadcastId) {
+    void warn(String kind, long broadcastId) {
+        if (isDue(kind)) {
+            log.warn("{}: broadcastId={}", kind, broadcastId);
+        }
+    }
+
+    /** 한 방송의 일이 아닌 실패. */
+    void warn(String kind) {
+        if (isDue(kind)) {
+            log.warn("{}", kind);
+        }
+    }
+
+    private synchronized boolean isDue(String kind) {
         long now = nanos.getAsLong();
         Long last = lastLogged.get(kind);
         if (last != null && now - last < INTERVAL_NANOS) {
-            return;
+            return false;
         }
         lastLogged.put(kind, now);
-        log.warn("{}: broadcastId={}", kind, broadcastId);
+        return true;
     }
 }

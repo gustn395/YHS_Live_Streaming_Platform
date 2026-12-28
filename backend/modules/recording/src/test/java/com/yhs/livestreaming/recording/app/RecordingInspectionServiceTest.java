@@ -15,11 +15,14 @@ import com.yhs.livestreaming.recording.domain.RecordingStatus;
 import com.yhs.livestreaming.recording.domain.StopReason;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** 주기 검사: 한도·디스크·코덱·경계·마감·정리(RC-D025·RC-D030~RC-D034). RC-T005·RC-T009~RC-T012의 규칙 몫이다. */
@@ -216,6 +219,49 @@ class RecordingInspectionServiceTest {
             assertThat(f.media.count("remove")).as("%s", last.state()).isZero();
         }
         assertThat(f.recording().getStopConfigRemovedAt()).isNull();
+    }
+
+    /** 마지막 확인과 설정 삭제 사이에 시작한 송출은 파일의 Hook이 없어도 삭제 직후의 확인으로 찾아 다시 멈춘다. */
+    @Test
+    void aConnectionThatStartsDuringTheRemovalIsStoppedAgain() {
+        stoppedAndDisconnected();
+        end();
+        f.media.onCall = () -> {
+            if (f.media.lastCall().startsWith("remove ")) {
+                publishing("c2", f.clock.instant(), VideoCodec.H264);
+            }
+        };
+        f.tick();
+        assertThat(f.media.count("remove")).isEqualTo(1);
+        assertThat(f.recording().getStopConfigRemovedAt()).as("송출이 있다").isNull();
+
+        f.media.onCall = () -> { };
+        f.tick();
+        assertThat(f.media.stopped).contains(PATH);
+
+        end();
+        f.tick();
+        assertThat(f.recording().getStopConfigRemovedAt()).isNotNull();
+        assertThat(f.media.stopped).isEmpty();
+    }
+
+    /** 삭제한 뒤 확인하지 못하면 제거로 기록하지 않고 다음 회차에 다시 본다. */
+    @Test
+    void theRemovalIsNotFinalUntilTheIdlePathIsSeenAgain() {
+        stoppedAndDisconnected();
+        end();
+        f.media.onCall = () -> {
+            if (f.media.lastCall().startsWith("remove ")) {
+                f.media.paths.put(PATH, MediaPath.of(MediaPath.State.UNAVAILABLE));
+            }
+        };
+        f.tick();
+        assertThat(f.recording().getStopConfigRemovedAt()).isNull();
+
+        f.media.onCall = () -> { };
+        f.media.paths.remove(PATH);
+        f.tick();
+        assertThat(f.recording().getStopConfigRemovedAt()).isNotNull();
     }
 
     /** 설정을 지운 뒤 늦은 송출의 파일이 나타나면 중지를 다시 걸고, 끝나면 다시 지운다. */
@@ -791,10 +837,12 @@ class RecordingInspectionServiceTest {
     /** 녹화가 없을 때도 매 회차 시계 차이를 잰다. 그래야 제한이 시작된 직후에도 앞뒤를 가릴 수 있다(RC-D035). */
     @Test
     void measuresTheClockEveryRoundEvenWithoutRecordings() {
+        f.broadcast(BroadcastState.INTERRUPTED);
         f.media.calls.clear();
         f.ticks(3);
         assertThat(f.media.count("clock")).isEqualTo(3);
 
+        f.broadcast(BroadcastState.LIVE);
         live();
         f.media.calls.clear();
         f.tick();
@@ -807,7 +855,11 @@ class RecordingInspectionServiceTest {
         return String.format("%032x", number);
     }
 
+    /** 녹화 중인 방송들. 녹화가 없는 기본 방송은 탐색 대상이 되므로 뺀다. */
     private void broadcasts(int count) {
+        if (f.recordings.rows.isEmpty()) {
+            f.broadcasts.remove(PATH);
+        }
         for (int i = 1; i <= count; i++) {
             f.broadcast(100 + i, path(i), BroadcastState.LIVE);
             f.media.paths.put(path(i), MediaPath.publishing("c" + i, BOOT, VideoCodec.H264));
@@ -820,7 +872,7 @@ class RecordingInspectionServiceTest {
         broadcasts(3);
         f.files.put("live/" + path(3) + "/2026-12-27_09-00-00-000000_Z.mp4", 1_000, f.clock.instant());
         f.media.onCall = () -> {
-            if (f.media.calls.get(f.media.calls.size() - 1).equals("find " + path(1))) {
+            if (f.media.lastCall().equals("find " + path(1))) {
                 throw new IllegalStateException("boom");
             }
         };
@@ -942,7 +994,292 @@ class RecordingInspectionServiceTest {
         assertThat(Duration.between(crossed[0], stoppedAt)).isLessThanOrEqualTo(Duration.ofSeconds(30));
     }
 
-    /** 쓰는 중에 시계가 뒤로 가면 그 파일의 길이를 모른다. 파일이 끝날 때(최대 1시간 구간) 완료 Hook의 길이로 바로잡힌다(RC-D033 (4)). */
+    private String fileOf(int number) {
+        return "live/" + path(number) + "/2026-12-27_09-00-00-000000_Z.mp4";
+    }
+
+    private Instant stopAppliedAt(int number) {
+        return f.recordings.findByBroadcastId(100 + number).orElseThrow().getStopAppliedAt();
+    }
+
+    /**
+     * 모든 방송이 함께 한도에 닿아도 마지막 방송까지 30초 안에 멈춘다(RC-D031 (2), RC-D037). 한도에 닿는 때는 회차의 판정이 끝난
+     * 직후(가장 늦게 알아챈다)이고, 응답 시간은 실제 클라이언트의 HTTP 요청마다 더한다. 가짜 지연이라 실제 MediaMTX의 측정은 아니다.
+     */
+    @ParameterizedTest(name = "방송 {0}개, 응답 {1}ms")
+    @MethodSource("simultaneousLimits")
+    void everyBroadcastStopsWithinThirtySecondsWhenAllReachTheLimit(int count, long latency) {
+        broadcasts(count);
+        Runnable slow = () -> f.clock.advance(Duration.ofMillis(latency));
+        f.media.onCall = slow;
+        f.ticks(3);
+        Instant[] crossed = new Instant[1];
+        f.media.onCall = () -> {
+            if (crossed[0] == null) {
+                crossed[0] = f.clock.instant();
+                for (int i = 1; i <= count; i++) {
+                    f.files.put(fileOf(i), 1_000, f.clock.instant());
+                }
+            }
+            slow.run();
+        };
+        while (f.media.stopped.size() < count) {
+            f.tick();
+            assertThat(f.clock.instant()).isBefore(crossed[0].plusSeconds(90));
+        }
+
+        for (int i = 1; i <= count; i++) {
+            assertThat(Duration.between(crossed[0], stopAppliedAt(i))).as("방송 %d", i)
+                    .isLessThanOrEqualTo(Duration.ofSeconds(30));
+        }
+        assertThat(f.media.count("add")).as("방송마다 한 번만 보낸다").isEqualTo(count);
+    }
+
+    static Stream<Arguments> simultaneousLimits() {
+        return Stream.of(1, 5, 10, 20, 50).flatMap(count -> Stream.of(5L, 50L, 100L, 200L, 500L, 1_000L)
+                .map(latency -> Arguments.of(count, latency)));
+    }
+
+    /**
+     * 함께 닿는 데 더해 나쁜 일이 겹쳐도 30초 안이다. (1) 모두 구간이 나뉘는 순간이라 유예한다. (2) 절반이 먼저 닿아 그 회차가
+     * 길어진 사이 나머지가 닿는다. (3) 두 방송의 첫 중지 요청이 Timeout(2초)까지 멈춘다. (4) 처음 세 요청이 모두 멈춰 그 묶음을 그만둔다.
+     * (5) 방송이 100개라 응답 1초면 한 묶음의 시간(5초)을 다 쓴다.
+     */
+    @ParameterizedTest(name = "{0}, 응답 {1}ms")
+    @MethodSource("worseCases")
+    void everyBroadcastStopsWithinThirtySecondsInWorseCases(String worse, long latency) {
+        int count = worse.equals("100개") ? 100 : 50;
+        broadcasts(count);
+        Set<String> hanging = new HashSet<>();
+        for (int i = 1; i <= (worse.equals("둘 멈춤") ? 2 : worse.equals("셋 멈춤") ? 3 : 0); i++) {
+            hanging.add("add " + path(i));
+        }
+        int hangs = hanging.size();
+        Runnable slow = () -> {
+            String call = f.media.lastCall();
+            f.media.stopResults.clear();
+            if (hanging.remove(call)) { // 첫 요청만 멈춘다
+                f.media.stopResults.put(call.substring(4), ControlResult.UNAVAILABLE);
+                f.clock.advance(Duration.ofSeconds(2));
+            } else {
+                f.clock.advance(Duration.ofMillis(latency));
+            }
+        };
+        f.media.onCall = slow;
+        f.ticks(3);
+        Instant[] crossed = new Instant[count + 1];
+        int early = worse.equals("두 무리") ? count / 2 : 0;
+        for (int i = 1; i <= early; i++) {
+            crossed[i] = f.clock.instant();
+            f.files.put(fileOf(i), 1_000, f.clock.instant());
+        }
+        f.media.onCall = () -> {
+            if (crossed[count] == null) {
+                for (int i = early + 1; i <= count; i++) {
+                    crossed[i] = f.clock.instant();
+                    f.files.put(fileOf(i), 1_000, f.clock.instant());
+                }
+            }
+            slow.run();
+        };
+        while (f.media.stopped.size() < count) {
+            f.clock.advance(Duration.ofSeconds(10));
+            if (worse.equals("분할") && crossed[count] != null) {
+                for (int i = 1; i <= count; i++) {
+                    f.completed(fileOf(i), "10");
+                }
+            }
+            f.inspection.tick();
+            assertThat(f.clock.instant()).isBefore(crossed[count].plusSeconds(90));
+        }
+
+        assertThat(hanging).as("멈추기로 한 요청이 실제로 나갔다").isEmpty();
+        for (int i = 1; i <= count; i++) {
+            assertThat(Duration.between(crossed[i], stopAppliedAt(i))).as("방송 %d", i)
+                    .isLessThanOrEqualTo(Duration.ofSeconds(30));
+        }
+    }
+
+    static Stream<Arguments> worseCases() {
+        return Stream.of("분할", "두 무리", "둘 멈춤", "셋 멈춤", "100개").flatMap(worse -> Stream.of(50L, 200L, 500L, 1_000L)
+                .map(latency -> Arguments.of(worse, latency)));
+    }
+
+    /** 디스크가 위험하면 코덱을 확인하던 방송도 다른 중지와 함께 보낸다. 느린 조회의 차례를 기다리지 않는다. */
+    @Test
+    void aLowDiskStopsTheCodecObservationWithoutWaitingForItsTurn() {
+        broadcasts(50);
+        f.broadcast(BroadcastState.LIVE);
+        live();
+        f.tick();
+        publishing("c2", BOOT.plusSeconds(1), VideoCodec.UNSUPPORTED);
+        f.tick();
+        assertThat(f.recording().isStopRequested()).isTrue();
+        assertThat(f.media.stopped).as("쓰는 파일을 확인하는 중").doesNotContain(PATH);
+
+        f.files.usable = OptionalLong.of(1);
+        f.media.onCall = () -> f.clock.advance(Duration.ofSeconds(1));
+        f.tick();
+
+        assertThat(f.media.stopped).hasSize(51);
+        assertThat(f.media.count("add " + PATH)).isEqualTo(1);
+    }
+
+    /** 먼저 보낸 요청이 모두 실패해 그 일을 멈춰도, 보내지 못한 방송은 같은 회차에 이어서 보낸다. */
+    @Test
+    void failingStopsDoNotPushTheOthersToTheNextRound() {
+        broadcasts(40);
+        for (int i = 1; i <= 40; i++) {
+            f.files.put(fileOf(i), 1_000, f.clock.instant());
+            if (i <= 3) {
+                f.media.stopResults.put(path(i), ControlResult.UNAVAILABLE);
+            }
+        }
+        f.media.onCall = () -> f.clock.advance(Duration.ofMillis(100));
+        f.tick();
+
+        assertThat(f.media.stopped).hasSize(37);
+        assertThat(f.media.stopped).doesNotContain(path(1), path(2), path(3));
+    }
+
+    /** 송출을 조회한 뒤 시간이 끝나 중지를 보내지 못했으면 본 것으로 치지 않는다. 다음 회차에 먼저 본다. */
+    @Test
+    void aStopThatWasNotSentKeepsItsTurn() {
+        broadcasts(12);
+        for (int i = 1; i <= 12; i++) {
+            f.files.put(fileOf(i), 1_000, f.clock.instant());
+        }
+        f.tick();
+        f.media.stopped.clear(); // MediaMTX가 재시작해 설정이 모두 사라졌다
+        f.media.onCall = () -> f.clock.advance(Duration.ofMillis(1_100));
+        f.tick();
+        Set<String> first = Set.copyOf(f.media.stopped);
+        String skipped = f.media.lastCall();
+        assertThat(skipped).startsWith("find ");
+        assertThat(first).isNotEmpty().doesNotContain(skipped.substring(5));
+
+        f.media.calls.clear();
+        f.tick();
+        assertThat(f.media.calls.get(0)).isEqualTo(skipped);
+    }
+
+    // ---- 녹화 행이 없는 방송의 재발견(RC-D038) ----
+
+    /** 녹화 행을 만들기 전에 Backend가 멈추고 그 사이 시작 이벤트와 Hook이 모두 유실됐다. */
+    @Test
+    void theFirstInspectionAfterARestartFindsUnrecordedBroadcasts() {
+        publishing("c1", BOOT, VideoCodec.H264);
+        String file = f.writeFile(BOOT, 10);
+        f.restart();
+        f.inspection.tick();
+
+        assertThat(f.segments()).extracting(segment -> segment.getRelativePath()).containsExactly(file);
+        assertThat(f.recording().isAdmitted()).isTrue();
+
+        f.files.usable = OptionalLong.of(1);
+        f.tick();
+        assertThat(f.media.stopped).contains(PATH);
+        assertThat(f.files.content).containsKey(file);
+    }
+
+    /** 재기동했을 때 이미 디스크가 위험하면 첫 검사에서 멈춘다. 언제 시작한 파일인지 몰라 경계는 정하지 않고 남긴다. */
+    @Test
+    void anUnrecordedBroadcastIsStoppedAtOnceWhenTheDiskIsAlreadyLow() {
+        for (int i = 1; i <= 20; i++) {
+            f.broadcast(100 + i, path(i), BroadcastState.LIVE);
+            f.media.paths.put(path(i), MediaPath.publishing("c" + i, BOOT, VideoCodec.H264));
+            f.writeFile(path(i), BOOT, 10);
+        }
+        f.files.usable = OptionalLong.of(1);
+        f.restart();
+        f.inspection.tick();
+
+        assertThat(f.media.stopped).hasSize(20);
+        assertThat(f.recordings.rows.values()).allMatch(row -> row.getBoundaryState() == BoundaryState.UNDETERMINED);
+        assertThat(f.files.deleted).isEmpty();
+    }
+
+    /** 방송마다 따로 묻지 않고, 이미 녹화가 있는 방송은 다시 찾아보지 않는다. */
+    @Test
+    void askingWhichBroadcastsAreRecordedTakesOneQueryPerInspection() {
+        broadcasts(60);
+        f.tick();
+        f.recordings.recordedQueries = 0;
+        f.liveQueries = 0;
+        f.files.listings = 0;
+        f.media.calls.clear();
+        f.tick();
+
+        assertThat(f.liveQueries).isEqualTo(1);
+        assertThat(f.recordings.recordedQueries).isEqualTo(1);
+        assertThat(f.media.count("find")).as("녹화마다 한 번이고 탐색은 없다").isEqualTo(60);
+    }
+
+    @Test
+    void moreThanOnePageOfBroadcastsIsReadOverSeveralInspections() {
+        f.broadcasts.clear();
+        for (int i = 1; i <= 250; i++) {
+            f.broadcast(100 + i, path(i), BroadcastState.LIVE);
+            f.writeFile(path(i), BOOT, 10);
+        }
+        f.tick();
+        assertThat(f.recordings.rows).hasSize(100);
+        f.ticks(2);
+        assertThat(f.recordings.rows).hasSize(250);
+
+        f.broadcast(50, path(300), BroadcastState.LIVE);
+        f.writeFile(path(300), BOOT, 10);
+        f.tick();
+        assertThat(f.recordings.findByBroadcastId(50)).as("끝까지 읽으면 처음부터 다시 본다").isPresent();
+    }
+
+    /** 조회가 실패해도 저장된 중지와 나머지 검사는 그대로 한다. */
+    @Test
+    void aFailingLiveQueryDoesNotDelayASavedStop() {
+        String file = live();
+        grow(file, 1_000);
+        f.liveQueryFails = true;
+        f.tick();
+        assertThat(f.media.stopped).contains(PATH);
+        assertThat(f.media.count("find")).isEqualTo(1);
+
+        f.broadcast(200, path(1), BroadcastState.LIVE);
+        f.writeFile(path(1), BOOT, 10);
+        f.liveQueryFails = false;
+        f.tick();
+        assertThat(f.recordings.findByBroadcastId(200)).isPresent();
+    }
+
+    /** 저장된 중지를 먼저 보낸 뒤에 목록을 읽는다. */
+    @Test
+    void theStopIsSentBeforeTheLiveQuery() {
+        String file = live();
+        f.tick();
+        grow(file, 1_000);
+        int before = f.liveQueries;
+        f.media.onCall = () -> {
+            if (f.media.lastCall().startsWith("add ")) {
+                assertThat(f.liveQueries).isEqualTo(before);
+            }
+        };
+        f.tick();
+
+        assertThat(f.media.stopped).contains(PATH);
+        assertThat(f.liveQueries).isEqualTo(before + 1);
+    }
+
+    /** 한계: 아직 LIVE가 아니거나 이미 끝난 방송은 이 조회로 찾지 않는다. */
+    @ParameterizedTest
+    @EnumSource(value = BroadcastState.class, names = {"READY", "INTERRUPTED", "ENDED"})
+    void onlyLiveBroadcastsAreFound(BroadcastState state) {
+        f.broadcast(state);
+        f.writeFile(BOOT, 10);
+        f.restart();
+        f.ticks(3);
+        assertThat(f.recordings.rows).isEmpty();
+    }
+
+    /** 쓰는 중에 시계가 뒤로 가면 그 파일의 길이를 모른다. 파일이 끝날 때 완료 Hook의 길이로 바로잡힌다(RC-D033 (4)). */
     @Test
     void theTimeLimitWaitsForTheFileWhoseClockWentBack() {
         String file = live();
@@ -979,9 +1316,10 @@ class RecordingInspectionServiceTest {
 
     /**
      * 한도에 닿은 뒤 구간이 나뉘어 중지를 미루는 때와 느린 응답이 겹쳐도 30초 안에 멈춘다(RC-D031 (2), RC-D036 (6)). 한도 판정 직후에 한도를
-     * 넘고, splitAfter 뒤에 파일이 닫히고, 1초 뒤 다음 파일이 Hook 없이 생긴다. slowAfter 뒤부터 응답이 느려진다.
+     * 넘고, splitAfter 뒤에 파일이 닫히고, 1초 뒤 다음 파일이 Hook 없이 생긴다. slowAfter 뒤부터 응답이 느려진다. 방송 하나만 한도에
+     * 닿고 나머지는 평소처럼 녹화한다. 모두 함께 닿는 경우는 위의 테스트가 본다.
      */
-    @ParameterizedTest(name = "방송 {0}개, 응답 {1}ms, {2}초 뒤 분할, {3}초 뒤부터 느려짐")
+    @ParameterizedTest(name = "그 밖의 방송 {0}개, 응답 {1}ms, {2}초 뒤 분할, {3}초 뒤부터 느려짐")
     @MethodSource("splitsAndLatencies")
     void aDelayedStopStillComesWithinThirtySeconds(int others, long latency, int splitAfter, int slowAfter) {
         broadcasts(others + 1);

@@ -16,6 +16,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -23,8 +24,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.springframework.beans.BeanUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.ReflectionUtils;
@@ -43,11 +48,12 @@ final class RecordingFixture {
 
     final MutableClock clock = new MutableClock(BOOT);
     final FakeFiles files = new FakeFiles();
-    final MediaClock mediaClock = new MediaClock(clock::nanos);
     final FakeMedia media = new FakeMedia();
     final InMemoryRecordings recordings = new InMemoryRecordings();
     final Map<String, BroadcastStatusView> broadcasts = new HashMap<>();
     final RecordingProperties properties;
+    /** 서비스와 FakeMedia가 함께 쓴다. */
+    MediaClock mediaClock;
     RecordingDiskMonitor disk;
     RecordingStore store;
     RecordingIngestService ingest;
@@ -75,11 +81,36 @@ final class RecordingFixture {
 
     private void start() {
         BroadcastQueryApi query = new Broadcasts();
+        mediaClock = new MediaClock(clock::nanos);
         disk = new RecordingDiskMonitor(files, properties, clock::nanos);
         store = new RecordingStore(recordings, transactions(), clock);
         ingest = new RecordingIngestService(query, files, disk, media, mediaClock, recordings, store);
         inspection = new RecordingInspectionService(query, files, media, disk, recordings, store, ingest, mediaClock,
-                properties, clock, clock::nanos);
+                properties, clock, clock::nanos, this::inParallel);
+    }
+
+    /**
+     * 병렬 요청을 한 스레드에서 흉내 낸다. 자리마다 시각을 따로 두고 가장 빨리 비는 자리가 다음 일을 맡으며, 끝나면 가장 늦은 자리의
+     * 시각이 된다. 실제 스레드는 ParallelCallsTest가 본다.
+     */
+    private <T> void inParallel(int limit, List<T> items, BooleanSupplier exhausted, Consumer<T> work) {
+        PriorityQueue<Duration> free = new PriorityQueue<>();
+        Instant started = clock.now;
+        Duration end = Duration.ZERO;
+        for (int i = 0; i < Math.min(limit, items.size()); i++) {
+            free.add(Duration.ZERO);
+        }
+        for (T item : items) {
+            clock.moveTo(started.plus(free.remove()));
+            if (exhausted.getAsBoolean()) {
+                break;
+            }
+            work.accept(item);
+            Duration done = Duration.between(started, clock.now);
+            free.add(done);
+            end = done.compareTo(end) > 0 ? done : end;
+        }
+        clock.moveTo(started.plus(end));
     }
 
     /** MediaMTX 시계의 지금. */
@@ -182,6 +213,10 @@ final class RecordingFixture {
         };
     }
 
+    /** LIVE 목록 조회가 실패하는지. */
+    boolean liveQueryFails;
+    int liveQueries;
+
     final class Broadcasts implements BroadcastQueryApi {
         @Override
         public Optional<BroadcastStatusView> findStatus(long broadcastId) {
@@ -200,7 +235,14 @@ final class RecordingFixture {
 
         @Override
         public List<LiveBroadcast> findLiveBroadcasts(long afterBroadcastId, int limit) {
-            throw new UnsupportedOperationException();
+            liveQueries++;
+            if (liveQueryFails) {
+                throw new IllegalStateException("db");
+            }
+            return broadcasts.values().stream()
+                    .filter(view -> view.status() == BroadcastState.LIVE && view.broadcastId() > afterBroadcastId)
+                    .map(view -> new LiveBroadcast(view.broadcastId(), null))
+                    .sorted(Comparator.comparingLong(LiveBroadcast::broadcastId)).limit(limit).toList();
         }
     }
 
@@ -215,6 +257,11 @@ final class RecordingFixture {
         void advance(Duration duration) {
             now = now.plus(duration);
             nanos += duration.toNanos();
+        }
+
+        /** 두 시계를 함께 옮긴다. 병렬로 하는 일을 흉내 낼 때만 뒤로 간다. */
+        private void moveTo(Instant target) {
+            advance(Duration.between(now, target));
         }
 
         /** 벽시계만 바뀐다. 단조 시계는 그대로다. */
@@ -360,7 +407,29 @@ final class RecordingFixture {
             calls.add("stop " + streamPathId);
             answer();
             ControlResult result = stopResults.getOrDefault(streamPathId, stopResult);
+            if (!stopped.contains(streamPathId) && result != ControlResult.UNAVAILABLE) {
+                answer(); // 없으면 더하는 요청이 한 번 더 나간다
+            }
             if (result == ControlResult.DONE) {
+                stopped.add(streamPathId);
+            }
+            return result;
+        }
+
+        String lastCall() {
+            return calls.get(calls.size() - 1);
+        }
+
+        /** 설정 추가부터 보낸다. 실제 클라이언트처럼 처음이면 HTTP 한 번, 이미 있으면 확인까지 두 번이다. */
+        @Override
+        public ControlResult addStop(String streamPathId) {
+            calls.add("add " + streamPathId);
+            boolean existed = stopped.contains(streamPathId);
+            answer();
+            ControlResult result = stopResults.getOrDefault(streamPathId, stopResult);
+            if (result == ControlResult.DONE && existed) {
+                answer();
+            } else if (result == ControlResult.DONE) {
                 stopped.add(streamPathId);
             }
             return result;
@@ -398,6 +467,15 @@ final class RecordingFixture {
         public Optional<Recording> findByBroadcastId(long broadcastId) {
             return rows.values().stream().filter(row -> row.getBroadcastId() == broadcastId).findFirst();
         }
+
+        @Override
+        public Set<Long> findRecordedBroadcastIds(Collection<Long> broadcastIds) {
+            recordedQueries++;
+            return rows.values().stream().map(Recording::getBroadcastId).filter(broadcastIds::contains)
+                    .collect(Collectors.toSet());
+        }
+
+        int recordedQueries;
 
         @Override
         public Optional<Recording> lockByBroadcastId(long broadcastId) {
