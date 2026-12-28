@@ -31,7 +31,7 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 | `streamingApi.ts` | 송출 준비·재연결·방송 종료·재생 정보·송출 상태 호출과 응답 검사, 업무 오류 코드 구분(`streamErrorCode`, 503 `MEDIA_SERVER_UNAVAILABLE` 포함) |
 | `mediaUrl.ts` | 미디어 URL(`isMediaUrl`)·`Location`(`toSessionUrl`) 검증([FE-D110](decisions.md#1-확정-결정)). `Location`은 요청한 URL 바로 아래의 세션만 받는다 |
 | `mediaFetch.ts` | 미디어 전용 `fetch`([FE-D111](decisions.md#1-확정-결정)): offer POST, 세션 DELETE, 실패 구분(`MediaFailure`) |
-| `mediaConnection.ts` | WHIP 송출(`startPublish`)·WHEP 시청(`startPlayback`) 연결 하나의 생명주기([FE-D112](decisions.md#1-확정-결정)). 송출은 같은 연결의 영상 트랙 교체(`replaceVideoTrack`, 재협상 없음)를 더 준다([FE-D115](decisions.md#1-확정-결정)) |
+| `mediaConnection.ts` | WHIP 송출(`startPublish`)·WHEP 시청(`startPlayback`) 연결 하나의 생명주기([FE-D112](decisions.md#1-확정-결정)). 송출은 같은 연결의 영상 트랙 교체(`replaceVideoTrack`, 재협상 없음)를 더 준다([FE-D115](decisions.md#1-확정-결정)). 송출 영상은 H264를 우선 지정하고([FE-D243](decisions.md#1-확정-결정)), 연결된 뒤 통계로 실제 송출 코덱을 1초 간격 최대 10회 확인해 처음 확인한 값을 한 번 알린다([FE-D244](decisions.md#1-확정-결정)) |
 
 - 상태 알림: `connected`·`disconnected`(저절로 복구될 수 있어 정리하지 않음)와 끝난 상태 `failed`·`closed`(둘 중 하나만 한 번). 끝난 뒤의 응답·이벤트·타이머는 무시한다.
 - 정리: `close()`는 로컬 연결을 바로 닫고 서버 세션 정리 결과(`deleted`·`delete-failed`·`not-acquired`)를 돌려준다. 여러 번 불러도 DELETE는 한 번이고 결과가 같으며,
@@ -48,12 +48,12 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 | `screenCapture.ts` | PC 화면 선택(`getDisplayMedia`) | PC 전용 |
 | `microphone.ts` | 마이크 획득·장치 변경·정리. 마지막 요청만 반영한다 | 함께 씀 |
 | `audioMixer.ts` | 화면 소리와 마이크를 출력 트랙 하나로 합침 | 함께 씀 |
-| `publisher.ts` | 송출 준비 또는 재연결 → WHIP → 중단. 중복 시작을 막고, 새 시도 전에 이전 시도를 취소하며 남은 연결을 닫는다. 재연결 시도만 취소(`cancelReconnect`)할 수 있다 | 함께 씀 |
+| `publisher.ts` | 송출 준비 또는 재연결 → WHIP → 중단. 중복 시작을 막고, 새 시도 전에 이전 시도를 취소하며 남은 연결을 닫는다. 재연결 시도만 취소(`cancelReconnect`)할 수 있다. 지금 연결의 송출 코덱을 알리고, 시작·재연결·중단·실패 때 모름(`null`)으로 되돌린다([FE-D244](decisions.md#1-확정-결정)) | 함께 씀 |
 | `studioSession.ts` | 위를 묶은 스튜디오 상태(화면 교체·전체 정리) | PC 전용 |
 | `PcStudio.tsx` | 화면 방송 화면 | PC 전용 |
 | `StudioParts.tsx`·`useLeaveGuard.ts` | 미리보기, 마이크 조작, 시작·다시 연결·송출 중단·방송 종료, 각 확인과 이탈 확인, 재연결 남은 시간 | 함께 씀 |
 | `Studio.tsx`·`broadcastEnding.ts` | 방송 종료 요청(`/stop`) 상태. 캡처·연결에 의존하지 않고, 스튜디오가 이 상태를 보고 정리한다 | 함께 씀 |
-| `studioText.ts` | 문구 | 함께 씀 |
+| `studioText.ts` | 문구. 녹화 불가 안내는 `recordingNotice`가 실제 송출 코덱과 브라우저 지원 여부로 하나만 고른다([FE-D245](decisions.md#1-확정-결정)) | 함께 씀 |
 
 - 진입 확인: 소유자는 방송 상세 `ownerId`와 로그인 회원 ID를 비교하고, READY·INTERRUPTED는 들어올 때만 확인한다([FE-D129](decisions.md#1-확정-결정)). LIVE면 안내와 상태 조회만 하고 INTERRUPTED가 확인되면 들어온다. 최종 판정은 Backend다.
 - 화면 소리에는 브라우저의 음성 통화용 처리(에코 제거·잡음 억제·자동 음량)를 끈다. 켜 두면 음악·게임 소리가 줄어든다. 마이크에는 기본값을 쓴다.
@@ -118,9 +118,11 @@ PC·카메라 스튜디오(2.2·2.3)와 시청 플레이어(2.4)에 더했다.
 
 | 파일 | 역할 |
 | --- | --- |
-| `frontend/playwright.media.config.ts` | 실미디어 전용 설정. `testDir` `./e2e-media`(일반 `e2e`와 다른 폴더라 기본 설정·CI가 수집하지 않음), `globalSetup`은 일반 E2E 것을 재사용, workers 1·재시도 0·timeout 300초, trace·스크린샷·영상 끔(자격증명·세션 주소·쿠키가 산출물에 남지 않게), 결과는 OS 임시 폴더 `yhs-e2e-media`, Chrome 가짜 카메라·마이크와 자동 재생 허용 |
+| `frontend/playwright.media.config.ts` | 실미디어 전용 설정. `testDir` `./e2e-media`(일반 `e2e`와 다른 폴더라 기본 설정·CI가 수집하지 않음), `globalSetup`은 일반 E2E 것을 재사용, workers 1·재시도 0·timeout 300초, trace·스크린샷·영상 끔(자격증명·세션 주소·쿠키가 산출물에 남지 않게), 결과는 OS 임시 폴더 `yhs-e2e-media`, Chrome 가짜 카메라·마이크와 자동 재생 허용. 프로젝트는 둘이다: `chromium`(번들, `streaming.spec.ts`), `chrome`(설치된 Chrome, `publishCodec.spec.ts`) |
 | `frontend/e2e-media/streaming.spec.ts` | 테스트 하나에 `test.step` M-1~M-4: 카메라 방식 송출 → 비로그인 시청 수신 → 시청자 수 0→1→2→1 → Control API로 이 방송 송출 세션만 끊은 뒤 대기·남은 시간·`다시 연결`·시청 자동 복구 → 종료 뒤 ENDED·시청자 수 숨김·새 WHEP 없음·경로 세션 0. 중간 실패·제한 시간 초과에도 `test.afterEach`에서 방송 종료 API와 컨텍스트 정리(제한 시간을 넘기면 본문의 `finally`는 실행되지 않는다). 시청 B는 페이지를 떠난 뒤 닫는다(강제 종료는 MediaMTX 세션이 약 30초 남음, [regression-log](regression-log.md)). 같은 방송에서 로그인 회원의 채팅·댓글도 LIVE·INTERRUPTED·LIVE 복귀·ENDED마다 확인한다([FE-D205](decisions.md#1-확정-결정)) |
-| `frontend/e2e-media/support/media.ts` | `RTCPeerConnection` 기록(`addInitScript`), `getStats` 수신 지표(영상 `framesDecoded`, 음성 `packetsReceived`·`totalAudioEnergy`)를 같은 연결 안에서만 비교, MediaMTX Control API(`E2E_MEDIAMTX_API_URL`·`E2E_MEDIAMTX_API_SECRET` 필수, 루프백 주소만), 응답에서 `id`·`state`·`path`만 남겨 실패 메시지에 주소가 나가지 않게 함, 대상 경로의 송출 세션이 정확히 하나일 때만 끊기 |
+| `frontend/e2e-media/publishCodec.spec.ts` | 송출 코덱([FE-D246](decisions.md#1-확정-결정)). C-1: H264 송출·시청과 재연결 뒤 새 연결의 H264, 안내 없음. C-2: 브라우저의 송출 지원 목록에서만 H264를 숨겨 다른 코덱의 송출·시청과 안내 전환. 실제 코덱은 앱의 안내와 별개로 `getStats`에서 읽는다 |
+| `frontend/e2e-media/support/media.ts` | `RTCPeerConnection` 기록(`addInitScript`), 송출 영상의 실제 코덱·인코딩 프레임, `getStats` 수신 지표(영상 `framesDecoded`, 음성 `packetsReceived`·`totalAudioEnergy`)를 같은 연결 안에서만 비교, MediaMTX Control API(`E2E_MEDIAMTX_API_URL`·`E2E_MEDIAMTX_API_SECRET` 필수, 루프백 주소만), 응답에서 `id`·`state`·`path`만 남겨 실패 메시지에 주소가 나가지 않게 함, 대상 경로의 송출 세션이 정확히 하나일 때만 끊기 |
+| `frontend/e2e-media/support/studio.ts` | 두 시나리오가 함께 쓰는 스튜디오 조작: 카메라·마이크 켜기, 방송 시작과 송출 경로 |
 | `frontend/e2e-media/support/interaction.ts` | 채팅·댓글 단계의 도우미. 채팅 소켓은 관찰만 한다(열린 수, 살아 있는 수, 받은 상태 알림). 앱의 연결·인증·메시지는 바꾸지 않는다 |
 | `frontend/e2e/support/broadcasts.ts` | READY 방송 생성 등 방송 준비 함수. `broadcast.spec.ts`에서 옮겨 두 spec이 함께 쓴다(동작 같음) |
 

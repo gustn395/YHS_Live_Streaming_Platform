@@ -21,6 +21,8 @@ export interface CameraStudioState extends MicrophoneState {
   /** 송출 중인데 화면 꺼짐을 막지 못한다. */
   wakeLockUnavailable: boolean;
   publish: PublishState;
+  /** 지금 연결이 실제로 보내는 영상 코덱(FE-D244). 연결이 없거나 아직 모르면 null이다. */
+  videoCodec: string | null;
 }
 
 export interface CameraStudioSession {
@@ -51,7 +53,7 @@ function statusOf(track: MediaStreamTrack | undefined): CameraStatus {
 
 /** 카메라 방송: 카메라·마이크·송출을 묶는다. 방송 상태는 다루지 않는다(FE-D117 (2)). */
 export function createCameraStudioSession({ client, broadcastId }: { client: ApiClient; broadcastId: number }): CameraStudioSession {
-  let state: CameraStudioState = { ...NOTHING, wakeLockUnavailable: false, publish: { kind: 'idle' } };
+  let state: CameraStudioState = { ...NOTHING, wakeLockUnavailable: false, publish: { kind: 'idle' }, videoCodec: null };
   const listeners = new Set<() => void>();
   let mixer: AudioMixer | null = null;
   /** 중단을 지켜보는 카메라. 직접 끄기 전에 비워 OS가 멈춘 것과 구분한다(FE-D122 (3)). */
@@ -84,6 +86,7 @@ export function createCameraStudioSession({ client, broadcastId }: { client: Api
       if (isPublishing(publish)) wakeLock.start();
       else wakeLock.stop();
     },
+    onVideoCodec: (videoCodec) => update({ videoCodec }),
   });
   const microphone = createMicrophone((track) => ensureMixer().setMicrophone(track), update);
 

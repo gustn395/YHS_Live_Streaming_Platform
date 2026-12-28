@@ -3,10 +3,11 @@ import type { ApiClient } from '../../shared/api/apiClient';
 import { BROADCAST_DETAIL_TEXT, type BroadcastDetail, STATUS_BADGE } from '../broadcast';
 import type { EndingState } from './broadcastEnding';
 import { createCameraStudioSession } from './cameraStudioSession';
+import { supportsH264 } from './mediaConnection';
 import styles from './PcStudio.module.css';
 import { isPublishing } from './publisher';
 import { MicrophoneControls, Preview, PublishControls } from './StudioParts';
-import { CAMERA_FAILURE_TEXT, CAMERA_TEXT, MICROPHONE_FAILURE_TEXT, publishText, STUDIO_TEXT } from './studioText';
+import { CAMERA_FAILURE_TEXT, CAMERA_TEXT, MICROPHONE_FAILURE_TEXT, publishText, recordingNotice, STUDIO_TEXT } from './studioText';
 
 interface CameraStudioProps {
   client: ApiClient;
@@ -25,7 +26,9 @@ export function CameraStudio({ client, broadcast, onActiveChange, autoRefresh, e
   const [studio] = useState(() => createCameraStudioSession({ client, broadcastId: id }));
   const state = useSyncExternalStore(studio.subscribe, studio.getState);
 
-  const { camera, cameraPending, cameraFailure, microphone, microphonePending, microphoneFailure, microphoneMuted, wakeLockUnavailable, publish } = state;
+  const { camera, cameraPending, cameraFailure, microphone, microphonePending, microphoneFailure, microphoneMuted, wakeLockUnavailable, publish, videoCodec } = state;
+  const [h264Supported] = useState(supportsH264);
+  const notice = recordingNotice(videoCodec, h264Supported);
   const publishing = isPublishing(publish);
   const capturing = camera !== null || microphone !== null;
   const active = publishing || capturing || cameraPending || microphonePending;
@@ -67,6 +70,7 @@ export function CameraStudio({ client, broadcast, onActiveChange, autoRefresh, e
             {!cameraPending && camera?.status === 'ended' && <p>{publishing ? CAMERA_TEXT.endedPublishing : CAMERA_TEXT.ended}</p>}
             {camera !== null && (microphone === null || microphoneMuted) && <p>{CAMERA_TEXT.noSound}</p>}
             {wakeLockUnavailable && <p>{CAMERA_TEXT.wakeLockUnavailable}</p>}
+            {notice !== null && <p>{notice}</p>}
           </div>
 
           <div className={styles.actions}>
