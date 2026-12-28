@@ -3,10 +3,11 @@ import type { ApiClient } from '../../shared/api/apiClient';
 import { BROADCAST_DETAIL_TEXT, type BroadcastDetail, STATUS_BADGE } from '../broadcast';
 import type { EndingState } from './broadcastEnding';
 import { createStudioSession, type StudioSessionState } from './studioSession';
+import { supportsH264 } from './mediaConnection';
 import styles from './PcStudio.module.css';
 import { isPublishing } from './publisher';
 import { MicrophoneControls, Preview, PublishControls } from './StudioParts';
-import { MICROPHONE_FAILURE_TEXT, publishText, SCREEN_FAILURE_TEXT, STUDIO_TEXT } from './studioText';
+import { MICROPHONE_FAILURE_TEXT, publishText, recordingNotice, SCREEN_FAILURE_TEXT, STUDIO_TEXT } from './studioText';
 
 interface PcStudioProps {
   client: ApiClient;
@@ -28,7 +29,9 @@ export function PcStudio({ client, broadcast, onActiveChange, autoRefresh, endin
   const [studio] = useState(() => createStudioSession({ client, broadcastId: id }));
   const state = useSyncExternalStore(studio.subscribe, studio.getState);
 
-  const { screen, selecting, screenFailure, microphone, microphonePending, microphoneFailure, publish } = state;
+  const { screen, selecting, screenFailure, microphone, microphonePending, microphoneFailure, publish, videoCodec } = state;
+  const [h264Supported] = useState(supportsH264);
+  const notice = recordingNotice(videoCodec, h264Supported);
   const publishing = isPublishing(publish);
   const capturing = screen !== null || microphone !== null;
   const active = publishing || capturing || selecting || microphonePending;
@@ -61,6 +64,7 @@ export function PcStudio({ client, broadcast, onActiveChange, autoRefresh, endin
             {microphoneFailure !== null && <p>{MICROPHONE_FAILURE_TEXT[microphoneFailure]}</p>}
             {screen?.ended === true && <p>{publishing ? STUDIO_TEXT.screenEndedPublishing : STUDIO_TEXT.screenEnded}</p>}
             {screen !== null && !hasSound(state) && <p>{STUDIO_TEXT.noSound}</p>}
+            {notice !== null && <p>{notice}</p>}
           </div>
           {screen !== null && !screen.ended && !screen.hasAudio && <p className={styles.note}>{STUDIO_TEXT.noScreenAudio}</p>}
 

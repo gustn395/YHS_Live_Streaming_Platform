@@ -13,7 +13,7 @@ import { CAMERA_TEXT, STUDIO_TEXT } from './studioText';
 // RF-F47(RF-D026 (3)): StrictMode는 useState 초기화 함수를 두 번 부르고 한쪽 결과를 버리며, effect를 정리했다가 다시 실행한다.
 // 버려진 스튜디오 세션은 외부 자원을 얻지 않고, 정리 뒤 다시 쓰는 세션은 정상 동작한 다음 화면을 떠날 때 자원을 모두 푼다.
 const created = vi.hoisted(() => ({ pc: 0, camera: 0 }));
-vi.mock('./mediaConnection', () => ({ startPublish: vi.fn() }));
+vi.mock('./mediaConnection', async (importOriginal) => ({ ...(await importOriginal<typeof import('./mediaConnection')>()), startPublish: vi.fn() }));
 vi.mock('./studioSession', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./studioSession')>();
   return {

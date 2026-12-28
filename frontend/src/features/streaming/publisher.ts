@@ -49,9 +49,11 @@ interface PublisherOptions {
   client: ApiClient;
   broadcastId: number;
   onChange: (state: PublishState) => void;
+  /** 지금 연결이 실제로 보내는 영상 코덱(FE-D244). 연결이 없거나 아직 모르면 null이다. */
+  onVideoCodec: (mimeType: string | null) => void;
 }
 
-export function createPublisher({ client, broadcastId, onChange }: PublisherOptions): Publisher {
+export function createPublisher({ client, broadcastId, onChange, onVideoCodec }: PublisherOptions): Publisher {
   let state: PublishState = { kind: 'idle' };
   let connection: PublishConnection | null = null;
   /** 지금 송출 시도. 중단하면 abort하고, 다른 시도의 늦은 응답·알림은 버린다. */
@@ -64,6 +66,12 @@ export function createPublisher({ client, broadcastId, onChange }: PublisherOpti
     onChange(next);
   };
 
+  /** 연결이 없으면 송출 코덱도 모름이다(FE-D244). 닫는 것은 부르는 쪽이 한다. */
+  const clearConnection = () => {
+    connection = null;
+    onVideoCodec(null);
+  };
+
   const open = async (stream: MediaStream, prepare: Prepare, isReconnect: boolean) => {
     // 끊긴 채 남은 연결(disconnected)은 재연결만 교체할 수 있다. 서버 INTERRUPTED·마감 확인은 부르는 쪽이 한다(FE-D130)
     if (isReconnect ? !canReplaceByReconnect(state) : isPublishing(state)) return;
@@ -74,7 +82,7 @@ export function createPublisher({ client, broadcastId, onChange }: PublisherOpti
     reconnecting = isReconnect;
     // 중단한 연결의 정리는 stop()이 이미 맡았다. 남은 것이 있으면 새 연결 전에 닫는다(POST 중이면 응답을 기다려 DELETE한다, FE-D112 (4)).
     void connection?.close();
-    connection = null;
+    clearConnection();
     change({ kind: 'preparing' });
     try {
       const { publishUrl, publishCredential } = await prepare(client, broadcastId, mine.signal);
@@ -90,8 +98,11 @@ export function createPublisher({ client, broadcastId, onChange }: PublisherOpti
             change(next);
             return;
           }
-          connection = null;
+          clearConnection();
           change({ kind: 'failed', error: new MediaError(next.failure) });
+        },
+        onVideoCodec: (mimeType) => {
+          if (!mine.signal.aborted) onVideoCodec(mimeType);
         },
       });
     } catch (error) {
@@ -107,7 +118,7 @@ export function createPublisher({ client, broadcastId, onChange }: PublisherOpti
       const mine = attempt;
       mine.abort();
       const closing = connection;
-      connection = null;
+      clearConnection();
       change({ kind: 'stopped', cleanup: null });
       void closing?.close().then((cleanup) => {
         if (attempt === mine) change({ kind: 'stopped', cleanup });
@@ -117,7 +128,7 @@ export function createPublisher({ client, broadcastId, onChange }: PublisherOpti
       if (!reconnecting || (state.kind !== 'preparing' && state.kind !== 'connecting')) return;
       attempt.abort();
       void connection?.close();
-      connection = null;
+      clearConnection();
       change({ kind: 'idle' });
     },
     async replaceVideoTrack(track) {

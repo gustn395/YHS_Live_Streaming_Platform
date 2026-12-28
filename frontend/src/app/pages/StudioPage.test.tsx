@@ -20,7 +20,10 @@ import { AppProviders } from '../AppProviders';
 import { appRoutes } from '../router';
 
 // FE-T093~FE-T096: 방송 스튜디오 화면(FE-D113~FE-D123). 실제 라우터·인증·공통 Client로 띄우고, WHIP 연결과 미디어 장치만 가짜다.
-vi.mock('../../features/streaming/mediaConnection', () => ({ startPublish: vi.fn() }));
+vi.mock('../../features/streaming/mediaConnection', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/streaming/mediaConnection')>()),
+  startPublish: vi.fn(),
+}));
 
 const PROBLEM = { 'Content-Type': 'application/problem+json' };
 const problem = (status: number, code: string) => HttpResponse.json({ status, code }, { status, headers: PROBLEM });
@@ -1198,5 +1201,98 @@ describe('방송 종료', () => {
     await user.click(button(T.confirmLeave));
     await waitFor(() => expect(router.state.location.pathname).toBe('/app/me'));
     expect(stopCalls).toBe(0);
+  });
+});
+
+// FE-T129: 녹화 불가 안내(FE-D245). 브라우저 지원 여부와 실제 송출 코덱의 조합마다 하나만 보이거나 보이지 않는다.
+describe.each(['화면 방송', '카메라 방송'] as const)('녹화 불가 안내: %s', (mode) => {
+  const BEFORE = '이 브라우저는 녹화에 필요한 영상 형식(H.264)을 지원하지 않아 여기서 송출하는 영상은 녹화할 수 없습니다. 실시간 방송은 할 수 있습니다.';
+  const AFTER = '지금 송출하는 영상은 녹화할 수 없는 형식입니다. 실시간 방송은 계속됩니다.';
+  const support = (...mimeTypes: string[]) => vi.stubGlobal('RTCRtpSender', { getCapabilities: () => ({ codecs: mimeTypes.map((mimeType) => ({ mimeType, clockRate: 90_000 })) }) });
+  const sending = (mimeType: string) => act(() => (publishMock.mock.calls.at(-1)?.[0] as PublishOptions).onVideoCodec(mimeType));
+  /** 경고 영역에 보이는 녹화 관련 문구 전부. 긍정적인 안내가 생겨도 여기서 드러난다. */
+  const notices = () => screen.queryAllByText(/녹화/).map((element) => {
+    expect(element.closest('[role="alert"]')).not.toBeNull();
+    return element.textContent;
+  });
+  let wake: ReturnType<typeof installFakeWakeLock>;
+  beforeEach(() => {
+    wake = installFakeWakeLock();
+  });
+  afterEach(() => wake.uninstall());
+
+  async function captured() {
+    if (mode === '화면 방송') return selected();
+    const app = await ready();
+    await app.user.click(screen.getByRole('radio', { name: T.modeCamera }));
+    media.mediaDevices.getUserMedia.mockResolvedValueOnce(cameraStream());
+    await app.user.click(button(C.open));
+    await screen.findByLabelText(C.preview);
+    return app;
+  }
+  async function connected() {
+    const app = await captured();
+    await app.user.click(button(T.start));
+    await waitFor(() => expect(publishMock).toHaveBeenCalled());
+    emit({ kind: 'connected' });
+    return app;
+  }
+
+  it('H264를 지원하지 않으면 시작 전에 알리고 송출은 막지 않는다', async () => {
+    support('video/VP8');
+    const { user } = await captured();
+    expect(notices()).toEqual([BEFORE]);
+    await user.click(button(T.start));
+    await waitFor(() => expect(publishMock).toHaveBeenCalled());
+  });
+
+  it('지원 여부를 모르면 알리지 않는다', async () => {
+    support();
+    await captured();
+    expect(notices()).toEqual([]);
+  });
+
+  it('미지원 브라우저는 실제 코덱을 확인할 때까지 시작 전 안내를 두고, 확인하면 연결 후 안내로 바꾼다', async () => {
+    support('video/VP8');
+    await connected();
+    expect(notices()).toEqual([BEFORE]);
+    sending('video/VP8');
+    expect(notices()).toEqual([AFTER]);
+  });
+
+  it('미지원으로 보였어도 실제로 H264를 보내면 안내를 모두 없앤다', async () => {
+    support('video/VP8');
+    await connected();
+    sending('video/H264');
+    expect(notices()).toEqual([]);
+  });
+
+  it('지원 브라우저는 실제 코덱이 H264가 아닐 때만 알린다', async () => {
+    support('video/VP8', 'video/H264');
+    await connected();
+    expect(notices()).toEqual([]);
+    sending('video/VP8');
+    expect(notices()).toEqual([AFTER]);
+  });
+
+  it('재연결을 시작하면 이전 안내를 없애고 새 연결의 코덱으로 다시 판단한다', async () => {
+    support('video/VP8', 'video/H264');
+    const { user } = await connected();
+    sending('video/VP8');
+    emit({ kind: 'disconnected' });
+    expect(notices()).toEqual([AFTER]);
+    respondDetail = () => HttpResponse.json(detail('INTERRUPTED'));
+    await poll();
+    let answer!: (response: Response) => void;
+    respondReconnect = () => new Promise((resolve) => (answer = resolve));
+    await user.click(await screen.findByRole('button', { name: T.reconnect }));
+    await waitFor(() => expect(reconnectCalls).toBe(1));
+    expect(notices()).toEqual([]);
+    answer(HttpResponse.json({ ...PREPARED, publishCredential: 'fresh' }, { status: 201 }));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
+    emit({ kind: 'connected' });
+    expect(notices()).toEqual([]);
+    sending('video/H264');
+    expect(notices()).toEqual([]);
   });
 });

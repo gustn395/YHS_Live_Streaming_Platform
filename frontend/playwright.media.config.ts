@@ -37,5 +37,9 @@ export default defineConfig({
       ],
     },
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', testIgnore: '**/publishCodec.spec.ts', use: { ...devices['Desktop Chrome'] } },
+    // 송출 코덱은 번들 Chromium이 아니라 설치된 Chrome으로 확인한다(FE-D246 (1))
+    { name: 'chrome', testMatch: '**/publishCodec.spec.ts', use: { ...devices['Desktop Chrome'], channel: 'chrome' } },
+  ],
 });

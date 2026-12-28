@@ -25,10 +25,14 @@ const replaceVideoTrack = vi.fn<(track: MediaStreamTrack) => Promise<void>>();
 /** index번째(기본 마지막) 연결의 상태 알림을 흉내 낸다. */
 const emit = (state: MediaConnectionState, index = -1) => (start.mock.calls.at(index)?.[0] as PublishOptions).onStateChange(state);
 
+/** index번째(기본 마지막) 연결이 실제 송출 코덱을 확인한 것을 흉내 낸다. */
+const emitCodec = (mimeType: string, index = -1) => (start.mock.calls.at(index)?.[0] as PublishOptions).onVideoCodec(mimeType);
+
 function setup() {
   const states: PublishState[] = [];
-  const publisher = createPublisher({ client, broadcastId: 5, onChange: (s) => states.push(s) });
-  return { publisher, states, kinds: () => states.map((s) => s.kind), last: () => states.at(-1) };
+  const codecs: (string | null)[] = [];
+  const publisher = createPublisher({ client, broadcastId: 5, onChange: (s) => states.push(s), onVideoCodec: (c) => codecs.push(c) });
+  return { publisher, states, codec: () => codecs.at(-1) ?? null, kinds: () => states.map((s) => s.kind), last: () => states.at(-1) };
 }
 
 beforeEach(() => {
@@ -254,5 +258,51 @@ describe('재연결 취소', () => {
     publisher.cancelReconnect();
     expect(close).toHaveBeenCalledTimes(1);
     expect(last()?.kind).toBe('connecting');
+  });
+});
+
+describe('현재 연결의 송출 코덱(FE-D244)', () => {
+  async function sendingVp8() {
+    const app = setup();
+    await app.publisher.start(STREAM);
+    emit({ kind: 'connected' });
+    emitCodec('video/VP8');
+    expect(app.codec()).toBe('video/VP8');
+    return app;
+  }
+
+  it('재연결을 시작하면 바로 모름으로 되돌리고 새 연결이 확인할 때까지 유지한다', async () => {
+    const { publisher, codec } = await sendingVp8();
+    emit({ kind: 'disconnected' });
+    expect(codec()).toBe('video/VP8');
+    const reconnecting = publisher.reconnect(STREAM);
+    expect(codec()).toBeNull();
+    await reconnecting;
+    emit({ kind: 'connected' });
+    expect(codec()).toBeNull();
+    emitCodec('video/H264');
+    expect(codec()).toBe('video/H264');
+  });
+
+  it('재연결 뒤 이전 연결이 늦게 알린 코덱은 버린다', async () => {
+    const { publisher, codec } = await sendingVp8();
+    emit({ kind: 'disconnected' });
+    await publisher.reconnect(STREAM);
+    emitCodec('video/VP8', 0);
+    expect(codec()).toBeNull();
+  });
+
+  it('중단하면 모름으로 되돌리고 늦게 알린 코덱은 버린다', async () => {
+    const { publisher, codec } = await sendingVp8();
+    publisher.stop();
+    expect(codec()).toBeNull();
+    emitCodec('video/VP8');
+    expect(codec()).toBeNull();
+  });
+
+  it('연결이 실패하면 모름으로 되돌린다', async () => {
+    const { codec } = await sendingVp8();
+    emit({ kind: 'failed', failure: { kind: 'connection-failed' } });
+    expect(codec()).toBeNull();
   });
 });
