@@ -74,6 +74,7 @@ cp infrastructure/docker/streaming/.env.example infrastructure/docker/streaming/
 docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml up -d
 # Backend를 같은 비밀·BACKEND_PORT로 시작한다(backend/README.md 4장). 그다음:
 bash infrastructure/docker/streaming/smoke.sh                                       # 자동 확인(2.2)
+# 녹화가 없던 버전에서 올리거나 그 버전으로 되돌릴 때는 이 순서 대신 docs/recording/PROGRESS.md 3장을 따른다(RC-D039).
 docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml logs -f mediamtx
 curl -s -u "yhs-backend:$STREAMING_MEDIAMTX_API_SECRET" http://127.0.0.1:9997/v3/paths/list   # 송출 중인 경로(비밀은 셸 변수로, 기록에 남기지 않음)
 docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml down  # 종료(Caddy 볼륨은 남아 루트 인증서 유지)
@@ -107,6 +108,9 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
 `SMOKE_PUBLISH_CREDENTIAL`(송출 준비 응답의 `publishCredential`)·`SMOKE_PUBLISH_PATH_ID`(그 방송의 경로 hex32)를 환경변수로 넘긴다. 없으면 7절 송출·종료가 SKIP이다.
 호스트 HTTPS 포트를 바꿔 띄웠으면 `SMOKE_HTTPS_PORT`로 맞춘다. 비밀·자격증명·`Authorization`·인증 주소·Compose config 전체·ffmpeg 원본 로그는 출력하지 않는다. 송출 컨테이너의 ffmpeg 출력은 컨테이너 안에서 자격증명·Bearer 값을 가린 뒤 docker logs로 나간다(Location은 종료 확인에 쓰므로 남긴다).
 
+모드는 셋이다. 인자가 없으면 아래 전체를 본다. `--preflight`는 MediaMTX를 바꾸기 전에 Backend만(3b~3d) 본다. `--closed`는 Caddy를 멈춘 채 1~4절(Caddy가 필요한 항목 제외)과 Compose 네트워크 안의 테스트 송출을 보고,
+Caddy가 켜져 있거나 송출 자격증명이 없으면 실패한다. 각 모드가 보장하는 범위와 쓰는 순서는 [recording PROGRESS 3장](../recording/PROGRESS.md#3-배포-전-확인)이 원본이다.
+
 1. 컨테이너·이미지 태그·로그 버전, MediaMTX 컨테이너의 `sh`·`wget`
 2. MediaMTX 설정(Control API 비밀로 조회): `authMethod=http`, `authHTTPExclude` 없음, 인증 주소 형식과 비밀 가림, WebRTC만 켬, ICE, 허용 경로,
    `overridePublisher=false`, Hook 두 개 설정, 컨테이너의 `publish-signal.sh` 문법, 녹화 설정·녹화 Hook 두 개·`record-signal.sh` 문법·녹화 폴더 쓰기·UTC
@@ -115,13 +119,13 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
    3b. Spring 인증 엔드포인트 직접: 인증 요청 비밀 없음·틀림·Control API 비밀 사용 401, 올바른 비밀 + 지원하지 않는 action 403, 방송이 아닌 경로 read 403,
    같은 경로 GET 401(전용 체인은 POST만)
    3c. Spring 송출 신호 엔드포인트 직접: 비밀 없음·틀림 401, 올바른 비밀 + 잘못된 연결 식별자 400, 모르는 연결 식별자 204
-   3d. Spring 녹화 Hook 엔드포인트 직접: 비밀 없음 401, Streaming과 녹화 비밀을 서로 바꿔 쓰면 양쪽 모두 401, 모르는 이벤트 400, 방송이 아닌 경로 404
+   3d. Spring 녹화 Hook 엔드포인트 직접: 비밀 없음·틀림 401, Streaming과 녹화 비밀을 서로 바꿔 쓰면 양쪽 모두 401, 모르는 이벤트 400, 방송이 아닌 경로 404
 4. 포트: 8189/udp, 9997은 127.0.0.1, 8889 미공개
 5. HTTPS: 내부 CA 체인 검증(IP SAN), 테스트 페이지, `/ca/root.crt`, `/ca/root.key` 404
 6. Caddy 경로: 응답의 `Server: mediamtx` 헤더로 MediaMTX까지 갔는지 구분한다. WHIP/WHEP OPTIONS·POST, Location 세션 PATCH·DELETE는 전달(자격증명 없는
    OPTIONS·방송이 아닌 경로 WHEP는 MediaMTX가 401), 형식이 다른 이름·대문자·하위 경로·`/internal/**`(인증 엔드포인트, 대소문자 변형 포함)은 Caddy 404
 7. WHIP 송출 인증: 자격증명 없는·틀린 WHIP 401 → (자격증명을 넘겼을 때) MediaMTX 이미지의 ffmpeg(8.1.3, WHIP muxer `-authorization`)로 테스트 영상·음성을
-   Caddy 경유로 송출해 경로 ready 확인 → Control API 세션 id로 DELETE하면 404, WHIP 응답 Location으로 DELETE하면 200이고 경로가 내려가는지 확인.
+   Caddy 경유로 송출해 경로 ready 확인 → Control API 세션 id로 DELETE하면 404, WHIP 응답 Location으로 DELETE하면 200이고 경로가 내려가는지 확인 → 녹화 완료 Hook을 Backend가 받았는지 확인(두 녹화 폴더 일치).
    두 번째 송출 거부(ST-D008)는 같은 경로에 유효 자격증명을 둘 만들 수 없어 2절의 `overridePublisher=false`로만 확인한다
 
 ffmpeg 테스트 송출은 같은 PC의 컨테이너에서 하므로 ICE 후보가 `127.0.0.1`·`prflx`로 잡힌다. LAN의 다른 기기 경로를 대신하지 않는다.
