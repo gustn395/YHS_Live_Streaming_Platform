@@ -311,7 +311,7 @@ export interface paths {
         };
         /**
          * 채팅 기록 조회
-         * @description 누구나 조회할 수 있다. 방송의 메시지를 messageId 내림차순(최신 먼저)으로 돌려주고, 응답의 nextCursor를 다음 요청의 before로 넘기면 더 오래된 페이지를 받는다. 논리 삭제된 메시지와 보관기간(기본 30일)이 지난 메시지는 나오지 않는다. LIVE·INTERRUPTED·ENDED 방송은 기록을, READY 방송은 빈 목록을 준다. 같은 커서는 조회 대상 데이터가 같을 때 같은 결과를 준다. 페이지 사이에 새 메시지가 저장돼도 더 오래된 방향 조회에는 중복·누락이 없지만, 기존 메시지가 삭제·만료되면 결과가 달라질 수 있다. after를 주면 그 messageId보다 큰 메시지를 오름차순으로 돌려주고, 이때 nextCursor는 다음 요청의 after로 넘긴다(재연결 뒤 누락 복구). 여러 페이지는 한 시점의 스냅샷이 아니며 messageId는 방송 안에서 연속하지 않는다.
+         * @description 누구나 조회할 수 있다. 방송의 메시지를 messageId 내림차순(최신 먼저)으로 돌려주고, 응답의 nextCursor를 다음 요청의 before로 넘기면 더 오래된 페이지를 받는다. 논리 삭제된 메시지와 보관기간(기본 30일)이 지난 메시지는 나오지 않는다. LIVE·INTERRUPTED·ENDED 방송은 기록을, READY 방송은 빈 목록을 준다. 같은 커서는 조회 대상 데이터가 같을 때 같은 결과를 준다. 페이지 사이에 새 메시지가 저장돼도 더 오래된 방향 조회에는 중복·누락이 없지만, 기존 메시지가 삭제·만료되면 결과가 달라질 수 있다. after를 주면 그 messageId보다 큰 메시지를 오름차순으로 돌려주고, 이때 nextCursor는 다음 요청의 after로 넘긴다(재연결 뒤 누락 복구). 여러 페이지는 한 시점의 스냅샷이 아니며 messageId는 방송 안에서 연속하지 않는다. from을 주면 createdAt이 그 시각 이후(같은 시각 포함)인 메시지 중 messageId가 가장 작은 것부터 오름차순으로 돌려주고, 이때도 nextCursor는 다음 요청의 after로 넘긴다(다시보기의 채팅). 시작 위치는 서버가 그것을 찾는 시점의 메시지로 정한다. from은 시작 위치만 정하고 정렬은 messageId다. 서버 시각이 뒤로 조정된 적이 있으면 from보다 이른 메시지가 섞이거나 createdAt이 커지는 순서가 아닐 수 있다. 끝 시각은 받지 않는다.
          */
         get: operations["getHistory"];
         put?: never;
@@ -2875,6 +2875,11 @@ export interface operations {
                  */
                 after?: number;
                 /**
+                 * @description createdAt이 이 시각 이후(같은 시각 포함)인 메시지부터(선택). Z로 끝나는 UTC 시각이고 초는 필수, 소수 초는 9자리까지다. 마이크로초 아래는 버린다. before·after와 함께 쓸 수 없다. 이후 메시지가 없으면 빈 목록
+                 * @example 2026-12-27T08:10:00Z
+                 */
+                from?: string;
+                /**
                  * @description 페이지 크기(1~100, 기본 30)
                  * @example 30
                  */
@@ -2901,7 +2906,7 @@ export interface operations {
                     "*/*": components["schemas"]["ChatHistoryResponse"];
                 };
             };
-            /** @description size·before·after가 범위 밖·빈 값·숫자가 아님, 또는 before와 after를 함께 씀. code=COMMON_INVALID_INPUT */
+            /** @description size·before·after가 범위 밖·빈 값·숫자가 아님, from이 빈 값·다른 형식·없는 날짜나 시각임, 또는 before·after·from 중 둘 이상을 함께 씀. code=COMMON_INVALID_INPUT */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2921,6 +2926,15 @@ export interface operations {
             };
             /** @description 메시지 작성자 회원을 찾을 수 없음(데이터 손상, CH-D014). code=COMMON_INTERNAL_ERROR */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description from 조회의 동시 실행 한도 초과. from을 준 요청에만 나온다. 기다리지 않고 거부하며 잠시 뒤 다시 조회할 수 있다. 곧바로 되풀이하지 않는다. code=CHAT_HISTORY_BUSY */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

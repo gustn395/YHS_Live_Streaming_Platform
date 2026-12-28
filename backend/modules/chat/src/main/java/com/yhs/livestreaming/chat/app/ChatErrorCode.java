@@ -14,7 +14,9 @@ public enum ChatErrorCode implements ErrorCode {
     /** 같은 clientMessageId에 다른 방송·본문(CH-D007·CH-D022 (3)). STOMP 개인 오류로만 쓴다. */
     MESSAGE_ID_CONFLICT(HttpStatus.CONFLICT, "CHAT_MESSAGE_ID_CONFLICT", "이미 다른 내용으로 보낸 메시지 ID입니다."),
     /** 저장 잠금 대기 한도 초과(CH-D021) 또는 서버 과부하(CH-D063), 다시 보내도 된다. STOMP 개인 오류로만 쓴다. */
-    SEND_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "CHAT_SEND_BUSY", "잠시 뒤 다시 보내 주세요.");
+    SEND_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "CHAT_SEND_BUSY", "잠시 뒤 다시 보내 주세요."),
+    /** 시각 기준 기록 조회의 동시 실행 한도 초과(CH-D083). 기다리지 않고 거부하며 조회는 시작하지 않았다. */
+    HISTORY_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "CHAT_HISTORY_BUSY", "잠시 뒤 다시 시도해 주세요.");
 
     private final HttpStatus status;
     private final String code;

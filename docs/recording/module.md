@@ -20,7 +20,7 @@
 | broadcast | `BroadcastQueryApi.findStatusByStreamPathId`로 파일 경로를 방송에 연결([BC-D073](../broadcast/decisions.md#1-확정-결정), [BC-D079](../broadcast/decisions.md#1-확정-결정)) | 계약 있음 |
 | broadcast | `BroadcastInfoQueryApi`로 제목·시작·종료 시각의 단건·일괄 조회와 시작한 방송 조회([BC-D080](../broadcast/decisions.md#1-확정-결정)~[BC-D082](../broadcast/decisions.md#1-확정-결정)). 복구 대상 판정과 회차 관리는 Recording이 한다 | 계약 구현(RC-BE-02, PR #278). Recording의 사용은 구현 전 |
 | streaming | Java 계약은 쓰지 않는다. MediaMTX 설정과 녹화 Hook은 기존 송출 설정과 맞추고([RC-D015](decisions.md#1-확정-결정)), 경로별 녹화 중지가 송출·시청·인증·신호 Hook 설정에 영향을 주지 않게 한다([RC-D025](decisions.md#1-확정-결정) (6)) | RC-BE-03에서 추가 |
-| chat | 직접 쓰지 않는다. React가 시각 기준 채팅 조회와 타임라인을 조합한다([CH-D079](../chat/decisions.md#1-확정-결정)) | 조회 기능 없음. RC-BE-09가 추가 |
+| chat | 직접 쓰지 않는다. React가 시각 기준 채팅 조회와 타임라인을 조합한다([CH-D079](../chat/decisions.md#1-확정-결정)) | 시각 기준 조회 `from` 있음(RC-BE-09, [CH-D080](../chat/decisions.md#1-확정-결정)). 화면 조합은 없음(RC-FE-04) |
 
 ### 1.3 처리 흐름
 

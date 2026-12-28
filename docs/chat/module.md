@@ -50,7 +50,7 @@
 
 | Method | 경로 | 원안 권한 | 계약·결정 시점 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/broadcasts/{id}/chats` | 공개 | 확정(CH-BE-02): 상태별 응답 [CH-D011](decisions.md#1-확정-결정), `before`·`size` 커서와 응답 형식 [CH-D012](decisions.md#1-확정-결정), 만료 제외 [CH-D013](decisions.md#1-확정-결정), 닉네임 [CH-D014](decisions.md#1-확정-결정). 이후 방향 조회 `after`는 [CH-D040](decisions.md#1-확정-결정)(CH-BE-08) |
+| GET | `/api/v1/broadcasts/{id}/chats` | 공개 | 확정(CH-BE-02): 상태별 응답 [CH-D011](decisions.md#1-확정-결정), `before`·`size` 커서와 응답 형식 [CH-D012](decisions.md#1-확정-결정), 만료 제외 [CH-D013](decisions.md#1-확정-결정), 닉네임 [CH-D014](decisions.md#1-확정-결정). 이후 방향 조회 `after`는 [CH-D040](decisions.md#1-확정-결정)(CH-BE-08). 시각 기준 조회 `from`은 [CH-D080](decisions.md#1-확정-결정)·입력 규칙 [CH-D081](decisions.md#1-확정-결정)·SQL과 인덱스 [CH-D082](decisions.md#1-확정-결정)·동시 실행 제한 503 `CHAT_HISTORY_BUSY` [CH-D083](decisions.md#1-확정-결정)(RC-BE-09) |
 | DELETE | `/api/v1/broadcasts/{id}/chats/{messageId}` | 작성자·방송 소유자, Access 쿠키 + CSRF | 확정(CH-BE-07): 성공 204(본문 없음). 반복·동시 삭제 [CH-D034](decisions.md#1-확정-결정), 판정 순서·404·403 [CH-D035](decisions.md#1-확정-결정), 유형 범위 [CH-D036](decisions.md#1-확정-결정), 삭제 알림 [CH-D037](decisions.md#1-확정-결정)·[CH-D038](decisions.md#1-확정-결정), 삭제자 미기록 [CH-D039](decisions.md#1-확정-결정) |
 | GET | `/api/v1/broadcasts/{id}/chats/connections` | 공개 | 확정(CH-BE-09, 원안에 없는 추가 경로): 집계 단위 [CH-D044](decisions.md#1-확정-결정), 응답·상태별 값·방송 삭제 [CH-D047](decisions.md#1-확정-결정), 집계 불가 [CH-D048](decisions.md#1-확정-결정) |
 
@@ -92,7 +92,7 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 
 ## 2. As-Is
 
-2026-12-25 CH-W13(CH-BE-12, Issue #257) 코드 기준. 후원 확정 이벤트 소비(DONATION 메시지), 기록 조회 REST(이전·이후 방향), 채팅 Topic 구독 등록 확인, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
+2026-12-27 RC-W10(RC-BE-09, Issue #279) 코드 기준. 후원 확정 이벤트 소비(DONATION 메시지), 기록 조회 REST(이전·이후 방향, 시각 기준), 채팅 Topic 구독 등록 확인, WebSocket/STOMP 연결·인증·인가, 메시지 전송(저장·Topic 전파·개인
 오류), 회원 단위 전송 제한(Redis), 방송 이벤트 소비와 상태·삭제 알림, 메시지 논리 삭제와 삭제 알림, 채팅 접속자 수 집계·조회(Redis), 만료 메시지 물리 삭제, 연결당 구독·IP별 연결 제한, outbound 과부하 보호가 있다.
 
 - 빌드: [modules/chat/build.gradle.kts](../../backend/modules/chat/build.gradle.kts) — `:modules:global`(JPA 공통 설정), `:modules:broadcast`·`:modules:member`·`:modules:donation`(공개 계약만), springdoc,
@@ -102,8 +102,8 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
   CH-BE-04), `MessageType`(TEXT·DONATION), `RetryMatch`(SAME·CONFLICT), `ChatMessage` Entity(`text(...)`·`donation(...)` 생성, `matchRetry`([CH-D007](decisions.md#1-확정-결정)),
   `visibleContent()`는 논리 삭제이거나 본문 없는 후원이면 빈 값, `canBeDeletedBy`는 유형별 삭제 권한 판정). 생성 시각은 호출자가 `Instant`로 넘기고 마이크로초로 자른다(Entity는
   Clock에 의존하지 않는다). `BaseTimeEntity`를 쓰지 않아 `updated_at`이 없다.
-- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findByDonationId`·`findById`·`markDeleted`·`findHistory`·`findHistoryAfter`·`deleteExpired`). 모듈 안에서만 쓰며 공개 API가 아니다.
-  `ChatHistoryService`(기록 조회, 아래 "기록 조회"), `ChatHistoryPage`·`ChatHistoryItem`(생성은 `ChatHistoryItem.of(메시지, 닉네임)` 하나로 기록 조회·전파가 같은 필드를 쓴다), `ChatErrorCode`(BROADCAST_NOT_FOUND·MESSAGE_NOT_FOUND·
+- app: `ChatMessageRepository` 포트(`lockBroadcast`·`append`·`findBySenderAndClientMessageId`·`findByDonationId`·`findById`·`markDeleted`·`findHistory`·`findHistoryAfter`·`findFirstVisibleIdFrom`·`deleteExpired`). 모듈 안에서만 쓰며 공개 API가 아니다.
+  `ChatHistoryService`(기록 조회, 아래 "기록 조회"), `ChatHistoryPage`·`ChatHistoryItem`(생성은 `ChatHistoryItem.of(메시지, 닉네임)` 하나로 기록 조회·전파가 같은 필드를 쓴다), `ChatErrorCode`(BROADCAST_NOT_FOUND·MESSAGE_NOT_FOUND·HISTORY_BUSY·
   BROADCAST_NOT_LIVE·MESSAGE_ID_CONFLICT·SEND_BUSY, 뒤의 셋은 STOMP 개인 오류 code로만 쓴다),
   후원 메시지(아래 "후원 메시지": `ChatDonationService`·`InvalidDonationEventException`), 커밋 뒤 전파 `ChatMessagePropagator`(전송과 후원이 함께 쓴다),
   메시지 전송(아래 "메시지 전송": `ChatSendService`·`ChatSendCommand`·`ChatSendResult`·`ChatSendRejectedException`, 발행 포트
@@ -115,12 +115,12 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
   (`GET /api/v1/broadcasts/{id:\d+}/chats`·`GET /api/v1/broadcasts/{id:\d+}/chats/connections`와 WebSocket 핸드셰이크 `GET /ws/chat`만 공개), `ChatBroadcastEventListener`(방송 이벤트 소비), `ChatRetentionCleanupRunner`(만료 삭제 예약), `ChatOpenApiConfig`(삭제 Spec의 보안 요구사항을 "쿠키 그리고 CSRF"로 합침).
 - in/websocket: 아래 "WebSocket 연결·인증·인가"와 "메시지 전송"(`ChatSendController`·`ChatSendRequest`·`ChatPersonalErrorSender`).
 - out: `ChatMessageRepositoryAdapter`·`ChatMessageJpaRepository`·`ChatMessageLockKey`, Topic 발행 `StompChatMessagePublisher`·`StompChatBroadcastNoticePublisher`·`StompChatDeletionPublisher`(봉투 `ChatTopicEvent`), 전송 제한 `RedisChatSendRateLimiter`(Lua `resources/redis/chat/send_rate_limit.lua`), outbound 대기 작업 수 `OutboundChannelBacklog`. 설계 세부는 아래 "저장 잠금". 기록 조회 쿼리는
-  방향별 JPQL 메서드 3개(`findLatestVisible`·`findVisibleBefore`, 오름차순 `findVisibleAfter`)이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
-- 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatRetentionPropertiesTest`·
-  `ChatSendServiceTest`·`ChatDonationServiceTest`·`ChatDeleteServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`·`ChatOutboundPropertiesTest`·`ChatSendOverloadPolicyTest`·`ChatPresencePropertiesTest`·`ChatPresenceTrackerTest`·`ChatPresenceSynchronizerTest`·`ChatPresenceServiceTest`·`ChatRetentionCleanupPropertiesTest`·`ChatRetentionCleanupServiceTest`), in 단위(`ChatRetentionCleanupRunnerTest`·`ChatBroadcastEventListenerTest`·`ChatPresenceBroadcastListenerTest`·`ChatPresenceRefreshSchedulerTest`), out 단위(`RedisChatSendRateLimiterTest`·`OutboundChannelBacklogTest`), Redis(`RedisChatSendRateLimitScriptTest`·`RedisChatPresenceStoreTest`),
-  PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`·
+  방향별 JPQL 메서드 3개(`findLatestVisible`·`findVisibleBefore`, 오름차순 `findVisibleAfter`)와 시각 기준 시작 ID를 찾는 `findVisibleIdsFrom`이고 `deleted_at IS NULL AND created_at > cutoff`를 조건에 넣은 뒤 `Limit`을 적용한다.
+- 테스트: 도메인 단위(`MessageContentTest`·`ChatMessageTest`·`ChatMessageLockKeyTest`), app 단위(`ChatHistoryServiceTest`·`ChatHistoryPropertiesTest`·`ChatRetentionPropertiesTest`·
+  `ChatSendServiceTest`·`ChatDonationServiceTest`·`ChatDeleteServiceTest`·`ChatMessagePropertiesTest`·`ChatRateLimitPropertiesTest`·`ChatOutboundPropertiesTest`·`ChatSendOverloadPolicyTest`·`ChatPresencePropertiesTest`·`ChatPresenceTrackerTest`·`ChatPresenceSynchronizerTest`·`ChatPresenceServiceTest`·`ChatRetentionCleanupPropertiesTest`·`ChatRetentionCleanupServiceTest`), in 단위(`UtcInstantEditorTest`·`ChatRetentionCleanupRunnerTest`·`ChatBroadcastEventListenerTest`·`ChatPresenceBroadcastListenerTest`·`ChatPresenceRefreshSchedulerTest`), out 단위(`RedisChatSendRateLimiterTest`·`OutboundChannelBacklogTest`), Redis(`RedisChatSendRateLimitScriptTest`·`RedisChatPresenceStoreTest`),
+  PostgreSQL(`ChatMessageSchemaConstraintTest`·`ChatMessageRepositoryAdapterTest`·`ChatMessageAppendLockIntegrationTest`·`ChatMessageHistoryQueryTest`·`ChatHistoryFromConcurrencyTest`·`ChatReplayStartIndexTest`·`ChatReplayStartMigrationTimeoutTest`·
   `ChatMessageSendFailureIntegrationTest`·`ChatMessageConcurrentConflictIntegrationTest`·`ChatRetentionCleanupPersistenceTest`·`ChatMessageExpiryPlanTest`·`ChatDonationPersistenceTest`),
-  app 통합(`chat.ChatRetentionCleanupIntegrationTest`·`chat.ChatRetentionCleanupIsolationIntegrationTest`·`chat.ChatHistoryApiIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
+  app 통합(`chat.ChatRetentionCleanupIntegrationTest`·`chat.ChatRetentionCleanupIsolationIntegrationTest`·`chat.ChatHistoryApiIntegrationTest`·`chat.ChatHistoryFromLimitIntegrationTest`·`chat.ChatOpenApiIntegrationTest`). WebSocket은 in 단위(`ChatWebSocketPropertiesTest`·
   `ChatOriginHandshakeInterceptorTest`·`ChatMessageAuthorizationManagerTest`·`ChatSendAuthenticationCheckTest`·`ChatStompErrorHandlerTest`·`ChatSubscriptionReceiptInterceptorTest`·`ChatPresenceInterceptorTest`·`ChatPresenceSessionListenerTest`·`ChatConnectionLimiterTest`·`ChatConnectionLimitInterceptorTest`·`ChatConnectionSlotHandlerTest`·`ChatLimitWarningsTest`), 실제 Tomcat(`ChatConnectionSlotServerTest`),
   app 단위(`ChatSubscriptionServiceTest`), 실제 포트 app 통합(`chat.ChatOutboundOverloadIntegrationTest`·`chat.ChatWebSocketIntegrationTest`·`chat.ChatWebSocketSessionStoreFailureIntegrationTest`·
   `chat.ChatDonationIntegrationTest`·`chat.ChatMessageSendIntegrationTest`·`chat.ChatSendStateRaceIntegrationTest`·`chat.ChatSendRateLimitIntegrationTest`·`chat.ChatBroadcastEventIntegrationTest`·`chat.ChatMessageDeleteIntegrationTest`·`chat.ChatReconnectRecoveryIntegrationTest`·`chat.ChatPresenceIntegrationTest`·`chat.ChatPresenceOutageIntegrationTest`·`chat.ChatConnectionLimitIntegrationTest`·`chat.ChatConnectionLimitUntrustedProxyIntegrationTest`, 준비 도구 `chat.ChatSendFixtures`, 클라이언트는 `testsupport.RawStompClient`). 실행 결과는 [regression-log.md](regression-log.md).
@@ -298,7 +298,7 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 
 **기록 조회([CH-D011](decisions.md#1-확정-결정)~[CH-D014](decisions.md#1-확정-결정), CH-BE-02 ④ 설계 세부)**
 
-- 판정 순서: 파라미터 검증(size 1~100·before 1 이상·after 0 이상·둘을 함께 쓰지 않음, 위반 400) → `findStatus`(없음·삭제 404, READY는 메시지·시각을 읽지 않고 빈 목록) →
+- 판정 순서: 파라미터 검증(size 1~100·before 1 이상·after 0 이상·둘을 함께 쓰지 않음, 위반 400) → 시각 기준 조회만 동시 실행 허가(없으면 503, [CH-D083](decisions.md#1-확정-결정)) → `findStatus`(없음·삭제 404, READY는 메시지·시각을 읽지 않고 빈 목록) →
   만료 기준 시각 계산 → size+1건 조회 → 반환할 메시지의 senderId 중복 제거 뒤 닉네임 일괄 조회. 잘못된 입력이면 방송을 조회하지 않는다.
 - 형식 오류(`before=abc`, 경로·쿼리의 long 범위 초과 등 `MethodArgumentTypeMismatchException`)는 `ApiV1ChatController`의 지역 처리기가
   400 `COMMON_INVALID_INPUT`으로 바꾼다. 본문은 공통 형식(ProblemDetail + code, [G-D003](../policy.md#3-공통-결정-이력))이고 broadcast
@@ -312,8 +312,13 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 - 만료 기준 시각 = `clock.instant() − 보관기간`을 **뺀 뒤** 마이크로초로 자른 값이고, 요청마다 한 번 계산한다. `created_at`이 이보다 큰
   것만 반환한다. 계산은 `ChatRetentionProperties.expiryCutoff`에 있고 메시지 삭제도 쓴다. 만료 삭제도 같은 계산·같은 설정을 쓴다.
 - 이후 방향([CH-D040](decisions.md#1-확정-결정)): `ChatHistoryService.findHistoryAfter`가 정렬·커서 방향만 다르고 나머지 처리(상태 판정·만료·size+1·닉네임)를
-  `findHistory`와 같이 쓴다. 스키마·인덱스 변경은 없다(`(broadcast_id, id)`를 쓴다).
-- 쿼리 모양([CH-D069](decisions.md#1-확정-결정)): 세 조회 모두 `(broadcast_id, id)`로 정렬한다. 방송 조건은 최신·`before`가 `between`, `after`가 행 비교다. 결과는 등호와 같다.
+  `findHistory`와 같이 쓴다. 키가 `(broadcast_id, id)`인 인덱스로 읽는다(둘 중 무엇을 쓸지는 플래너가 정한다. 측정에서는 `ix_chat_messages_replay_start`였다).
+- 시각 기준([CH-D080](decisions.md#1-확정-결정)~[CH-D082](decisions.md#1-확정-결정)): `ChatHistoryService.findHistoryFrom`이 SQL 둘을 쓴다. `findFirstVisibleIdFrom`으로 시작 ID를 찾고(없으면 둘째 SQL 없이 빈 목록),
+  `시작 ID − 1`을 `after`로 넘겨 `findHistoryAfter`와 같은 조회를 한다. 시작 위치는 첫 SQL 시점 기준이며 다시 찾지 않는다. 두 SQL은 요청 시작 때(허가를 얻기 전) 계산한 같은 만료 기준을 쓰고 잠금·격리 수준은 바꾸지 않는다.
+  `from`은 `@InitBinder("from")`의 `UtcInstantEditor`가 읽는다. 전역 `Instant` 변환은 그대로다. `before`·`after`와 함께 쓰면 방송을 조회하기 전에 400이다. 마이크로초 아래는 서비스가 버린다.
+- 시각 기준 조회의 동시 실행 제한([CH-D083](decisions.md#1-확정-결정)): `findHistoryFrom`만 `Semaphore`(`ChatHistoryProperties`, `chat.history.from-max-concurrent`)의 허가를 얻은 뒤 `TransactionTemplate`(읽기 전용)으로
+  트랜잭션을 열고, 끝난 뒤 허가를 돌려준다. `@Transactional`은 쓰지 않는다(이유는 메서드 Javadoc). 호출자는 컨트롤러뿐이고 트랜잭션 밖에서 부른다.
+- 쿼리 모양([CH-D069](decisions.md#1-확정-결정)): 네 조회 모두 `(broadcast_id, id)`로 정렬한다. 방송 조건은 최신·`before`·시각 기준 시작 위치가 `between`, `after`가 행 비교다. 결과는 등호와 같다.
   실행 계획 때문에 이렇게 쓰므로 등호나 `between`으로 "정리"하지 않는다(이유는 CH-D069, 회귀 `ChatMessageHistoryCostTest`).
 - 작성자를 찾지 못하면 `IllegalStateException`(broadcastId·senderId·messageId)을 던지고 전역 처리가 500 `COMMON_INTERNAL_ERROR`와 ERROR 로그를 낸다.
 
@@ -457,7 +462,7 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 
 ### 5.1 확정 스키마
 
-원본은 [V20261213_1__chat_create_chat_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261213_1__chat_create_chat_messages.sql)과 [V20261227_2__chat_add_donation_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261227_2__chat_add_donation_messages.sql)이다.
+원본은 [V20261213_1__chat_create_chat_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261213_1__chat_create_chat_messages.sql)과 [V20261227_2__chat_add_donation_messages.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261227_2__chat_add_donation_messages.sql), 시작 위치 인덱스 [V20261227_4__chat_replay_start_index.sql](../../backend/modules/chat/src/main/resources/db/migration/V20261227_4__chat_replay_start_index.sql)이다.
 
 | 컬럼 | 타입 | 제약 | 근거 |
 | --- | --- | --- | --- |
@@ -474,5 +479,5 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
 
 - 유형별 필수 값은 `ck_chat_messages_text_values`·`ck_chat_messages_donation_values`가 강제한다.
 - 제약·인덱스: `uk_chat_messages_donation_id` UNIQUE(donation_id), `uk_chat_messages_sender_client_message` UNIQUE(sender_id, client_message_id), `ix_chat_messages_broadcast_id_id`(broadcast_id, id)
-  (방송별 조회·커서), `ix_chat_messages_created_at`(created_at)(만료 삭제).
+  (방송별 조회·커서), `ix_chat_messages_replay_start`(broadcast_id, id) INCLUDE (created_at) WHERE deleted_at IS NULL(시각 기준 시작 위치, [CH-D082](decisions.md#1-확정-결정)), `ix_chat_messages_created_at`(created_at)(만료 삭제).
 - 없는 컬럼: 닉네임([CH-D009](decisions.md#1-확정-결정)), `updated_at`([CH-D010](decisions.md#1-확정-결정), ④ 설계 세부).
