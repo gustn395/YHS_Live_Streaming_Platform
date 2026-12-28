@@ -83,7 +83,7 @@ public final class LoadEnvironment implements AutoCloseable {
             secrets.put(key, Base64.getEncoder().encodeToString(value));
         }
         for (String key : new String[] {"GOOGLE_CLIENT_SECRET", "STREAMING_MEDIAMTX_AUTH_SECRET",
-                "STREAMING_MEDIAMTX_API_SECRET"}) {
+                "STREAMING_MEDIAMTX_API_SECRET", "RECORDING_MEDIAMTX_HOOK_SECRET"}) {
             secrets.put(key, hex());
         }
         // 형식만 맞는 가짜 키. 부하 도구는 Toss를 부르지 않는다(DN-D019)

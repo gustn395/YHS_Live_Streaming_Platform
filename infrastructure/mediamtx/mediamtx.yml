@@ -56,6 +56,19 @@ pathDefaults:
   overridePublisher: false
   runOnAvailable: sh /publish-signal.sh available
   runOnUnavailable: sh /publish-signal.sh unavailable
+  # 녹화(RC-D025~RC-D029). 모든 방송을 자동으로 녹화하고, 멈출 방송은 Backend가 Control API로 그 경로만 record: false로 바꾼다.
+  # - 파일 이름은 구간 시작 시각(UTC, compose.yml의 TZ)이다. Backend가 이 형식으로 순서를 정하므로 바꾸면 RecordingFile도 고친다.
+  # - 자동 삭제는 끈다. 파일을 지우는 것은 Backend뿐이다.
+  # - 이 값들은 반드시 pathDefaults에 둔다. 녹화를 멈출 때 더하는 경로 설정이 나머지 값을 여기서 물려받는다. 아래 정규식 경로에
+  #   따로 적으면 멈춘 방송만 다른 값을 쓰게 된다.
+  record: true
+  recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z
+  recordFormat: fmp4
+  recordPartDuration: 1s
+  recordSegmentDuration: 1h
+  recordDeleteAfter: 0s
+  runOnRecordSegmentCreate: sh /record-signal.sh create
+  runOnRecordSegmentComplete: sh /record-signal.sh complete
 
 paths:
   "~^live/[a-f0-9]{32}$":

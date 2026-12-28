@@ -1,7 +1,7 @@
 # Streaming MediaMTX 인프라(ST-W06). 같은 LAN 개발·검증 전용이며 운영 구성이 아니다.
 # - 결정: docs/streaming/decisions.md ST-D005~ST-D009, 실행 절차: docs/streaming/media-protocol.md 2장
 # - 실행(저장소 루트): docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml up -d
-# - 실행 전 이 폴더의 .env.example을 .env로 복사하고 STREAMING_LAN_IP와 MediaMTX 인증 비밀 두 개를 설정한다(.env는 커밋하지 않는다).
+# - 실행 전 이 폴더의 .env.example을 .env로 복사하고 STREAMING_LAN_IP, MediaMTX 비밀 세 개, 녹화 폴더(RECORDING_ROOT)를 설정한다(.env는 커밋하지 않는다).
 # - 송출·시청·Control API 인증은 Spring이 한다(ST-D019). Backend 시작 전·후 확인 절차는 media-protocol.md 2장(ST-D024).
 # - `docker compose config` 출력에는 인증 비밀이 들어가므로 화면·로그에 남기지 않는다.
 # - 인터넷에 공개하지 않는다. 공유기 포트 포워딩을 하지 않는다(ST-D005). 실기기 HTTPS 실행 환경(compose.device.yml, ST-W18)의
@@ -23,12 +23,24 @@ services:
       MTX_AUTHHTTPADDRESS: http://mediamtx:${STREAMING_MEDIAMTX_AUTH_SECRET:?STREAMING_MEDIAMTX_AUTH_SECRET를 .env에 설정하세요}@host.docker.internal:${BACKEND_PORT:-8080}/internal/streaming/mediamtx/auth
       # Hook 스크립트가 송출 신호를 보낼 주소(ST-D028). 인증 요청과 같은 비밀을 쓴다.
       STREAMING_SIGNAL_URL: http://mediamtx:${STREAMING_MEDIAMTX_AUTH_SECRET:?STREAMING_MEDIAMTX_AUTH_SECRET를 .env에 설정하세요}@host.docker.internal:${BACKEND_PORT:-8080}/internal/streaming/mediamtx/signals
+      # 녹화 Hook 스크립트가 보낼 주소(RC-D028). Streaming 비밀과 다른 녹화 전용 비밀을 쓴다. 같으면 Backend가 기동하지 않는다.
+      RECORDING_SIGNAL_URL: http://mediamtx-recording:${RECORDING_MEDIAMTX_HOOK_SECRET:?RECORDING_MEDIAMTX_HOOK_SECRET를 .env에 설정하세요}@host.docker.internal:${BACKEND_PORT:-8080}/internal/recording/mediamtx/segments
+      # 녹화 파일 이름의 시각을 UTC로 고정한다(RC-D027).
+      TZ: UTC
     extra_hosts:
       # Docker Desktop은 host.docker.internal을 기본 제공한다. Linux Docker Engine에서도 같은 이름을 쓰도록 둔다.
       - "host.docker.internal:host-gateway"
     volumes:
       - ../../mediamtx/mediamtx.yml:/mediamtx.yml:ro
       - ../../mediamtx/publish-signal.sh:/publish-signal.sh:ro
+      - ../../mediamtx/record-signal.sh:/record-signal.sh:ro
+      # 녹화 원본. Backend(Spring)의 RECORDING_ROOT와 같은 호스트 폴더여야 한다. 폴더가 없으면 만들지 않고 실패시킨다(분리된 디스크에
+      # 빈 폴더를 만들어 녹화하는 일을 막는다).
+      - type: bind
+        source: ${RECORDING_ROOT:?RECORDING_ROOT를 .env에 설정하세요}
+        target: /recordings
+        bind:
+          create_host_path: false
     ports:
       # WebRTC 미디어(ICE/UDP). LAN의 다른 기기가 직접 붙어야 하므로 모든 인터페이스에 연다.
       - "8189:8189/udp"

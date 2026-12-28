@@ -22,6 +22,7 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
  MediaMTX ── 요청마다 POST http://host.docker.internal:<BACKEND_PORT>/internal/streaming/mediamtx/auth ──▶ Spring Boot(호스트 실행)
            (publish·read·api 판정, ST-D019~D021. Spring이 없으면 거부)
  MediaMTX Hook ── 송출 시작·끊김마다 publish-signal.sh ── POST …/internal/streaming/mediamtx/signals ──▶ Spring Boot(ST-D025~D028)
+ 녹화 Hook ── 구간 생성·완료마다 record-signal.sh ── POST …/internal/recording/mediamtx/segments ──▶ Spring Boot(녹화 전용 비밀, RC-D028)
 ```
 
 | 파일 | 내용 |
@@ -29,7 +30,7 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
 | [compose.yml](../../infrastructure/docker/streaming/compose.yml) | 프로젝트 `yhs-streaming`. MediaMTX `bluenviron/mediamtx:1.21.4-ffmpeg`([ST-D006](decisions.md#1-확정-결정)), Caddy `caddy:2.11.9-alpine`, Bridge 서브넷 `10.251.0.0/24`([ST-D009](decisions.md#1-확정-결정)) |
 | [mediamtx.yml](../../infrastructure/mediamtx/mediamtx.yml) | WebRTC만 켬, ICE(`webrtcIPsFromInterfaces: false`, ICE 서버 없음), 경로 `~^live/[a-f0-9]{32}$`([ST-D007](decisions.md#1-확정-결정)), `overridePublisher: false`([ST-D008](decisions.md#1-확정-결정)), `authMethod: http`·`authHTTPExclude: []`(인증 주소는 Compose 환경변수, [ST-D019](decisions.md#1-확정-결정)) |
 | [Caddyfile](../../infrastructure/caddy/Caddyfile) | `tls internal` HTTPS 8443, 공개 경로 제한, `/ca/root.crt`, 테스트 페이지 |
-| [.env.example](../../infrastructure/docker/streaming/.env.example) | `STREAMING_LAN_IP`, `STREAMING_MEDIAMTX_AUTH_SECRET`(MediaMTX가 인증 요청에 씀)·`STREAMING_MEDIAMTX_API_SECRET`(smoke·수동 curl만 씀), 값 없음, 둘 다 Backend와 같은 값, `BACKEND_PORT`. 복사한 `.env`는 커밋하지 않는다 |
+| [.env.example](../../infrastructure/docker/streaming/.env.example) | `STREAMING_LAN_IP`, `STREAMING_MEDIAMTX_AUTH_SECRET`(MediaMTX가 인증 요청에 씀)·`STREAMING_MEDIAMTX_API_SECRET`(smoke·수동 curl만 씀), 값 없음, 둘 다 Backend와 같은 값, 녹화의 `RECORDING_MEDIAMTX_HOOK_SECRET`·`RECORDING_ROOT`(Backend와 같은 값), `BACKEND_PORT`. 복사한 `.env`는 커밋하지 않는다 |
 | [smoke.sh](../../infrastructure/docker/streaming/smoke.sh) | 자동 확인(2.2) |
 
 | 호스트 포트 | 바인딩 | 용도 |
@@ -57,6 +58,8 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
   ([ST-D026](decisions.md#1-확정-결정)). 주소와 비밀은 컨테이너 환경변수 `STREAMING_SIGNAL_URL`이다(`MTX_AUTHHTTPADDRESS`와 같은 비밀, 화면·로그에 남기지 않음).
   시도마다 시간 제한을 두고(값은 스크립트) 횟수를 다 쓰면 포기한다. Backend가 그보다 늦게 돌아오면 신호를 잃고 세션이 유효한 상태로 남는다(보완 [ST-D040](decisions.md#1-확정-결정), ST-W14). BusyBox wget은 HTTP 오류도 종료 코드 1이라 오류 메시지의 상태 코드로 4xx를 가린다.
   포기까지 걸리는 시간과 끊김을 감지하는 데 걸리는 시간의 실측값은 [regression-log.md](regression-log.md) 2026-12-11이다.
+- 녹화: 모든 방송을 `RECORDING_ROOT`(컨테이너 `/recordings`)에 자동 녹화한다. 폴더가 없으면 컨테이너가 뜨지 않는다. 녹화를 멈출 때 Backend가 `live/<hex32>`와 이름이 같은 경로 설정을
+  Control API로 더하고, 그 설정은 나머지 값을 `pathDefaults`에서 물려받는다. 그래서 공통 값은 `pathDefaults`에만 두고 정규식 경로에는 `source`만 둔다. 동작은 [recording module.md 2장](../recording/module.md#2-as-is)이다.
 - Docker Desktop 4.34 이상은 Host Networking을 지원하지만 쓰지 않고 Bridge를 유지한다([ST-D009](decisions.md#1-확정-결정)).
 - POC Compose(`poc/mediamtx-webrtc`)와 같은 호스트 포트를 쓰므로 동시에 띄우지 않는다.
 
@@ -67,10 +70,11 @@ WHIP/WHEP 미디어 프로토콜과 MediaMTX 인프라 실행에 관한 기술 �
 Git Bash, 저장소 루트 기준.
 
 ```bash
-cp infrastructure/docker/streaming/.env.example infrastructure/docker/streaming/.env   # STREAMING_LAN_IP·비밀 두 개(openssl rand -hex 32)를 채운다
+cp infrastructure/docker/streaming/.env.example infrastructure/docker/streaming/.env   # STREAMING_LAN_IP·비밀 세 개(openssl rand -hex 32)·RECORDING_ROOT를 채운다
 docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml up -d
 # Backend를 같은 비밀·BACKEND_PORT로 시작한다(backend/README.md 4장). 그다음:
 bash infrastructure/docker/streaming/smoke.sh                                       # 자동 확인(2.2)
+# 녹화가 없던 버전에서 올리거나 그 버전으로 되돌릴 때는 이 순서 대신 docs/recording/PROGRESS.md 3장을 따른다(RC-D039).
 docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml logs -f mediamtx
 curl -s -u "yhs-backend:$STREAMING_MEDIAMTX_API_SECRET" http://127.0.0.1:9997/v3/paths/list   # 송출 중인 경로(비밀은 셸 변수로, 기록에 남기지 않음)
 docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml down  # 종료(Caddy 볼륨은 남아 루트 인증서 유지)
@@ -89,7 +93,7 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
   `curl -s <api-base-url>/v3/paths/get/live/<hex32>`의 `"ready":true`와 `/v3/webrtc/sessions/list`에 `"state":"publish"` 세션이 있어야 한다. Control API가
   200으로 응답한다는 것만으로는 같은 인스턴스라고 판단하지 않는다. 확인 뒤 테스트 송출을 끝낸다. 앱은 기동 때 이 검사를 하지 않는다([ST-D017](decisions.md#1-확정-결정)).
   인증 전환 뒤에는 Control API 요청에 Basic 비밀이 필요하고, MediaMTX가 그 요청을 Spring에 물으므로 Backend가 없으면 위 확인은 401이 된다. 그래서
-  Backend 시작 **전**에는 Compose 설정만 확인하고(비밀 두 개가 Backend와 같은 값: 인증 요청 비밀이 다르면 모든 요청 거부이고 기동 LIVE 대사도 UNKNOWN으로 재시도만 반복, Control API 비밀이 다르면 smoke 확인만 실패(대사는 Backend 값끼리 비교해 영향 없음), `BACKEND_PORT` 일치, `api-base-url`이 이 Compose의 `127.0.0.1:9997`),
+  Backend 시작 **전**에는 Compose 설정만 확인하고(비밀 세 개가 Backend와 같은 값: 녹화 Hook 비밀이 다르면 녹화가 완료 Hook 없이 주기 검사로만 등록되고, 인증 요청 비밀이 다르면 모든 요청 거부이고 기동 LIVE 대사도 UNKNOWN으로 재시도만 반복, Control API 비밀이 다르면 smoke 확인만 실패(대사는 Backend 값끼리 비교해 영향 없음), `BACKEND_PORT` 일치, `api-base-url`이 이 Compose의 `127.0.0.1:9997`),
   시작 **뒤**에 smoke로 인증 왕복(Control API 비밀 200)과 실제 송출 경로를 확인한다([ST-D024](decisions.md#1-확정-결정) (2)). 기동 대사가 시작 직후 대상을 조회하므로
   같은 포트에 다른 MediaMTX(POC Compose 등)가 떠 있지 않은지 시작 전에 `docker ps`로 확인한다.
   Streaming 대사([ST-D041](decisions.md#1-확정-결정))는 이전 주기가 끝나고 10초 뒤마다 같은 URL의 MediaMTX를 보고 DB에 없는 송출을 끊는다. 다른 Backend·DB가 쓰는 MediaMTX를 가리키면 그쪽의 정상 송출이 끊긴다.
@@ -101,23 +105,27 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
 실제 인증 설정과 실행 중인 Backend를 전제로 서버 구성·인증·공개 범위를 확인한다([ST-D024](decisions.md#1-확정-결정)). 브라우저·모바일 실기기 송출·시청은
 확인하지 않는다(2.3). 결과는 PASS·FAIL·SKIP이고 FAIL이 없으면 종료 코드 0이다. SKIP은 성공에 넣지 않고 그 항목은 미검증으로 기록한다.
 인증 요청 비밀은 Compose가 해석한 `MTX_AUTHHTTPADDRESS`에서, Control API 비밀은 셸 환경변수 또는 `.env`(Compose와 같은 따옴표·인라인 주석 규칙, 실행 없이 텍스트로만 해석)에서 읽고, Backend 포트는 `BACKEND_PORT`(기본 8080)다. 정상 송출 확인은 1회용 자격증명이 필요해
-`SMOKE_PUBLISH_CREDENTIAL`(송출 준비 응답의 `publishCredential`)·`SMOKE_PUBLISH_PATH_ID`(그 방송의 경로 hex32)를 환경변수로 넘긴다. 없으면 7절 송출·종료가 SKIP이다.
+`SMOKE_PUBLISH_CREDENTIAL`(송출 준비 응답의 `publishCredential`)·`SMOKE_PUBLISH_PATH_ID`(그 방송의 경로 hex32)를 환경변수로 넘긴다. 없으면 7절 송출·종료가 SKIP이다. 실행마다 녹화가 없는 새 방송의 값을 쓴다.
 호스트 HTTPS 포트를 바꿔 띄웠으면 `SMOKE_HTTPS_PORT`로 맞춘다. 비밀·자격증명·`Authorization`·인증 주소·Compose config 전체·ffmpeg 원본 로그는 출력하지 않는다. 송출 컨테이너의 ffmpeg 출력은 컨테이너 안에서 자격증명·Bearer 값을 가린 뒤 docker logs로 나간다(Location은 종료 확인에 쓰므로 남긴다).
+
+모드는 셋이다. 인자가 없으면 아래 전체를 본다. `--preflight`는 MediaMTX를 바꾸기 전에 Backend만(3b~3d) 본다. `--closed`는 Caddy를 멈춘 채 1~4절(Caddy가 필요한 항목 제외)과 Compose 네트워크 안의 테스트 송출을 보고,
+Caddy가 켜져 있거나 송출 자격증명이 없으면 실패한다. 각 모드가 보장하는 범위와 쓰는 순서는 [recording PROGRESS 3장](../recording/PROGRESS.md#3-배포-전-확인)이 원본이다.
 
 1. 컨테이너·이미지 태그·로그 버전, MediaMTX 컨테이너의 `sh`·`wget`
 2. MediaMTX 설정(Control API 비밀로 조회): `authMethod=http`, `authHTTPExclude` 없음, 인증 주소 형식과 비밀 가림, WebRTC만 켬, ICE, 허용 경로,
-   `overridePublisher=false`, Hook 두 개 설정, 컨테이너의 `publish-signal.sh` 문법
+   `overridePublisher=false`, Hook 두 개 설정, 컨테이너의 `publish-signal.sh` 문법, 녹화 설정·녹화 Hook 두 개·`record-signal.sh` 문법·녹화 폴더 쓰기·UTC
 3. Control API: 호스트 `127.0.0.1:9997` 비밀 있음 200(MediaMTX → Spring 인증 왕복 허용, 인증 요청 비밀 일치의 증거)·없음 401·틀림 401, 컨테이너 서브넷
    (caddy → mediamtx) 비밀 있음 허용, `<LAN IP>:9997` 연결 불가, Caddy 공개 주소로 `/v3/*` 미전달
    3b. Spring 인증 엔드포인트 직접: 인증 요청 비밀 없음·틀림·Control API 비밀 사용 401, 올바른 비밀 + 지원하지 않는 action 403, 방송이 아닌 경로 read 403,
    같은 경로 GET 401(전용 체인은 POST만)
    3c. Spring 송출 신호 엔드포인트 직접: 비밀 없음·틀림 401, 올바른 비밀 + 잘못된 연결 식별자 400, 모르는 연결 식별자 204
+   3d. Spring 녹화 Hook 엔드포인트 직접: 비밀 없음·틀림 401, Streaming과 녹화 비밀을 서로 바꿔 쓰면 양쪽 모두 401, 모르는 이벤트 400, 방송이 아닌 경로 404
 4. 포트: 8189/udp, 9997은 127.0.0.1, 8889 미공개
 5. HTTPS: 내부 CA 체인 검증(IP SAN), 테스트 페이지, `/ca/root.crt`, `/ca/root.key` 404
 6. Caddy 경로: 응답의 `Server: mediamtx` 헤더로 MediaMTX까지 갔는지 구분한다. WHIP/WHEP OPTIONS·POST, Location 세션 PATCH·DELETE는 전달(자격증명 없는
    OPTIONS·방송이 아닌 경로 WHEP는 MediaMTX가 401), 형식이 다른 이름·대문자·하위 경로·`/internal/**`(인증 엔드포인트, 대소문자 변형 포함)은 Caddy 404
 7. WHIP 송출 인증: 자격증명 없는·틀린 WHIP 401 → (자격증명을 넘겼을 때) MediaMTX 이미지의 ffmpeg(8.1.3, WHIP muxer `-authorization`)로 테스트 영상·음성을
-   Caddy 경유로 송출해 경로 ready 확인 → Control API 세션 id로 DELETE하면 404, WHIP 응답 Location으로 DELETE하면 200이고 경로가 내려가는지 확인.
+   Caddy 경유로 송출해 경로 ready 확인 → Control API 세션 id로 DELETE하면 404, WHIP 응답 Location으로 DELETE하면 200이고 경로가 내려가는지 확인 → 그 경로의 녹화 완료 Hook을 Backend가 받았는지 확인(두 녹화 폴더 일치). 다른 방송의 완료와 섞이지 않게 `record-signal.sh` 로그의 송출 경로 식별자로 가리고, 이미 녹화나 Hook 기록이 있는 경로면 송출하지 않고 FAIL이다.
    두 번째 송출 거부(ST-D008)는 같은 경로에 유효 자격증명을 둘 만들 수 없어 2절의 `overridePublisher=false`로만 확인한다
 
 ffmpeg 테스트 송출은 같은 PC의 컨테이너에서 하므로 ICE 후보가 `127.0.0.1`·`prflx`로 잡힌다. LAN의 다른 기기 경로를 대신하지 않는다.
