@@ -179,6 +179,61 @@ class ChatMessageHistoryQueryTest {
         assertThat(historyAfter(start, 2)).containsExactly(boundary, last);
     }
 
+    // ---- 시각 기준 시작 위치(CH-D080, CH-T059)
+
+    private Long firstFrom(Instant from) {
+        return repository.findFirstVisibleIdFrom(BROADCAST, from, CUTOFF).orElse(null);
+    }
+
+    @Test
+    void firstVisibleIdFromIncludesTheSameMicrosecond() {
+        append(BROADCAST, FRESH.minus(1, ChronoUnit.MICROS));
+        long exact = append(BROADCAST, FRESH);
+        long later = append(BROADCAST, FRESH.plus(1, ChronoUnit.MICROS));
+
+        assertThat(firstFrom(FRESH)).isEqualTo(exact);
+        assertThat(firstFrom(FRESH.plus(1, ChronoUnit.MICROS))).isEqualTo(later);
+        assertThat(firstFrom(FRESH.plus(2, ChronoUnit.MICROS))).isNull();
+    }
+
+    @Test
+    void firstVisibleIdFromSkipsDeletedExpiredAndOtherBroadcasts() {
+        append(OTHER_BROADCAST, FRESH);
+        append(BROADCAST - 1, FRESH);
+        markDeleted(append(BROADCAST, FRESH));
+        append(BROADCAST, CUTOFF); // 정확히 기준 시각이면 만료
+        long boundary = append(BROADCAST, CUTOFF.plus(1, ChronoUnit.MICROS));
+        append(BROADCAST, FRESH);
+
+        assertThat(firstFrom(CUTOFF.minus(1, ChronoUnit.DAYS))).isEqualTo(boundary);
+    }
+
+    /** 시각이 역전돼도 가장 이른 시각이 아니라 조건에 맞는 가장 작은 ID다. created_at 순서로 찾으면 세 번째 메시지가 나와 첫 메시지가 빠진다. */
+    @Test
+    void firstVisibleIdFromIsTheSmallestIdEvenWhenClockWentBack() {
+        long ahead = append(BROADCAST, FRESH.plusSeconds(20));
+        append(BROADCAST, FRESH.minusSeconds(5));
+        append(BROADCAST, FRESH.plusSeconds(1));
+
+        assertThat(firstFrom(FRESH)).isEqualTo(ahead);
+    }
+
+    /** ID가 1부터이고 다른 방송과 번갈아 저장돼 연속하지 않을 때, 시작 ID − 1을 after로 넘기면 시작 메시지부터 모두 이어진다. */
+    @Test
+    void afterOneLessThanTheFirstIdStartsAtThatMessage() {
+        jdbc.execute("TRUNCATE chat_messages RESTART IDENTITY");
+        long first = append(BROADCAST, FRESH);
+        append(OTHER_BROADCAST, FRESH);
+        append(OTHER_BROADCAST, FRESH);
+        long fourth = append(BROADCAST, FRESH.plusSeconds(1));
+        append(OTHER_BROADCAST, FRESH);
+        long sixth = append(BROADCAST, FRESH.plusSeconds(2));
+        assertThat(List.of(first, fourth, sixth)).containsExactly(1L, 4L, 6L);
+
+        assertThat(historyAfter(firstFrom(FRESH) - 1, 10)).containsExactly(1L, 4L, 6L);
+        assertThat(historyAfter(firstFrom(FRESH.plusSeconds(1)) - 1, 10)).containsExactly(4L, 6L);
+    }
+
     // ---- 조건의 정의와 같은 결과(CH-D069)
 
     /**

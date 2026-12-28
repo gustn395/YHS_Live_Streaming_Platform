@@ -15,6 +15,8 @@ export interface StudioSessionState extends MicrophoneState {
   screenFailure: ScreenFailure | null;
   microphoneMuted: boolean;
   publish: PublishState;
+  /** 지금 연결이 실제로 보내는 영상 코덱(FE-D244). 연결이 없거나 아직 모르면 null이다. */
+  videoCodec: string | null;
 }
 
 export interface StudioSession {
@@ -39,7 +41,7 @@ const isLive = (track: MediaStreamTrack | undefined) => track?.readyState === 'l
 
 /** PC 스튜디오: 화면 캡처·마이크·믹서·송출을 묶는다. 방송 상태는 다루지 않는다(FE-D117 (2)). */
 export function createStudioSession({ client, broadcastId }: { client: ApiClient; broadcastId: number }): StudioSession {
-  let state: StudioSessionState = { ...NOTHING, publish: { kind: 'idle' } };
+  let state: StudioSessionState = { ...NOTHING, publish: { kind: 'idle' }, videoCodec: null };
   const listeners = new Set<() => void>();
   let mixer: AudioMixer | null = null;
   /** 송출 교체를 기다리는 새 화면. 교체가 끝나지 않아도 정리할 수 있게 둔다. */
@@ -61,7 +63,12 @@ export function createStudioSession({ client, broadcastId }: { client: ApiClient
     return mixer;
   };
 
-  const publisher = createPublisher({ client, broadcastId, onChange: (publish) => update({ publish }) });
+  const publisher = createPublisher({
+    client,
+    broadcastId,
+    onChange: (publish) => update({ publish }),
+    onVideoCodec: (videoCodec) => update({ videoCodec }),
+  });
   const microphone = createMicrophone((track) => ensureMixer().setMicrophone(track), update);
 
   /** 공유가 끝난 트랙만 반영하고 연결과 다른 소리는 그대로 둔다. 이미 바꾼 화면이면 무시한다. */

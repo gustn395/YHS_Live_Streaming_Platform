@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.time.Instant;
 import org.springframework.http.ResponseEntity;
 
 /**
@@ -33,16 +34,23 @@ public interface ApiV1ChatSpec {
                     + "데이터가 같을 때 같은 결과를 준다. 페이지 사이에 새 메시지가 저장돼도 더 오래된 방향 조회에는 중복·누락이 없지만, "
                     + "기존 메시지가 삭제·만료되면 결과가 달라질 수 있다. after를 주면 그 messageId보다 큰 메시지를 오름차순으로 "
                     + "돌려주고, 이때 nextCursor는 다음 요청의 after로 넘긴다(재연결 뒤 누락 복구). 여러 페이지는 한 시점의 "
-                    + "스냅샷이 아니며 messageId는 방송 안에서 연속하지 않는다.")
+                    + "스냅샷이 아니며 messageId는 방송 안에서 연속하지 않는다. from을 주면 createdAt이 그 시각 이후(같은 시각 포함)인 "
+                    + "메시지 중 messageId가 가장 작은 것부터 오름차순으로 돌려주고, 이때도 nextCursor는 다음 요청의 after로 넘긴다"
+                    + "(다시보기의 채팅). 시작 위치는 서버가 그것을 찾는 시점의 메시지로 정한다. "
+                    + "from은 시작 위치만 정하고 정렬은 messageId다. 서버 시각이 뒤로 조정된 적이 있으면 from보다 이른 "
+                    + "메시지가 섞이거나 createdAt이 커지는 순서가 아닐 수 있다. 끝 시각은 받지 않는다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "채팅 기록 한 페이지"),
-            @ApiResponse(responseCode = "400", description = "size·before·after가 범위 밖·빈 값·숫자가 아님, 또는 "
-                    + "before와 after를 함께 씀. code=COMMON_INVALID_INPUT",
+            @ApiResponse(responseCode = "400", description = "size·before·after가 범위 밖·빈 값·숫자가 아님, "
+                    + "from이 빈 값·다른 형식·없는 날짜나 시각임, 또는 before·after·from 중 둘 이상을 함께 씀. code=COMMON_INVALID_INPUT",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "404", description = "없는 방송 또는 삭제된 방송. code=BROADCAST_NOT_FOUND",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "500", description = "메시지 작성자 회원을 찾을 수 없음(데이터 손상, CH-D014). "
                     + "code=COMMON_INTERNAL_ERROR",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "from 조회의 동시 실행 한도 초과. from을 준 요청에만 나온다. 기다리지 않고 거부하며 "
+                    + "잠시 뒤 다시 조회할 수 있다. 곧바로 되풀이하지 않는다. code=CHAT_HISTORY_BUSY",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
     })
     ResponseEntity<ChatHistoryResponse> getHistory(
@@ -52,6 +60,10 @@ public interface ApiV1ChatSpec {
             @Parameter(description = "이 messageId보다 큰(더 새로운) 메시지만 오름차순으로(선택, 0 이상). before와 함께 쓸 수 없다. "
                     + "가장 큰 messageId 이상이면 빈 목록", example = "1001")
             Long after,
+            @Parameter(description = "createdAt이 이 시각 이후(같은 시각 포함)인 메시지부터(선택). Z로 끝나는 UTC 시각이고 초는 필수, 소수 초는 "
+                    + "9자리까지다. 마이크로초 아래는 버린다. before·after와 함께 쓸 수 없다. 이후 메시지가 없으면 빈 목록",
+                    example = "2026-12-27T08:10:00Z")
+            Instant from,
             @Parameter(description = "페이지 크기(1~100, 기본 30)", example = "30") Integer size);
 
     @Operation(summary = "채팅 접속자 수 조회",

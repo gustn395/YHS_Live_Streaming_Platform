@@ -15,6 +15,7 @@ FE streaming 모듈 작업 상태(`FE-W##`)와 차단 요소만 적는다. 계�
 | FE-W21 | ST-FE-06 시청자 수 표시(FE-D133~FE-D136) | #130 | 완료(#133) |
 | FE-W22 | ST-FE-07 통합·실기기 E2E와 외부망 WebRTC 실측(FE-D138, 구성·순서 ST-D057) | #144 | 진행 중(병합: PR #147. 자동화 E2E·LAN 실기기·외부망 FE-T103 실측 끝, TURN 불필요. 남은 조건: 미검증 2건(LAN C4 송출 측 실제 Wi-Fi 단절 FE-T100, 기기 쪽 ICE 후보 쌍 FE-T103), 아래 2장. [regression-log](regression-log.md)) |
 | FE-W25 | CH-FE-07 StudioPage 종료 테스트 간헐 실패의 원인 확정·안정화(FE-D154, 계획 [CH-D033](../../chat/decisions.md#1-확정-결정)) | #162 | 완료(#166. 원인 미확정, 예방적 수정. [regression-log](regression-log.md)) |
+| FE-W41 | RC-FE-01 H264 우선 송출·녹화 불가 안내(FE-D243~FE-D246, 계획 [recording PROGRESS](../../recording/PROGRESS.md) "Frontend" 표) | #282 | 진행 중 |
 
 ## 2. 차단 요소
 

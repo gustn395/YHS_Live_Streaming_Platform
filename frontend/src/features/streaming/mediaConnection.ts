@@ -41,6 +41,48 @@ interface ConnectionOptions {
 
 const GATHERING_TIMEOUT_MS = 3_000;
 const CONNECT_TIMEOUT_MS = 15_000;
+const CODEC_CHECK_INTERVAL_MS = 1_000;
+const CODEC_CHECK_LIMIT = 10;
+
+export function isH264(mimeType: string): boolean {
+  return mimeType.toLowerCase() === 'video/h264';
+}
+
+/** 브라우저가 보낼 수 있는 영상 코덱. 알 수 없으면 빈 배열이다. */
+function videoSendCodecs(): RTCRtpCodec[] {
+  try {
+    return RTCRtpSender.getCapabilities('video')?.codecs ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** 브라우저가 H264를 보낼 수 있는가. 확인할 수 없으면 null이다(FE-D245 (2)). */
+export function supportsH264(): boolean | null {
+  const codecs = videoSendCodecs();
+  return codecs.length === 0 ? null : codecs.some(({ mimeType }) => isH264(mimeType));
+}
+
+/** H264를 맨 앞에 두고 나머지 코덱도 유지한다. 지정하지 못하면 브라우저 기본 순서로 송출한다(FE-D243). */
+function preferH264(transceiver: RTCRtpTransceiver): void {
+  const codecs = videoSendCodecs();
+  const h264 = codecs.filter(({ mimeType }) => isH264(mimeType));
+  if (h264.length === 0) return;
+  try {
+    transceiver.setCodecPreferences([...h264, ...codecs.filter(({ mimeType }) => !isH264(mimeType))]);
+  } catch {
+    // 라이브가 먼저다. 실제로 무엇을 보내는지는 통계로 따로 확인한다(FE-D244)
+  }
+}
+
+/** 실제로 보내고 있는 영상 코덱의 MIME 타입. 아직 보낸 패킷이 없거나 통계에 없으면 null이다. */
+async function sendingVideoCodec(pc: RTCPeerConnection): Promise<string | null> {
+  const report = (await pc.getStats()) as ReadonlyMap<string, { type: string; kind?: string; codecId?: string; packetsSent?: number; mimeType?: string }>;
+  for (const { type, kind, codecId, packetsSent = 0 } of report.values()) {
+    if (type === 'outbound-rtp' && kind === 'video' && codecId !== undefined && packetsSent > 0) return report.get(codecId)?.mimeType ?? null;
+  }
+  return null;
+}
 
 /** ICE 후보를 다 모을 때까지, 최대 3초 기다린다. 넘으면 모은 것까지로 진행한다. */
 function waitForCandidates(pc: RTCPeerConnection): Promise<void> {
@@ -148,18 +190,48 @@ export interface PublishOptions extends ConnectionOptions {
   credential: string;
   /** 보낼 캡처. 트랙의 시작과 정리는 호출한 화면이 맡는다(FE-D112). */
   stream: MediaStream;
+  /**
+   * 실제로 보내는 영상 코덱의 MIME 타입을 연결마다 최대 한 번 알린다(FE-D244). 끝내 확인하지 못하면 부르지 않는다.
+   * 연결 중에 코덱이 바뀌어도 다시 알리지 않는다. onStateChange처럼 던지지 않아야 한다.
+   */
+  onVideoCodec: (mimeType: string) => void;
 }
 
 /** WHIP 송출을 시작한다. 실패도 onStateChange로 알린다. */
-export function startPublish({ publishUrl, credential, stream, onStateChange }: PublishOptions): PublishConnection {
+export function startPublish({ publishUrl, credential, stream, onStateChange, onVideoCodec }: PublishOptions): PublishConnection {
+  let peer: RTCPeerConnection | null = null;
   let videoSender: RTCRtpSender | null = null;
+  let codecChecks = 0;
+  let codecTimer: ReturnType<typeof setTimeout> | undefined;
+  let ended = false;
+
+  const checkCodec = async (pc: RTCPeerConnection) => {
+    codecChecks += 1;
+    // 확인하지 못해도 송출 연결은 그대로 둔다
+    const mimeType = await sendingVideoCodec(pc).catch(() => null);
+    if (ended) return;
+    if (mimeType !== null) onVideoCodec(mimeType);
+    else if (codecChecks < CODEC_CHECK_LIMIT) codecTimer = setTimeout(() => void checkCodec(pc), CODEC_CHECK_INTERVAL_MS);
+  };
   const configure = (pc: RTCPeerConnection) => {
+    peer = pc;
     for (const track of stream.getTracks()) {
-      const { sender } = pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
-      if (track.kind === 'video') videoSender = sender;
+      const transceiver = pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
+      if (track.kind !== 'video') continue;
+      videoSender = transceiver.sender;
+      preferH264(transceiver);
     }
   };
-  const connection = openConnection('whip', publishUrl, credential, configure, onStateChange);
+  const handleState = (state: MediaConnectionState) => {
+    if (state.kind === 'failed' || state.kind === 'closed') {
+      ended = true;
+      clearTimeout(codecTimer);
+    } else if (state.kind === 'connected' && codecChecks === 0 && peer !== null) {
+      void checkCodec(peer);
+    }
+    onStateChange(state);
+  };
+  const connection = openConnection('whip', publishUrl, credential, configure, handleState);
   return {
     ...connection,
     async replaceVideoTrack(track) {

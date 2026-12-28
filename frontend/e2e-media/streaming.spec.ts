@@ -4,6 +4,7 @@ import { createReadyBroadcast } from '../e2e/support/broadcasts';
 import { logInToApp } from '../e2e/support/session';
 import { chatInput, chatLine, chatSendButton, commentLine, commentRegion, sendTypedChat, watchChatSocket, writeComment } from './support/interaction';
 import { expectReceivingMedia, inbound, kickPublisher, pathSessions, recordPeerConnections } from './support/media';
+import { openCameraStudio, startBroadcast } from './support/studio';
 
 /**
  * Streaming 실미디어 통합 E2E(ST-FE-07, FE-D138). 실제 Backend·MediaMTX·Caddy를 거쳐 송출 → 비로그인 시청 → 시청자 수 →
@@ -12,8 +13,6 @@ import { expectReceivingMedia, inbound, kickPublisher, pathSessions, recordPeerC
  * 본다(FE-D205). 채팅 연결 자체의 단절·복구는 E2E-23, 댓글의 수정·삭제·오류는 Vitest와 E2E-21이 맡는다.
  * 송출은 카메라 방식과 Chrome 가짜 장치를 쓰고(설계 세부 1), 끊김은 Control API로 이 방송의 송출 세션만 끊는다(설계 세부 2).
  */
-
-const WHIP_PATH = /^\/live\/([a-f0-9]{32})\/whip$/;
 
 /** 시청 화면 상태 문구 영역(WATCH_TEXT, FE-D125~FE-D127). */
 function watchStatus(page: Page) {
@@ -85,15 +84,8 @@ test('M 실미디어 송출·시청·시청자 수·끊김·재연결·종료', 
 
   let streamPath = '';
   await test.step('송출: 카메라 방식(가짜 카메라·마이크)으로 시작하면 LIVE가 된다', async () => {
-    await studio.goto(`/app/broadcasts/${id}/studio`);
-    await studio.getByLabel('카메라 방송').check();
-    await studio.getByRole('button', { name: '카메라 켜기' }).click();
-    await studio.getByRole('button', { name: '마이크 켜기' }).click();
-    await expect(studio.getByRole('combobox', { name: '마이크 장치' })).toBeVisible();
-    const whip = studio.waitForRequest((r) => r.method() === 'POST' && WHIP_PATH.test(new URL(r.url()).pathname));
-    await studio.getByRole('button', { name: '방송 시작' }).click();
-    streamPath = WHIP_PATH.exec(new URL((await whip).url()).pathname)?.[1] ?? '';
-    await expect(studio.getByText('방송 상태: 방송 중')).toBeVisible();
+    await openCameraStudio(studio, id);
+    streamPath = await startBroadcast(studio);
   });
 
   const viewerA = await viewerContextA.newPage();

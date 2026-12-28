@@ -41,7 +41,9 @@ class ChatOpenApiIntegrationTest {
                 .andExpect(jsonPath(HISTORY + ".tags[0]").value("Chat"))
                 .andExpect(jsonPath(HISTORY + ".security").doesNotExist())
                 .andExpect(jsonPath(HISTORY + ".parameters[*].name",
-                        Matchers.containsInAnyOrder("broadcastId", "before", "after", "size")))
+                        Matchers.containsInAnyOrder("broadcastId", "before", "after", "from", "size")))
+                .andExpect(jsonPath(HISTORY + ".parameters[?(@.name == 'from')].required").value(false))
+                .andExpect(jsonPath(HISTORY + ".parameters[?(@.name == 'from')].schema.format").value("date-time"))
                 .andExpect(jsonPath(HISTORY + ".responses['200']").exists())
                 .andExpect(jsonPath(HISTORY + ".responses['400']" + PROBLEM).value(PROBLEM_REF))
                 .andExpect(jsonPath(HISTORY + ".responses['400'].description",
@@ -51,7 +53,10 @@ class ChatOpenApiIntegrationTest {
                         Matchers.containsString("BROADCAST_NOT_FOUND")))
                 .andExpect(jsonPath(HISTORY + ".responses['500']" + PROBLEM).value(PROBLEM_REF))
                 .andExpect(jsonPath(HISTORY + ".responses['500'].description",
-                        Matchers.containsString("COMMON_INTERNAL_ERROR")));
+                        Matchers.containsString("COMMON_INTERNAL_ERROR")))
+                .andExpect(jsonPath(HISTORY + ".responses['503']" + PROBLEM).value(PROBLEM_REF))
+                .andExpect(jsonPath(HISTORY + ".responses['503'].description",
+                        Matchers.containsString("CHAT_HISTORY_BUSY")));
     }
 
     @Test

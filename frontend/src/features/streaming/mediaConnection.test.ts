@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { startPlayback, startPublish, type MediaConnectionState } from './mediaConnection';
+import { startPlayback, startPublish, type MediaConnectionState, supportsH264 } from './mediaConnection';
 import { MEDIA_REQUEST_TIMEOUT_MS } from './mediaFetch';
 
 // FE-T099 (4)·(5): WHIP·WHEP 연결 상태와 정리(FE-D112). jsdom에는 WebRTC가 없어 가짜 PeerConnection을 쓴다.
@@ -11,6 +11,8 @@ const ID = '3f2b8c1e-7a4d-4e5f-9b6a-1c2d3e4f5a6b';
 class FakePeer extends EventTarget {
   static all: FakePeer[] = [];
   static gathering: RTCIceGatheringState = 'complete';
+  static setCodecPreferences = vi.fn<(codecs: RTCRtpCodec[]) => void>();
+  static getStats = vi.fn<() => Promise<Map<string, unknown>>>();
   iceGatheringState = FakePeer.gathering;
   connectionState: RTCPeerConnectionState = 'new';
   localDescription: { sdp: string } | null = null;
@@ -18,8 +20,9 @@ class FakePeer extends EventTarget {
   addTransceiver = vi.fn(() => {
     const sender = { replaceTrack: vi.fn<(track: unknown) => Promise<void>>(() => Promise.resolve()) };
     this.senders.push(sender);
-    return { sender };
+    return { sender, setCodecPreferences: FakePeer.setCodecPreferences };
   });
+  getStats = FakePeer.getStats;
   createOffer = vi.fn(() => Promise.resolve({ type: 'offer', sdp: 'offer' }));
   setLocalDescription = vi.fn((d: { sdp: string }) => {
     this.localDescription = d;
@@ -83,8 +86,9 @@ const camera = () => {
 function publish(url = WHIP) {
   const states: MediaConnectionState[] = [];
   const { tracks, stream } = camera();
-  const connection = startPublish({ publishUrl: url, credential: 'secret', stream, onStateChange: (s) => states.push(s) });
-  return { states, tracks, stream, connection };
+  const codecs: string[] = [];
+  const connection = startPublish({ publishUrl: url, credential: 'secret', stream, onStateChange: (s) => states.push(s), onVideoCodec: (c) => codecs.push(c) });
+  return { states, codecs, tracks, stream, connection };
 }
 
 async function connectedPublish() {
@@ -98,6 +102,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   FakePeer.all = [];
   FakePeer.gathering = 'complete';
+  FakePeer.setCodecPreferences.mockReset();
+  FakePeer.getStats.mockReset();
+  FakePeer.getStats.mockResolvedValue(new Map());
   fetchMock.mockReset();
   respond(() => Promise.resolve(created()));
   vi.stubGlobal('fetch', fetchMock);
@@ -290,6 +297,7 @@ describe('종료와 정리', () => {
       publishUrl: WHIP,
       credential: 'secret',
       stream,
+      onVideoCodec: () => {},
       onStateChange: (s) => {
         kinds.push(s.kind);
         void connection.close();
@@ -373,5 +381,133 @@ describe('종료와 정리', () => {
     expect(states).toEqual([{ kind: 'closed' }]);
     expect((connection.stream as unknown as FakeStream).tracks).toEqual([]);
     expect(methods()).toEqual(['POST', 'DELETE']);
+  });
+});
+
+const codec = (mimeType: string, sdpFmtpLine?: string) => ({ mimeType, clockRate: 90_000, ...(sdpFmtpLine === undefined ? {} : { sdpFmtpLine }) });
+const VP8 = codec('video/VP8');
+const RTX = codec('video/rtx');
+const H264_A = codec('video/H264', 'profile-level-id=42001f');
+const H264_B = codec('video/H264', 'profile-level-id=42e01f');
+const stubSender = (getCapabilities: () => unknown) => vi.stubGlobal('RTCRtpSender', { getCapabilities });
+/** 영상 하나를 보내는 연결의 통계. */
+const stats = (mimeType: string, packetsSent = 1) =>
+  new Map<string, unknown>([
+    ['audio', { type: 'outbound-rtp', kind: 'audio', codecId: 'opus', packetsSent: 9 }],
+    ['opus', { type: 'codec', mimeType: 'audio/opus' }],
+    ['video', { type: 'outbound-rtp', kind: 'video', codecId: 'c1', packetsSent }],
+    ['c1', { type: 'codec', mimeType }],
+  ]);
+
+describe('H264 우선 송출(FE-D243)', () => {
+  it('영상에만 H264를 순서대로 맨 앞에 두고 나머지 코덱도 유지한다', async () => {
+    stubSender(() => ({ codecs: [VP8, RTX, H264_A, H264_B] }));
+    const { states } = await connectedPublish();
+    expect(FakePeer.setCodecPreferences.mock.calls).toEqual([[[H264_A, H264_B, VP8, RTX]]]);
+    expect(states).toEqual([{ kind: 'connected' }]);
+  });
+
+  it('H264가 없으면 순서를 지정하지 않고 기본 설정으로 연결한다', async () => {
+    stubSender(() => ({ codecs: [VP8, RTX] }));
+    const { states } = await connectedPublish();
+    expect(FakePeer.setCodecPreferences).not.toHaveBeenCalled();
+    expect(states).toEqual([{ kind: 'connected' }]);
+  });
+
+  it.each([
+    ['지원 목록 API가 없어도', () => vi.stubGlobal('RTCRtpSender', undefined)],
+    ['지원 목록 조회가 예외를 던져도', () => stubSender(() => { throw new Error('조회 실패'); })],
+    ['순서 지정이 예외를 던져도', () => {
+      stubSender(() => ({ codecs: [VP8, H264_A] }));
+      FakePeer.setCodecPreferences.mockImplementation(() => { throw new Error('거부'); });
+    }],
+  ])('%s 기본 설정으로 연결한다', async (_, arrange) => {
+    arrange();
+    const { states } = await connectedPublish();
+    expect(states).toEqual([{ kind: 'connected' }]);
+    expect(methods()).toEqual(['POST']);
+  });
+});
+
+describe('H264 송출 지원 여부(FE-D245 (2))', () => {
+  it.each([
+    ['H264가 있으면 지원', () => ({ codecs: [VP8, codec('VIDEO/h264')] }), true],
+    ['다른 코덱만 있으면 미지원', () => ({ codecs: [VP8] }), false],
+    ['목록이 없으면 모름', () => null, null],
+    ['목록이 비어 있으면 모름', () => ({ codecs: [] }), null],
+    ['조회가 예외를 던지면 모름', () => { throw new Error('조회 실패'); }, null],
+  ])('%s', (_, capabilities, expected) => {
+    stubSender(capabilities);
+    expect(supportsH264()).toBe(expected);
+  });
+
+  it('API가 없으면 모름', () => {
+    vi.stubGlobal('RTCRtpSender', undefined);
+    expect(supportsH264()).toBeNull();
+  });
+});
+
+describe('실제 송출 코덱 확인(FE-D244)', () => {
+  it('연결된 뒤 통계의 영상 코덱을 한 번 알리고 다시 확인하지 않는다', async () => {
+    FakePeer.getStats.mockResolvedValue(stats('video/H264'));
+    const { codecs } = publish();
+    await tick();
+    expect(FakePeer.getStats).not.toHaveBeenCalled();
+    peer().become('connected');
+    await tick();
+    expect(codecs).toEqual(['video/H264']);
+    // 잠깐 끊겼다 이어져도 같은 연결이다
+    peer().become('disconnected');
+    peer().become('connected');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(codecs).toEqual(['video/H264']);
+    expect(FakePeer.getStats).toHaveBeenCalledTimes(1);
+  });
+
+  it('통계가 비었거나 아직 보낸 패킷이 없거나 조회가 실패하면 1초 뒤 다시 확인한다', async () => {
+    FakePeer.getStats.mockResolvedValueOnce(new Map()).mockResolvedValueOnce(stats('video/VP8', 0)).mockRejectedValueOnce(new Error('통계 실패')).mockResolvedValue(stats('video/VP8'));
+    const { codecs, states } = await connectedPublish();
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(codecs).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(codecs).toEqual(['video/VP8']);
+    expect(states).toEqual([{ kind: 'connected' }]);
+  });
+
+  it('10번까지만 확인하고, 끝내 모르면 알리지 않으며 연결을 유지한다', async () => {
+    FakePeer.getStats.mockImplementation(() => { throw new Error('미지원'); });
+    const { codecs, states } = await connectedPublish();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakePeer.getStats).toHaveBeenCalledTimes(10);
+    expect(codecs).toEqual([]);
+    expect(states).toEqual([{ kind: 'connected' }]);
+    expect(peer().close).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['닫으면', (connection: { close(): unknown }) => void connection.close()],
+    ['연결이 실패하면', () => peer().become('failed')],
+  ])('%s 예약된 재확인 타이머를 정리한다', async (_, finish) => {
+    const { connection } = await connectedPublish();
+    await tick();
+    expect(vi.getTimerCount()).toBe(1);
+    finish(connection);
+    await tick();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(FakePeer.getStats).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['코덱을 담은', () => stats('video/VP8')],
+    ['비어 있는', () => new Map<string, unknown>()],
+  ])('닫은 뒤에 온 %s 통계는 무시하고 다시 예약하지 않는다', async (_, late) => {
+    let resolve!: (value: Map<string, unknown>) => void;
+    FakePeer.getStats.mockReturnValue(new Promise((r) => (resolve = r)));
+    const { codecs, connection } = await connectedPublish();
+    await connection.close();
+    resolve(late());
+    await tick();
+    expect(codecs).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

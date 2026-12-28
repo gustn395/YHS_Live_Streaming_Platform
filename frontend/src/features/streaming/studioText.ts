@@ -1,6 +1,7 @@
 import { isApiError } from '../../shared/api/apiError';
 import type { EndingState } from './broadcastEnding';
 import type { CameraFailure } from './cameraStudioSession';
+import { isH264 } from './mediaConnection';
 import { isMediaError } from './mediaFetch';
 import type { MicrophoneFailure } from './microphone';
 import type { ScreenFailure } from './studioSession';
@@ -132,6 +133,16 @@ export function publishText(state: PublishState): string {
     case 'stopped':
       return state.cleanup === 'delete-failed' ? '송출을 중단했지만 서버 연결 정리를 확인하지 못했습니다.' : '송출을 중단했습니다.';
   }
+}
+
+/**
+ * 녹화 불가 안내(FE-D245). 없으면 null이다. 실제 송출 코덱을 알면 그것만 보고, 모르면 브라우저가 H264를 지원하지 않는 것이 확인됐을 때만 알린다.
+ * null은 녹화할 수 있다는 뜻이 아니다.
+ */
+export function recordingNotice(videoCodec: string | null, h264Supported: boolean | null): string | null {
+  if (videoCodec !== null) return isH264(videoCodec) ? null : '지금 송출하는 영상은 녹화할 수 없는 형식입니다. 실시간 방송은 계속됩니다.';
+  if (h264Supported !== false) return null;
+  return '이 브라우저는 녹화에 필요한 영상 형식(H.264)을 지원하지 않아 여기서 송출하는 영상은 녹화할 수 없습니다. 실시간 방송은 할 수 있습니다.';
 }
 
 /** 방송 종료 요청 안내(FE-D132). 종료 확정 자체는 방송 상태(ENDED)로 보인다. */

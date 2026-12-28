@@ -9,7 +9,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -22,11 +26,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.core.convert.ConversionService;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -49,6 +56,10 @@ class ChatHistoryApiIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    @Qualifier("mvcConversionService")
+    private ConversionService conversion;
 
     private int pathSeq;
 
@@ -410,6 +421,132 @@ class ChatHistoryApiIntegrationTest {
                     .andExpect(jsonPath("$.nextCursor").isEmpty());
         }
         assertThat(ids(okBody(broadcast, "?after=0"))).containsExactly(newest);
+    }
+
+    // ---- 시각 기준 조회(CH-D080·CH-D081, CH-T059·CH-T060)
+
+    private long insertMessageAt(long broadcastId, long senderId, String createdAt) {
+        return jdbc.queryForObject("INSERT INTO chat_messages (broadcast_id, sender_id, client_message_id, message_type, "
+                + "content, created_at) VALUES (?, ?, gen_random_uuid(), 'TEXT', 'm', ?::timestamptz) RETURNING id",
+                Long.class, broadcastId, senderId, createdAt);
+    }
+
+    /** 보관기간 안에 두려고 실행한 날짜를 쓴다. 테스트마다 한 번만 읽어, 자정(UTC)을 넘겨도 저장과 조회의 날짜가 같다. */
+    private final LocalDate today = LocalDate.now(ZoneOffset.UTC);
+
+    private String today(String time) {
+        return today + "T" + time + "Z";
+    }
+
+    private List<Long> walkFrom(long broadcastId, String from, int size) throws Exception {
+        String page = okBody(broadcastId, "?size=" + size + "&from=" + from);
+        List<Long> walked = new ArrayList<>(ids(page));
+        while (JsonPath.<Boolean>read(page, "$.hasNext")) {
+            page = okBody(broadcastId, "?size=" + size + "&after=" + JsonPath.<Number>read(page, "$.nextCursor"));
+            walked.addAll(ids(page));
+        }
+        return walked;
+    }
+
+    @Test
+    void fromWalksSameTimestampsBeyondThePageSizeWithoutGapOrDuplicate() throws Exception {
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "ENDED");
+        long other = insertBroadcast(owner, "ENDED");
+        insertMessageAt(broadcast, owner, today("00:00:00.999999"));
+        List<Long> expected = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            expected.add(insertMessageAt(broadcast, owner, today("00:00:01")));
+            insertMessageAt(other, owner, today("00:00:01"));
+        }
+        expected.add(insertMessageAt(broadcast, owner, today("00:00:02")));
+
+        assertThat(walkFrom(broadcast, today("00:00:01"), 3)).containsExactlyElementsOf(expected);
+    }
+
+    /** 소수 초는 마이크로초로 버린 뒤 비교한다: 직전은 빠지고 동일·직후는 나온다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"00:00:01.000005", "00:00:01.0000050", "00:00:01.000005001", "00:00:01.000005999"})
+    void fromComparesAfterDroppingDigitsBelowMicroseconds(String time) throws Exception {
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "ENDED");
+        insertMessageAt(broadcast, owner, today("00:00:01.000004"));
+        long same = insertMessageAt(broadcast, owner, today("00:00:01.000005"));
+        long next = insertMessageAt(broadcast, owner, today("00:00:01.000006"));
+
+        assertThat(ids(okBody(broadcast, "?from=" + today(time)))).containsExactly(same, next);
+    }
+
+    /** 시각이 역전되면 이른 메시지가 섞일 수 있지만 from 이후 메시지는 빠지지 않는다(CH-D080 (4)). */
+    @Test
+    void fromKeepsEveryLaterMessageWhenTheClockWentBack() throws Exception {
+        long owner = insertMember("owner01", "방송자");
+        long broadcast = insertBroadcast(owner, "ENDED");
+        insertMessageAt(broadcast, owner, today("00:00:01"));
+        long ahead = insertMessageAt(broadcast, owner, today("00:00:20"));
+        long earlier = insertMessageAt(broadcast, owner, today("00:00:05"));
+        long later = insertMessageAt(broadcast, owner, today("00:00:11"));
+
+        assertThat(walkFrom(broadcast, today("00:00:10"), 2)).containsExactly(ahead, earlier, later);
+    }
+
+    @Test
+    void fromExcludesDeletedAndExpiredAndHidesDonorId() throws Exception {
+        long owner = insertMember("owner01", "방송자");
+        long donor = insertMember("donor01", "후원자");
+        long broadcast = insertBroadcast(owner, "INTERRUPTED");
+        insertMessage(broadcast, owner, "만료", 31L * 24 * 3600);
+        long deleted = insertMessage(broadcast, owner, "삭제됨", 50);
+        jdbc.update("UPDATE chat_messages SET deleted_at = now() WHERE id = ?", deleted);
+        long donation = insertDonation(broadcast, donor, 1, 40);
+        long text = insertMessage(broadcast, owner, "남음", 30);
+
+        String body = okBody(broadcast, "?from=0000-01-01T00:00:00Z");
+
+        assertThat(ids(body)).containsExactly(donation, text);
+        assertThat(JsonPath.<List<Number>>read(body, "$.items[*].senderId")).containsExactly(null, (int) owner);
+        assertThat(JsonPath.<List<String>>read(body, "$.items[*].senderNickname")).containsExactly("후원자", "방송자");
+    }
+
+    @Test
+    void fromFollowsEmptyAndBroadcastStateRules() throws Exception {
+        long owner = insertMember("owner01", "방송자");
+        long ended = insertBroadcast(owner, "ENDED");
+        long ready = insertBroadcast(owner, "READY");
+        insertMessage(ended, owner, "m", 10);
+        insertDonation(ready, owner, 1, 10);
+
+        for (String url : List.of(ended + "/chats?from=9999-12-31T23:59:59.999999999Z",
+                ready + "/chats?from=0000-01-01T00:00:00Z")) {
+            mockMvc.perform(get("/api/v1/broadcasts/" + url)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items").isEmpty())
+                    .andExpect(jsonPath("$.hasNext").value(false))
+                    .andExpect(jsonPath("$.nextCursor").isEmpty());
+        }
+        getChats(987654321L, "?from=0000-01-01T00:00:00Z").andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("BROADCAST_NOT_FOUND"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"?from=", "?from=%20", "?from=abc", "?from=1798359000000", "?from=2026-12-27T08:10:00",
+            "?from=2026-12-27T08:10:00%2B09:00", "?from=2026-12-27T08:10:00+09:00", "?from=2026-02-30T00:00:00Z",
+            "?from=2026-12-27T24:00:00Z", "?from=2026-12-27T23:59:60Z", "?from=2026-12-27T08:10:00.1234567890Z",
+            "?from=%2B10000-01-01T00:00:00Z", "?from=2026-12-27T08:10:00Z&from=2026-12-27T08:10:00Z",
+            "?from=2026-12-27T08:10:00Z&before=5", "?from=2026-12-27T08:10:00Z&after=0",
+            "?from=2026-12-27T08:10:00Z&before=5&after=0"})
+    void invalidFromIsInvalidInputBeforeBroadcastLookup(String query) throws Exception {
+        // 없는 방송이어도 400이면 입력을 먼저 본 것이다
+        mockMvc.perform(get(URI.create("/api/v1/broadcasts/987654321/chats" + query))).andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
+                .andExpect(jsonPath("$.detail").value(containsString("from")));
+    }
+
+    /** 전용 변환은 채팅 요청에만 있다. 애플리케이션의 공용 변환은 Spring 기본 동작 그대로다(CH-D081 (4)). */
+    @Test
+    void sharedInstantConversionIsUnchanged() {
+        assertThat(conversion.convert("1798359000000", Instant.class)).isEqualTo(Instant.ofEpochMilli(1798359000000L));
+        assertThat(conversion.convert("2026-12-27T24:00:00Z", Instant.class)).isEqualTo(Instant.parse("2026-12-28T00:00:00Z"));
     }
 
     @Test
