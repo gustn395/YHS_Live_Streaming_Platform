@@ -25,7 +25,9 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
+import org.springframework.beans.BeanUtils;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.util.ReflectionUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionStatus;
@@ -46,10 +48,10 @@ final class RecordingFixture {
     final InMemoryRecordings recordings = new InMemoryRecordings();
     final Map<String, BroadcastStatusView> broadcasts = new HashMap<>();
     final RecordingProperties properties;
-    final RecordingDiskMonitor disk;
-    final RecordingStore store;
-    final RecordingIngestService ingest;
-    final RecordingInspectionService inspection;
+    RecordingDiskMonitor disk;
+    RecordingStore store;
+    RecordingIngestService ingest;
+    RecordingInspectionService inspection;
 
     RecordingFixture() {
         this(Duration.ofHours(3), 4_000_000_000L);
@@ -58,16 +60,26 @@ final class RecordingFixture {
     RecordingFixture(Duration maxDuration, long maxBytes) {
         properties = new RecordingProperties(RecordingPropertiesTest.HOOK, RecordingPropertiesTest.STREAMING,
                 RecordingPropertiesTest.API, null, null, null, null, null, null, null, maxDuration, maxBytes);
+        start();
+        recordings.createdAt = clock;
+        broadcast(BroadcastState.LIVE);
+        disk.check();
+        media.sampleClock();
+    }
+
+    /** Backend를 다시 띄운다. 메모리에 있던 것은 사라지고 저장소·파일·MediaMTX는 남는다. */
+    void restart() {
+        start();
+        disk.check();
+    }
+
+    private void start() {
         BroadcastQueryApi query = new Broadcasts();
         disk = new RecordingDiskMonitor(files, properties, clock::nanos);
         store = new RecordingStore(recordings, transactions(), clock);
         ingest = new RecordingIngestService(query, files, disk, media, mediaClock, recordings, store);
         inspection = new RecordingInspectionService(query, files, media, disk, recordings, store, ingest, mediaClock,
                 properties, clock, clock::nanos);
-        recordings.createdAt = clock;
-        broadcast(BroadcastState.LIVE);
-        disk.check();
-        media.sampleClock();
     }
 
     /** MediaMTX 시계의 지금. */
@@ -239,6 +251,7 @@ final class RecordingFixture {
         final List<String> deleted = new ArrayList<>();
         int listings;
         Runnable onList = () -> { };
+        Runnable onFind = () -> { };
         /** 전체 목록 조회가 끝까지 성공하는지. */
         boolean complete = true;
         int fullListings;
@@ -280,6 +293,7 @@ final class RecordingFixture {
 
         @Override
         public FileLookup find(String relativePath) {
+            onFind.run();
             if (rejected.contains(relativePath)) {
                 return FileLookup.rejected();
             }
@@ -310,6 +324,8 @@ final class RecordingFixture {
         final Set<String> stopped = new HashSet<>();
         final List<String> calls = new ArrayList<>();
         ControlResult stopResult = ControlResult.DONE;
+        /** 방송마다 다른 중지 응답. 없으면 stopResult다. */
+        final Map<String, ControlResult> stopResults = new HashMap<>();
         ControlResult removeResult = ControlResult.DONE;
         Runnable onCall = () -> { };
         /** MediaMTX 시계가 앞선 정도. */
@@ -343,10 +359,11 @@ final class RecordingFixture {
         public ControlResult ensureStopped(String streamPathId) {
             calls.add("stop " + streamPathId);
             answer();
-            if (stopResult == ControlResult.DONE) {
+            ControlResult result = stopResults.getOrDefault(streamPathId, stopResult);
+            if (result == ControlResult.DONE) {
                 stopped.add(streamPathId);
             }
-            return stopResult;
+            return result;
         }
 
         @Override
@@ -398,19 +415,28 @@ final class RecordingFixture {
                     || row.isStopRequested() && row.getStopConfigRemovedAt() == null).toList();
         }
 
+        /** 실제 DB처럼 읽은 때의 값을 돌려준다. 같은 객체를 주면 옛 목록으로 판정하는 결함이 보이지 않는다. */
         @Override
         public List<RecordingSegment> findSegments(long recordingId) {
             return segments.stream().filter(segment -> segment.getRecordingId() == recordingId)
-                    .sorted(Comparator.comparingLong(RecordingSegment::getStartOrder)).toList();
+                    .sorted(Comparator.comparingLong(RecordingSegment::getStartOrder))
+                    .map(InMemoryRecordings::copy).toList();
+        }
+
+        private static RecordingSegment copy(RecordingSegment source) {
+            RecordingSegment copy = BeanUtils.instantiateClass(RecordingSegment.class);
+            ReflectionUtils.shallowCopyFieldState(source, copy);
+            return copy;
         }
 
         @Override
         public RecordingSegment save(RecordingSegment segment) {
-            if (!segments.contains(segment)) {
+            if (segment.getId() == null) {
                 ReflectionTestUtils.setField(segment, "id", nextId++);
                 ReflectionTestUtils.setField(segment, "createdAt", createdAt.instant());
-                segments.add(segment);
             }
+            segments.removeIf(saved -> saved.getId().equals(segment.getId()));
+            segments.add(copy(segment));
             return segment;
         }
 

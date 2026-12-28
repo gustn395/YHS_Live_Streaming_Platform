@@ -28,6 +28,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,8 +39,9 @@ import org.springframework.stereotype.Service;
  * RC-D030~RC-D035). 판단은 DB와 파일, MediaMTX의 현재 상태로 다시 하므로 재시작하거나 한 회차가 실패해도 다음 회차가 이어간다. 미지원 코덱이 쓰는
  * 파일의 확인({@link CodecWatch})만 메모리에 있어, 도중에 재시작하면 경계가 미확정으로 남는다.
  *
- * <p>한 회차의 순서: 디스크 → 모든 녹화의 중지 의도 저장(외부 호출 없음) → 방송별 Control API 호출과 마감·정리. Control API는 호출마다 Timeout이
- * 있고, 한 회차에 쓰는 시간({@link #CONTROL_BUDGET})과 연속 통신 실패 횟수로 더 줄인다. 방송 하나의 예외는 그 방송에서 끝난다.
+ * <p>한 회차의 순서: 디스크 → 모든 녹화의 중지 의도 저장(외부 호출 없음) → 적용하지 못한 중지 → 녹화가 없는 방송의 탐색 → 나머지 녹화. 뒤의 셋은
+ * Control API를 부르므로 시간과 연속 통신 실패 횟수를 따로 제한하고({@link MediaCalls}), 각각 오래 못 본 방송부터 본다. 그래서 한쪽이 느리거나
+ * 계속 실패해도 다른 쪽의 차례가 온다. 방송 하나의 예외는 그 방송에서 끝난다.
  *
  * <p>한 스레드에서만 부른다({@link #watch}는 어느 스레드에서나 부를 수 있다).
  */
@@ -50,15 +52,33 @@ public class RecordingInspectionService {
 
     /** 완료 Hook 없이 마감으로 볼 때 크기와 수정 시각이 그대로여야 하는 시간(RC-D033 (1)). */
     private static final Duration STABLE = Duration.ofSeconds(30);
+    /** 이전 파일의 마지막 쓰기가 끝나기에 넉넉한 시간. 이보다 뒤에 커진 파일만 지금 쓰는 파일로 본다. */
+    private static final Duration LAST_WRITE = Duration.ofSeconds(5);
     /** 한 회차에서 Control API 호출을 새로 시작할 수 있는 시간. 넘으면 남은 방송은 다음 회차에 먼저 본다. */
     private static final Duration CONTROL_BUDGET = Duration.ofSeconds(10);
+    /** 그중 중지 적용과 탐색이 쓸 수 있는 시간. MIN_BUDGET까지 더해 CONTROL_BUDGET을 넘지 않는다. */
+    private static final Duration STOP_BUDGET = Duration.ofSeconds(5);
+    private static final Duration SEARCH_BUDGET = Duration.ofSeconds(2);
+    /** 앞에서 시간을 다 썼어도 나머지 녹화를 위해 남기는 시간. */
+    private static final Duration MIN_BUDGET = Duration.ofSeconds(3);
     private static final int MAX_CONSECUTIVE_OUTAGES = 3;
 
-    private record Observation(long sizeBytes, Instant modifiedAt, long sinceNanos) {
+    /**
+     * @param sinceNanos      이 크기와 수정 시각을 처음 본 때
+     * @param seenNanos       마지막으로 본 때
+     * @param grewAfterNanos  마지막으로 커지기 직전에 본 때. 커지는 것을 본 적이 없으면 null
+     */
+    private record Observation(long sizeBytes, Instant modifiedAt, long sinceNanos, long seenNanos,
+                               Long grewAfterNanos) {
     }
 
     /** 파일이 늦게 보일 수 있어, 파일이 없는 미지원 코덱은 같은 연결이 이만큼 이어진 뒤에 확정한다. */
     private static final Duration NO_FILE_WAIT = Duration.ofSeconds(20);
+
+    /** 한도에 닿았는데 다음 파일이 아직 없을 때 중지를 미루는 시간. 지난 뒤의 첫 확인에서 멈춘다. */
+    private static final Duration NEXT_FILE_WAIT = Duration.ofSeconds(5);
+    /** 닫힌 파일이 이 안에 쓰는 중이었을 때만 미룬다. 주기 10초에 짧은 회차 하나를 더한 값이다. */
+    private static final Duration SPLIT_SEEN_WITHIN = Duration.ofSeconds(12);
 
     private record Verified(MediaPath connection, Set<String> files) {
     }
@@ -87,12 +107,16 @@ public class RecordingInspectionService {
     private final Map<Long, Verified> verified = new HashMap<>();
     /** 미지원 코덱으로 멈추기로 했고, 그 연결이 쓰는 파일을 확인하는 중인 녹화. */
     private final Map<Long, CodecWatch> codecWatches = new HashMap<>();
-    /** 경계 미확정을 이 프로세스가 처음 본 때(단조 시계). 재시작하면 다시 기다린다. */
-    private final Map<Long, Long> undeterminedSince = new HashMap<>();
+    /** 중지를 저장한 뒤 녹화가 실제로 멈춘 것을 이 프로세스가 처음 확인한 때(단조 시계). 재시작하면 다시 확인하고 기다린다. */
+    private final Map<Long, Long> writerStoppedSince = new HashMap<>();
     /** 파일 없이 미지원 코덱으로 보이는 방송의 연결과 처음 본 때. */
     private final Map<Long, Sighting> unsupportedWithoutFile = new HashMap<>();
+    /** 다음 파일을 기다리느라 한도 중지를 처음 미룬 때. 지우지 않아 한 녹화에서 한 번만 미룬다. */
+    private final Map<Long, Long> limitDelayedSince = new HashMap<>();
     /** 방송별로 마지막에 Control API로 확인한 회차. 오래된 방송부터 본다. */
     private final Map<Long, Long> lastControlled = new HashMap<>();
+    /** 녹화가 없는 방송별로 마지막에 Control API로 찾아본 회차. */
+    private final Map<Long, Long> lastSearched = new HashMap<>();
     private long round;
 
     @Autowired
@@ -136,29 +160,46 @@ public class RecordingInspectionService {
     /** 이벤트로 앞당긴 검사. 디스크 조회 횟수가 판정에 쓰이므로 여기서는 재지 않는다. */
     public void inspect() {
         round++;
-        MediaCalls calls = new MediaCalls();
+        long startedNanos = nanos.getAsLong();
         long started = mediaClock.now();
         List<Recording> open = recordings.findOpen();
         Map<String, Observation> before = observations;
         observations = new HashMap<>();
         forEach(open, Recording::getBroadcastId, recording -> enforce(recording, before));
 
-        // 신규 제한 중이면 Control API를 부르므로 중지 의도를 모두 저장한 뒤에 한다
-        forEach(List.copyOf(watched), Long::longValue, id -> findMissedFiles(id, calls));
-        forEach(List.copyOf(watched), Long::longValue, id -> checkWithoutFile(id, calls));
+        // Control API를 부르는 일은 중지 의도를 모두 저장한 뒤에 한다
+        MediaCalls stopCalls = new MediaCalls(STOP_BUDGET);
+        controlAll(recordings.findOpen().stream().filter(RecordingInspectionService::isStopPending), stopCalls);
+
+        MediaCalls searchCalls = new MediaCalls(SEARCH_BUDGET);
+        forEach(List.copyOf(watched), Long::longValue, id -> findMissedFiles(id, searchCalls));
+        lastSearched.keySet().retainAll(watched);
+        forEach(watched.stream().sorted(Comparator.comparing(id -> lastSearched.getOrDefault(id, 0L))).toList(),
+                Long::longValue, id -> checkWithoutFile(id, searchCalls));
+
+        stopDelayed();
         List<Recording> targets = recordings.findOpen();
         Set<Long> ids = targets.stream().map(Recording::getId).collect(Collectors.toSet());
         verified.keySet().retainAll(ids);
         codecWatches.keySet().retainAll(ids);
-        undeterminedSince.keySet().retainAll(ids);
+        writerStoppedSince.keySet().retainAll(ids);
+        limitDelayedSince.keySet().retainAll(ids);
         unsupportedWithoutFile.keySet().retainAll(watched);
         lastControlled.keySet().retainAll(ids);
-        forEach(targets.stream().sorted(Comparator.comparing(RecordingInspectionService::isStopPending).reversed()
-                        .thenComparing(recording -> lastControlled.getOrDefault(recording.getId(), 0L))).toList(),
-                Recording::getBroadcastId, recording -> control(recording, calls));
+        Duration left = CONTROL_BUDGET.minusNanos(nanos.getAsLong() - startedNanos);
+        MediaCalls calls = new MediaCalls(left.compareTo(MIN_BUDGET) > 0 ? left : MIN_BUDGET);
+        controlAll(targets.stream().filter(recording -> lastControlled.getOrDefault(recording.getId(), 0L) != round),
+                calls);
+        stopDelayed();
         if (!mediaClock.hasSampleSince(started)) {
             calls.sampleClock(); // 녹화가 없을 때도 시계 차이를 이어서 재야 신규 제한이 시작될 때 쓸 수 있다
         }
+    }
+
+    /** 오래 못 본 녹화부터. 응답하지 않는 방송도 본 것으로 쳐서 다음 회차에는 뒤로 간다. */
+    private void controlAll(Stream<Recording> targets, MediaCalls calls) {
+        forEach(targets.sorted(Comparator.comparing(recording -> lastControlled.getOrDefault(recording.getId(), 0L)))
+                .toList(), Recording::getBroadcastId, recording -> control(recording, calls));
     }
 
     private static boolean isStopPending(Recording recording) {
@@ -208,6 +249,9 @@ public class RecordingInspectionService {
             return;
         }
         BroadcastStatusView broadcast = found.get();
+        if (!calls.isExhausted()) {
+            lastSearched.put(broadcastId, round);
+        }
         MediaPath path = calls.findPath(broadcast.streamPathId());
         if (path.state() != MediaPath.State.PUBLISHING) {
             return;
@@ -244,7 +288,9 @@ public class RecordingInspectionService {
             observe(segments, before);
         }
         if (recording.isStopRequested()) {
-            if (recording.getBoundaryState() == BoundaryState.UNDETERMINED && isLateFileWaitOver(recording.getId())) {
+            if (recording.getBoundaryState() == BoundaryState.UNDETERMINED
+                    && recording.getStopReason() != StopReason.UNSUPPORTED_CODEC && isLateFileWaitOver(recording.getId())
+                    && segments.stream().noneMatch(RecordingSegment::isRegisteredAfterStop)) {
                 store.resolveBoundary(recording.getId(), files.list(recording.getStreamPathId()));
             }
             return;
@@ -252,16 +298,61 @@ public class RecordingInspectionService {
         Usage usage = usageOf(segments);
         StopReason reason = usage.durationMs() >= properties.maxDuration().toMillis() ? StopReason.DURATION_LIMIT
                 : usage.bytes() >= properties.maxBytes() ? StopReason.SIZE_LIMIT : disk.verdict().runningStop();
-        if (reason != null) {
+        // 파일을 보는 사이 닫혔을 수 있어 구간을 다시 읽는다
+        if (reason != null
+                && !isWaitingForNextFile(recording, reason, recordings.findSegments(recording.getId()), before)) {
             store.requestStop(recording.getId(), reason, files.list(recording.getStreamPathId()), usage);
-            undeterminedSince.put(recording.getId(), nanos.getAsLong());
         }
     }
 
-    private boolean isLateFileWaitOver(long recordingId) {
+    /**
+     * 한도 중지를 미룰지(RC-D036 (6)). 구간이 나뉘면 앞 파일은 닫혔고 다음 파일은 첫 조각(1초)을 닫을 때 생긴다. 이때 멈추면 그 파일이 중지 뒤에
+     * 나타나 경계를 정할 수 없다. 1시간 구간이 세 번 끝나는 때가 3시간 한도와 겹쳐 드물지 않다.
+     *
+     * <p>쓰는 중이던 파일이 방금 닫힌 것을 이 프로세스가 봤을 때 한 번만 미룬다. 그래서 재시작해도 다시 미루지 않는다. 그 파일을 본 지
+     * 오래됐으면 이미 한도를 오래 넘겼을 수 있어 미루지 않는다(RC-D031 (2)의 30초). 디스크 위험도 미루지 않는다.
+     */
+    private boolean isWaitingForNextFile(Recording recording, StopReason reason, List<RecordingSegment> segments,
+                                         Map<String, Observation> before) {
+        if (reason != StopReason.DURATION_LIMIT && reason != StopReason.SIZE_LIMIT
+                || disk.verdict().runningStop() != null
+                || segments.stream().anyMatch(segment -> !segment.isClosed())) {
+            return false;
+        }
+        long recordingId = recording.getId();
         long now = nanos.getAsLong();
-        Long since = undeterminedSince.putIfAbsent(recordingId, now);
-        return since != null && now - since >= RecordingDiskMonitor.LATE_FILE_WAIT.toNanos();
+        if (!limitDelayedSince.containsKey(recordingId) && segments.stream()
+                .map(segment -> before.get(segment.getRelativePath()))
+                .anyMatch(open -> open != null && now - open.seenNanos() <= SPLIT_SEEN_WITHIN.toNanos())) {
+            limitDelayedSince.put(recordingId, now);
+            log.info("구간이 나뉘는 중이라 한도 중지를 한 번 미룬다: broadcastId={}, reason={}", recording.getBroadcastId(), reason);
+        }
+        return limitDelayedSince.containsKey(recordingId) && !isDelayOver(recordingId);
+    }
+
+    private boolean isDelayOver(long recordingId) {
+        return nanos.getAsLong() - limitDelayedSince.get(recordingId) >= NEXT_FILE_WAIT.toNanos();
+    }
+
+    /** 이 회차가 길어져 미룬 시간이 다 됐으면 다음 회차를 기다리지 않고 멈춘다. */
+    private void stopDelayed() {
+        if (limitDelayedSince.isEmpty()) {
+            return;
+        }
+        List<Recording> expired = recordings.findOpen().stream().filter(recording -> !recording.isStopRequested()
+                && limitDelayedSince.containsKey(recording.getId()) && isDelayOver(recording.getId())).toList();
+        forEach(expired, Recording::getBroadcastId, recording -> enforce(recording, observations));
+        MediaCalls calls = new MediaCalls(MIN_BUDGET);
+        forEach(expired, Recording::getBroadcastId, recording -> control(reload(recording), calls));
+    }
+
+    /**
+     * 중지 전에 시작한 녹화의 파일이 모두 나타났다고 볼 수 있는지(RC-D036 (2)). 시간만으로는 부족하다. 녹화가 계속되면 새 파일도 계속 생기므로
+     * 실제로 멈춘 것을 확인한 때부터 센다.
+     */
+    private boolean isLateFileWaitOver(long recordingId) {
+        Long since = writerStoppedSince.get(recordingId);
+        return since != null && nanos.getAsLong() - since >= RecordingDiskMonitor.LATE_FILE_WAIT.toNanos();
     }
 
     /** 쓰는 중인 파일의 크기와 수정 시각을 본다. 자라는 파일이 하나도 없으면 true다. */
@@ -277,15 +368,18 @@ public class RecordingInspectionService {
             if (!now.isFound()) {
                 if (last != null) {
                     // 누적값은 마지막으로 본 크기를 쓰되, 확인하지 못한 시간은 안정된 시간으로 세지 않는다
-                    observations.put(path, new Observation(last.sizeBytes(), last.modifiedAt(), nanos.getAsLong()));
+                    observations.put(path, new Observation(last.sizeBytes(), last.modifiedAt(), nanos.getAsLong(),
+                            last.seenNanos(), last.grewAfterNanos()));
                 }
                 continue;
             }
             boolean same = last != null && last.sizeBytes() == now.sizeBytes()
                     && last.modifiedAt().equals(now.modifiedAt());
             growing |= last != null && !same;
-            observations.put(path, new Observation(now.sizeBytes(), now.modifiedAt(),
-                    same ? last.sinceNanos() : nanos.getAsLong()));
+            long seen = nanos.getAsLong();
+            observations.put(path, new Observation(now.sizeBytes(), now.modifiedAt(), same ? last.sinceNanos() : seen,
+                    seen, last == null ? null : now.sizeBytes() > last.sizeBytes() ? Long.valueOf(last.seenNanos())
+                            : last.grewAfterNanos()));
         }
         return !growing;
     }
@@ -307,26 +401,32 @@ public class RecordingInspectionService {
     // ---- 2단계: MediaMTX 확인, 중지 적용, 마감과 정리 ----
 
     private void control(Recording target, MediaCalls calls) {
-        long id = target.getId();
-        MediaPath path = calls.findPath(target.getStreamPathId());
-        if (!calls.wasSkipped()) {
-            lastControlled.put(id, round);
+        boolean asked = !calls.isExhausted();
+        if (asked) {
+            lastControlled.put(target.getId(), round);
         }
+        // 종료를 확인한 뒤에 받은 "송출 없음"만 실제 송출 종료다. 순서가 반대면 그 사이 재연결했을 수 있다(RC-D025 (5))
+        boolean endedBefore = isOver(broadcasts.findStatus(target.getBroadcastId()));
+        MediaPath path = calls.findPath(target.getStreamPathId());
         if (!target.isStopRequested()) {
             checkCodec(target, path, calls);
         }
-        boolean watching = watchCodec(target, path, calls);
+        boolean watching = watchCodec(target, path, asked, calls);
         Recording recording = reload(target);
-        // 송출 조회보다 나중에 읽어야 한다. 먼저 읽으면 그 사이 끝난 방송의 옛 상태로 판단한다
+        // 중지를 적용할지는 송출 조회보다 나중에 읽은 상태로 정한다. 먼저 읽은 상태로는 그 사이 끝난 방송에 설정을 더한다
         boolean over = isOver(broadcasts.findStatus(recording.getBroadcastId()));
         boolean stopConfirmed = false;
         if (!watching && recording.isStopRequested() && recording.getStopConfigRemovedAt() == null
                 && (!over || path.state() == MediaPath.State.PUBLISHING)) {
             stopConfirmed = applyStop(recording, calls);
         }
-        closeSilentFiles(recording, path.state() == MediaPath.State.IDLE || stopConfirmed);
+        boolean idle = path.state() == MediaPath.State.IDLE;
+        if (stopConfirmed || idle && target.isStopRequested()) {
+            writerStoppedSince.putIfAbsent(target.getId(), nanos.getAsLong());
+        }
+        closeSilentFiles(recording, idle || stopConfirmed);
         deleteExcess(recording);
-        if (over && path.state() == MediaPath.State.IDLE) {
+        if (endedBefore && idle) {
             finish(recording, calls);
         }
     }
@@ -358,9 +458,10 @@ public class RecordingInspectionService {
      * 미지원 코덱 연결이 쓰는 파일을 확인해 경계를 정한다(RC-D035 (9)). 녹화를 멈추면 파일이 더 커지지 않으므로 확인하는 동안(보통 20초,
      * 검사가 밀리지 않으면 최대 약 30초)만 중지 적용을 미룬다. 연결이 바뀌거나 디스크가 위험하면 확인을 그만두고 미확정으로 멈춘다.
      *
+     * @param asked 이번에 송출을 실제로 조회했는지. 시간이 없어 부르지 못한 것은 관찰 횟수로 세지 않는다
      * @return 아직 확인하는 중이면 true
      */
-    private boolean watchCodec(Recording recording, MediaPath path, MediaCalls calls) {
+    private boolean watchCodec(Recording recording, MediaPath path, boolean asked, MediaCalls calls) {
         long id = recording.getId();
         CodecWatch watch = codecWatches.get(id);
         if (watch == null) {
@@ -371,11 +472,14 @@ public class RecordingInspectionService {
             codecWatches.remove(id);
             return false;
         }
-        if (!watch.isDue(nanos.getAsLong())) {
+        if (!asked || !watch.isDue(nanos.getAsLong())) {
             return true;
         }
         FolderListing listing = unanswered ? FolderListing.unreadable() : files.list(recording.getStreamPathId());
         if (!unanswered) {
+            if (calls.isExhausted()) {
+                return true;
+            }
             MediaPath again = calls.findPath(recording.getStreamPathId());
             if (isUnanswered(again)) {
                 listing = FolderListing.unreadable(); // 읽는 동안 같은 연결이었는지 모른다
@@ -422,12 +526,10 @@ public class RecordingInspectionService {
     /** 완료 Hook이 없는 파일을 간접 증거로 마감한다(RC-D033 (1)). */
     private void closeSilentFiles(Recording recording, boolean writerStopped) {
         List<RecordingSegment> segments = recordings.findSegments(recording.getId());
-        for (int i = 0; i < segments.size(); i++) {
-            RecordingSegment segment = segments.get(i);
+        for (RecordingSegment segment : segments) {
             Observation seen = observations.get(segment.getRelativePath());
-            boolean evidence = writerStopped || i < segments.size() - 1;
-            if (segment.isClosed() || !evidence || seen == null
-                    || nanos.getAsLong() - seen.sinceNanos() < STABLE.toNanos()) {
+            if (segment.isClosed() || seen == null || nanos.getAsLong() - seen.sinceNanos() < STABLE.toNanos()
+                    || !writerStopped && !isAnotherFileWritten(segments, seen)) {
                 continue;
             }
             FileLookup now = files.find(segment.getRelativePath());
@@ -437,18 +539,29 @@ public class RecordingInspectionService {
         }
     }
 
+    /**
+     * 이 파일이 멈춘 뒤에 다른 파일이 커졌는지. 한 경로의 녹화는 한 번에 한 파일만 쓰므로 그러면 실제 다음 구간이 생긴 것이다. 이름의 시각은
+     * MediaMTX 시계가 뒤로 가면 순서가 뒤집혀 쓰지 않는다. 증거가 없으면 마감을 미루고 계속 관찰한다.
+     */
+    private boolean isAnotherFileWritten(List<RecordingSegment> segments, Observation stopped) {
+        return segments.stream().filter(segment -> !segment.isClosed())
+                .map(segment -> observations.get(segment.getRelativePath()))
+                .anyMatch(other -> other != null && other.grewAfterNanos() != null
+                        && other.grewAfterNanos() - stopped.sinceNanos() >= LAST_WRITE.toNanos());
+    }
+
     private void deleteExcess(Recording recording) {
         for (RecordingSegment segment : recordings.findSegments(recording.getId())) {
             if (!isUndeletedExcess(recording, segment) || !segment.isClosed()) {
                 continue;
             }
-            Instant observedAt = clock.instant();
+            Instant closedAt = segment.getClosedAt();
             switch (files.delete(segment.getRelativePath(), segment.getSizeBytes(), segment.getModifiedAt())) {
                 case DELETED, MISSING -> store.markExcessDeleted(recording.getId(), segment.getRelativePath());
                 case CHANGED -> {
                     FileLookup now = files.find(segment.getRelativePath());
                     if (now.isFound()) {
-                        store.reopenIfChanged(recording.getId(), segment.getRelativePath(), now, observedAt);
+                        store.reopenIfChanged(recording.getId(), segment.getRelativePath(), now, closedAt);
                     }
                 }
                 case FAILED -> failures.warn("초과 녹화 파일을 지우지 못했다", recording.getBroadcastId());
@@ -459,8 +572,9 @@ public class RecordingInspectionService {
     private void finish(Recording target, MediaCalls calls) {
         long id = target.getId();
         if (target.getIngestFinishedAt() == null) {
-            Instant observedAt = clock.instant();
-            if (!store.finishIngest(id, files.list(target.getStreamPathId()), observedAt)) {
+            Map<String, Instant> closings = recordings.findSegments(id).stream().filter(RecordingSegment::isClosed)
+                    .collect(Collectors.toMap(RecordingSegment::getRelativePath, RecordingSegment::getClosedAt));
+            if (!store.finishIngest(id, files.list(target.getStreamPathId()), closings)) {
                 failures.warn("등록한 녹화 파일이 폴더에 없어 수집을 끝낼 수 없다", target.getBroadcastId());
             }
         }
@@ -469,6 +583,9 @@ public class RecordingInspectionService {
                 || recording.getStopConfigRemovedAt() != null
                 || recordings.findSegments(id).stream().anyMatch(segment -> isUndeletedExcess(recording, segment))) {
             return;
+        }
+        if (calls.findPath(recording.getStreamPathId()).state() != MediaPath.State.IDLE) {
+            return; // 종료 직전에 허용된 연결이 늦게 시작했거나 확인하지 못했다. 설정을 남기고 다음 회차에 다시 본다
         }
         ControlResult result = calls.removeStop(recording.getStreamPathId());
         if (result == ControlResult.DONE) {
@@ -479,7 +596,7 @@ public class RecordingInspectionService {
     }
 
     private static boolean isUndeletedExcess(Recording recording, RecordingSegment segment) {
-        return recording.inclusionOf(segment.getStartOrder()) == Inclusion.EXCESS && segment.getExcessDeletedAt() == null;
+        return recording.inclusionOf(segment) == Inclusion.EXCESS && segment.getExcessDeletedAt() == null;
     }
 
     private Recording reload(Recording recording) {
@@ -491,12 +608,16 @@ public class RecordingInspectionService {
         return broadcast.isEmpty() || broadcast.get().status() == BroadcastState.ENDED;
     }
 
-    /** 한 회차의 Control API 호출. 시간 예산을 다 쓰거나 통신이 연달아 실패하면 부르지 않고 "모름"으로 답한다. */
+    /** 한 회차 안에서 한 가지 일의 Control API 호출. 시간을 다 쓰거나 통신이 연달아 실패하면 부르지 않고 "모름"으로 답한다. */
     private final class MediaCalls {
 
         private final long startedNanos = nanos.getAsLong();
+        private final Duration budget;
         private int outages;
-        private boolean skipped;
+
+        MediaCalls(Duration budget) {
+            this.budget = budget;
+        }
 
         MediaPath findPath(String streamPathId) {
             return call(() -> media.findPath(streamPathId), path -> path.state() == MediaPath.State.UNAVAILABLE,
@@ -517,15 +638,12 @@ public class RecordingInspectionService {
                     ControlResult.UNAVAILABLE);
         }
 
-        /** 마지막 호출이 실제로는 나가지 않았는지. */
-        boolean wasSkipped() {
-            return skipped;
+        boolean isExhausted() {
+            return outages >= MAX_CONSECUTIVE_OUTAGES || nanos.getAsLong() - startedNanos >= budget.toNanos();
         }
 
         private <T> T call(Supplier<T> request, Predicate<T> isOutage, T fallback) {
-            skipped = outages >= MAX_CONSECUTIVE_OUTAGES
-                    || nanos.getAsLong() - startedNanos >= CONTROL_BUDGET.toNanos();
-            if (skipped) {
+            if (isExhausted()) {
                 return fallback;
             }
             T result = request.get();

@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.recording.out;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
@@ -14,6 +15,7 @@ import com.yhs.livestreaming.recording.app.RecordingStore;
 import com.yhs.livestreaming.recording.app.RecordingStore.Usage;
 import com.yhs.livestreaming.recording.domain.BoundaryState;
 import com.yhs.livestreaming.recording.domain.CloseEvidence;
+import com.yhs.livestreaming.recording.domain.Inclusion;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
@@ -25,6 +27,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,8 +44,10 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -79,6 +84,8 @@ class RecordingStorePersistenceTest {
     private RecordingRepository recordings;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private PlatformTransactionManager transactions;
 
     @AfterEach
     void cleanUp() {
@@ -179,6 +186,7 @@ class RecordingStorePersistenceTest {
         store.register(BROADCAST, Admission.allowed(), List.of(file(1), file(2)));
         long id = recording().getId();
         store.requestStop(id, StopReason.DURATION_LIMIT, listing(file(1), file(2)), NOTHING);
+        store.resolveBoundary(id, listing(file(1), file(2)));
 
         store.resolveCodecBoundary(id, listing(file(1), file(2)), file(2).relativePath(), file(2).startOrder());
 
@@ -218,7 +226,7 @@ class RecordingStorePersistenceTest {
     }
 
     @RepeatedTest(5)
-    void concurrentStopsKeepOneReasonAndOneBoundary() throws Exception {
+    void concurrentStopsKeepOneReason() throws Exception {
         store.register(BROADCAST, Admission.allowed(), List.of(file(1)));
         long id = recording().getId();
         together(List.of(
@@ -229,12 +237,9 @@ class RecordingStorePersistenceTest {
                         FileLookup.found(5, Instant.now()))));
 
         Recording saved = recording();
-        if (saved.getStopReason() == StopReason.UNSUPPORTED_CODEC) {
-            assertThat(saved.getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
-        } else {
-            assertThat(saved.getStopReason()).isEqualTo(StopReason.DURATION_LIMIT);
-            assertThat(saved.getBoundaryOrder()).isIn(file(1).startOrder(), file(2).startOrder());
-        }
+        assertThat(saved.getStopReason()).isIn(StopReason.DURATION_LIMIT, StopReason.UNSUPPORTED_CODEC);
+        assertThat(saved.getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
+        assertThat(registeredAfterStop().get(0)).isFalse();
         assertThat(recordings.findSegments(id)).hasSize(2);
         assertThat(recordings.findSegments(id).get(0).isClosed()).isTrue();
     }
@@ -246,6 +251,7 @@ class RecordingStorePersistenceTest {
         store.close(id, file(1).relativePath(), CloseEvidence.HOOK, Duration.ofMillis(1500),
                 FileLookup.found(77, Instant.parse("2026-12-27T09:00:03Z")));
         store.requestStop(id, StopReason.SIZE_LIMIT, listing(), new Usage(1500, 77));
+        store.resolveBoundary(id, listing(file(1), file(2)));
         store.markStopApplied(id);
 
         RecordingSegment first = recordings.findSegments(id).get(0);
@@ -279,16 +285,142 @@ class RecordingStorePersistenceTest {
         assertThat(recording().getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
     }
 
+    // ---- 중지 저장과 구간 등록의 순서(RC-D036) ----
+
+    /** first가 잠근 채 커밋하지 않은 동안 second를 시작해 녹화 행에서 기다리게 한 뒤 커밋한다. */
+    private void inOrder(Runnable first, Runnable second) throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> waiting = new TransactionTemplate(transactions).execute(status -> {
+                first.run();
+                Future<?> started = pool.submit(second);
+                await().atMost(Duration.ofSeconds(10)).until(() -> jdbc.queryForObject(
+                        "SELECT count(*) FROM pg_locks WHERE NOT granted", Long.class) > 0);
+                return started;
+            });
+            waiting.get(20, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private List<Boolean> registeredAfterStop() {
+        return jdbc.queryForList("SELECT registered_after_stop FROM recording_segments ORDER BY start_order",
+                Boolean.class);
+    }
+
+    private long recordingWithOneFile() {
+        store.register(BROADCAST, Admission.allowed(), List.of(file(1)));
+        return recording().getId();
+    }
+
+    private void stop(long id) {
+        store.requestStop(id, StopReason.SIZE_LIMIT, listing(file(1)), NOTHING);
+    }
+
+    @Test
+    void aRegistrationWaitingForTheStopIsMarkedAsAfterIt() throws Exception {
+        long id = recordingWithOneFile();
+        inOrder(() -> stop(id), () -> store.register(BROADCAST, Admission.allowed(), List.of(file(2))));
+
+        assertThat(registeredAfterStop()).containsExactly(false, true);
+    }
+
+    @Test
+    void aStopWaitingForTheRegistrationIncludesThatFile() throws Exception {
+        long id = recordingWithOneFile();
+        inOrder(() -> store.register(BROADCAST, Admission.allowed(), List.of(file(2))), () -> stop(id));
+        store.resolveBoundary(id, listing(file(1), file(2)));
+
+        assertThat(registeredAfterStop()).containsExactly(false, false);
+        assertThat(recording().getBoundaryOrder()).isEqualTo(file(2).startOrder());
+    }
+
+    /** 폴더를 읽은 뒤 온 Hook이 확정보다 먼저 잠갔다. 옛 목록에 없어도 확정하지 않는다. */
+    @Test
+    void aDecisionWaitingForALateHookLeavesTheBoundaryOpen() throws Exception {
+        long id = recordingWithOneFile();
+        stop(id);
+        inOrder(() -> store.register(BROADCAST, Admission.allowed(), List.of(file(2))),
+                () -> store.resolveBoundary(id, listing(file(1))));
+
+        assertThat(recording().getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
+    }
+
+    @Test
+    void aLateHookWaitingForTheDecisionIsExcess() throws Exception {
+        long id = recordingWithOneFile();
+        stop(id);
+        inOrder(() -> store.resolveBoundary(id, listing(file(1))),
+                () -> store.register(BROADCAST, Admission.allowed(), List.of(file(0))));
+
+        assertThat(recording().getBoundaryOrder()).isEqualTo(file(1).startOrder());
+        assertThat(recordings.findSegments(id)).extracting(recording()::inclusionOf)
+                .containsExactly(Inclusion.EXCESS, Inclusion.INCLUDED);
+    }
+
+    @Test
+    void repeatedRegistrationsKeepTheFirstMark() {
+        long id = recordingWithOneFile();
+        stop(id);
+        store.addFiles(id, List.of(file(2)));
+        for (int i = 0; i < 3; i++) {
+            store.register(BROADCAST, Admission.allowed(), List.of(file(1), file(2)));
+            store.addFiles(id, List.of(file(2), file(1)));
+        }
+        store.close(id, file(1).relativePath(), CloseEvidence.HOOK, Duration.ofSeconds(1),
+                FileLookup.found(5, Instant.now()));
+
+        assertThat(registeredAfterStop()).containsExactly(false, true);
+    }
+
+    /** 허용하지 않은 녹화에 파일이 있으면 여러 번 판정해도 DB 제약에 걸리지 않고 미확정으로 남는다. Backend 시계가 뒤로 가도 같다. */
+    @Test
+    void aRejectedRecordingWithAFileStaysUndeterminedWithoutFailing() {
+        store.register(BROADCAST, Admission.rejected(StopReason.DISK_UNKNOWN, false), List.of());
+        long id = recording().getId();
+        jdbc.update("UPDATE recordings SET stop_requested_at = now() + interval '1 hour'");
+        for (int i = 0; i < 3; i++) {
+            store.resolveBoundary(id, listing(file(1)));
+        }
+
+        assertThat(recording().getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
+        assertThat(registeredAfterStop()).containsExactly(true);
+    }
+
+    /** 재시작한 뒤 Backend 시계가 1시간 뒤로 갔어도 DB에 남은 등록 순서로 판정한다. */
+    @Test
+    void theOrderSurvivesARestartWithAnEarlierClock() {
+        long id = recordingWithOneFile();
+        stop(id);
+        store.addFiles(id, List.of(file(2)));
+        jdbc.update("UPDATE recordings SET stop_requested_at = now() + interval '1 hour'");
+        RecordingStore restarted = new RecordingStore(recordings, transactions,
+                Clock.offset(Clock.systemUTC(), Duration.ofHours(-1)));
+        restarted.resolveBoundary(id, listing(file(1), file(2)));
+
+        assertThat(recording().getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
+        assertThat(recordings.findSegments(id)).extracting(recording()::inclusionOf)
+                .containsOnly(Inclusion.UNKNOWN);
+    }
+
+    @Test
+    void codecBoundaryStaysUndeterminedWithAnotherFileRegisteredAfterTheStop() {
+        long id = stoppedByCodec(file(2));
+        store.resolveCodecBoundary(id, listing(file(1), file(2)), file(2).relativePath(), file(2).startOrder());
+
+        assertThat(recording().getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
+    }
+
     @Test
     void staleFolderListingDoesNotReopenANewlyClosedSegment() {
         store.register(BROADCAST, Admission.allowed(), List.of(file(1)));
         long id = recording().getId();
-        Instant observedAt = Instant.now();
         FolderListing stale = listing(file(1));
         store.close(id, file(1).relativePath(), CloseEvidence.HOOK, Duration.ofSeconds(9),
                 FileLookup.found(99, Instant.parse("2026-12-27T09:02:00Z")));
 
-        store.finishIngest(id, stale, observedAt);
+        store.finishIngest(id, stale, Map.of());
 
         assertThat(recordings.findSegments(id).get(0).isClosed()).isTrue();
         assertThat(recording().getIngestFinishedAt()).as("옛 목록으로는 끝내지 않는다").isNull();
@@ -300,7 +432,7 @@ class RecordingStorePersistenceTest {
         long id = recording().getId();
         store.close(id, file(1).relativePath(), CloseEvidence.HOOK, Duration.ofSeconds(9),
                 FileLookup.found(5, Instant.parse("2026-12-27T09:01:00Z")));
-        assertThat(store.finishIngest(id, listing(file(1)), Instant.now())).isTrue();
+        assertThat(store.finishIngest(id, listing(file(1)), Map.of())).isTrue();
         assertThat(recording().getIngestFinishedAt()).isNotNull();
         assertThat(recordings.findOpen()).isEmpty();
 

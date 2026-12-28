@@ -41,6 +41,10 @@ public class RecordingSegment extends BaseTimeEntity {
     @Column(name = "started_at", nullable = false, updatable = false)
     private Instant startedAt;
 
+    /** 중지 의도를 저장한 뒤에 DB에 처음 등록됐는지. 파일이 만들어진 때를 뜻하지 않으며 바뀌지 않는다(RC-D036 (1)). */
+    @Column(name = "registered_after_stop", nullable = false, updatable = false)
+    private boolean registeredAfterStop;
+
     @Column(name = "closed_at")
     private Instant closedAt;
 
@@ -67,12 +71,14 @@ public class RecordingSegment extends BaseTimeEntity {
     protected RecordingSegment() {
     }
 
-    public static RecordingSegment open(long recordingId, RecordingFile file) {
+    /** @param registeredAfterStop 녹화 행을 잠근 채 본 중지 요청 여부 */
+    public static RecordingSegment open(long recordingId, RecordingFile file, boolean registeredAfterStop) {
         RecordingSegment segment = new RecordingSegment();
         segment.recordingId = recordingId;
         segment.relativePath = file.relativePath();
         segment.startOrder = file.startOrder();
         segment.startedAt = file.startedAt();
+        segment.registeredAfterStop = registeredAfterStop;
         return segment;
     }
 
@@ -163,6 +169,10 @@ public class RecordingSegment extends BaseTimeEntity {
 
     public Instant getStartedAt() {
         return startedAt;
+    }
+
+    public boolean isRegisteredAfterStop() {
+        return registeredAfterStop;
     }
 
     public Instant getClosedAt() {

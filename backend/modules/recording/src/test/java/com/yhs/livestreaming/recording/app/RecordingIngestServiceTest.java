@@ -2,7 +2,6 @@ package com.yhs.livestreaming.recording.app;
 
 import static com.yhs.livestreaming.recording.app.RecordingFixture.BOOT;
 import static com.yhs.livestreaming.recording.app.RecordingFixture.PATH;
-import static com.yhs.livestreaming.recording.app.RecordingFixture.order;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
@@ -122,7 +121,7 @@ class RecordingIngestServiceTest {
         assertThat(f.recording().isAdmitted()).isFalse();
         assertThat(f.recording().getStatus()).isEqualTo(RecordingStatus.UNAVAILABLE);
         assertThat(f.recording().getStopReason()).isEqualTo(StopReason.DISK_LOW);
-        assertThat(f.recording().inclusionOf(order(f.mediaNow()))).isEqualTo(Inclusion.EXCESS);
+        assertThat(f.recording().inclusionOf(f.segments().get(0))).isEqualTo(Inclusion.EXCESS);
     }
 
     @Test
@@ -401,7 +400,7 @@ class RecordingIngestServiceTest {
 
         assertThat(f.recording().getStatus()).isEqualTo(RecordingStatus.UNAVAILABLE);
         assertThat(f.segments()).hasSize(2);
-        assertThat(f.recording().inclusionOf(order(later))).isEqualTo(Inclusion.EXCESS);
+        assertThat(f.recording().inclusionOf(f.segments().get(1))).isEqualTo(Inclusion.EXCESS);
     }
 
     @Test

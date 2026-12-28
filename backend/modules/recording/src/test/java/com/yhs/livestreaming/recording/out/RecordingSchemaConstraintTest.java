@@ -65,6 +65,7 @@ class RecordingSchemaConstraintTest {
         row.put("relative_path", FILE);
         row.put("start_order", "1");
         row.put("started_at", "now()");
+        row.put("registered_after_stop", "false");
         insert("recording_segments", row, changes);
     }
 
@@ -149,6 +150,7 @@ class RecordingSchemaConstraintTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "recording_id=99",
+            "registered_after_stop=NULL",
             "relative_path='live/" + HEX + "/../x_Z.mp4'",
             "relative_path='/etc/passwd'",
             "start_order=0",

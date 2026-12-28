@@ -18,7 +18,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -91,9 +90,8 @@ public class RecordingStore {
     }
 
     /**
-     * 중지 의도와 경계를 함께 저장한다(RC-D034). 폴더를 읽은 뒤 Hook이 먼저 등록한 구간도 포함하도록 잠근 뒤의 구간으로 경계를 정한다.
-     *
-     * <p>미지원 코덱은 어느 파일이 그 연결의 것인지 확인하기 전이라 미확정으로 저장하고 {@link #resolveCodecBoundary}가 정한다.
+     * 중지 의도를 저장한다. 폴더를 읽은 뒤 저장하기 전에 생긴 파일이 있을 수 있어 경계는 늘 미확정으로 시작하고, {@link #resolveBoundary}나
+     * {@link #resolveCodecBoundary}가 정한다(RC-D036 (2)). 여기까지 등록된 구간은 중지 전에 등록된 것으로 남는다.
      */
     public void requestStop(long recordingId, StopReason reason, FolderListing listing, Usage usage) {
         locked(recordingId, recording -> {
@@ -101,18 +99,17 @@ public class RecordingStore {
                 return;
             }
             addMissing(recording, filesOf(listing));
-            Boundary boundary = listing.readable() && reason != StopReason.UNSUPPORTED_CODEC
-                    ? lastOf(recording, segment -> true) : Boundary.undetermined();
-            recording.requestStop(reason, boundary, usage.durationMs(), usage.bytes(), clock.instant());
-            log.info("녹화 중지 결정: broadcastId={}, reason={}, boundary={}, durationMs={}, bytes={}",
-                    recording.getBroadcastId(), reason, boundary.state(), usage.durationMs(), usage.bytes());
+            recording.requestStop(reason, Boundary.undetermined(), usage.durationMs(), usage.bytes(), clock.instant());
+            log.info("녹화 중지 결정: broadcastId={}, reason={}, durationMs={}, bytes={}", recording.getBroadcastId(),
+                    reason, usage.durationMs(), usage.bytes());
         });
     }
 
     /**
-     * 미확정 경계를 다시 판정한다. 서로 다른 시계를 비교하지 않는다. 중지를 저장하기 전에 등록된 구간은 확실한 포함 대상이고, 그 밖의
-     * 파일이 하나도 없을 때만 확정한다. 다른 파일이 있으면 이름의 시각이 더 일러도 언제 시작됐는지 증명할 수 없어 미확정으로 둔다. 중지 전에
-     * 시작한 파일이 늦게 만들어질 수 있으므로 {@link RecordingDiskMonitor#LATE_FILE_WAIT}이 지난 뒤에 부른다.
+     * 미확정 경계를 정한다(RC-D036 (2)). 시각은 쓰지 않는다. 중지 전에 등록된 구간은 확실한 포함 대상이고, 그 밖의 파일이 하나도 없을 때만
+     * 확정한다. 있으면 언제 시작됐는지 증명할 수 없어 미확정으로 둔다. 폴더를 읽은 뒤 늦은 Hook이 먼저 등록한 파일도 잠근 뒤에 다시 본다.
+     *
+     * @param listing 녹화가 실제로 멈춘 것을 확인하고 {@link RecordingDiskMonitor#LATE_FILE_WAIT}이 지난 뒤에 읽은 폴더
      */
     public void resolveBoundary(long recordingId, FolderListing listing) {
         if (!listing.readable()) {
@@ -124,16 +121,16 @@ public class RecordingStore {
                 return;
             }
             addMissing(recording, filesOf(listing));
-            if (recordings.findSegments(recordingId).stream()
-                    .allMatch(segment -> segment.getCreatedAt().isBefore(recording.getStopRequestedAt()))) {
-                recording.resolveBoundary(lastOf(recording, segment -> true));
+            List<RecordingSegment> segments = recordings.findSegments(recordingId);
+            if (segments.stream().noneMatch(RecordingSegment::isRegisteredAfterStop)) {
+                recording.resolveBoundary(lastOf(segments));
             }
         });
     }
 
     /**
-     * 미지원 코덱으로 멈춘 녹화의 경계를 정한다(RC-D034 (5), RC-D035 (9)). 그 연결이 쓴 파일만 빼고, 나머지가 모두 그 앞에 있을 때만
-     * 확정한다. 시계가 뒤로 가서 순서가 섞이면 경계 하나로 가를 수 없어 미확정으로 둔다.
+     * 미지원 코덱으로 멈춘 녹화의 경계를 정한다(RC-D034 (5), RC-D035 (9)). 그 연결이 쓴 파일만 빼고, 나머지가 모두 중지 전에 등록됐고 그
+     * 연결보다 앞설 때만 확정한다. 시계가 뒤로 가서 순서가 섞이면 경계 하나로 가를 수 없어 미확정으로 둔다.
      *
      * @param writtenPath    그 연결이 쓰는 것을 확인한 파일. 쓰는 파일이 없으면 null
      * @param availableOrder 그 연결이 시작된 때의 순서 값
@@ -148,9 +145,11 @@ public class RecordingStore {
             Optional<RecordingSegment> written = segment(recording, writtenPath);
             boolean writerFits = writtenPath == null || written
                     .filter(segment -> !segment.isClosed() && segment.getStartOrder() >= availableOrder).isPresent();
-            Boundary earlier = lastOf(recording, segment -> !segment.getRelativePath().equals(writtenPath));
-            if (writerFits && (earlier.order() == null || earlier.order() < availableOrder)) {
-                recording.resolveBoundary(earlier);
+            List<RecordingSegment> earlier = recordings.findSegments(recordingId).stream()
+                    .filter(segment -> !segment.getRelativePath().equals(writtenPath)).toList();
+            if (writerFits && earlier.stream().allMatch(segment -> !segment.isRegisteredAfterStop()
+                    && segment.getStartOrder() < availableOrder)) {
+                recording.resolveBoundary(lastOf(earlier));
             }
         });
     }
@@ -165,26 +164,30 @@ public class RecordingStore {
 
     public void markExcessDeleted(long recordingId, String relativePath) {
         locked(recordingId, recording -> segment(recording, relativePath)
-                .filter(segment -> recording.inclusionOf(segment.getStartOrder()) == Inclusion.EXCESS && segment.isClosed())
+                .filter(segment -> recording.inclusionOf(segment) == Inclusion.EXCESS && segment.isClosed())
                 .ifPresent(segment -> {
                     segment.markExcessDeleted(clock.instant());
                     recordings.save(segment);
                 }));
     }
 
-    /** 마감 뒤 바뀐 파일의 마감을 취소한다. 파일을 본 뒤에 새로 마감된 구간은 건드리지 않는다. */
-    public void reopenIfChanged(long recordingId, String relativePath, FileLookup file, Instant observedAt) {
+    /**
+     * 마감 뒤 바뀐 파일의 마감을 취소한다. 파일을 본 뒤에 새로 마감된 구간은 건드리지 않는다.
+     *
+     * @param closedAt 파일을 보기 전에 읽은 마감 시각. 같은 마감인지 가리는 데만 쓰고 앞뒤를 비교하지 않는다(시계가 뒤로 갈 수 있다)
+     */
+    public void reopenIfChanged(long recordingId, String relativePath, FileLookup file, Instant closedAt) {
         locked(recordingId, recording -> segment(recording, relativePath)
-                .ifPresent(segment -> reopen(recording, segment, file.sizeBytes(), file.modifiedAt(), observedAt)));
+                .ifPresent(segment -> reopen(recording, segment, file.sizeBytes(), file.modifiedAt(), closedAt)));
     }
 
     /**
      * 폴더와 구간이 모두 맞을 때만 수집을 끝낸다. 등록되지 않은 파일은 더하고, 바뀐 파일은 다시 열고, 없어진 파일이 있으면 끝내지 않는다.
      *
-     * @param observedAt 폴더를 읽기 직전 시각
+     * @param closings 폴더를 읽기 전에 읽은 마감 시각(상대 경로별)
      * @return 등록된 파일이 폴더에 없으면 false
      */
-    public boolean finishIngest(long recordingId, FolderListing listing, Instant observedAt) {
+    public boolean finishIngest(long recordingId, FolderListing listing, Map<String, Instant> closings) {
         if (!listing.readable()) {
             return true;
         }
@@ -207,7 +210,8 @@ public class RecordingStore {
                 if (observed == null) {
                     complete = false;
                 } else {
-                    reopen(recording, segment, observed.sizeBytes(), observed.modifiedAt(), observedAt);
+                    reopen(recording, segment, observed.sizeBytes(), observed.modifiedAt(),
+                            closings.get(segment.getRelativePath()));
                     ready &= segment.matches(observed.sizeBytes(), observed.modifiedAt());
                 }
             }
@@ -228,8 +232,8 @@ public class RecordingStore {
                 recording.isStopRequested() ? bytes - recording.getStopRequestedBytes() : 0);
     }
 
-    private void reopen(Recording recording, RecordingSegment segment, long size, Instant modifiedAt, Instant observedAt) {
-        if (segment.isClosed() && segment.getClosedAt().isBefore(observedAt) && segment.reopenIfChanged(size, modifiedAt)) {
+    private void reopen(Recording recording, RecordingSegment segment, long size, Instant modifiedAt, Instant closedAt) {
+        if (segment.isClosed() && segment.getClosedAt().equals(closedAt) && segment.reopenIfChanged(size, modifiedAt)) {
             recordings.save(segment);
             recording.reopenIngest();
             log.warn("마감 뒤 바뀐 녹화 파일을 다시 확인한다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
@@ -237,6 +241,7 @@ public class RecordingStore {
         }
     }
 
+    /** 등록되지 않은 파일만 더한다. 이미 있는 구간은 바꾸지 않으므로 중복 Hook이 중지 전후 판정을 바꾸지 않는다. */
     private void addMissing(Recording recording, Collection<RecordingFile> files) {
         if (files.isEmpty()) {
             return;
@@ -246,7 +251,7 @@ public class RecordingStore {
         for (RecordingFile file : files) {
             String path = known.putIfAbsent(file.startOrder(), file.relativePath());
             if (path == null) {
-                recordings.save(RecordingSegment.open(recording.getId(), file));
+                recordings.save(RecordingSegment.open(recording.getId(), file, recording.isStopRequested()));
                 if (recording.reopenIngest()) {
                     log.warn("수집을 끝낸 뒤 새 녹화 파일을 찾았다: broadcastId={}", recording.getBroadcastId());
                 }
@@ -257,9 +262,9 @@ public class RecordingStore {
         }
     }
 
-    private Boundary lastOf(Recording recording, Predicate<RecordingSegment> included) {
-        return recordings.findSegments(recording.getId()).stream().filter(included)
-                .map(RecordingSegment::getStartOrder).max(Long::compare).map(Boundary::at).orElseGet(Boundary::none);
+    private static Boundary lastOf(List<RecordingSegment> segments) {
+        return segments.stream().map(RecordingSegment::getStartOrder).max(Long::compare).map(Boundary::at)
+                .orElseGet(Boundary::none);
     }
 
     private Optional<RecordingSegment> segment(Recording recording, String relativePath) {

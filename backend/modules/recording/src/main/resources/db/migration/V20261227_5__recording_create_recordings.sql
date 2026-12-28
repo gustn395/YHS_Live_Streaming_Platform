@@ -60,6 +60,8 @@ CREATE TABLE recording_segments (
     relative_path     VARCHAR(255) NOT NULL,
     start_order       BIGINT       NOT NULL,
     started_at        TIMESTAMPTZ  NOT NULL,
+    -- 중지 의도를 저장한 뒤에 DB에 처음 등록됐는지. 파일이 만들어진 때가 아니며 바뀌지 않는다(RC-D036 (1))
+    registered_after_stop BOOLEAN  NOT NULL,
     closed_at         TIMESTAMPTZ,
     close_evidence    VARCHAR(20),
     duration_ms       BIGINT,

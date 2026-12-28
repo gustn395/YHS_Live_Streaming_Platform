@@ -94,9 +94,6 @@ public class Recording extends BaseTimeEntity {
         if (reason != StopReason.DISK_LOW && reason != StopReason.DISK_UNKNOWN) {
             throw new IllegalArgumentException("only disk protection can reject a new recording");
         }
-        if (boundary.state() == BoundaryState.DETERMINED) {
-            throw new IllegalArgumentException("a rejected recording has no included file");
-        }
         Recording recording = create(broadcastId, ownerId, streamPathId, false);
         recording.requestStop(reason, boundary, 0, 0, now);
         return recording;
@@ -126,7 +123,7 @@ public class Recording extends BaseTimeEntity {
         return true;
     }
 
-    /** 미확정 경계를 정한다. 미확정이 아니면 아무것도 바꾸지 않고 false다. */
+    /** 미확정 경계를 정한다. 미확정이 아니면 아무것도 바꾸지 않고 false다. 허용하지 않은 녹화에는 NONE만 줄 수 있다. */
     public boolean resolveBoundary(Boundary boundary) {
         if (boundaryState != BoundaryState.UNDETERMINED || boundary.state() == BoundaryState.UNDETERMINED) {
             return false;
@@ -136,6 +133,9 @@ public class Recording extends BaseTimeEntity {
     }
 
     private void applyBoundary(Boundary boundary) {
+        if (!admitted && boundary.state() == BoundaryState.DETERMINED) {
+            throw new IllegalArgumentException("a rejected recording has no included file");
+        }
         boundaryState = boundary.state();
         boundaryOrder = boundary.order();
         if (boundaryState == BoundaryState.NONE) {
@@ -143,12 +143,14 @@ public class Recording extends BaseTimeEntity {
         }
     }
 
-    public Inclusion inclusionOf(long startOrder) {
+    /** 경계를 정했으면 중지 뒤에 처음 등록된 파일은 이름의 시각과 관계없이 초과다(RC-D036 (3)). */
+    public Inclusion inclusionOf(RecordingSegment segment) {
         return switch (boundaryState) {
             case NOT_REQUESTED -> Inclusion.INCLUDED;
             case NONE -> Inclusion.EXCESS;
             case UNDETERMINED -> Inclusion.UNKNOWN;
-            case DETERMINED -> startOrder <= boundaryOrder ? Inclusion.INCLUDED : Inclusion.EXCESS;
+            case DETERMINED -> !segment.isRegisteredAfterStop() && segment.getStartOrder() <= boundaryOrder
+                    ? Inclusion.INCLUDED : Inclusion.EXCESS;
         };
     }
 
@@ -160,10 +162,10 @@ public class Recording extends BaseTimeEntity {
         }
     }
 
-    /** 중지 설정이 더는 없음을 처음 확인한 시각을 남긴다. */
+    /** 중지 설정이 더는 없음을 처음 확인한 시각을 남긴다. 그 사이 수집이 다시 열렸으면 남기지 않아 중지를 계속 관리한다. */
     public void markStopConfigRemoved(Instant now) {
         requireStop();
-        if (stopConfigRemovedAt == null) {
+        if (stopConfigRemovedAt == null && ingestFinishedAt != null) {
             stopConfigRemovedAt = micros(now);
         }
     }
@@ -177,12 +179,13 @@ public class Recording extends BaseTimeEntity {
         return true;
     }
 
-    /** 끝낸 뒤 새 파일이나 바뀐 파일을 찾았을 때 수집을 다시 연다. */
+    /** 끝낸 뒤 새 파일이나 바뀐 파일을 찾았을 때 수집을 다시 연다. 아직 쓰는 송출이 있을 수 있어 중지 설정도 다시 관리한다. */
     public boolean reopenIngest() {
         if (ingestFinishedAt == null) {
             return false;
         }
         ingestFinishedAt = null;
+        stopConfigRemovedAt = null;
         return true;
     }
 

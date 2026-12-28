@@ -16,7 +16,11 @@ import com.yhs.livestreaming.recording.domain.StopReason;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.OptionalLong;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** 주기 검사: 한도·디스크·코덱·경계·마감·정리(RC-D025·RC-D030~RC-D034). RC-T005·RC-T009~RC-T012의 규칙 몫이다. */
 class RecordingInspectionServiceTest {
@@ -44,6 +48,11 @@ class RecordingInspectionServiceTest {
         f.media.paths.remove(PATH);
     }
 
+    /** 중지를 확인한 뒤 60초가 지나 경계가 정해질 때까지 보낸다. */
+    private void settle() {
+        f.ticks(7);
+    }
+
     // ---- 한도(RC-D024·RC-D031) ----
 
     @Test
@@ -67,6 +76,7 @@ class RecordingInspectionServiceTest {
 
         assertThat(f.recording().getStopReason()).isEqualTo(StopReason.DURATION_LIMIT);
         assertThat(f.recording().getStopRequestedDurationMs()).isEqualTo(600_000);
+        settle();
         assertThat(f.recording().getBoundaryOrder()).isEqualTo(order(resumed));
         assertThat(f.recording().getStatus()).isEqualTo(RecordingStatus.RECORDING);
         assertThat(f.media.stopped).contains(PATH);
@@ -132,6 +142,7 @@ class RecordingInspectionServiceTest {
         String file = live();
         grow(file, 1_000);
         f.tick();
+        settle();
         f.broadcast(BroadcastState.INTERRUPTED);
         f.media.paths.remove(PATH);
         f.completed(file, "20");
@@ -157,6 +168,80 @@ class RecordingInspectionServiceTest {
         assertThat(f.recordings.findOpen()).isEmpty();
     }
 
+    /** 한도로 멈추고 파일까지 마감된 뒤 송출이 끊긴 방송. */
+    private String stoppedAndDisconnected() {
+        String file = live();
+        grow(file, 1_000);
+        f.tick();
+        f.completed(file, "20");
+        f.broadcast(BroadcastState.INTERRUPTED);
+        f.media.paths.remove(PATH);
+        f.ticks(8);
+        return file;
+    }
+
+    /** 송출 없음 응답 → 재연결 → 종료 커밋. 옛 응답과 새 상태를 합쳐 판단하지 않는다(RC-D025 (5)). */
+    @Test
+    void anIdleAnswerFromBeforeTheReconnectionDoesNotRemoveTheStop() {
+        stoppedAndDisconnected();
+        f.media.onCall = () -> {
+            f.media.onCall = () -> { };
+            publishing("c2", f.clock.instant(), VideoCodec.H264);
+            f.broadcast(BroadcastState.ENDED);
+        };
+        f.tick();
+        assertThat(f.media.count("remove")).isZero();
+        assertThat(f.media.stopped).contains(PATH);
+        assertThat(f.recording().getIngestFinishedAt()).as("아직 송출 중이다").isNull();
+
+        end();
+        f.tick();
+        assertThat(f.recording().getStopConfigRemovedAt()).isNotNull();
+        assertThat(f.media.stopped).isEmpty();
+    }
+
+    /** 제거 직전에 다시 확인한다. 확인하지 못하면 설정을 남긴다. */
+    @Test
+    void theStopStaysWhenTheLastCheckBeforeTheRemovalIsNotIdle() {
+        stoppedAndDisconnected();
+        f.broadcast(BroadcastState.ENDED);
+        for (MediaPath last : new MediaPath[] {MediaPath.of(MediaPath.State.UNAVAILABLE),
+                MediaPath.of(MediaPath.State.UNKNOWN), MediaPath.publishing("c2", BOOT, VideoCodec.H264)}) {
+            f.media.paths.remove(PATH);
+            f.media.onCall = () -> {
+                f.media.onCall = () -> { };
+                f.media.paths.put(PATH, last);
+            };
+            f.tick();
+            assertThat(f.media.count("remove")).as("%s", last.state()).isZero();
+        }
+        assertThat(f.recording().getStopConfigRemovedAt()).isNull();
+    }
+
+    /** 설정을 지운 뒤 늦은 송출의 파일이 나타나면 중지를 다시 걸고, 끝나면 다시 지운다. */
+    @Test
+    void aLateFileAfterTheRemovalAppliesTheStopAgain() {
+        stoppedAndDisconnected();
+        end();
+        f.tick();
+        assertThat(f.recording().getStopConfigRemovedAt()).isNotNull();
+
+        Instant late = f.clock.instant();
+        publishing("c2", late, VideoCodec.H264);
+        String file = f.writeFile(late, 5);
+        f.created(file);
+        f.tick();
+        assertThat(f.media.stopped).contains(PATH);
+        assertThat(f.recording().getStopConfigRemovedAt()).isNull();
+
+        f.completed(file, "1");
+        end();
+        f.ticks(2);
+        assertThat(f.media.stopped).isEmpty();
+        assertThat(f.recording().getStopConfigRemovedAt()).isNotNull();
+        assertThat(f.recordings.findOpen()).isEmpty();
+    }
+
     // ---- 디스크(RC-D030) ----
 
     @Test
@@ -166,6 +251,7 @@ class RecordingInspectionServiceTest {
         f.tick();
 
         assertThat(f.recording().getStopReason()).isEqualTo(StopReason.DISK_LOW);
+        settle();
         assertThat(f.recording().getBoundaryOrder()).isEqualTo(order(BOOT));
         f.files.usable = OptionalLong.of(100_000_000_000L);
         f.ticks(3);
@@ -221,6 +307,7 @@ class RecordingInspectionServiceTest {
             f.created(next);
         };
         f.tick();
+        settle();
 
         assertThat(f.recording().getBoundaryOrder()).isEqualTo(order(split));
     }
@@ -479,13 +566,55 @@ class RecordingInspectionServiceTest {
         assertThat(f.segments().get(0).isClosed()).isTrue();
     }
 
+    /** 정상 분할: 다음 파일이 커지고 있으면 앞 파일은 더 쓰이지 않는다. */
     @Test
-    void theNextFileProvesThePreviousOneClosed() {
+    void theNextGrowingFileProvesThePreviousOneClosed() {
         live();
-        f.created(f.writeFile(BOOT.plusSeconds(5), 10));
-        f.ticks(4);
+        String next = f.writeFile(BOOT.plusSeconds(5), 10);
+        f.created(next);
+        for (int i = 1; i <= 4; i++) {
+            growAndTick(next, 10 + i);
+        }
 
         assertThat(f.segments()).extracting(RecordingSegment::isClosed).containsExactly(true, false);
+        assertThat(f.segments().get(0).getCloseEvidence()).isEqualTo(CloseEvidence.INDIRECT);
+    }
+
+    /** 시계가 뒤로 간 뒤 재연결하면 쓰는 중인 파일이 이름순으로 앞에 온다. 잠시 멈춰도 마감하지 않고 재개한 양을 센다(RC-D033 (1)). */
+    @Test
+    void aPausedFileNamedBeforeAnOlderOneStaysOpenAndKeepsCounting() {
+        String older = live();
+        f.tick();
+        f.completed(older, "10");
+        Instant back = BOOT.minusSeconds(120);
+        publishing("c2", back, VideoCodec.H264);
+        String current = f.writeFile(back, 10);
+        f.created(current);
+        f.ticks(5);
+        assertThat(f.segments().get(0).getRelativePath()).isEqualTo(current);
+        assertThat(f.segments().get(0).isClosed()).as("이름만 앞선 쓰는 중인 파일").isFalse();
+
+        grow(current, 995);
+        f.tick();
+
+        assertThat(f.recording().getStopReason()).isEqualTo(StopReason.SIZE_LIMIT);
+        assertThat(f.recording().getStopRequestedBytes()).isEqualTo(1_005);
+    }
+
+    /** 이전 연결의 파일이 닫히면서 한 번 커진 것은 새 파일이 끝났다는 증거가 아니다. */
+    @Test
+    void theLastWriteOfAnOlderFileDoesNotCloseTheCurrentOne() {
+        String older = live();
+        f.tick();
+        String current = f.writeFile(BOOT.minusSeconds(120), 10);
+        publishing("c2", BOOT.minusSeconds(120), VideoCodec.H264);
+        f.created(current);
+        f.inspection.inspect();
+        grow(older, 11);
+        f.ticks(6);
+
+        assertThat(f.segments().get(0).getRelativePath()).isEqualTo(current);
+        assertThat(f.segments().get(0).isClosed()).isFalse();
     }
 
     // ---- 초과 파일(RC-D034) ----
@@ -493,6 +622,7 @@ class RecordingInspectionServiceTest {
     private String excess() {
         grow(live(), 1_000);
         f.tick();
+        settle();
         String extra = f.writeFile(f.clock.instant().plusSeconds(1), 7);
         f.created(extra);
         return extra;
@@ -730,5 +860,171 @@ class RecordingInspectionServiceTest {
         f.tick();
 
         assertThat(f.media.stopped).hasSize(5);
+    }
+
+    /** 파일이 없는 방송을 감시 대상으로 둔다. */
+    private void watchedWithoutFiles(int count) {
+        for (int i = 1; i <= count; i++) {
+            f.broadcast(100 + i, path(i), BroadcastState.LIVE);
+            f.media.paths.put(path(i), MediaPath.publishing("c" + i, BOOT, VideoCodec.H264));
+            f.inspection.watch(100 + i);
+        }
+    }
+
+    /** 탐색이 회차마다 시간을 다 써도 저장된 중지 요청은 보낸다. */
+    @Test
+    void lookingForMissedFilesDoesNotDelayASavedStop() {
+        String file = live();
+        watchedWithoutFiles(20);
+        f.media.onCall = () -> f.clock.advance(Duration.ofSeconds(2));
+        grow(file, 1_000);
+        f.ticks(2);
+
+        assertThat(f.media.stopped).contains(PATH);
+    }
+
+    @Test
+    void everyWatchedBroadcastGetsItsTurn() {
+        watchedWithoutFiles(12);
+        f.media.calls.clear();
+        f.media.onCall = () -> f.clock.advance(Duration.ofSeconds(2));
+        f.ticks(12);
+
+        assertThat(f.media.calls.stream().filter(call -> call.startsWith("find")).distinct()).hasSize(12);
+    }
+
+    /** 응답하지 않는 중지 요청이 이어져도 다른 방송의 중지와 일반 검사, 감시 대상은 차례가 온다. */
+    @Test
+    void stopsThatKeepFailingDoNotStarveTheOthers() {
+        broadcasts(12);
+        for (int i = 1; i <= 8; i++) {
+            f.files.put("live/" + path(i) + "/2026-12-27_09-00-00-000000_Z.mp4", 1_000, f.clock.instant());
+            if (i < 8) {
+                f.media.paths.put(path(i), MediaPath.of(MediaPath.State.UNAVAILABLE));
+                f.media.stopResults.put(path(i), ControlResult.UNAVAILABLE);
+            }
+        }
+        f.broadcast(200, path(99), BroadcastState.LIVE);
+        f.inspection.watch(200);
+        f.media.calls.clear();
+        f.media.onCall = () -> f.clock.advance(Duration.ofSeconds(2));
+        f.ticks(10);
+
+        assertThat(f.media.stopped).containsExactly(path(8));
+        assertThat(f.media.calls).contains("find " + path(9), "find " + path(10), "find " + path(11),
+                "find " + path(12), "find " + path(99));
+    }
+
+    /** 모든 응답이 1초 걸리고 탐색·일반 검사·실패하는 중지가 밀려 있어도 30초 안에 멈춘다(RC-D031 (2)). */
+    @Test
+    void aSlowMediaMtxStillGetsTheStopWithinThirtySeconds() {
+        broadcasts(30);
+        for (int i = 100; i < 120; i++) {
+            f.broadcast(1_000 + i, path(i), BroadcastState.LIVE);
+            f.media.paths.put(path(i), MediaPath.publishing("w" + i, BOOT, VideoCodec.H264));
+            f.inspection.watch(1_000 + i);
+        }
+        String file = "live/" + path(30) + "/2026-12-27_09-00-00-000000_Z.mp4";
+        Instant[] crossed = new Instant[1];
+        f.media.onCall = () -> {
+            f.clock.advance(Duration.ofSeconds(1));
+            if (crossed[0] == null) { // 그 회차의 한도 판정이 끝난 직후에 한도를 넘는다
+                crossed[0] = f.clock.instant();
+                f.files.put(file, 1_000, f.clock.instant());
+            }
+        };
+        while (!f.media.stopped.contains(path(30))) {
+            f.tick();
+            assertThat(f.clock.instant()).isBefore(crossed[0].plusSeconds(60));
+        }
+
+        Instant stoppedAt = f.recordings.findByBroadcastId(130).orElseThrow().getStopAppliedAt();
+        assertThat(Duration.between(crossed[0], stoppedAt)).isLessThanOrEqualTo(Duration.ofSeconds(30));
+    }
+
+    /** 쓰는 중에 시계가 뒤로 가면 그 파일의 길이를 모른다. 파일이 끝날 때(최대 1시간 구간) 완료 Hook의 길이로 바로잡힌다(RC-D033 (4)). */
+    @Test
+    void theTimeLimitWaitsForTheFileWhoseClockWentBack() {
+        String file = live();
+        f.clock.advance(Duration.ofMinutes(20));
+        f.files.put(file, 20, BOOT.minusSeconds(1));
+        f.tick();
+        assertThat(f.recording().isStopRequested()).isFalse();
+
+        f.completed(file, "1210");
+        f.ticks(2);
+        assertThat(f.recording().getStopReason()).isEqualTo(StopReason.DURATION_LIMIT);
+        assertThat(f.recording().getStopRequestedDurationMs()).isEqualTo(1_210_000);
+    }
+
+    /** 다른 방송의 중지가 시간을 다 써서 부르지 못한 확인은 코덱 관찰 횟수로 세지 않는다. */
+    @Test
+    void skippedCallsDoNotUseUpTheCodecObservation() {
+        String file = live();
+        publishing("c1", BOOT, VideoCodec.UNSUPPORTED);
+        f.tick();
+        for (int i = 1; i <= 6; i++) { // 응답하지 않는 중지 요청들
+            f.broadcast(100 + i, path(i), BroadcastState.LIVE);
+            f.media.paths.put(path(i), MediaPath.of(MediaPath.State.UNAVAILABLE));
+            f.media.stopResults.put(path(i), ControlResult.UNAVAILABLE);
+            f.created(f.writeFile(path(i), BOOT, 1_000));
+        }
+        for (int i = 2; i < 14; i++) {
+            growAndTick(file, 10L * i);
+        }
+
+        assertThat(f.recording().getStatus()).isEqualTo(RecordingStatus.UNAVAILABLE);
+        assertThat(f.media.stopped).contains(PATH);
+    }
+
+    /**
+     * 한도에 닿은 뒤 구간이 나뉘어 중지를 미루는 때와 느린 응답이 겹쳐도 30초 안에 멈춘다(RC-D031 (2), RC-D036 (6)). 한도 판정 직후에 한도를
+     * 넘고, splitAfter 뒤에 파일이 닫히고, 1초 뒤 다음 파일이 Hook 없이 생긴다. slowAfter 뒤부터 응답이 느려진다.
+     */
+    @ParameterizedTest(name = "방송 {0}개, 응답 {1}ms, {2}초 뒤 분할, {3}초 뒤부터 느려짐")
+    @MethodSource("splitsAndLatencies")
+    void aDelayedStopStillComesWithinThirtySeconds(int others, long latency, int splitAfter, int slowAfter) {
+        broadcasts(others + 1);
+        String directory = "live/" + path(others + 1) + "/";
+        String file = directory + "2026-12-27_09-00-00-000000_Z.mp4";
+        f.tick();
+        f.files.put(file, 1_000, f.clock.instant());
+        Instant crossed = f.clock.instant();
+        long[] events = {splitAfter * 1_000L, splitAfter * 1_000L + 1_000};
+        boolean[] done = new boolean[2];
+        Runnable happen = () -> {
+            long passed = Duration.between(crossed, f.clock.instant()).toMillis();
+            if (!done[0] && passed >= events[0]) {
+                done[0] = true;
+                f.completed(file, "10");
+            }
+            if (!done[1] && passed >= events[1]) {
+                done[1] = true;
+                f.writeFile(path(others + 1), crossed.plusMillis(events[0]), 10);
+            }
+        };
+        f.media.onCall = () -> {
+            if (Duration.between(crossed, f.clock.instant()).toSeconds() >= slowAfter) {
+                f.clock.advance(Duration.ofMillis(latency));
+            }
+            happen.run();
+        };
+        while (!f.media.stopped.contains(path(others + 1))) {
+            for (int i = 0; i < 10; i++) {
+                f.clock.advance(Duration.ofSeconds(1));
+                happen.run();
+            }
+            f.inspection.tick();
+            assertThat(f.clock.instant()).isBefore(crossed.plusSeconds(90));
+        }
+
+        Instant stoppedAt = f.recordings.findByBroadcastId(101 + others).orElseThrow().getStopAppliedAt();
+        assertThat(Duration.between(crossed, stoppedAt)).isLessThanOrEqualTo(Duration.ofSeconds(30));
+    }
+
+    static Stream<Arguments> splitsAndLatencies() {
+        return Stream.of(0, 4, 49).flatMap(others -> Stream.of(0L, 200L, 500L, 1_000L)
+                .flatMap(latency -> Stream.of(1, 5, 9, 10, 15).flatMap(split -> Stream.of(0, 10, 20)
+                        .map(slow -> Arguments.of(others, latency, split, slow)))));
     }
 }

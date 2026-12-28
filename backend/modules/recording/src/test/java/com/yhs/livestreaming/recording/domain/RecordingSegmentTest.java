@@ -14,7 +14,7 @@ class RecordingSegmentTest {
             .fromName("0123456789abcdef0123456789abcdef", "2026-12-27_09-00-00-000000_Z.mp4").orElseThrow();
     private static final Instant START = Instant.parse("2026-12-27T09:00:00Z");
 
-    private final RecordingSegment segment = RecordingSegment.open(7, FILE);
+    private final RecordingSegment segment = RecordingSegment.open(7, FILE, false);
 
     @Test
     void hookCloseKeepsTheReportedDuration() {
