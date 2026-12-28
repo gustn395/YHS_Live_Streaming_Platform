@@ -13,7 +13,7 @@
 #       못하면 송출 컨테이너는 120초(-t 120) 뒤 스스로 끝나고 --rm으로 지워진다. 그 전에는 라벨로 찾아 지운다.
 #
 # 사용법(저장소 루트, Git Bash):  bash infrastructure/docker/streaming/smoke.sh
-#   비밀 두 개(STREAMING_MEDIAMTX_AUTH_SECRET·STREAMING_MEDIAMTX_API_SECRET)는 셸 환경변수, 없으면 이 폴더 .env에서 읽는다.
+#   비밀(STREAMING_MEDIAMTX_AUTH_SECRET·STREAMING_MEDIAMTX_API_SECRET·RECORDING_MEDIAMTX_HOOK_SECRET)과 RECORDING_ROOT는 셸 환경변수, 없으면 이 폴더 .env에서 읽는다.
 #   정상 송출 확인(선택): SMOKE_PUBLISH_CREDENTIAL(송출 준비 응답의 publishCredential)·SMOKE_PUBLISH_PATH_ID(그 방송의 송출 경로
 #   식별자 hex32)를 환경변수로 넘긴다. 자격증명은 1회용이라 실행마다 새로 받는다.
 # 필요 도구: docker(compose), curl, openssl, base64
@@ -79,6 +79,12 @@ if ! valid_secret "$AUTH_SECRET" || ! valid_secret "$API_SECRET"; then
   echo "[FAIL] STREAMING_MEDIAMTX_AUTH_SECRET·STREAMING_MEDIAMTX_API_SECRET이 없거나 형식(32~256자 영숫자·-·_)이 다릅니다(값은 출력하지 않음)."
   exit 1
 fi
+# 녹화 Hook 비밀: MediaMTX에 실제로 들어가는 RECORDING_SIGNAL_URL에서 꺼낸다(RC-D028).
+RECORD_SECRET=$(printf '%s\n' "$CFG" | grep -E '^ +RECORDING_SIGNAL_URL:' | head -1 | sed -nE 's#.*://mediamtx-recording:([^@]*)@.*#\1#p')
+if ! valid_secret "$RECORD_SECRET"; then
+  echo "[FAIL] RECORDING_MEDIAMTX_HOOK_SECRET이 없거나 형식(32~256자 영숫자·-·_)이 다릅니다(값은 출력하지 않음)."
+  exit 1
+fi
 LAN_IP=$(printf '%s\n' "$CFG" | grep -E '^ +MTX_WEBRTCADDITIONALHOSTS:' | head -1 | cut -d: -f2- | tr -d "[:space:]\"'")
 unset CFG
 if [ -z "$LAN_IP" ]; then
@@ -91,6 +97,7 @@ BACKEND_PORT_VALUE=$(read_env BACKEND_PORT)
 BACKEND="http://127.0.0.1:${BACKEND_PORT_VALUE:-8080}"
 AUTH_PATH="/internal/streaming/mediamtx/auth"
 SIGNAL_PATH="/internal/streaming/mediamtx/signals"
+RECORD_PATH="/internal/recording/mediamtx/segments"
 API_USER="yhs-backend"
 basic() { printf 'Basic %s' "$(printf '%s:%s' "$1" "$2" | base64 | tr -d '\n')"; }
 # curl 인자에 비밀을 넣지 않도록 헤더는 파일로 넘긴다(-H @file).
@@ -99,6 +106,9 @@ printf 'Authorization: %s\n' "$(basic "$API_USER" "$API_SECRET")" >"$TMP/api.hdr
 printf 'Authorization: %s\n' "$(basic "$API_USER" "wrong-$RUN_ID")" >"$TMP/api-wrong.hdr"
 printf 'Authorization: %s\n' "$(basic mediamtx "$AUTH_SECRET")" >"$TMP/auth.hdr"
 printf 'Authorization: %s\n' "$(basic mediamtx "wrong-$RUN_ID")" >"$TMP/auth-wrong.hdr"
+printf 'Authorization: %s\n' "$(basic mediamtx-recording "$RECORD_SECRET")" >"$TMP/record.hdr"
+printf 'Authorization: %s\n' "$(basic mediamtx "$RECORD_SECRET")" >"$TMP/record-as-auth.hdr"
+printf 'Authorization: %s\n' "$(basic mediamtx-recording "$AUTH_SECRET")" >"$TMP/auth-as-record.hdr"
 api_get() { curl -s --max-time 5 -H @"$TMP/api.hdr" "$API$1"; }
 PUBS=()
 # 이번 실행이 만든 송출 컨테이너에 붙이는 라벨. ID를 기록하기 전에 중단돼도 이 라벨로 찾아 정리한다(다른 실행 것은 건드리지 않음).
@@ -187,13 +197,24 @@ else
   echo "$cfg" | grep -qE '"webrtcICEServers2":\[\]' && ok "ICE 서버(STUN/TURN) 없음 (ST-D005)" || ng "ICE 서버가 설정되어 있음"
 fi
 pcfg=$(api_get /v3/config/paths/list)
-names=$(echo "$pcfg" | grep -oE '"name":"[^"]*"' | sort -u | tr '\n' ' ')
+# live/<hex32>와 이름이 같은 설정은 Recording이 그 방송의 녹화를 멈춘 것이다(RC-D025). 허용 경로를 넓히지 않으므로 뺀다.
+names=$(echo "$pcfg" | grep -oE '"name":"[^"]*"' | grep -vE '^"name":"live/[a-f0-9]{32}"$' | sort -u | tr '\n' ' ')
 [ "$names" = '"name":"~^live/[a-f0-9]{32}$" ' ] && ok "허용 경로는 live/<hex32>만: $names" || ng "경로 설정: ${names:-없음}"
 echo "$pcfg" | grep -q '"overridePublisher":false' && ok "overridePublisher=false (ST-D008)" || ng "overridePublisher가 false가 아님"
 for hook in Available Unavailable; do
   echo "$pcfg" | grep -qF "\"runOn$hook\":\"sh /publish-signal.sh ${hook,}\"" && ok "Hook runOn$hook 설정 (ST-D026)" || ng "Hook runOn$hook 설정 아님"
 done
 $COMPOSE exec -T mediamtx sh -c 'sh -n /publish-signal.sh' >/dev/null 2>&1 && ok "컨테이너의 publish-signal.sh 문법 정상" || ng "컨테이너의 publish-signal.sh 없음·문법 오류"
+# recordDeleteAfter 0s(자동 삭제 끔)는 응답에 빈 문자열로 나온다. 기본값이면 "1d"다.
+for kv in '"record":true' '"recordPath":"/recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z"' '"recordFormat":"fmp4"' \
+          '"recordPartDuration":"1s"' '"recordSegmentDuration":"1h0m0s"' '"recordDeleteAfter":""' \
+          '"runOnRecordSegmentCreate":"sh /record-signal.sh create"' \
+          '"runOnRecordSegmentComplete":"sh /record-signal.sh complete"'; do
+  echo "$pcfg" | grep -qF "$kv" && ok "녹화 설정 $kv" || ng "녹화 설정 $kv 아님"
+done
+$COMPOSE exec -T mediamtx sh -c 'sh -n /record-signal.sh' >/dev/null 2>&1 && ok "컨테이너의 record-signal.sh 문법 정상" || ng "컨테이너의 record-signal.sh 없음·문법 오류"
+$COMPOSE exec -T mediamtx sh -c 'f=/recordings/.smoke-$$; : >"$f" && rm "$f"' >/dev/null 2>&1 && ok "녹화 폴더에 쓸 수 있음" || ng "녹화 폴더(/recordings)에 쓸 수 없음"
+[ "$($COMPOSE exec -T mediamtx date +%z 2>/dev/null | tr -d '[:space:]')" = "+0000" ] && ok "MediaMTX 시간대 UTC (녹화 파일 이름)" || ng "MediaMTX 시간대가 UTC가 아님"
 
 echo "-- 3. Control API 비밀·허용 IP (ST-T012, ST-D009·ST-D019 (4))"
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @"$TMP/api.hdr" "$API/v3/paths/list")
@@ -263,6 +284,29 @@ code=$(signal_post "$TMP/auth.hdr" "not-a-uuid")
 code=$(signal_post "$TMP/auth.hdr" "$unknown_id")
 [ "$code" = "204" ] && ok "올바른 비밀 + 모르는 연결 식별자 → 204 (변화 없음)" || ng "올바른 비밀 + 모르는 연결 식별자 → $code (기대 204)"
 
+echo "-- 3d. Spring 녹화 Hook 엔드포인트 비밀 검사 (RC-T008, RC-D028, $BACKEND$RECORD_PATH)"
+record_post() { # record_post <헤더 파일 또는 -> <이벤트>
+  local hdr=()
+  [ "$1" != "-" ] && hdr=(-H @"$1")
+  # 본문은 표준 입력으로 넘긴다. Git Bash가 인자 안의 /recordings/…를 Windows 경로로 바꾸기 때문이다.
+  printf '%s' "event=$2&path=live/$HEX_A&segmentPath=/recordings/live/$HEX_A/2026-01-01_00-00-00-000000_Z.mp4" \
+    | curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X POST "${hdr[@]}" --data @- "$BACKEND$RECORD_PATH"
+}
+code=$(record_post - create)
+[ "$code" = "401" ] && ok "녹화 Hook 비밀 없음 → 401" || ng "녹화 Hook 비밀 없음 → $code (기대 401)"
+code=$(record_post "$TMP/auth.hdr" create)
+[ "$code" = "401" ] && ok "Streaming Hook 자격증명으로 녹화 Hook → 401" || ng "Streaming Hook 자격증명으로 녹화 Hook → $code (기대 401)"
+code=$(record_post "$TMP/auth-as-record.hdr" create)
+[ "$code" = "401" ] && ok "Streaming 비밀로 녹화 Hook → 401" || ng "Streaming 비밀로 녹화 Hook → $code (기대 401)"
+code=$(signal_post "$TMP/record-as-auth.hdr" "$unknown_id")
+[ "$code" = "401" ] && ok "녹화 비밀로 송출 신호 → 401" || ng "녹화 비밀로 송출 신호 → $code (기대 401)"
+code=$(auth_post "$TMP/record-as-auth.hdr" "$api_body")
+[ "$code" = "401" ] && ok "녹화 비밀로 인증 요청 → 401" || ng "녹화 비밀로 인증 요청 → $code (기대 401)"
+code=$(record_post "$TMP/record.hdr" unknown)
+[ "$code" = "400" ] && ok "올바른 비밀 + 모르는 이벤트 → 400" || ng "올바른 비밀 + 모르는 이벤트 → $code (기대 400)"
+code=$(record_post "$TMP/record.hdr" create)
+[ "$code" = "404" ] && ok "올바른 비밀 + 방송이 아닌 경로 → 404 (기록 없음)" || ng "올바른 비밀 + 방송이 아닌 경로 → $code (기대 404)"
+
 echo "-- 4. 포트 바인딩"
 p=$($COMPOSE port --protocol udp mediamtx 8189 2>/dev/null)
 [ -n "$p" ] && ok "8189/udp → $p" || ng "8189/udp 매핑 없음"
@@ -313,6 +357,7 @@ expect "/live/<hex32>/whip/<세션>/x" 404 caddy DELETE "$BASE/live/$HEX_A/whip/
 expect "/internal/streaming/auth" 404 caddy POST "$BASE/internal/streaming/auth"
 expect "$AUTH_PATH" 404 caddy POST "$BASE$AUTH_PATH"
 expect "$SIGNAL_PATH" 404 caddy POST "$BASE$SIGNAL_PATH"
+expect "$RECORD_PATH" 404 caddy POST "$BASE$RECORD_PATH"
 expect "/INTERNAL/x (대소문자 변형)" 404 caddy POST "$BASE/INTERNAL/x"
 out=$($COMPOSE exec -T mediamtx wget -qO- -T 5 --post-data 'v=0' --header 'Content-Type: application/sdp' http://127.0.0.1:8889/live/smoke/whip 2>&1)
 echo "$out" | grep -q '400' && ok "MediaMTX 직접: 허용하지 않은 경로 live/smoke 송출 → 400" || ng "MediaMTX 직접 live/smoke 응답: $out"
