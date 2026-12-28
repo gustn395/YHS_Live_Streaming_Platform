@@ -20,7 +20,7 @@
 #   배포·롤백 순서와 각 모드가 보장하는 범위는 docs/recording/PROGRESS.md 3장.
 #   비밀(STREAMING_MEDIAMTX_AUTH_SECRET·STREAMING_MEDIAMTX_API_SECRET·RECORDING_MEDIAMTX_HOOK_SECRET)과 RECORDING_ROOT는 셸 환경변수, 없으면 이 폴더 .env에서 읽는다.
 #   정상 송출 확인(선택): SMOKE_PUBLISH_CREDENTIAL(송출 준비 응답의 publishCredential)·SMOKE_PUBLISH_PATH_ID(그 방송의 송출 경로
-#   식별자 hex32)를 환경변수로 넘긴다. 자격증명은 1회용이라 실행마다 새로 받는다.
+#   식별자 hex32)를 환경변수로 넘긴다. 자격증명은 1회용이고, 이미 녹화가 있는 방송은 쓰지 않으므로 실행마다 새 방송에서 받는다.
 # 필요 도구: docker(compose), curl, openssl, base64
 # bash -x로 실행해도 비밀이 추적 출력에 남지 않게 한다.
 { set +x; } 2>/dev/null
@@ -476,12 +476,21 @@ wait_until() { # wait_until <초> <명령...>
   return 1
 }
 not_ready() { [ "$(path_state "$1")" = "gone" ]; }
-# 녹화 완료 Hook이 받아들여진 수. Backend는 자기 RECORDING_ROOT에서 그 파일을 찾아야 완료 Hook을 받으므로, 늘었으면 두 폴더가 같다.
-# 생성 Hook은 폴더를 읽지 못해도 받을 때가 있어 증거로 쓰지 않는다. 로그에 경로가 없어 다른 방송이 함께 끝나면 구분하지 못한다.
-completed_hooks() { $COMPOSE logs --no-color mediamtx 2>/dev/null | grep -c 'record-signal: event=complete .*result=ok'; }
-more_completed() { [ "$(completed_hooks)" -gt "$1" ]; }
-check_recorded() { # check_recorded <송출 전 완료 Hook 수>
-  wait_until 30 more_completed "$1" && ok "녹화 완료 Hook 수신 → Backend가 같은 녹화 폴더에서 파일을 찾음 (RC-D039)" \
+# 이 경로에 녹화 파일도 Hook 기록도 없는지. 전에 송출한 경로면 그때의 기록이나 늦게 도착한 Hook을 이번 결과로 읽을 수 있다.
+# 조회하지 못하면 "없음"으로 보지 않는다.
+never_recorded() { # never_recorded <경로 이름>
+  local logs
+  $COMPOSE exec -T mediamtx sh -c "[ ! -e /recordings/live/$1 ]" >/dev/null 2>&1 || return 1
+  logs=$($COMPOSE logs --no-color mediamtx 2>/dev/null) || return 1
+  [[ "$logs" != *"record-signal: "*" path=live/$1 "* ]]
+}
+# 이 경로의 녹화 완료 Hook이 받아들여졌는지. Backend는 자기 RECORDING_ROOT에서 그 파일을 찾아야 완료 Hook을 받으므로 두 폴더가 같다.
+# 생성 Hook은 폴더를 읽지 못해도 받을 때가 있어 증거로 쓰지 않는다.
+hook_completed() { # hook_completed <경로 이름>
+  $COMPOSE logs --no-color mediamtx 2>/dev/null | grep -qE "record-signal: event=complete path=live/$1 attempt=[0-9]+ result=ok"
+}
+check_recorded() { # check_recorded <경로 이름>
+  wait_until 30 hook_completed "$1" && ok "녹화 완료 Hook 수신 → Backend가 같은 녹화 폴더에서 파일을 찾음 (RC-D039)" \
     || ng "녹화 완료 Hook이 30초 안에 받아들여지지 않음 (Backend와 Compose의 RECORDING_ROOT가 같은지 확인)"
 }
 
@@ -496,8 +505,9 @@ if [ -z "$SMOKE_PUBLISH_CREDENTIAL" ] || ! [[ "$SMOKE_PUBLISH_PATH_ID" =~ ^[0-9a
     sk "Location DELETE 송출 종료 (정상 송출 없음)"
     sk "녹화 폴더 일치 (정상 송출 없음)"
   fi
+elif ! never_recorded "$SMOKE_PUBLISH_PATH_ID"; then
+  ng "이미 녹화가 있는 방송이거나 녹화 여부를 조회하지 못함 (송출하지 않음. 새 방송의 자격증명으로 다시 실행)"
 else
-  hooks_before=$(completed_hooks)
   publish yhs-streaming-smoke-pub1 "$SMOKE_PUBLISH_PATH_ID"
   PUB1_ID=$PUB_ID
   info "송출 경로: live/$SMOKE_PUBLISH_PATH_ID, 송출 컨테이너: ${PUB1_ID:0:12}"
@@ -525,7 +535,7 @@ else
         ng "ffmpeg 로그에서 Location을 찾지 못함"
       fi
     fi
-    check_recorded "$hooks_before"
+    check_recorded "$SMOKE_PUBLISH_PATH_ID"
   else
     ng "정상 자격증명 WHIP 송출 실패 (20초 안에 ready 아님, 경로 상태 $(path_state "$SMOKE_PUBLISH_PATH_ID"))"
     [ -n "$PUB1_ID" ] && info "$(docker logs "$PUB1_ID" 2>&1 | tail -5 | redact)"

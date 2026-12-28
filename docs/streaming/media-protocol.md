@@ -105,7 +105,7 @@ docker compose -p yhs-streaming -f infrastructure/docker/streaming/compose.yml d
 실제 인증 설정과 실행 중인 Backend를 전제로 서버 구성·인증·공개 범위를 확인한다([ST-D024](decisions.md#1-확정-결정)). 브라우저·모바일 실기기 송출·시청은
 확인하지 않는다(2.3). 결과는 PASS·FAIL·SKIP이고 FAIL이 없으면 종료 코드 0이다. SKIP은 성공에 넣지 않고 그 항목은 미검증으로 기록한다.
 인증 요청 비밀은 Compose가 해석한 `MTX_AUTHHTTPADDRESS`에서, Control API 비밀은 셸 환경변수 또는 `.env`(Compose와 같은 따옴표·인라인 주석 규칙, 실행 없이 텍스트로만 해석)에서 읽고, Backend 포트는 `BACKEND_PORT`(기본 8080)다. 정상 송출 확인은 1회용 자격증명이 필요해
-`SMOKE_PUBLISH_CREDENTIAL`(송출 준비 응답의 `publishCredential`)·`SMOKE_PUBLISH_PATH_ID`(그 방송의 경로 hex32)를 환경변수로 넘긴다. 없으면 7절 송출·종료가 SKIP이다.
+`SMOKE_PUBLISH_CREDENTIAL`(송출 준비 응답의 `publishCredential`)·`SMOKE_PUBLISH_PATH_ID`(그 방송의 경로 hex32)를 환경변수로 넘긴다. 없으면 7절 송출·종료가 SKIP이다. 실행마다 녹화가 없는 새 방송의 값을 쓴다.
 호스트 HTTPS 포트를 바꿔 띄웠으면 `SMOKE_HTTPS_PORT`로 맞춘다. 비밀·자격증명·`Authorization`·인증 주소·Compose config 전체·ffmpeg 원본 로그는 출력하지 않는다. 송출 컨테이너의 ffmpeg 출력은 컨테이너 안에서 자격증명·Bearer 값을 가린 뒤 docker logs로 나간다(Location은 종료 확인에 쓰므로 남긴다).
 
 모드는 셋이다. 인자가 없으면 아래 전체를 본다. `--preflight`는 MediaMTX를 바꾸기 전에 Backend만(3b~3d) 본다. `--closed`는 Caddy를 멈춘 채 1~4절(Caddy가 필요한 항목 제외)과 Compose 네트워크 안의 테스트 송출을 보고,
@@ -125,7 +125,7 @@ Caddy가 켜져 있거나 송출 자격증명이 없으면 실패한다. 각 모
 6. Caddy 경로: 응답의 `Server: mediamtx` 헤더로 MediaMTX까지 갔는지 구분한다. WHIP/WHEP OPTIONS·POST, Location 세션 PATCH·DELETE는 전달(자격증명 없는
    OPTIONS·방송이 아닌 경로 WHEP는 MediaMTX가 401), 형식이 다른 이름·대문자·하위 경로·`/internal/**`(인증 엔드포인트, 대소문자 변형 포함)은 Caddy 404
 7. WHIP 송출 인증: 자격증명 없는·틀린 WHIP 401 → (자격증명을 넘겼을 때) MediaMTX 이미지의 ffmpeg(8.1.3, WHIP muxer `-authorization`)로 테스트 영상·음성을
-   Caddy 경유로 송출해 경로 ready 확인 → Control API 세션 id로 DELETE하면 404, WHIP 응답 Location으로 DELETE하면 200이고 경로가 내려가는지 확인 → 녹화 완료 Hook을 Backend가 받았는지 확인(두 녹화 폴더 일치).
+   Caddy 경유로 송출해 경로 ready 확인 → Control API 세션 id로 DELETE하면 404, WHIP 응답 Location으로 DELETE하면 200이고 경로가 내려가는지 확인 → 그 경로의 녹화 완료 Hook을 Backend가 받았는지 확인(두 녹화 폴더 일치). 다른 방송의 완료와 섞이지 않게 `record-signal.sh` 로그의 송출 경로 식별자로 가리고, 이미 녹화나 Hook 기록이 있는 경로면 송출하지 않고 FAIL이다.
    두 번째 송출 거부(ST-D008)는 같은 경로에 유효 자격증명을 둘 만들 수 없어 2절의 `overridePublisher=false`로만 확인한다
 
 ffmpeg 테스트 송출은 같은 PC의 컨테이너에서 하므로 ICE 후보가 `127.0.0.1`·`prflx`로 잡힌다. LAN의 다른 기기 경로를 대신하지 않는다.

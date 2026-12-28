@@ -77,7 +77,7 @@ RC-BE-03이 만드는 녹화·구간의 규칙은 [RC-D026](decisions.md#1-확�
 | 위치 | 하는 일 |
 | --- | --- |
 | [mediamtx.yml](../../infrastructure/mediamtx/mediamtx.yml) `pathDefaults` | 모든 방송 자동 녹화(fMP4, 1시간 구간, 1초 조각, 자동 삭제 끔), 구간 생성·완료 Hook |
-| [record-signal.sh](../../infrastructure/mediamtx/record-signal.sh) | Hook을 Backend로 전송. 연결 실패와 5xx만 최대 10회 재전송 |
+| [record-signal.sh](../../infrastructure/mediamtx/record-signal.sh) | Hook을 Backend로 전송. 연결 실패와 5xx만 최대 10회 재전송. 로그에는 송출 경로 식별자([BC-D006](../broadcast/decisions.md#1-확정-결정), 비밀 아님)와 결과만 남기고 비밀과 파일 경로는 남기지 않는다 |
 | `in.RecordingHookController` | `POST /internal/recording/mediamtx/segments`(폼: `event=create\|complete`, `path`, `segmentPath`, `duration`). 204 처리함, 400 형식 오류·루트 밖 파일, 404 방송 없음, 503 다시 보내기(방송이 아직 READY, 파일 미확인). API 문서에서 숨긴다 |
 | `in.RecordingHookSecurityConfig` | 위 경로의 `POST`만 맡는 전용 보안 체인. Basic 사용자 `mediamtx-recording`과 녹화 전용 비밀 |
 | `in.RecordingInspectionRunner` | 전용 스레드 하나에서 기동 직후와 10초마다 검사. 방송 이벤트와 새 파일 Hook은 검사를 앞당기기만 하고 대기는 하나로 합친다 |
