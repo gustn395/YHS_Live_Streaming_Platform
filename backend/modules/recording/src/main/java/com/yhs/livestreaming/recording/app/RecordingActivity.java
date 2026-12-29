@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 진행 중인 녹화가 없는지(RC-D046 (2)·(8)). 판정은 관찰 스레드가 하고 병합은 저장된 값만 읽으므로, 병합의 1초 검사가 Control API를 기다리지
- * 않는다. 조회에 실패했거나 판정이 30초를 넘겼으면 녹화 중으로 본다.
+ * 않는다. 조회에 실패했거나 목록을 요청한 지 30초를 넘겼으면 녹화 중으로 본다.
  */
 @Component
 public class RecordingActivity {
@@ -36,9 +36,9 @@ public class RecordingActivity {
         this.nanos = nanos;
     }
 
-    void update(PathListing listing) {
-        long at = nanos.getAsLong();
-        latest = new Judged(judge(listing), at);
+    /** @param askedAt 목록을 요청하기 직전의 단조 시각. 조회와 판정에 걸린 시간도 판정의 나이에 든다 */
+    void update(PathListing listing, long askedAt) {
+        latest = new Judged(judge(listing), askedAt);
     }
 
     void unknown() {

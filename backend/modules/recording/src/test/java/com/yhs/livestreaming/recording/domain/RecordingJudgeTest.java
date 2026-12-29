@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.LongStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /** 공백과 보류 판정(RC-T015·RC-T057). 시각은 방송 기준 시각에서 센 초다. */
@@ -36,7 +37,7 @@ class RecordingJudgeTest {
     }
 
     private static TrackScan track(double from, double to, Interval... intervals) {
-        return new TrackScan(1, micros(from), micros(to), List.of(intervals), 0);
+        return new TrackScan(1, micros(from), micros(to), List.of(intervals), List.of(), 0, 0);
     }
 
     private static Interval interval(double from, double to) {
@@ -166,12 +167,142 @@ class RecordingJudgeTest {
 
     @Test
     void sumsShortAudioLosses() {
-        TrackScan audio = new TrackScan(1, 0, micros(20), List.of(), micros(1.5));
+        TrackScan audio = packets(20, interval(1, 1.4), interval(5, 5.4), interval(9, 9.4), interval(13, 13.3));
         file(0, 20, track(0, 20), audio);
         file(20, 40, track(0, 20), audio);
         assertThat(judge().shortAudioLossMs()).isEqualTo(3_000);
         file(40.4, 60.4, track(0, 20), audio);
         assertThat(judge().shortAudioLossMs()).as("파일 사이의 0.4초도 더한다").isEqualTo(4_900);
+    }
+
+    /** 위치를 적지 못한 공백은 모두 중지 뒤의 것임이 분명할 때만 뺀다. */
+    @Test
+    void unplacedLossesCountUnlessTheStopCameFirst() {
+        file(0, 600, track(0, 600), new TrackScan(1, 0, micros(600), List.of(), List.of(interval(100, 100.1)), micros(40), micros(100.1)));
+        assertThat(hold()).isEqualTo(HoldReason.UNDETERMINED);
+        assertThat(judge().shortAudioLossMs()).isEqualTo(40_100);
+        stopRequestedAt = at(100.1);
+        assertThat(hold()).isNull();
+    }
+
+    /** 20ms 패킷으로 이어지다 정한 곳에서만 빠지는 음성. */
+    private static TrackScan packets(double seconds, Interval... lost) {
+        TrackScanner scanner = new TrackScanner(MediaTrack.AUDIO);
+        for (long at = 0; at < micros(seconds); at += 20_000) {
+            Interval packet = new Interval(at, at + 20_000);
+            if (Stream.of(lost).noneMatch(packet::overlaps)) {
+                scanner.add(at, 20_000, true);
+            }
+        }
+        return scanner.finish();
+    }
+
+    /** 겹친 파일이 메운 음성은 유실이 아니고, 함께 빠진 시간은 한 번만 센다(RC-D041 (2)). */
+    @Test
+    void anAudioLossIsCountedOnceAndOnlyWhereNoFileHasIt() {
+        file(0, 20, track(0, 20), packets(20, interval(19, 19.1)));
+        file(18.5, 40, track(0, 21.5), track(0, 21.5));
+        assertThat(judge().shortAudioLossMs()).as("뒤 파일에 그 음성이 있다").isZero();
+        files.remove(1);
+        file(18.5, 40, track(0, 21.5), packets(21.5, interval(0.54, 0.64)));
+        assertThat(judge().shortAudioLossMs()).as("19.04초부터 19.1초까지만 둘 다 없다").isEqualTo(60);
+        assertThat(judge().gaps()).isEmpty();
+    }
+
+    @Test
+    void aLossAtTheVeryBeginningIsJudgedToo() {
+        file(0, 20, track(0, 20), packets(20, interval(0.02, 0.12)));
+        stopRequestedAt = at(20);
+        assertThat(judge().shortAudioLossMs()).isEqualTo(100);
+        assertThat(hold()).isNull();
+    }
+
+    /** 파일 끝에서 이어진 짧은 공백들은 실제로는 한 공백이다. */
+    @Test
+    void adjoiningShortLossesAreJudgedAsOneGap() {
+        file(0, 20, track(0, 20), packets(20, interval(19.7, 20)));
+        file(20.3, 40, track(0, 19.7), track(0, 19.7));
+        assertThat(judge().gaps()).singleElement().satisfies(gap -> {
+            assertThat(gap.getTrack()).isEqualTo(MediaTrack.AUDIO);
+            assertThat(gap.getStartedAt()).isEqualTo(at(19.7));
+            assertThat(gap.getEndedAt()).isEqualTo(at(20.3));
+        });
+        assertThat(judge().shortAudioLossMs()).isZero();
+    }
+
+    @Test
+    void shortAudioLossesOfThirtySecondsPassAndMoreDoesNot() {
+        List<Interval> lost = new ArrayList<>(LongStream.range(0, 300).mapToObj(i -> interval(i * 2 + 1, i * 2 + 1.1)).toList());
+        file(0, 700, track(0, 700), packets(700, lost.toArray(Interval[]::new)));
+        assertThat(judge().shortAudioLossMs()).isEqualTo(30_000);
+        assertThat(hold()).isNull();
+        lost.add(interval(650, 650.02));
+        files.clear();
+        file(0, 700, track(0, 700), packets(700, lost.toArray(Interval[]::new)));
+        assertThat(hold()).isEqualTo(HoldReason.UNDETERMINED);
+    }
+
+    /** 밀리초로 떨어지지 않는 패킷이 하나씩 빠져 모두 더하면 total이 된다. 마지막 하나로 나머지를 맞춘다. */
+    private static TrackScan singleLosses(double packet, long total) {
+        int count = (int) (total / packet);
+        double extra = total - count * packet;
+        TrackScanner scanner = new TrackScanner(MediaTrack.AUDIO);
+        for (int i = 0; i < 40_000; i++) {
+            if (i % 20 != 10 || i / 20 >= count) {
+                scanner.add(Math.round(i * packet + (i > (count - 1) * 20 + 10 ? extra : 0)), Math.round(packet), true);
+            }
+        }
+        return scanner.finish();
+    }
+
+    @Test
+    void thirtySecondsOfFractionalPacketsAreJudgedExactly() {
+        for (double packet : new double[]{21_333.333, 22_500}) {
+            for (long total : new long[]{29_900_000, 29_999_000, 30_000_000, 30_001_000}) {
+                if (packet != 22_500 && total == 30_000_000) {
+                    continue; // 시각이 마이크로초로 반올림돼 있어 정확히 같은 입력을 만들 수 없다
+                }
+                files.clear();
+                TrackScan audio = singleLosses(packet, total);
+                double end = audio.endMicros() / 1_000_000.0;
+                file(0, end, track(0, end), audio);
+                Judgement judgement = judge();
+                assertThat(judgement.hold()).as("패킷 %s, 합계 %d", packet, total)
+                        .isEqualTo(total > 30_000_000 ? HoldReason.UNDETERMINED : null);
+                assertThat(judgement.shortAudioLossMs()).isBetween(total / 1_000 - 1, total / 1_000 + 1);
+            }
+        }
+    }
+
+    /** 20초 파일의 영상 간격 하나가 공백으로 세졌는지. */
+    private boolean isVideoGap(Interval still, TrackScan audio) {
+        files.clear();
+        file(0, 20, track(0, 20, still), audio);
+        boolean gap = judge().gaps().stream().anyMatch(found -> found.getTrack() == MediaTrack.VIDEO);
+        assertThat(judge().videoIntervalMs()).isEqualTo(gap ? 0 : (still.end() - still.start()) / 1_000);
+        return gap;
+    }
+
+    /** 2초 기준은 영상 간격 전체에서 음성이 이어질 때만 쓴다(RC-D047 (2)). 0.5초 이하의 음성 공백은 끊긴 것으로 보지 않는다. */
+    @Test
+    void aStillScreenNeedsAudioThroughoutTheInterval() {
+        Interval beginning = interval(0, 1.5);
+        assertThat(isVideoGap(beginning, track(0, 20))).as("음성이 이어진다").isFalse();
+        assertThat(isVideoGap(beginning, track(3, 20))).as("첫 음성보다 앞").isTrue();
+        assertThat(isVideoGap(beginning, track(1.4, 20))).as("도중에 음성이 시작").isTrue();
+        assertThat(isVideoGap(interval(1, 2.5), track(1.4, 20))).as("파일 중간의 간격 도중에 음성이 시작").isTrue();
+        assertThat(isVideoGap(interval(3, 4.5), track(3, 20))).as("음성이 시작한 뒤").isFalse();
+        assertThat(isVideoGap(beginning, track(0.5, 20))).as("0.5초 늦게 시작").isFalse();
+        assertThat(isVideoGap(beginning, track(0.501, 20))).as("0.501초 늦게 시작").isTrue();
+        assertThat(isVideoGap(interval(17, 18.5), track(0, 17.4))).as("음성이 먼저 끝남").isTrue();
+        assertThat(isVideoGap(interval(10, 11.5), track(0, 17.4))).as("음성이 끝나기 전").isFalse();
+        assertThat(isVideoGap(interval(10, 11.5), track(0, 20, interval(10.5, 11.1)))).as("도중에 끊김").isTrue();
+    }
+
+    @Test
+    void aStillScreenWithoutAnyAudioTrackKeepsItsLimit() {
+        assertThat(isVideoGap(interval(0, 2), TrackScan.EMPTY)).isFalse();
+        assertThat(isVideoGap(interval(0, 2.001), TrackScan.EMPTY)).isTrue();
     }
 
     @Test
@@ -195,6 +326,23 @@ class RecordingJudgeTest {
         assertThat(hold()).isNull();
         assertThat(judge().gaps()).allMatch(gap -> gap.getKind() == GapKind.NOT_PUBLISHING)
                 .allMatch(gap -> gap.getEndedAt().equals(at(250)));
+    }
+
+    /** 다음 파일이 연결과 동시에 시작해도 중간의 무송출은 판정의 근거로 남긴다(RC-D042 (4)). 끝난 뒤의 것은 남기지 않는다. */
+    @Test
+    void theEvidenceOfAReconnectionIsKept() {
+        file(0, 100);
+        file(250, 400);
+        receiving("a", 0, 0, 90);
+        absent(110, 240);
+        receiving("b", 250, 260, 400);
+        absent(410, 500);
+        assertThat(judge().gaps()).filteredOn(gap -> gap.getTrack() == MediaTrack.VIDEO).singleElement()
+                .satisfies(gap -> {
+                    assertThat(gap.getKind()).isEqualTo(GapKind.NOT_PUBLISHING);
+                    assertThat(gap.getEndedAt()).isEqualTo(at(250));
+                });
+        assertThat(hold()).isNull();
     }
 
     @Test
@@ -328,6 +476,47 @@ class RecordingJudgeTest {
         assertThat(hold()).isNull();
     }
 
+    /** 중지를 요청한 뒤의 빈 시간은 파일 안에서도 세지 않는다. 영상은 자르지 않는다(RC-D041 (5)). */
+    @Test
+    void aGapInsideTheFileIsCountedOnlyUpToThePolicyStop() {
+        for (MediaTrack track : MediaTrack.values()) {
+            TrackScan broken = track(0, 100, interval(90, 98));
+            files.clear();
+            file(0, 100, track == MediaTrack.VIDEO ? broken : track(0, 100),
+                    track == MediaTrack.AUDIO ? broken : track(0, 100));
+            stopRequestedAt = null;
+            assertThat(hold()).isEqualTo(HoldReason.UNDETERMINED);
+            stopRequestedAt = at(90);
+            assertThat(judge().gaps()).isEmpty();
+            stopRequestedAt = at(95);
+            assertThat(hold()).as("정확히 5초").isNull();
+            assertThat(judge().gaps()).singleElement().satisfies(gap -> {
+                assertThat(gap.getStartedAt()).isEqualTo(at(90));
+                assertThat(gap.getEndedAt()).isEqualTo(at(95));
+            });
+            assertThat(judge().merged()).isEqualTo(files);
+            stopRequestedAt = at(95.001);
+            assertThat(hold()).isEqualTo(HoldReason.UNDETERMINED);
+        }
+        files.clear();
+        file(0, 100, track(0, 100), packets(100, interval(80, 80.1), interval(90, 90.1)));
+        stopRequestedAt = at(85);
+        assertThat(judge().shortAudioLossMs()).isEqualTo(100);
+    }
+
+    /**
+     * 병합 대상은 모두 중지 전에 등록됐다. 그런데 중지 뒤에 시작한 파일이 있으면 두 시계가 어긋난 것이라, 중지 시각으로 공백을 빼지 않는다.
+     */
+    @Test
+    void aStopThatContradictsTheFilesDoesNotExcuseGaps() {
+        file(0, 50);
+        file(50, 100, track(0, 50, interval(30, 38)), track(0, 50));
+        stopRequestedAt = at(49.999);
+        assertThat(hold()).isEqualTo(HoldReason.UNDETERMINED);
+        stopRequestedAt = at(50);
+        assertThat(hold()).isNull();
+    }
+
     // 파일 안(RC-D047)
 
     private static Interval[] intervals(int count, double length) {
@@ -385,15 +574,6 @@ class RecordingJudgeTest {
         files.clear();
         file(0, 100, track(0, 98), track(0, 100));
         assertThat(judge().gaps()).isEmpty();
-    }
-
-    @Test
-    void shortAudioLossesAddUp() {
-        file(0, 600, track(0, 600), new TrackScan(1, 0, micros(600), List.of(), micros(30)));
-        assertThat(hold()).isNull();
-        files.clear();
-        file(0, 600, track(0, 600), new TrackScan(1, 0, micros(600), List.of(), micros(30.001)));
-        assertThat(hold()).isEqualTo(HoldReason.UNDETERMINED);
     }
 
     // 트랙 구성

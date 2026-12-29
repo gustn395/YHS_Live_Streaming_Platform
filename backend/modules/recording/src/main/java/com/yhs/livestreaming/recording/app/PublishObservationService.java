@@ -1,8 +1,10 @@
 package com.yhs.livestreaming.recording.app;
 
 import java.util.Optional;
+import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -16,10 +18,18 @@ public class PublishObservationService {
     private final RecordingMediaControl media;
     private final PublishObservationStore store;
     private final RecordingActivity activity;
+    private final LongSupplier nanos;
     private boolean failing;
 
+    @Autowired
     public PublishObservationService(RecordingMediaControl media, PublishObservationStore store,
                                      RecordingActivity activity) {
+        this(media, store, activity, System::nanoTime);
+    }
+
+    PublishObservationService(RecordingMediaControl media, PublishObservationStore store, RecordingActivity activity,
+                              LongSupplier nanos) {
+        this.nanos = nanos;
         this.media = media;
         this.store = store;
         this.activity = activity;
@@ -27,6 +37,7 @@ public class PublishObservationService {
 
     /** 한 스레드에서만 부른다. */
     public void observe() {
+        long askedAt = nanos.getAsLong();
         Optional<PathListing> listing = media.listPaths();
         if (listing.isEmpty() != failing) {
             failing = listing.isEmpty();
@@ -41,6 +52,6 @@ public class PublishObservationService {
             return;
         }
         store.record(listing.get());
-        activity.update(listing.get());
+        activity.update(listing.get(), askedAt);
     }
 }

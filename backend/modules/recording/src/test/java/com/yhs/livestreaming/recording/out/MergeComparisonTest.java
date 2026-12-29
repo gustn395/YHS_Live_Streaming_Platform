@@ -89,7 +89,7 @@ class MergeComparisonTest {
         assertThatThrownBy(this::compare).isInstanceOf(MergeRejectedException.class);
     }
 
-    /** 해상도가 다른 파일은 키프레임 앞에 코덱 설정이 더해진다. 그 밖의 내용은 같아야 한다. */
+    /** 병합하면 키프레임 앞에 코덱 설정이 더해진다. 커진 키프레임의 내용은 여기서 견주지 못하고, 그 밖에는 모두 같아야 한다. */
     @Test
     void onlyAVideoKeyFrameMayGrow() throws IOException {
         int secondFileKey = 5;
@@ -98,9 +98,33 @@ class MergeComparisonTest {
         assertThat(compare()).hasSize(2);
         change(secondFileKey, 0, -45, 0);
         assertThatThrownBy(this::compare).as("줄어든 키프레임").isInstanceOf(MergeRejectedException.class);
-        change(secondFileKey, 0, 1, -1);
+        change(secondFileKey, 0, 1, 0);
+        assertThatThrownBy(this::compare).as("크기가 같고 내용이 다른 키프레임").isInstanceOf(MergeRejectedException.class);
+        change(secondFileKey, 0, 0, -1);
         change(0, 0, 0, 1);
         assertThatThrownBy(this::compare).as("음성 내용이 다름").isInstanceOf(MergeRejectedException.class);
+    }
+
+    /** 두 번째 트랙을 열지 못하면 먼저 연 것도 닫는다. */
+    @Test
+    void closesWhatItOpenedWhenItCannotStart() throws IOException {
+        List<PacketLog.Reader> opened = new ArrayList<>();
+        PacketLog failing = new PacketLog(directory, "f") {
+            @Override
+            Reader read(MediaTrack track) throws IOException {
+                if (!opened.isEmpty()) {
+                    throw new IOException("second");
+                }
+                Reader reader = super.read(track);
+                opened.add(reader);
+                return reader;
+            }
+        };
+        failing.startFile(1);
+        failing.finish();
+        assertThatThrownBy(() -> new MergeComparison(failing, List.of(1L))).isInstanceOf(IOException.class)
+                .hasMessage("second");
+        assertThatThrownBy(() -> opened.get(0).next()).isInstanceOf(IOException.class).hasMessageContaining("losed");
     }
 
     @Test

@@ -41,6 +41,8 @@ public final class RecordingJudge {
     private final List<ScannedFile> files;
     private final PublishTimeline published;
     private final Instant stopRequestedAt;
+    /** 이 시각부터의 빈 시간은 세지 않는다. */
+    private final long countedUntil;
     private final boolean anyAudio;
     private long videoIntervals;
     private long shortAudioLoss;
@@ -51,6 +53,10 @@ public final class RecordingJudge {
         this.files = files;
         this.published = new PublishTimeline(observations, files);
         this.stopRequestedAt = stopRequestedAt;
+        // 병합 대상은 모두 중지 전에 등록됐다. 중지 뒤에 시작한 것으로 보이면 두 시계가 어긋난 것이라 파일 안의 공백을 빼지 않는다(RC-D035)
+        this.countedUntil = stopRequestedAt == null
+                || files.get(files.size() - 1).start() > PublishTimeline.micros(stopRequestedAt)
+                ? Long.MAX_VALUE : PublishTimeline.micros(stopRequestedAt);
         this.anyAudio = published.anyAudio() || files.stream().anyMatch(file -> !file.scan().audio().isEmpty());
     }
 
@@ -112,11 +118,10 @@ public final class RecordingJudge {
         long shortLoss = 0;
         for (ScannedFile file : files) {
             TrackScan scan = track == MediaTrack.VIDEO ? file.scan().video() : file.scan().audio();
-            shortLoss += scan.shortLossMicros();
+            shortLoss += unplacedOf(file, scan);
             covered.addAll(coveredBy(file, track, scan));
         }
         shortAudioLoss += track == MediaTrack.AUDIO ? shortLoss : 0;
-        covered.sort((a, b) -> Long.compare(a.start(), b.start()));
 
         long lastEnd = files.stream().mapToLong(ScannedFile::end).max().orElseThrow();
         long start = files.get(0).start();
@@ -126,6 +131,10 @@ public final class RecordingJudge {
             end = Math.max(end, stopRequestedAt == null ? published.end()
                     : Math.min(published.end(), PublishTimeline.micros(stopRequestedAt)));
         }
+        if (countedUntil < end) {
+            covered.add(new Interval(countedUntil, end));
+        }
+        covered.sort((a, b) -> Long.compare(a.start(), b.start()));
         List<Piece> pieces = new ArrayList<>();
         long at = start;
         for (Interval range : covered) {
@@ -137,10 +146,17 @@ public final class RecordingJudge {
         if (end > at) {
             pieces.addAll(classify(track, at, end));
         }
-        while (!pieces.isEmpty() && pieces.get(pieces.size() - 1).kind() == GapKind.NOT_PUBLISHING) {
-            pieces.remove(pieces.size() - 1); // 송출이 끝난 뒤의 시간이다
+        // 마지막 파일 뒤의 무송출은 송출이 끝난 뒤의 시간이다. 그 앞의 무송출은 재판정의 근거로 남긴다(RC-D042 (4))
+        while (!pieces.isEmpty() && pieces.get(pieces.size() - 1).kind() == GapKind.NOT_PUBLISHING
+                && pieces.get(pieces.size() - 1).start() >= lastEnd) {
+            pieces.remove(pieces.size() - 1);
         }
         return decide(track, pieces, shortLoss, gaps);
+    }
+
+    /** 위치를 적지 않은 짧은 공백. 모두 중지 뒤의 것임이 분명할 때만 뺀다. */
+    private long unplacedOf(ScannedFile file, TrackScan scan) {
+        return file.start() + scan.unplacedFrom() >= countedUntil ? 0 : scan.unplacedMicros();
     }
 
     /** 그 파일이 이 트랙으로 채운 시간. */
@@ -152,12 +168,12 @@ public final class RecordingJudge {
         }
         List<Interval> covered = new ArrayList<>();
         long from = scan.firstMicros();
-        for (Interval interval : withEnd(file, scan)) {
+        for (Interval interval : holesOf(file, track, scan)) {
             if (isGap(file, track, interval)) {
                 covered.add(new Interval(file.start() + from, file.start() + interval.start()));
                 from = interval.end();
             } else {
-                videoIntervals += track == MediaTrack.VIDEO ? interval.end() - interval.start() : 0;
+                videoIntervals += track == MediaTrack.VIDEO ? interval.length() : 0;
             }
         }
         if (scan.endMicros() > from) {
@@ -167,6 +183,17 @@ public final class RecordingJudge {
             covered.add(new Interval(file.start() + from, file.end()));
         }
         return covered;
+    }
+
+    /** 덮지 못했을 수 있는 시간을 순서대로. 음성은 짧은 공백도 넣어, 다른 파일이 메웠는지 실제 시각으로 가린다(RC-D041 (2)). */
+    private static List<Interval> holesOf(ScannedFile file, MediaTrack track, TrackScan scan) {
+        if (track == MediaTrack.VIDEO || scan.shortLosses().isEmpty()) {
+            return withEnd(file, scan);
+        }
+        List<Interval> holes = new ArrayList<>(withEnd(file, scan));
+        holes.addAll(scan.shortLosses());
+        holes.sort((a, b) -> Long.compare(a.start(), b.start()));
+        return holes;
     }
 
     /** 파일이 끝나기 전에 트랙이 먼저 끝났으면 그 사이도 간격이다. */
@@ -184,10 +211,16 @@ public final class RecordingJudge {
             return true;
         }
         TrackScan audio = file.scan().audio();
-        boolean still = audio.isEmpty() ? !anyAudio
-                : withEnd(file, audio).stream().noneMatch(interval::overlaps);
+        boolean still = audio.isEmpty() ? !anyAudio : isContinuous(file, audio, interval);
         boolean cut = file.scan().damage() != Damage.NONE && interval.end() == file.scan().endMicros();
-        return interval.end() - interval.start() > (still && !cut ? STILL_SCREEN : TrackScanner.SHORT);
+        return interval.length() > (still && !cut ? STILL_SCREEN : TrackScanner.SHORT);
+    }
+
+    /** 그 간격에 걸친 0.5초 넘는 음성 공백이 없는지. 음성이 늦게 시작하거나 먼저 끝난 시간도 공백이다(RC-D047 (2)). */
+    private static boolean isContinuous(ScannedFile file, TrackScan audio, Interval interval) {
+        Interval before = new Interval(0, audio.firstMicros());
+        return !(before.length() > TrackScanner.SHORT && interval.overlaps(before))
+                && withEnd(file, audio).stream().noneMatch(interval::overlaps);
     }
 
     private boolean hadAudio(ScannedFile file) {

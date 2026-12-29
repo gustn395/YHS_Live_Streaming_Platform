@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.recording.out;
 
+import java.lang.ProcessBuilder.Redirect;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -69,9 +70,11 @@ final class ChildProgram {
                 System.out.println("ready");
                 Thread.sleep(60_000);
             }
-            // 손자 프로세스가 출력 파이프를 물려받은 채 남는다
+            // 손자 프로세스가 남는다. quiet가 아니면 출력 파이프도 물려받는다
             case "parent" -> {
-                Process child = new ProcessBuilder(command("sleep", args[1])).inheritIO().start();
+                ProcessBuilder builder = new ProcessBuilder(command("sleep", args[1]));
+                Process child = (args[2].equals("quiet") ? builder.redirectOutput(Redirect.DISCARD)
+                        .redirectError(Redirect.DISCARD) : builder.inheritIO()).start();
                 if (args[2].equals("wait")) {
                     child.waitFor();
                 }

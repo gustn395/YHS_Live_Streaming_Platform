@@ -82,7 +82,7 @@ class PostprocessServiceTest {
                     events.add("inspect");
                     ready = failInspect != Reason.UNAVAILABLE;
                     fail(failInspect);
-                    TrackScan track = new TrackScan(1, 0, 10_000_000, List.of(), 0);
+                    TrackScan track = new TrackScan(1, 0, 10_000_000, List.of(), List.of(), 0, 0);
                     return new FileScan(damage, List.of(new TrackFormat(MediaTrack.VIDEO, "h264", "")), track,
                             TrackScan.EMPTY);
                 }

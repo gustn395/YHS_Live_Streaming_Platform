@@ -9,21 +9,28 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 외부 프로그램 실행(RC-D022·RC-D045 (3)). 셸을 거치지 않고 인자를 배열로 넘긴다. 두 출력을 따로 읽어 파이프가 차서 멈추지 않게 하고,
- * 표준 출력은 한 줄씩 넘기며 오류 출력은 끝부분만 남긴다. 어떻게 끝나든 돌아올 때는 자식 프로세스가 없다.
+ * 표준 출력은 한 줄씩 넘기며 오류 출력은 끝부분만 남긴다. 어떻게 끝나든 돌아오기 전에
+ * 자식과, 도는 동안 확인한 자손을 끝낸다.
  *
- * <p>Backend가 강제로 죽으면 자식이 남을 수 있다. 그 회수는 RC-BE-06이 맡는다.
+ * <p>자손은 0.1초마다 부모와 자식의 관계로 확인해 핸들로 기억한다. 이름이나 PID만으로 찾지 않아 다른 작업의 프로세스는 건드리지 않는다. 한계: 부모가
+ * 끝나기 직전 0.1초 안에 만든 자손은 놓칠 수 있다. 우리가 실행하는 ffmpeg와 ffprobe는 자식을 만들지 않는다. Backend가 강제로 죽으면 자식이 남을 수 있다. 그 회수는 RC-BE-06이 맡는다.
  */
 class ProgramRunner {
 
+    private static final Logger log = LoggerFactory.getLogger(ProgramRunner.class);
     static final int ERROR_TAIL_CHARS = 8_192;
     private static final int MAX_LINE_CHARS = 65_536;
     private static final long POLL_MILLIS = 100;
@@ -50,15 +57,16 @@ class ProgramRunner {
         Process process = new ProcessBuilder(command).directory(directory.toFile()).start();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         StringBuffer errors = new StringBuffer();
+        Set<ProcessHandle> owned = new LinkedHashSet<>(List.of(process.toHandle()));
         try {
             process.getOutputStream().close();
             Thread output = reader("recording-program-out", process.getInputStream(), failure,
                     reader -> readLines(reader, line));
             Thread error = reader("recording-program-err", process.getErrorStream(), failure,
                     reader -> keepTail(reader, errors));
-            Ending ending = await(process, timeout.toNanos(), started, failure, stop);
+            Ending ending = await(process, owned, timeout.toNanos(), started, failure, stop);
             if (ending != Ending.EXITED) {
-                kill(process);
+                kill(owned);
             }
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CLOSE_WAIT_MILLIS);
             boolean closed = join(output, deadline) & join(error, deadline);
@@ -68,13 +76,14 @@ class ProgramRunner {
             }
             return new Result(ending, ending == Ending.EXITED ? process.exitValue() : -1, errors.toString().strip());
         } finally {
-            kill(process);
+            kill(owned);
         }
     }
 
-    private static Ending await(Process process, long timeout, long started, AtomicReference<Throwable> failure,
-                                BooleanSupplier stop) throws InterruptedException {
+    private static Ending await(Process process, Set<ProcessHandle> owned, long timeout, long started,
+                                AtomicReference<Throwable> failure, BooleanSupplier stop) throws InterruptedException {
         while (!process.waitFor(POLL_MILLIS, TimeUnit.MILLISECONDS)) {
+            process.descendants().forEach(owned::add);
             if (failure.get() != null || stop.getAsBoolean()) {
                 return Ending.STOPPED;
             }
@@ -85,18 +94,24 @@ class ProgramRunner {
         return Ending.EXITED;
     }
 
-    /** 자손까지 강제로 끝내고 끝난 것을 기다린다. 결과 파일은 버릴 것이라 정상 종료를 기다리지 않는다. */
-    private static void kill(Process process) {
-        if (!process.isAlive()) {
-            return;
-        }
-        List<ProcessHandle> tree = Stream.concat(process.descendants(), Stream.of(process.toHandle())).toList();
+    /**
+     * 자손까지 강제로 끝내고 모두 끝날 때까지 최대 5초 기다린다. 부모가 먼저 끝났어도 기억한 자손은 끝낸다. 결과 파일은 버릴 것이라 정상 종료를 기다리지 않는다.
+     */
+    private static void kill(Set<ProcessHandle> owned) {
+        // 끝난 부모의 PID는 다른 프로세스가 다시 쓸 수 있어 살아 있는 것의 자손만 더 찾는다
+        List<ProcessHandle> tree = owned.stream().filter(ProcessHandle::isAlive)
+                .flatMap(handle -> Stream.concat(handle.descendants(), Stream.of(handle)))
+                .distinct().toList();
         tree.forEach(ProcessHandle::destroyForcibly);
         boolean interrupted = false;
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CLOSE_WAIT_MILLIS);
-        while (process.isAlive() && System.nanoTime() < deadline) {
+        while (tree.stream().anyMatch(ProcessHandle::isAlive)) {
+            if (System.nanoTime() >= deadline) {
+                log.error("외부 프로그램이 끝나지 않았다: count={}", tree.stream().filter(ProcessHandle::isAlive).count());
+                break;
+            }
             try {
-                process.waitFor(POLL_MILLIS, TimeUnit.MILLISECONDS);
+                Thread.sleep(10);
             } catch (InterruptedException ex) {
                 interrupted = true;
             }

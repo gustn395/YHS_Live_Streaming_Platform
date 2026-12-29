@@ -3,16 +3,20 @@ package com.yhs.livestreaming.recording.out;
 import com.yhs.livestreaming.recording.domain.MediaTrack;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -44,13 +48,21 @@ class PacketLog {
         }
         try {
             for (MediaTrack track : MediaTrack.values()) {
-                outputs.put(track, new DataOutputStream(new BufferedOutputStream(
-                        Files.newOutputStream(paths.get(track), StandardOpenOption.CREATE_NEW), 1 << 16)));
+                outputs.put(track, new DataOutputStream(new BufferedOutputStream(open(paths.get(track)), 1 << 16)));
             }
         } catch (IOException ex) {
-            finish();
+            try {
+                finish();
+            } catch (IOException more) {
+                ex.addSuppressed(more);
+            }
+            delete();
             throw ex;
         }
+    }
+
+    OutputStream open(Path path) throws IOException {
+        return Files.newOutputStream(path, StandardOpenOption.CREATE_NEW);
     }
 
     void startFile(long segmentId) {
@@ -69,10 +81,28 @@ class PacketLog {
 
     /** 다 적었다. 여러 번 불러도 된다. */
     void finish() throws IOException {
-        for (DataOutputStream output : outputs.values()) {
-            output.close();
-        }
+        List<DataOutputStream> open = List.copyOf(outputs.values());
         outputs.clear();
+        closeAll(open);
+    }
+
+    /** 하나를 닫지 못해도 나머지를 닫는다. 처음 실패를 던지고 나머지는 거기에 붙인다. */
+    static void closeAll(Collection<? extends Closeable> resources) throws IOException {
+        IOException failure = null;
+        for (Closeable resource : resources) {
+            try {
+                resource.close();
+            } catch (IOException ex) {
+                if (failure == null) {
+                    failure = ex;
+                } else {
+                    failure.addSuppressed(ex);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     void delete() {
@@ -100,7 +130,7 @@ class PacketLog {
     }
 
     /** 적은 순서대로 읽는다. 파일도 적은 순서대로만 고를 수 있다. */
-    class Reader implements AutoCloseable {
+    class Reader implements Closeable {
 
         private final MediaTrack track;
         private final DataInputStream input;

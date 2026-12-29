@@ -36,19 +36,22 @@ public record Overrun(Instant reachedAt, boolean estimated, long overMs, long ov
         long maxMicros = maxDuration.toNanos() / 1_000;
         long total = files.stream().mapToLong(file -> file.scan().endMicros()).sum();
         long totalBytes = files.stream().mapToLong(ScannedFile::sizeBytes).sum();
+        boolean overTime = total > maxMicros;
+        boolean overSize = totalBytes > maxBytes;
         long duration = 0;
         long bytes = 0;
         for (ScannedFile file : files) {
             long length = file.scan().endMicros();
-            long byTime = duration + length > maxMicros ? maxMicros - duration : Long.MAX_VALUE;
-            long bySize = bytes + file.sizeBytes() > maxBytes
+            // 파일의 끝에서 정확히 닿았어도 뒤에 파일이 더 있으면 그 끝이 닿은 때다
+            long byTime = overTime && duration + length >= maxMicros ? maxMicros - duration : Long.MAX_VALUE;
+            long bySize = overSize && bytes + file.sizeBytes() >= maxBytes
                     ? Math.round((double) (maxBytes - bytes) / file.sizeBytes() * length) : Long.MAX_VALUE;
             long reached = Math.min(byTime, bySize);
             if (reached != Long.MAX_VALUE) {
                 Instant reachedAt = file.startedAt().plus(reached, ChronoUnit.MICROS);
                 long over = total - duration - reached;
-                return new Overrun(reachedAt, bySize < byTime, over / 1_000, Math.max(0, totalBytes - maxBytes),
-                        causeOf(over, reachedAt, stop));
+                return new Overrun(reachedAt, bySize < byTime && bySize < length, over / 1_000,
+                        Math.max(0, totalBytes - maxBytes), causeOf(files, duration + reached, over, stop));
             }
             duration += length;
             bytes += file.sizeBytes();
@@ -56,14 +59,17 @@ public record Overrun(Instant reachedAt, boolean estimated, long overMs, long ov
         return new Overrun(null, false, 0, 0, Cause.NONE);
     }
 
-    private static Cause causeOf(long over, Instant reachedAt, Stop stop) {
+    /** @param reached 한도에 닿을 때까지의 녹화 시간. 늦은 정도도 무송출을 뺀 녹화 시간으로 잰다 */
+    private static Cause causeOf(List<ScannedFile> files, long reached, long over, Stop stop) {
         if (over <= ALLOWANCE) {
             return Cause.WITHIN_ALLOWANCE;
         }
         if (stop.requestedAt() == null) {
             return Cause.UNKNOWN;
         }
-        if (ChronoUnit.MICROS.between(reachedAt, stop.requestedAt()) > ALLOWANCE) {
+        long requested = files.stream().mapToLong(file -> Math.min(file.scan().endMicros(),
+                Math.max(0, ChronoUnit.MICROS.between(file.startedAt(), stop.requestedAt())))).sum();
+        if (requested - reached > ALLOWANCE) {
             return Cause.REQUEST_DELAYED;
         }
         return stop.appliedAt() == null ? Cause.UNKNOWN : Cause.STOP_DELAYED;

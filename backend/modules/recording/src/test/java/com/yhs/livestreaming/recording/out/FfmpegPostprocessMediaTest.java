@@ -252,6 +252,48 @@ class FfmpegPostprocessMediaTest {
         }
     }
 
+    /**
+     * 병합은 키프레임마다 코덱 설정을 덧붙여 크기를 늘린다. 늘어난 키프레임의 영상 내용이 바뀐 것도 찾아야 한다. 디코딩하는 지점(처음, 경계, 끝)이 아닌
+     * 8초의 키프레임을 바꾼다.
+     */
+    @Test
+    void detectsAChangeInsideAGrownKeyFrame() throws Exception {
+        input("wide.mp4");
+        input("wide.mp4");
+        for (boolean parameters : new boolean[]{false, true}) {
+            try (Work work = media.open(job(), budget)) {
+                work.inspect(segments.get(0));
+                work.inspect(segments.get(1));
+                work.merge(ids(), written -> false);
+                Path part = root.resolve("processed/" + HEX + "/" + token + ".part");
+                assertThat(work.verify().offsets()).as("바꾸기 전").hasSize(2);
+                long[] frame = keyFrameAt(part, 8);
+                // 덧붙은 SPS는 길이 4바이트 뒤에서 시작한다. 뒤쪽은 영상 데이터다
+                long position = parameters ? frame[0] + 6 : frame[0] + frame[1] / 2;
+                try (RandomAccessFile file = new RandomAccessFile(part.toFile(), "rw")) {
+                    file.seek(position);
+                    int value = file.read();
+                    file.seek(position);
+                    file.write(value ^ 0x01);
+                }
+                assertThatThrownBy(work::verify).as("설정을 바꿈: %s", parameters)
+                        .isInstanceOf(PostprocessException.class).hasMessageContaining("키프레임");
+            }
+        }
+    }
+
+    /** @return 그 시각 이후 첫 키프레임의 위치와 크기 */
+    private static long[] keyFrameAt(Path path, int second) throws Exception {
+        List<String> lines = new ArrayList<>();
+        new ProgramRunner().run(List.of(FfmpegInstallationTest.installed().ffprobePath().toString(), "-v", "error", "-f",
+                "mp4", "-select_streams", "v", "-show_entries", "packet=pts_time,size,pos,flags", "-of", "csv=p=0",
+                path.toString()), samples, Duration.ofMinutes(1), lines::add, () -> false);
+        String[] found = lines.stream().map(line -> line.split(","))
+                .filter(line -> line[3].startsWith("K") && Double.parseDouble(line[0]) >= second - 0.1).findFirst()
+                .orElseThrow();
+        return new long[]{Long.parseLong(found[2]), Long.parseLong(found[1])};
+    }
+
     /** 입력 검사를 건너뛰고 순서가 다른 파일을 합치면 종료 코드는 0이지만 검증이 막는다. */
     @Test
     void verificationCatchesAMergeThatLostVideo() throws Exception {

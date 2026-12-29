@@ -7,6 +7,7 @@ import static org.awaitility.Awaitility.await;
 import com.yhs.livestreaming.recording.out.ProgramRunner.Ending;
 import com.yhs.livestreaming.recording.out.ProgramRunner.Result;
 import java.io.IOException;
+import java.lang.ProcessBuilder.Redirect;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -137,11 +138,26 @@ class ProgramRunnerTest {
     void doesNotHangWhenAGrandchildKeepsTheOutputOpen() throws Exception {
         Path pid = directory.resolve("pid");
         long started = System.nanoTime();
+        assertThatThrownBy(() -> run(LONG, "parent", pid.toString(), "leave")).isInstanceOf(IOException.class);
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(20));
+        assertGone(pid);
+    }
+
+    /** 부모가 먼저 정상으로 끝나도 남은 자손을 끝낸다. 우리가 띄우지 않은 같은 프로그램은 건드리지 않는다. */
+    @Test
+    void endsAGrandchildThatOutlivesItsParent() throws Exception {
+        Path pid = directory.resolve("pid");
+        Path other = directory.resolve("other");
+        Process bystander = new ProcessBuilder(ChildProgram.command("sleep", other.toString()))
+                .redirectOutput(Redirect.DISCARD).redirectError(Redirect.DISCARD).start();
         try {
-            assertThatThrownBy(() -> run(LONG, "parent", pid.toString(), "leave")).isInstanceOf(IOException.class);
-            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(20));
+            Result result = run(LONG, "parent", pid.toString(), "quiet");
+            assertThat(result.ending()).isEqualTo(Ending.EXITED);
+            assertThat(result.exitCode()).isZero();
+            assertGone(pid);
+            assertThat(bystander.isAlive()).isTrue();
         } finally {
-            ProcessHandle.of(Long.parseLong(Files.readString(pid))).ifPresent(ProcessHandle::destroyForcibly);
+            bystander.destroyForcibly().waitFor();
         }
     }
 

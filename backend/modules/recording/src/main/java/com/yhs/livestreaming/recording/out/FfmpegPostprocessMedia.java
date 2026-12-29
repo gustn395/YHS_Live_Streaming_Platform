@@ -27,6 +27,8 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -292,8 +294,7 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
         @Override
         public void merge(List<Long> segmentIds, LongPredicate mustStop) throws PostprocessException {
             merged = List.copyOf(segmentIds);
-            Map<Long, String> paths = job.segments().stream()
-                    .collect(Collectors.toMap(RecordingSegment::getId, RecordingSegment::getRelativePath));
+            Map<Long, String> paths = pathsById();
             boolean audio = scans.get(merged.get(0)).tracks().stream()
                     .anyMatch(track -> track.kind() == MediaTrack.AUDIO);
             List<String> command = new ArrayList<>(List.of(programs.ffmpegPath().toString(), "-nostdin", "-v", "error",
@@ -352,12 +353,14 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             long[] end = new long[1];
             List<Long> offsets;
             boolean readable;
+            boolean grown;
             try (MergeComparison comparison = new MergeComparison(packets, merged)) {
                 readable = readPackets(partName, formats, corrupt, (track, packet, duration) -> {
                     comparison.add(track, packet);
                     end[0] = Math.max(end[0], packet.pts() + duration);
                 });
                 offsets = comparison.finish();
+                grown = comparison.hasGrownKeyFrame();
             } catch (MergeRejectedException ex) {
                 throw failed("병합 결과가 입력과 다르다: " + ex.getMessage(), ex);
             } catch (IOException ex) {
@@ -365,6 +368,9 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             }
             if (!readable || corrupt[0]) {
                 throw new PostprocessException(Reason.FAILED, "병합 결과를 끝까지 읽지 못했다");
+            }
+            if (grown) {
+                requireSameKeyFrames(formats);
             }
             for (int i = 0; i < offsets.size(); i++) {
                 // 경계 앞 1.5초부터 뒤 1.5초까지. 첫 파일은 결과의 시작이다
@@ -376,6 +382,58 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             } catch (IOException ex) {
                 throw failed("병합 결과의 크기를 읽지 못했다", ex);
             }
+        }
+
+        /**
+         * 커진 키프레임이 코덱 설정만 덧붙은 것인지 확인한다. 입력과 결과의 키프레임에 같은 필터로 설정을 붙이면 바이트까지 같아야 한다. 결과에 이미
+         * 있는 설정은 그대로 두므로 덧붙은 설정이 그 파일의 것인지도 함께 드러난다.
+         */
+        private void requireSameKeyFrames(List<TrackFormat> formats) throws PostprocessException {
+            if (formats.stream().noneMatch(format -> format.codec().equals("h264"))) {
+                throw new PostprocessException(Reason.FAILED, "H.264가 아닌 키프레임이 커져 내용을 견줄 수 없다");
+            }
+            Map<Long, String> paths = pathsById();
+            MessageDigest inputs = sha256();
+            for (Long id : merged) {
+                addKeyFrames(paths.get(id), inputs);
+            }
+            MessageDigest result = sha256();
+            addKeyFrames(partName, result);
+            if (!MessageDigest.isEqual(inputs.digest(), result.digest())) {
+                throw new PostprocessException(Reason.FAILED, "병합 결과의 키프레임이 입력과 다르다");
+            }
+        }
+
+        /** 키프레임마다 크기와 CRC32를 차례로 더한다. 조각 MP4에서는 키프레임이 아닌 것이 조금 섞여 나와 필터에서 한 번 더 거른다. */
+        private void addKeyFrames(String path, MessageDigest digest) throws PostprocessException {
+            List<String> command = new ArrayList<>(List.of(programs.ffmpegPath().toString(), "-nostdin", "-v", "error",
+                    "-fflags", "+discardcorrupt", "-discard:v", "nokey"));
+            command.addAll(INPUT);
+            command.addAll(List.of("-i", path, "-map", "0:v:0", "-c", "copy", "-bsf:v",
+                    "noise=drop=not(key),h264_mp4toannexb", "-f", "framehash", "-hash", "CRC32", "-"));
+            Result result = run(command, line -> {
+                if (!line.startsWith("#")) {
+                    String[] fields = line.split(",");
+                    digest.update((fields[4].strip() + "," + fields[5].strip() + "\n")
+                            .getBytes(StandardCharsets.US_ASCII));
+                }
+            }, () -> false);
+            if (result.exitCode() != 0) {
+                throw new PostprocessException(Reason.FAILED, "키프레임을 읽지 못했다: " + withoutPaths(result.errorTail()));
+            }
+        }
+
+        private static MessageDigest sha256() {
+            try {
+                return MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException ex) {
+                throw new IllegalStateException(ex); // 모든 Java가 제공한다
+            }
+        }
+
+        private Map<Long, String> pathsById() {
+            return job.segments().stream()
+                    .collect(Collectors.toMap(RecordingSegment::getId, RecordingSegment::getRelativePath));
         }
 
         private void requireDecodable(long fromMicros) throws PostprocessException {
