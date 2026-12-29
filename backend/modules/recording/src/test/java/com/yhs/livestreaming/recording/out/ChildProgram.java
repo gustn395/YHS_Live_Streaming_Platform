@@ -4,13 +4,28 @@ import java.lang.ProcessBuilder.Redirect;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
 /** {@link ProgramRunnerTest}가 자식 프로세스로 띄우는 프로그램. FFmpeg가 없는 환경에서도 실행기를 실제 프로세스로 검증한다. */
 final class ChildProgram {
 
+    private static final Duration SIGNAL_WAIT = Duration.ofSeconds(20);
+    private static final int NO_SIGNAL = 3;
+
     private ChildProgram() {
+    }
+
+    /** 이 파일이 생기면 parent가 손자를 두고 끝난다. */
+    static Path mayLeave(Path pid) {
+        return Path.of(pid + ".leave");
+    }
+
+    /** PID는 다시 쓰일 수 있어 시작 시각까지 적는다. */
+    static String identity(ProcessHandle process) {
+        return process.pid() + " " + process.info().startInstant().map(Object::toString).orElse("?");
     }
 
     static List<String> command(String... arguments) {
@@ -66,11 +81,12 @@ final class ChildProgram {
             }
             case "stdin" -> System.out.println("stdin=" + System.in.read());
             case "sleep" -> {
-                Files.writeString(Path.of(args[1]), Long.toString(ProcessHandle.current().pid()));
+                Path written = Files.writeString(Path.of(args[1] + ".tmp"), identity(ProcessHandle.current()));
+                Files.move(written, Path.of(args[1]), StandardCopyOption.ATOMIC_MOVE); // 파일이 보이면 내용도 다 있다
                 System.out.println("ready");
                 Thread.sleep(60_000);
             }
-            // 손자 프로세스가 남는다. quiet가 아니면 출력 파이프도 물려받는다
+            // 손자 프로세스가 남는다. quiet가 아니면 출력 파이프도 물려받는다. 테스트의 신호를 최대 20초 기다렸다가 끝난다
             case "parent" -> {
                 ProcessBuilder builder = new ProcessBuilder(command("sleep", args[1]));
                 Process child = (args[2].equals("quiet") ? builder.redirectOutput(Redirect.DISCARD)
@@ -78,7 +94,11 @@ final class ChildProgram {
                 if (args[2].equals("wait")) {
                     child.waitFor();
                 }
-                while (!Files.exists(Path.of(args[1]))) {
+                long deadline = System.nanoTime() + SIGNAL_WAIT.toNanos();
+                while (!Files.exists(mayLeave(Path.of(args[1])))) {
+                    if (System.nanoTime() >= deadline) {
+                        System.exit(NO_SIGNAL);
+                    }
                     Thread.sleep(20);
                 }
             }

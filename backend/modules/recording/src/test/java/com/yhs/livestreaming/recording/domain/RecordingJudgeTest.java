@@ -183,6 +183,8 @@ class RecordingJudgeTest {
         assertThat(judge().shortAudioLossMs()).isEqualTo(40_100);
         stopRequestedAt = at(100.1);
         assertThat(hold()).isNull();
+        stopRequestedAt = at(100.101);
+        assertThat(hold()).as("중지 뒤의 것이 섞였을 수 있어도 모두 센다").isEqualTo(HoldReason.UNDETERMINED);
     }
 
     /** 20ms 패킷으로 이어지다 정한 곳에서만 빠지는 음성. */

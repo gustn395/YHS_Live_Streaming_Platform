@@ -7,14 +7,17 @@ import static org.awaitility.Awaitility.await;
 import com.yhs.livestreaming.recording.out.ProgramRunner.Ending;
 import com.yhs.livestreaming.recording.out.ProgramRunner.Result;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.ProcessBuilder.Redirect;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,8 +34,43 @@ class ProgramRunnerTest {
     private final ProgramRunner runner = new ProgramRunner();
     private final List<String> lines = new ArrayList<>();
 
+    /** 검증에 실패해도 pid 파일에 적힌 프로세스를 남기지 않는다. 시작 시각까지 같은 것만 끝낸다. */
+    @AfterEach
+    void endWhatThisTestStarted() throws Exception {
+        Path pid = directory.resolve("pid");
+        if (!Files.exists(pid)) {
+            return;
+        }
+        String identity = Files.readString(pid);
+        ProcessHandle left = ProcessHandle.of(pidIn(pid)).filter(ProcessHandle::isAlive)
+                .filter(process -> ChildProgram.identity(process).equals(identity)).orElse(null);
+        if (left != null) {
+            left.destroyForcibly();
+            left.onExit().get(10, TimeUnit.SECONDS);
+        }
+    }
+
     private Result run(Duration timeout, String... arguments) throws Exception {
         return runner.run(ChildProgram.command(arguments), directory, timeout, lines::add, () -> false);
+    }
+
+    /**
+     * 실행기가 손자를 본 뒤에 부모가 끝나게 한다. stop은 자손을 확인할 때마다 불리므로, 손자가 있는 것을 본 다음번에는 그 사이의 확인이 끝나 있다.
+     * 부모가 확인 사이에 끝나 손자를 놓치는 것은 {@link ProgramRunner}의 알려진 한계이고 여기서 보지 않는다.
+     */
+    private Result runParentThatLeaves(Path pid, String mode) throws Exception {
+        boolean[] started = {false};
+        return runner.run(ChildProgram.command("parent", pid.toString(), mode), directory, LONG, lines::add, () -> {
+            if (started[0] && !Files.exists(ChildProgram.mayLeave(pid))) {
+                try {
+                    Files.createFile(ChildProgram.mayLeave(pid));
+                } catch (IOException ex) {
+                    throw new UncheckedIOException(ex);
+                }
+            }
+            started[0] = Files.exists(pid);
+            return false;
+        });
     }
 
     /** 셸을 거치지 않아 특수 문자가 명령으로 해석되지 않는다. */
@@ -138,8 +176,9 @@ class ProgramRunnerTest {
     void doesNotHangWhenAGrandchildKeepsTheOutputOpen() throws Exception {
         Path pid = directory.resolve("pid");
         long started = System.nanoTime();
-        assertThatThrownBy(() -> run(LONG, "parent", pid.toString(), "leave")).isInstanceOf(IOException.class);
-        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(20));
+        assertThatThrownBy(() -> runParentThatLeaves(pid, "leave")).isInstanceOf(IOException.class)
+                .hasMessageContaining("출력이 닫히지 않았다");
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(LONG);
         assertGone(pid);
     }
 
@@ -151,7 +190,7 @@ class ProgramRunnerTest {
         Process bystander = new ProcessBuilder(ChildProgram.command("sleep", other.toString()))
                 .redirectOutput(Redirect.DISCARD).redirectError(Redirect.DISCARD).start();
         try {
-            Result result = run(LONG, "parent", pid.toString(), "quiet");
+            Result result = runParentThatLeaves(pid, "quiet");
             assertThat(result.ending()).isEqualTo(Ending.EXITED);
             assertThat(result.exitCode()).isZero();
             assertGone(pid);
@@ -174,6 +213,10 @@ class ProgramRunnerTest {
 
     private static void assertGone(Path pid) {
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(
-                ProcessHandle.of(Long.parseLong(Files.readString(pid))).filter(ProcessHandle::isAlive)).isEmpty());
+                ProcessHandle.of(pidIn(pid)).filter(ProcessHandle::isAlive)).isEmpty());
+    }
+
+    private static long pidIn(Path pid) throws IOException {
+        return Long.parseLong(Files.readString(pid).split(" ")[0]);
     }
 }
