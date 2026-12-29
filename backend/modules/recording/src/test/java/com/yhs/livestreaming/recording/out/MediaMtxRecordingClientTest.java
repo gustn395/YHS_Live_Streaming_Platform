@@ -9,7 +9,9 @@ import com.yhs.livestreaming.recording.app.MediaClock;
 import com.yhs.livestreaming.recording.app.MediaPath;
 import com.yhs.livestreaming.recording.app.MediaPath.State;
 import com.yhs.livestreaming.recording.app.MediaPath.VideoCodec;
+import com.yhs.livestreaming.recording.app.PathListing;
 import com.yhs.livestreaming.recording.app.RecordingProperties;
+import com.yhs.livestreaming.recording.domain.PublishObservation.Sighting;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
@@ -88,6 +90,11 @@ class MediaMtxRecordingClientTest {
             respond(exchange, failStatus, "{\"status\":\"error\",\"error\":\"boom\"}");
         } else if (request.equals("GET /v3/paths/get/" + PATH)) {
             respond(exchange, pathStatus, pathBody);
+        } else if (request.equals("GET /v3/paths/list")) {
+            String page = exchange.getRequestURI().getQuery().replaceAll(".*page=", "");
+            respond(exchange, listStatus, pages.get(Integer.parseInt(page)));
+        } else if (request.equals("GET /v3/info")) {
+            respond(exchange, 200, info);
         } else if (request.equals("GET /v3/config/pathdefaults/get")) {
             respond(exchange, 200, "{" + defaults + "}");
         } else if (request.equals("GET /v3/config/paths/get/" + PATH)) {
@@ -107,6 +114,121 @@ class MediaMtxRecordingClientTest {
         } else {
             respond(exchange, 500, "{}");
         }
+    }
+
+    private final List<String> pages = new ArrayList<>();
+    private int listStatus = 200;
+    private String info = "{\"version\":\"v1.21.4\",\"started\":\"2026-12-28T00:00:00.5Z\"}";
+
+    private static String page(int items, int pages, String... entries) {
+        return "{\"itemCount\":%d,\"pageCount\":%d,\"items\":[%s]}".formatted(items, pages, String.join(",", entries));
+    }
+
+    private static String entry(String name, String connection, long bytes, String tracks) {
+        return """
+                {"name":"%s","available":true,"availableTime":"2026-12-28T15:28:27.241523016Z",
+                "source":{"type":"webRTCSession","id":"%s"},"tracks":[%s],"inboundBytes":%d}"""
+                .formatted(name, connection, tracks, bytes);
+    }
+
+    private static final String OTHER = "live/fedcba9876543210fedcba9876543210";
+    private static final String BOTH = "\"H264\",\"Opus\"";
+
+    @Test
+    void listsPublishingPathsWithTheServerTime() {
+        pages.add(page(4, 1, entry(PATH, "c1", 4_000_000_000L, BOTH), entry(OTHER, "c2", 7, "\"H264\""),
+                entry("other/path", "c3", 7, BOTH),
+                "{\"name\":\"live/00000000000000000000000000000001\",\"available\":false,\"source\":null}"));
+
+        PathListing listing = client().listPaths().orElseThrow();
+
+        assertThat(listing.publishing()).containsOnlyKeys(HEX, OTHER.substring(5));
+        Sighting sighting = listing.publishing().get(HEX);
+        assertThat(sighting.connectionId()).isEqualTo("c1");
+        assertThat(sighting.availableAt()).isEqualTo("2026-12-28T15:28:27.241523016Z");
+        assertThat(sighting.inboundBytes()).isEqualTo(4_000_000_000L);
+        assertThat(sighting.audio()).isTrue();
+        assertThat(sighting.observedAt()).isEqualTo(listing.observedAt())
+                .isBetween(Instant.now().minusSeconds(5), Instant.now());
+        assertThat(listing.publishing().get(OTHER.substring(5)).audio()).isFalse();
+        assertThat(listing.unknown()).isEmpty();
+        assertThat(listing.foreign()).as("우리 형식이 아닌 송출 경로도 녹화될 수 있다").isTrue();
+        assertThat(listing.mediaStartedAt()).isEqualTo("2026-12-28T00:00:00.5Z");
+    }
+
+    @Test
+    void readsEveryPage() {
+        pages.add(page(2, 2, entry(PATH, "c1", 1, BOTH)));
+        pages.add(page(2, 2, entry(OTHER, "c2", 1, BOTH)));
+        assertThat(client().listPaths().orElseThrow().publishing()).hasSize(2);
+    }
+
+    /** 읽는 사이 목록이 바뀌면 빠진 경로가 있을 수 있다. 송출 없음으로 확정하면 안 된다. */
+    @Test
+    void anIncompleteListingIsNotAListing() {
+        pages.add(page(2, 2, entry(PATH, "c1", 1, BOTH)));
+        pages.add(page(2, 2, entry(PATH, "c1", 1, BOTH)));
+        assertThat(client().listPaths()).as("중복이 있으면 다른 하나가 빠졌다").isEmpty();
+
+        pages.set(1, page(3, 2, entry(OTHER, "c2", 1, BOTH)));
+        assertThat(client().listPaths()).as("쪽마다 전체 수가 다르다").isEmpty();
+
+        pages.set(1, page(2, 2));
+        assertThat(client().listPaths()).as("전체 수보다 적다").isEmpty();
+
+        pages.set(1, "{}");
+        assertThat(client().listPaths()).as("형식이 다르다").isEmpty();
+
+        listStatus = 500;
+        assertThat(client().listPaths()).isEmpty();
+    }
+
+    @Test
+    void aPathItCannotReadIsUnknownNotAbsent() {
+        pages.add(page(2, 1, entry(PATH, "c1", 1, BOTH).replace("\"inboundBytes\":1", "\"inboundBytes\":null"),
+                entry(OTHER, "c2", 1, BOTH)));
+        PathListing listing = client().listPaths().orElseThrow();
+        assertThat(listing.publishing()).containsOnlyKeys(OTHER.substring(5));
+        assertThat(listing.unknown()).containsExactly(HEX);
+    }
+
+    @Test
+    void checksTheStopConfigWithoutCreatingIt() {
+        assertThat(client().hasStop(HEX)).isFalse();
+        assertThat(configs).isEmpty();
+        configs.put(PATH, ours());
+        assertThat(client().hasStop(HEX)).isTrue();
+        configs.put(PATH, "{\"record\":true,\"maxReaders\":0,\"name\":\"" + PATH + "\"}");
+        assertThat(client().hasStop(HEX)).isFalse();
+        failStatus = 500;
+        assertThat(client().hasStop(HEX)).isFalse();
+    }
+
+    /** 시작 시각은 목록 뒤에 읽는다. 먼저 읽으면 그 사이의 재시작을 송출 종료로 잘못 본다. */
+    @Test
+    void readsTheStartTimeAfterTheListingAndNeedsIt() {
+        pages.add(page(0, 0));
+        client().listPaths();
+        assertThat(requests).containsExactly("GET /v3/paths/list", "GET /v3/info");
+        info = "{\"version\":\"v1.21.4\"}";
+        assertThat(client().listPaths()).isEmpty();
+    }
+
+    /** MediaMTX 1.21.4가 fMP4로 녹화하는 음성의 이름. 녹화되지 않는 음성은 파일에 없어도 유실이 아니다. */
+    @Test
+    void recognizesEveryRecordedAudioCodec() {
+        for (String codec : List.of("Opus", "MPEG-4 Audio", "MPEG-4 Audio LATM", "MPEG-1/2 Audio", "AC3", "G711", "LPCM")) {
+            assertThat(audioOf(codec)).as(codec).isTrue();
+        }
+        for (String codec : List.of("Speex", "G722", "Vorbis", "FLAC", "KLV")) {
+            assertThat(audioOf(codec)).as(codec).isFalse();
+        }
+    }
+
+    private boolean audioOf(String codec) {
+        pages.clear();
+        pages.add(page(1, 1, entry(PATH, "c1", 1, "\"H264\",\"" + codec + "\"")));
+        return client().listPaths().orElseThrow().publishing().get(HEX).audio();
     }
 
     private String ours() {

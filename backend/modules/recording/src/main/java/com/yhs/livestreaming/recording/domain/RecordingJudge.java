@@ -1,0 +1,270 @@
+package com.yhs.livestreaming.recording.domain;
+
+import com.yhs.livestreaming.recording.domain.FileScan.Damage;
+import com.yhs.livestreaming.recording.domain.PublishTimeline.Piece;
+import com.yhs.livestreaming.recording.domain.RecordingGap.GapKind;
+import com.yhs.livestreaming.recording.domain.TrackScan.Interval;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 파일 검사와 송출 관찰로 공개를 보류할지 판정한다(RC-D041·RC-D042·RC-D047·RC-D048). 외부를 부르지 않는다.
+ *
+ * <p>파일 안의 빈 시간은 모름이다. 바이트가 늘었어도 다른 트랙의 것일 수 있어 송출을 확인한 증거가 아니다(RC-D041 (6)).
+ */
+public final class RecordingJudge {
+
+    /**
+     * 병합하기 전의 판정.
+     *
+     * @param hold            공개를 보류할 이유. 없으면 null
+     * @param merged          병합할 파일. 영상이 없는 파일은 뺀다(RC-D021 (2))
+     * @param gaps            0.5초를 넘는 빈 시간. 송출이 없던 시간도 들어 있다
+     * @param videoIntervalMs 공백으로 세지 않은 0.5초 초과 영상 간격의 합
+     * @param shortAudioLossMs 0.5초 이하인 음성 공백의 합. 누적 판정에 들어간다
+     * @param audioObserved   음성 유무를 송출 관찰로도 확인했는지(RC-D047 (5))
+     */
+    public record Judgement(HoldReason hold, List<ScannedFile> merged, List<RecordingGap> gaps, long videoIntervalMs, long shortAudioLossMs,
+                            boolean audioObserved) {
+    }
+
+    private static final long SECOND = 1_000_000;
+    private static final long MAX_GAP = 5 * SECOND;
+    private static final long MAX_TOTAL = 30 * SECOND;
+    /** 정지 화면을 고려한 파일 안 영상 간격의 기준(RC-D047 (1)). */
+    private static final long STILL_SCREEN = 2 * SECOND;
+    private static final long MAX_OVERLAP = 2 * SECOND;
+
+    private final long recordingId;
+    private final List<ScannedFile> files;
+    private final PublishTimeline published;
+    private final Instant stopRequestedAt;
+    private final boolean anyAudio;
+    private long videoIntervals;
+    private long shortAudioLoss;
+
+    private RecordingJudge(long recordingId, List<ScannedFile> files, List<PublishObservation> observations,
+                           Instant stopRequestedAt) {
+        this.recordingId = recordingId;
+        this.files = files;
+        this.published = new PublishTimeline(observations, files);
+        this.stopRequestedAt = stopRequestedAt;
+        this.anyAudio = published.anyAudio() || files.stream().anyMatch(file -> !file.scan().audio().isEmpty());
+    }
+
+    /**
+     * @param files           병합 대상을 시작 순서대로. 하나 이상이다
+     * @param observations    관찰한 순서대로
+     * @param stopRequestedAt 정책에 따라 녹화를 멈췄으면 그 시각. 그 뒤의 시간은 유실이 아니다
+     */
+    public static Judgement judge(long recordingId, List<ScannedFile> files,
+                                  List<PublishObservation> observations, Instant stopRequestedAt) {
+        return new RecordingJudge(recordingId, files, observations, stopRequestedAt).judge();
+    }
+
+    private Judgement judge() {
+        List<ScannedFile> merged = files.stream().filter(file -> !file.scan().video().isEmpty()).toList();
+        List<RecordingGap> gaps = new ArrayList<>();
+        HoldReason byGaps = worse(judgeTrack(MediaTrack.VIDEO, gaps),
+                anyAudio ? judgeTrack(MediaTrack.AUDIO, gaps) : null);
+        HoldReason hold = files.stream().anyMatch(file -> file.scan().damage() == Damage.BROKEN) ? HoldReason.LOST
+                : byGaps;
+        if (hold != HoldReason.LOST) {
+            if (!isMergeable(merged)) {
+                hold = HoldReason.UNSUPPORTED_TRACKS;
+            } else if (merged.isEmpty() || isClockSuspicious()) {
+                hold = HoldReason.UNDETERMINED;
+            }
+        }
+        boolean observed = files.stream().allMatch(file -> published.audioOf(file) != null);
+        return new Judgement(hold, merged, gaps, videoIntervals / 1_000, shortAudioLoss / 1_000,
+                observed);
+    }
+
+    private static HoldReason worse(HoldReason a, HoldReason b) {
+        return a == HoldReason.LOST || b == null ? a : b == HoldReason.LOST || a == null ? b : a;
+    }
+
+    private static boolean isMergeable(List<ScannedFile> merged) {
+        return merged.stream().map(file -> file.scan().tracks()).distinct().count() <= 1
+                && merged.stream().allMatch(file -> file.scan().tracks().stream()
+                        .allMatch(track -> track.kind() != null)
+                && file.scan().tracks().stream().filter(track -> track.kind() == MediaTrack.VIDEO).count() == 1
+                && file.scan().tracks().stream().filter(track -> track.kind() == MediaTrack.AUDIO).count() <= 1);
+    }
+
+    /** 시계가 뒤로 갔을 수 있으면 시각을 보정하지 않는다(RC-D041 (8)). */
+    private boolean isClockSuspicious() {
+        for (int i = 1; i < files.size(); i++) {
+            ScannedFile before = files.get(i - 1);
+            ScannedFile file = files.get(i);
+            if (before.end() - file.start() > MAX_OVERLAP || file.modifiedAt().isBefore(before.modifiedAt())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private HoldReason judgeTrack(MediaTrack track, List<RecordingGap> gaps) {
+        List<Interval> covered = new ArrayList<>();
+        long shortLoss = 0;
+        for (ScannedFile file : files) {
+            TrackScan scan = track == MediaTrack.VIDEO ? file.scan().video() : file.scan().audio();
+            shortLoss += scan.shortLossMicros();
+            covered.addAll(coveredBy(file, track, scan));
+        }
+        shortAudioLoss += track == MediaTrack.AUDIO ? shortLoss : 0;
+        covered.sort((a, b) -> Long.compare(a.start(), b.start()));
+
+        long lastEnd = files.stream().mapToLong(ScannedFile::end).max().orElseThrow();
+        long start = files.get(0).start();
+        long end = lastEnd;
+        if (!published.isEmpty()) {
+            start = Math.min(start, published.start());
+            end = Math.max(end, stopRequestedAt == null ? published.end()
+                    : Math.min(published.end(), PublishTimeline.micros(stopRequestedAt)));
+        }
+        List<Piece> pieces = new ArrayList<>();
+        long at = start;
+        for (Interval range : covered) {
+            if (range.start() > at) {
+                pieces.addAll(classify(track, at, range.start()));
+            }
+            at = Math.max(at, range.end());
+        }
+        if (end > at) {
+            pieces.addAll(classify(track, at, end));
+        }
+        while (!pieces.isEmpty() && pieces.get(pieces.size() - 1).kind() == GapKind.NOT_PUBLISHING) {
+            pieces.remove(pieces.size() - 1); // 송출이 끝난 뒤의 시간이다
+        }
+        return decide(track, pieces, shortLoss, gaps);
+    }
+
+    /** 그 파일이 이 트랙으로 채운 시간. */
+    private List<Interval> coveredBy(ScannedFile file, MediaTrack track, TrackScan scan) {
+        if (scan.isEmpty()) {
+            // 음성이 없던 연결이거나 근거가 없으면 유실이 아니다. 섞인 구성은 따로 보류한다
+            return track == MediaTrack.AUDIO && !hadAudio(file) ? List.of(new Interval(file.start(), file.end()))
+                    : List.of();
+        }
+        List<Interval> covered = new ArrayList<>();
+        long from = scan.firstMicros();
+        for (Interval interval : withEnd(file, scan)) {
+            if (isGap(file, track, interval)) {
+                covered.add(new Interval(file.start() + from, file.start() + interval.start()));
+                from = interval.end();
+            } else {
+                videoIntervals += track == MediaTrack.VIDEO ? interval.end() - interval.start() : 0;
+            }
+        }
+        if (scan.endMicros() > from) {
+            covered.add(new Interval(file.start() + from, file.start() + Math.max(scan.endMicros(), from)));
+        }
+        if (track == MediaTrack.VIDEO && from < file.scan().endMicros()) {
+            covered.add(new Interval(file.start() + from, file.end()));
+        }
+        return covered;
+    }
+
+    /** 파일이 끝나기 전에 트랙이 먼저 끝났으면 그 사이도 간격이다. */
+    private static List<Interval> withEnd(ScannedFile file, TrackScan scan) {
+        if (file.scan().endMicros() - scan.endMicros() <= TrackScanner.SHORT) {
+            return scan.intervals();
+        }
+        List<Interval> all = new ArrayList<>(scan.intervals());
+        all.add(new Interval(scan.endMicros(), file.scan().endMicros()));
+        return all;
+    }
+
+    private boolean isGap(ScannedFile file, MediaTrack track, Interval interval) {
+        if (track == MediaTrack.AUDIO) {
+            return true;
+        }
+        TrackScan audio = file.scan().audio();
+        boolean still = audio.isEmpty() ? !anyAudio
+                : withEnd(file, audio).stream().noneMatch(interval::overlaps);
+        boolean cut = file.scan().damage() != Damage.NONE && interval.end() == file.scan().endMicros();
+        return interval.end() - interval.start() > (still && !cut ? STILL_SCREEN : TrackScanner.SHORT);
+    }
+
+    private boolean hadAudio(ScannedFile file) {
+        return Boolean.TRUE.equals(published.audioOf(file));
+    }
+
+    /** 파일이 있는 시간과 없는 시간을 나눠 판정한다. */
+    private List<Piece> classify(MediaTrack track, long start, long end) {
+        List<Piece> pieces = new ArrayList<>();
+        long at = start;
+        for (ScannedFile file : files) {
+            long from = Math.max(at, file.start());
+            long to = Math.min(end, file.end());
+            if (to <= from) {
+                continue;
+            }
+            if (from > at) {
+                pieces.addAll(published.split(at, from));
+            }
+            boolean lost = track == MediaTrack.AUDIO && file.scan().audio().isEmpty() && hadAudio(file);
+            pieces.add(new Piece(lost ? GapKind.PUBLISHING : GapKind.UNKNOWN, from, to));
+            at = to;
+        }
+        if (end > at) {
+            pieces.addAll(published.split(at, end));
+        }
+        return pieces;
+    }
+
+    private HoldReason decide(MediaTrack track, List<Piece> pieces, long shortLoss, List<RecordingGap> gaps) {
+        long publishing = 0;
+        long unknown = shortLoss;
+        HoldReason hold = null;
+        for (int i = 0; i < pieces.size(); ) {
+            int next = i;
+            long runPublished = 0;
+            long runUnknown = 0;
+            while (next < pieces.size() && pieces.get(next).kind() != GapKind.NOT_PUBLISHING
+                    && (next == i || pieces.get(next).start() == pieces.get(next - 1).end())) {
+                Piece piece = pieces.get(next++);
+                runPublished += piece.kind() == GapKind.PUBLISHING ? piece.length() : 0;
+                runUnknown += piece.kind() == GapKind.UNKNOWN ? piece.length() : 0;
+            }
+            if (next == i) {
+                record(track, pieces.subList(i, ++next), gaps);
+            } else if (runPublished + runUnknown > TrackScanner.SHORT) {
+                record(track, pieces.subList(i, next), gaps);
+                publishing += runPublished;
+                unknown += runUnknown;
+                hold = worse(hold, exceeds(runPublished, runUnknown, MAX_GAP));
+            } else if (track == MediaTrack.AUDIO) {
+                unknown += runPublished + runUnknown;
+                shortAudioLoss += runPublished + runUnknown;
+            }
+            i = next;
+        }
+        return worse(hold, exceeds(publishing, unknown, MAX_TOTAL));
+    }
+
+    private static HoldReason exceeds(long published, long unknown, long limit) {
+        return published > limit ? HoldReason.LOST : published + unknown > limit ? HoldReason.UNDETERMINED : null;
+    }
+
+    private void record(MediaTrack track, List<Piece> pieces, List<RecordingGap> gaps) {
+        for (int i = 0; i < pieces.size(); i++) {
+            Piece piece = pieces.get(i);
+            while (i + 1 < pieces.size() && pieces.get(i + 1).kind() == piece.kind()
+                    && pieces.get(i + 1).start() == piece.end()) {
+                piece = new Piece(piece.kind(), piece.start(), pieces.get(++i).end());
+            }
+            if (piece.kind() != GapKind.NOT_PUBLISHING || piece.length() > TrackScanner.SHORT) {
+                gaps.add(new RecordingGap(recordingId, track, piece.kind(), instant(piece.start()), instant(piece.end())));
+            }
+        }
+    }
+
+    private static Instant instant(long micros) {
+        return Instant.EPOCH.plus(micros, ChronoUnit.MICROS);
+    }
+}

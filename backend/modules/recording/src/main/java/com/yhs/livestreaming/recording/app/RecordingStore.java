@@ -82,9 +82,12 @@ public class RecordingStore {
     /** 구간을 마감한다. 이미 마감됐으면 그대로 둔다. */
     public void close(long recordingId, String relativePath, CloseEvidence evidence, Duration reported, FileLookup file) {
         locked(recordingId, recording -> segment(recording, relativePath).ifPresent(segment -> {
+            boolean unchanged = segment.matches(file.sizeBytes(), file.modifiedAt());
             if (segment.close(evidence, reported, file.sizeBytes(), file.modifiedAt(), clock.instant())) {
                 recordings.save(segment);
-                recording.reopenIngest();
+                if (!unchanged) {
+                    reopenIngest(recording, segment);
+                }
             }
         }));
     }
@@ -95,7 +98,7 @@ public class RecordingStore {
      */
     public void requestStop(long recordingId, StopReason reason, FolderListing listing, Usage usage) {
         locked(recordingId, recording -> {
-            if (recording.isStopRequested()) {
+            if (recording.isStopRequested() || recording.isPostprocessed()) {
                 return;
             }
             addMissing(recording, filesOf(listing));
@@ -235,7 +238,7 @@ public class RecordingStore {
     private void reopen(Recording recording, RecordingSegment segment, long size, Instant modifiedAt, Instant closedAt) {
         if (segment.isClosed() && segment.getClosedAt().equals(closedAt) && segment.reopenIfChanged(size, modifiedAt)) {
             recordings.save(segment);
-            recording.reopenIngest();
+            reopenIngest(recording, segment);
             log.warn("마감 뒤 바뀐 녹화 파일을 다시 확인한다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
                     segment.getId());
         }
@@ -251,8 +254,9 @@ public class RecordingStore {
         for (RecordingFile file : files) {
             String path = known.putIfAbsent(file.startOrder(), file.relativePath());
             if (path == null) {
-                recordings.save(RecordingSegment.open(recording.getId(), file, recording.isStopRequested()));
-                if (recording.reopenIngest()) {
+                RecordingSegment added = recordings.save(
+                        RecordingSegment.open(recording.getId(), file, recording.isStopRequested()));
+                if (reopenIngest(recording, added)) {
                     log.warn("수집을 끝낸 뒤 새 녹화 파일을 찾았다: broadcastId={}", recording.getBroadcastId());
                 }
             } else if (!path.equals(file.relativePath())) {
@@ -260,6 +264,16 @@ public class RecordingStore {
                         recording.getBroadcastId(), file.startOrder());
             }
         }
+    }
+
+    /** 후처리를 시작한 뒤의 초과 파일은 병합 대상이 아니라 결과를 바꾸지 않는다. 그 파일의 정리는 RC-BE-06이 맡는다. */
+    private boolean reopenIngest(Recording recording, RecordingSegment segment) {
+        if (recording.isPostprocessed() && recording.inclusionOf(segment) == Inclusion.EXCESS) {
+            log.warn("후처리를 시작한 뒤 초과 녹화 파일을 찾았다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
+                    segment.getId());
+            return false;
+        }
+        return recording.reopenIngest(clock.instant());
     }
 
     private static Boundary lastOf(List<RecordingSegment> segments) {

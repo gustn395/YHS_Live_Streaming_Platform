@@ -72,6 +72,23 @@ class RecordingSecretConfigurationTest {
                 .run(context -> assertThat(context).hasFailed());
     }
 
+    /** FFmpeg 위치는 환경변수에서 오고, 없어도 기동한다(RC-T060). */
+    @Test
+    void ffmpegPathsComeFromTheEnvironmentAndMayBeMissing() {
+        environment(RECORDING).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getEnvironment().getProperty("recording.postprocess.ffmpeg-path")).isEmpty();
+            assertThat(context.getEnvironment().getProperty("recording.postprocess.ffprobe-path")).isEmpty();
+        });
+        environment(RECORDING).withPropertyValues("RECORDING_FFMPEG_PATH=/opt/ffmpeg", "RECORDING_FFPROBE_PATH=/opt/ffprobe")
+                .run(context -> {
+                    assertThat(context.getEnvironment().getProperty("recording.postprocess.ffmpeg-path"))
+                            .isEqualTo("/opt/ffmpeg");
+                    assertThat(context.getEnvironment().getProperty("recording.postprocess.ffprobe-path"))
+                            .isEqualTo("/opt/ffprobe");
+                });
+    }
+
     private static String stackMessages(Throwable failure) {
         StringBuilder messages = new StringBuilder();
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {

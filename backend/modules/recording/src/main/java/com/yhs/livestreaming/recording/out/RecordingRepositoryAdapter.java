@@ -31,6 +31,11 @@ public class RecordingRepositoryAdapter implements RecordingRepository {
     }
 
     @Override
+    public Optional<Recording> findById(long id) {
+        return recordings.findById(id);
+    }
+
+    @Override
     public Optional<Recording> findByBroadcastId(long broadcastId) {
         return recordings.findByBroadcastId(broadcastId);
     }

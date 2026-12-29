@@ -5,8 +5,10 @@ import com.yhs.livestreaming.recording.app.MediaClock;
 import com.yhs.livestreaming.recording.app.MediaPath;
 import com.yhs.livestreaming.recording.app.MediaPath.State;
 import com.yhs.livestreaming.recording.app.MediaPath.VideoCodec;
+import com.yhs.livestreaming.recording.app.PathListing;
 import com.yhs.livestreaming.recording.app.RecordingMediaControl;
 import com.yhs.livestreaming.recording.app.RecordingProperties;
+import com.yhs.livestreaming.recording.domain.PublishObservation.Sighting;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
 import java.io.IOException;
 import java.net.http.HttpClient;
@@ -15,8 +17,10 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,12 +56,18 @@ public class MediaMtxRecordingClient implements RecordingMediaControl {
     private static final String ALREADY_EXISTS = "path already exists";
     private static final Set<String> UNSUPPORTED = Set.of("AV1", "VP9", "VP8", "H265", "MPEG-4 Video",
             "MPEG-1/2 Video", "M-JPEG");
+    /** 녹화할 수 있는 음성 트랙 이름(fMP4). */
+    private static final Set<String> AUDIO = Set.of("Opus", "MPEG-4 Audio", "MPEG-4 Audio LATM",
+            "MPEG-1/2 Audio", "AC3", "G711", "LPCM");
+    /** 동시 송출 목표 50개보다 넉넉해 보통 한 번에 다 읽는다. */
+    private static final int PAGE_SIZE = 1000;
+    private static final int MAX_PAGES = 20;
     private static final Set<String> OWN_DIFFERENCES = Set.of("name", "record");
     private static final ParameterizedTypeReference<Map<String, Object>> JSON = new ParameterizedTypeReference<>() {
     };
 
     /** 응답 상태와 JSON 본문. 통신에 실패했거나 5xx면 outage다. */
-    private record Answer(int status, Map<String, Object> body, boolean outage) {
+    private record Answer(int status, Map<String, Object> body, boolean outage, Instant date) {
 
         boolean isOk() {
             return status == 200 && body != null;
@@ -113,6 +123,80 @@ public class MediaMtxRecordingClient implements RecordingMediaControl {
         return MediaPath.of(State.UNKNOWN);
     }
 
+    @Override
+    public Optional<PathListing> listPaths() {
+        Map<String, Sighting> publishing = new HashMap<>();
+        Set<String> unknown = new HashSet<>();
+        Set<String> names = new HashSet<>();
+        Instant observedAt = null;
+        Object total = null;
+        boolean foreign = false;
+        int pages = 1;
+        for (int page = 0; page < pages; page++) {
+            Answer answer = send(HttpMethod.GET, "/v3/paths/list?itemsPerPage=" + PAGE_SIZE + "&page=" + page, null);
+            if (!answer.isOk() || answer.date() == null || !(answer.body().get("itemCount") instanceof Integer count)
+                    || !(answer.body().get("pageCount") instanceof Integer pageCount) || pageCount > MAX_PAGES
+                    || !(answer.body().get("items") instanceof List<?> items) || total != null && !total.equals(count)) {
+                return Optional.empty();
+            }
+            total = count;
+            pages = pageCount;
+            observedAt = observedAt == null ? answer.date() : observedAt;
+            for (Object item : items) {
+                if (!(item instanceof Map<?, ?> path) || !(path.get("name") instanceof String name) || !names.add(name)) {
+                    return Optional.empty(); // 읽는 사이 순서가 밀려 다른 경로가 빠졌을 수 있다
+                }
+                Optional<String> streamPathId = streamPathIdOf(name);
+                if (Boolean.FALSE.equals(path.get("available"))) {
+                    continue;
+                }
+                if (streamPathId.isEmpty()) {
+                    foreign = true;
+                } else {
+                    addPath(streamPathId.get(), path, observedAt, publishing, unknown);
+                }
+            }
+        }
+        if (!Integer.valueOf(names.size()).equals(total)) {
+            return Optional.empty();
+        }
+        // 목록보다 먼저 읽으면 그 사이의 재시작을 송출 종료로 잘못 본다
+        Answer info = send(HttpMethod.GET, "/v3/info", null);
+        Optional<Instant> startedAt = info.isOk() ? instantOf(info.body().get("started")) : Optional.empty();
+        if (startedAt.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new PathListing(observedAt, startedAt.get(), publishing, unknown, foreign));
+    }
+
+    private static Optional<String> streamPathIdOf(String name) {
+        String prefix = RecordingFile.LIVE_DIRECTORY + "/";
+        return name.startsWith(prefix) && RecordingFile.isStreamPathId(name.substring(prefix.length()))
+                ? Optional.of(name.substring(prefix.length())) : Optional.empty();
+    }
+
+    private static void addPath(String streamPathId, Map<?, ?> path, Instant observedAt, Map<String, Sighting> publishing,
+                                Set<String> unknown) {
+        Optional<Instant> availableAt = instantOf(path.get("availableTime"));
+        if (Boolean.TRUE.equals(path.get("available")) && availableAt.isPresent()
+                && path.get("source") instanceof Map<?, ?> source && source.get("id") instanceof String id
+                && id.length() <= 64 && path.get("tracks") instanceof List<?> tracks
+                && path.get("inboundBytes") instanceof Number bytes && bytes.longValue() >= 0) {
+            publishing.put(streamPathId, new Sighting(id, availableAt.get(), tracks.stream().anyMatch(AUDIO::contains),
+                    bytes.longValue(), observedAt));
+        } else {
+            unknown.add(streamPathId);
+        }
+    }
+
+    private static Optional<Instant> instantOf(Object value) {
+        try {
+            return value instanceof String text ? Optional.of(Instant.parse(text)) : Optional.empty();
+        } catch (DateTimeParseException ex) {
+            return Optional.empty();
+        }
+    }
+
     /** 영상 트랙을 하나도 알아보지 못하면(음성만·새 이름) 미확정이다. 그것만으로 녹화를 막지 않는다(RC-D032 (3)). */
     private static VideoCodec codecOf(Object tracks) {
         if (!(tracks instanceof List<?> names)) {
@@ -127,6 +211,12 @@ public class MediaMtxRecordingClient implements RecordingMediaControl {
     @Override
     public boolean sampleClock() {
         return !send(HttpMethod.GET, "/v3/config/pathdefaults/get", null).outage();
+    }
+
+    @Override
+    public boolean hasStop(String streamPathId) {
+        return judgeExisting(send(HttpMethod.GET, "/v3/config/paths/get/" + pathOf(streamPathId), null))
+                == ControlResult.DONE;
     }
 
     @Override
@@ -198,16 +288,19 @@ public class MediaMtxRecordingClient implements RecordingMediaControl {
         return RecordingFile.directoryOf(streamPathId);
     }
 
-    /** 응답을 만든 MediaMTX의 시각을 넘긴다. 없거나 형식이 다르면 재지 않은 것으로 둔다. */
-    private void recordClock(String date, long sentAt) {
+    /** 응답을 만든 MediaMTX의 시각을 넘기고 돌려준다. 없거나 형식이 다르면 재지 않은 것으로 두고 null이다. */
+    private Instant recordClock(String date, long sentAt) {
         long receivedAt = mediaClock.now();
         if (date == null) {
-            return;
+            return null;
         }
         try {
-            mediaClock.record(DateTimeFormatter.RFC_1123_DATE_TIME.parse(date, Instant::from), sentAt, receivedAt);
+            Instant answeredAt = DateTimeFormatter.RFC_1123_DATE_TIME.parse(date, Instant::from);
+            mediaClock.record(answeredAt, sentAt, receivedAt);
+            return answeredAt;
         } catch (DateTimeParseException ex) {
             log.debug("MediaMTX 응답의 Date를 해석하지 못했다");
+            return null;
         }
     }
 
@@ -219,15 +312,15 @@ public class MediaMtxRecordingClient implements RecordingMediaControl {
             }
             long sentAt = mediaClock.now();
             return request.exchange((sent, response) -> {
-                recordClock(response.getHeaders().getFirst(HttpHeaders.DATE), sentAt);
+                Instant date = recordClock(response.getHeaders().getFirst(HttpHeaders.DATE), sentAt);
                 int status = response.getStatusCode().value();
-                return new Answer(status, response.bodyTo(JSON), status >= 500);
+                return new Answer(status, response.bodyTo(JSON), status >= 500, date);
             });
         } catch (RestClientException ex) {
             // 예외 메시지에는 경로가 든 URL이 있어 원인 클래스 이름만 남긴다
             Throwable cause = NestedExceptionUtils.getMostSpecificCause(ex);
             log.debug("MediaMTX Control API 호출 실패: cause={}", cause.getClass().getName());
-            return new Answer(0, null, ex instanceof ResourceAccessException || cause instanceof IOException);
+            return new Answer(0, null, ex instanceof ResourceAccessException || cause instanceof IOException, null);
         }
     }
 }
