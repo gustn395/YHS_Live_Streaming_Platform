@@ -13,7 +13,8 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
 /**
- * 방송 하나의 녹화(docs/recording/CONTEXT.md). 스키마의 원본은 {@code V20261227_5__recording_create_recordings.sql}이다.
+ * 방송 하나의 녹화(docs/recording/CONTEXT.md). 스키마의 원본은 {@code V20261227_5}와
+ * {@code V20261229_1} 마이그레이션이다.
  *
  * <p>중지 의도(이유·요청 시각·경계)와 실제 결과(적용·설정 제거·수집 완료)를 따로 가진다(RC-D026 (2)). 확정된 중지와 경계는 되돌리지
  * 않는다. 바꾸는 쪽은 항상 이 행을 잠근 트랜잭션에서 부른다. 시각은 DB 정밀도(마이크로초)로 자른다.
@@ -74,6 +75,28 @@ public class Recording extends BaseTimeEntity {
     /** 모든 파일이 마감되고 폴더에 빠진 파일이 없음을 확인한 시각. RC-BE-04의 시작 조건이다. */
     @Column(name = "ingest_finished_at")
     private Instant ingestFinishedAt;
+
+    /** 지금 후처리하는 작업. 결과 파일 이름에도 들어가 어느 작업의 파일인지 가린다. 확정한 뒤에도 남는다. */
+    @Column(name = "process_token", length = 36)
+    private String processToken;
+
+    @Column(name = "process_started_at")
+    private Instant processStartedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "hold_reason", length = 20)
+    private HoldReason holdReason;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "failed_stage", length = 20)
+    private ProcessStage failedStage;
+
+    @Column(name = "failed_elapsed_ms")
+    private Long failedElapsedMs;
+
+    /** 확정한 결과가 쓸 수 없게 된 시각. 비어 있지 않으면 RC-BE-06이 재처리를 정할 때까지 후처리하지 않는다. */
+    @Column(name = "result_invalidated_at")
+    private Instant resultInvalidatedAt;
 
     protected Recording() {
     }
@@ -179,14 +202,101 @@ public class Recording extends BaseTimeEntity {
         return true;
     }
 
-    /** 끝낸 뒤 새 파일이나 바뀐 파일을 찾았을 때 수집을 다시 연다. 아직 쓰는 송출이 있을 수 있어 중지 설정도 다시 관리한다. */
-    public boolean reopenIngest() {
+    /**
+     * 끝낸 뒤 결과에 영향을 주는 새 파일이나 바뀐 파일을 찾았을 때 수집을 다시 연다. 아직 쓰는 송출이 있을 수 있어 중지 설정도 다시
+     * 관리한다. 후처리 중이면 그 작업의 소유권을 거두고, 이미 확정한 결과면 무효로 만든다.
+     */
+    public boolean reopenIngest(Instant now) {
         if (ingestFinishedAt == null) {
             return false;
         }
         ingestFinishedAt = null;
         stopConfigRemovedAt = null;
+        if (isSettled()) {
+            resultInvalidatedAt = micros(now);
+        }
+        if (isSettled() || status == RecordingStatus.PROCESSING) {
+            clearProcessing();
+        }
         return true;
+    }
+
+    // ---- 후처리(RC-D043·RC-D045). 토큰이 다른 작업은 아무것도 바꾸지 못한다 ----
+
+    /**
+     * 후처리를 시작한다. 중지 설정까지 정리된 녹화만 시작한다. 주기 검사가 읽는 녹화({@code findOpen})에는 새 상태가 없어야 이전
+     * 버전의 Backend로 되돌려도 다른 녹화의 보호가 이어진다.
+     */
+    public boolean startProcessing(String token, Instant now) {
+        if (status != RecordingStatus.RECORDING || ingestFinishedAt == null || resultInvalidatedAt != null
+                || isStopRequested() && stopConfigRemovedAt == null) {
+            return false;
+        }
+        status = RecordingStatus.PROCESSING;
+        processToken = token;
+        processStartedAt = micros(now);
+        return true;
+    }
+
+    public boolean isProcessedBy(String token) {
+        return status == RecordingStatus.PROCESSING && processToken.equals(token);
+    }
+
+    public boolean completeProcessing(String token) {
+        return settle(token, RecordingStatus.PROCESSED);
+    }
+
+    public boolean withhold(String token, HoldReason reason) {
+        if (!settle(token, RecordingStatus.WITHHELD)) {
+            return false;
+        }
+        holdReason = reason;
+        return true;
+    }
+
+    public boolean failProcessing(String token, ProcessStage stage, long elapsedMs) {
+        if (!settle(token, RecordingStatus.FAILED)) {
+            return false;
+        }
+        failedStage = stage;
+        failedElapsedMs = elapsedMs;
+        return true;
+    }
+
+    /** 결과 없이 놓는다. 공간 부족, 취소, 종료처럼 실패가 아닌 경우다. */
+    public boolean releaseProcessing(String token) {
+        if (!isProcessedBy(token)) {
+            return false;
+        }
+        clearProcessing();
+        return true;
+    }
+
+    private boolean settle(String token, RecordingStatus result) {
+        if (!isProcessedBy(token)) {
+            return false;
+        }
+        status = result;
+        return true;
+    }
+
+    private void clearProcessing() {
+        status = RecordingStatus.RECORDING;
+        processToken = null;
+        processStartedAt = null;
+        holdReason = null;
+        failedStage = null;
+        failedElapsedMs = null;
+    }
+
+    private boolean isSettled() {
+        return status == RecordingStatus.PROCESSED || status == RecordingStatus.WITHHELD
+                || status == RecordingStatus.FAILED;
+    }
+
+    /** 후처리를 시작했거나 끝냈는지. 그 뒤에 온 초과 파일은 결과를 바꾸지 않는다. */
+    public boolean isPostprocessed() {
+        return isSettled() || status == RecordingStatus.PROCESSING;
     }
 
     private void requireStop() {
@@ -261,5 +371,29 @@ public class Recording extends BaseTimeEntity {
 
     public Instant getIngestFinishedAt() {
         return ingestFinishedAt;
+    }
+
+    public String getProcessToken() {
+        return processToken;
+    }
+
+    public Instant getProcessStartedAt() {
+        return processStartedAt;
+    }
+
+    public HoldReason getHoldReason() {
+        return holdReason;
+    }
+
+    public ProcessStage getFailedStage() {
+        return failedStage;
+    }
+
+    public Long getFailedElapsedMs() {
+        return failedElapsedMs;
+    }
+
+    public Instant getResultInvalidatedAt() {
+        return resultInvalidatedAt;
     }
 }

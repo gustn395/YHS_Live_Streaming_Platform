@@ -1,9 +1,14 @@
 package com.yhs.livestreaming.recording.app;
 
+import java.util.Optional;
+
 /** MediaMTX Control API로 한 방송의 녹화만 멈추고 되돌린다(RC-D025). 같은 호출을 반복해도 결과가 같다. */
 public interface RecordingMediaControl {
 
     MediaPath findPath(String streamPathId);
+
+    /** 송출 중인 모든 경로. 조회에 실패했거나 빠진 경로가 있을 수 있으면 비어 있다. */
+    Optional<PathListing> listPaths();
 
     /**
      * {@link MediaClock}에 새 측정값을 넣으려고 가벼운 조회를 한 번 한다. 다른 호출의 응답도 같은 값을 넣는다.
@@ -20,6 +25,9 @@ public interface RecordingMediaControl {
      * 여러 스레드가 서로 다른 경로로 함께 불러도 된다.
      */
     ControlResult addStop(String streamPathId);
+
+    /** 녹화 중지 설정이 실제로 있는지. 아무것도 바꾸지 않는다. 확인하지 못하면 false다. */
+    boolean hasStop(String streamPathId);
 
     /** 우리가 만든 중지 설정만 지운다. 이미 없으면 DONE이다. */
     ControlResult removeStop(String streamPathId);

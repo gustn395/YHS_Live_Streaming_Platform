@@ -395,6 +395,16 @@ final class RecordingFixture {
         }
 
         @Override
+        public boolean hasStop(String streamPathId) {
+            throw new UnsupportedOperationException("수집은 확인만 하는 조회를 쓰지 않는다");
+        }
+
+        @Override
+        public Optional<PathListing> listPaths() {
+            throw new UnsupportedOperationException("수집은 목록 조회를 쓰지 않는다");
+        }
+
+        @Override
         public MediaPath findPath(String streamPathId) {
             calls.add("find " + streamPathId);
             MediaPath result = paths.getOrDefault(streamPathId, MediaPath.of(MediaPath.State.IDLE));
@@ -461,6 +471,11 @@ final class RecordingFixture {
                 ReflectionTestUtils.setField(recording, "id", nextId);
                 rows.put(nextId++, recording);
             }
+        }
+
+        @Override
+        public Optional<Recording> findById(long id) {
+            return Optional.ofNullable(rows.get(id));
         }
 
         @Override

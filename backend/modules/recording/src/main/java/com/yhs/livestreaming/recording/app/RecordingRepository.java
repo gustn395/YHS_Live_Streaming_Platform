@@ -18,6 +18,8 @@ public interface RecordingRepository {
     /** 주어진 방송 가운데 녹화가 있는 방송. */
     Set<Long> findRecordedBroadcastIds(Collection<Long> broadcastIds);
 
+    Optional<Recording> findById(long id);
+
     Optional<Recording> lockByBroadcastId(long broadcastId);
 
     Optional<Recording> lockById(long id);
