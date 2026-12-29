@@ -26,7 +26,7 @@ reviews:
   path_instructions:
     - path: "backend/**/*.java"
       instructions: |
-        Java 17, Spring Boot 4.1.3 멀티 모듈 백엔드다. 다음을 중심으로 검토한다.
+        Java 17, Spring Boot 4.1.4 멀티 모듈 백엔드다. 다음을 중심으로 검토한다.
         - 보안: 입력 검증, 인증·인가 누락, 비밀값·개인정보의 로그·응답 노출, SQL·경로 주입
         - 예외 처리: 예외를 삼키거나 원인을 잃는 처리, 너무 넓은 catch, 사용자에게 내부 정보를 노출하는 오류 응답
         - 테스트: 새 로직·분기·예외 경로에 테스트가 없는 경우

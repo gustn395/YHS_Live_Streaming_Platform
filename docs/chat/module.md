@@ -173,7 +173,7 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
   않는다. 판정은 조회 캐시를 거치지 않고 `RecordedSubscriptionRegistry`(in/websocket, `DefaultSubscriptionRegistry` 상속)의 기록으로 한다
   ([CH-D066](decisions.md#1-확정-결정), 구독 등록 확인과 공용). `ChatWebSocketConfig`가 이 registry를 빈 `chatSubscriptionRegistry`로 만들고
   `BeanPostProcessor`로 Simple Broker에 넣으며, 같은 인스턴스를 두 인터셉터에 준다. 넣을 때 브로커가 캐시 한도·selector 설정을 다시 적용한다.
-  - 원인(spring-messaging 7.0.11): 구독 추가는 세션 registry에 `putIfAbsent` → 그때 있는 조회 캐시 항목에 추가, 두 단계다. 그 사이에 같은 구독의
+  - 원인(spring-messaging 7.0.12): 구독 추가는 세션 registry에 `putIfAbsent` → 그때 있는 조회 캐시 항목에 추가, 두 단계다. 그 사이에 같은 구독의
     해제가 끝나면 해제된 구독이 캐시에 다시 들어가, 캐시를 거치는 조회가 등록되지 않은 구독을 돌려준다. 캐시 한도 0에서도 메시지 발행이 만든 항목이
     잠깐 있어 생긴다. 패턴 경로는 래치로 결정적으로, 리터럴 경로(채팅 Topic)는 시간 제한 경쟁으로 registry 수준에서 재현했다
     (`SubscriptionRegistrationRaceTest`, [regression-log.md](regression-log.md) 2026-12-18). 이미 쓰는 ID의 새 구독도 `putIfAbsent`는 실패하지만 캐시에는 들어간다.
@@ -238,7 +238,7 @@ Chat이 Donation의 소비 포트 `DonationCompletedConsumer`를 구현한다. �
   ERROR 프레임을 `clientOutboundChannel`로 보내고(연결 종료는 `ErrorThenCloseSession`), 내부 오류면 예외 종류만 ERROR 로그로 남긴다.
 - `ChatSendRequest`: `{clientMessageId(UUID), content}`, `@JsonIgnoreProperties(ignoreUnknown = true)`(이 DTO만).
 - `ChatPersonalErrorSender`: `convertAndSendToUser(sessionId, "/queue/errors", {code, clientMessageId}, simpSessionId=sessionId)`. 사용자 이름 인자와
-  `simpSessionId`가 같으면 `DefaultUserDestinationResolver`가 그 세션 하나(`/queue/errors-user{sessionId}`)로 보낸다(DQ1, spring-messaging 7.0.11
+  `simpSessionId`가 같으면 `DefaultUserDestinationResolver`가 그 세션 하나(`/queue/errors-user{sessionId}`)로 보낸다(DQ1, spring-messaging 7.0.12
   바이트코드와 app 통합 테스트로 확인). Principal 이름은 `AuthenticatedMember` record 문자열이라 memberId로는 대상을 찾을 수 없다.
 - `ChatSendService`(DQ3): 이미 트랜잭션 안에서 부르면 `IllegalTransactionStateException`. 본문을 먼저 `MessageContent.of`로 정규화·검증(위반은
   `COMMON_INVALID_INPUT`, 저장소·전송 제한을 부르지 않음)하고, 서버 과부하 판정(아래 "outbound 과부하 보호")과 전송 제한(아래)을 통과한 뒤 `TransactionTemplate`으로 잠금 → 멱등 조회(같으면 조용한 성공 `DUPLICATE`, 다르면

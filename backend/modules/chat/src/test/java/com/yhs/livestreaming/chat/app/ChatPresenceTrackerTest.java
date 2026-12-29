@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.chat.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Connection;
 import com.yhs.livestreaming.chat.app.ChatPresenceTracker.Registrations;
@@ -15,8 +16,10 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
@@ -336,16 +339,9 @@ class ChatPresenceTrackerTest {
     void countMatchesTheRegistryWithoutLookupCacheOnceConcurrentWorkIsDone() throws Exception {
         DefaultSubscriptionRegistry shared = new DefaultSubscriptionRegistry();
         shared.setCacheLimit(0);
-        AtomicBoolean publishing = new AtomicBoolean(true);
         ExecutorService broker = Executors.newFixedThreadPool(6);
-        ExecutorService publisher = Executors.newSingleThreadExecutor();
         Set<String> staying = new HashSet<>();
-        try {
-            Future<?> publish = publisher.submit(() -> {
-                while (publishing.get()) {
-                    sessions(shared);
-                }
-            });
+        try (OverlappingLookups lookups = new OverlappingLookups(() -> sessions(shared))) {
             List<CompletableFuture<?>> work = new ArrayList<>();
             for (int i = 0; i < 1000; i++) {
                 String session = "n-" + i;
@@ -358,13 +354,14 @@ class ChatPresenceTrackerTest {
                 boolean ends = i % 3 == 1;
                 CompletableFuture<?> frames = CompletableFuture.allOf(
                         CompletableFuture.runAsync(() -> {
-                            shared.registerSubscription(message(SimpMessageType.SUBSCRIBE, session, "e", errors));
+                            lookups.during(() -> shared.registerSubscription(
+                                    message(SimpMessageType.SUBSCRIBE, session, "e", errors)));
                             tracker.subscribedElsewhere(connection, "e", here);
                         }, broker),
-                        topicSubscription(shared, connection, session, "a", here, true, broker),
-                        topicSubscription(shared, connection, session, "b", here, releasesAll, broker));
+                        topicSubscription(shared, lookups, connection, session, "a", here, true, broker),
+                        topicSubscription(shared, lookups, connection, session, "b", here, releasesAll, broker));
                 work.add(!ends ? frames : frames.thenRunAsync(() -> { // 남은 구독이 있는 채로 끝난다
-                    shared.unregisterAllSubscriptions(session);
+                    lookups.during(() -> shared.unregisterAllSubscriptions(session));
                     tracker.ended(connection);
                 }, broker));
                 if (!releasesAll && !ends) {
@@ -372,18 +369,63 @@ class ChatPresenceTrackerTest {
                 }
             }
             CompletableFuture.allOf(work.toArray(CompletableFuture[]::new)).get(60, TimeUnit.SECONDS);
-            publishing.set(false);
-            publish.get(5, TimeUnit.SECONDS);
+            lookups.finish();
+            // 조회가 잠금을 독점하지도, 등록·해제보다 뒤처지지도 않고 실제로 겹쳤다
+            assertThat(lookups.count())
+                    .isBetween(lookups.changes() - OverlappingLookups.MAX_BEHIND, lookups.changes());
+            assertThat(lookups.overlapped()).isPositive();
         } finally {
-            publishing.set(false);
             broker.shutdownNow();
-            publisher.shutdownNow();
             broker.awaitTermination(5, TimeUnit.SECONDS);
-            publisher.awaitTermination(5, TimeUnit.SECONDS);
         }
 
         assertThat(sessions(shared)).isEqualTo(staying);
         assertThat(tracker.connections(10)).isEqualTo(staying);
+    }
+
+    @Test
+    void lookupThreadEndsWhenNoMoreChangesArrive() throws Exception {
+        try (OverlappingLookups lookups = new OverlappingLookups(() -> { })) {
+            lookups.during(() -> { });
+            lookups.awaitIdle();
+
+            lookups.finish(); // 기다리는 조회 스레드를 깨우지 못하면 시간 초과로 실패한다
+        }
+    }
+
+    @Test
+    void lookupThreadEndsWhenAWorkerFails() throws Exception {
+        ExecutorService broker = Executors.newSingleThreadExecutor();
+        try {
+            assertThatThrownBy(() -> {
+                try (OverlappingLookups lookups = new OverlappingLookups(() -> { })) {
+                    lookups.awaitIdle();
+                    CompletableFuture.runAsync(() -> lookups.during(() -> {
+                        throw new IllegalStateException("등록 실패");
+                    }), broker).get(5, TimeUnit.SECONDS);
+                }
+            }).hasRootCauseMessage("등록 실패").hasNoSuppressedExceptions(); // 조회 스레드가 남으면 close()의 실패가 덧붙는다
+        } finally {
+            broker.shutdownNow();
+        }
+    }
+
+    @Test
+    void failedLookupDoesNotHoldBackChanges() throws Exception {
+        ExecutorService broker = Executors.newSingleThreadExecutor();
+        try (OverlappingLookups lookups = new OverlappingLookups(() -> {
+            throw new IllegalStateException("조회 실패");
+        })) {
+            CompletableFuture.runAsync(() -> {
+                for (int i = 0; i <= OverlappingLookups.MAX_BEHIND * 2; i++) {
+                    lookups.during(() -> { });
+                }
+            }, broker).get(5, TimeUnit.SECONDS);
+
+            assertThatThrownBy(lookups::finish).hasRootCauseMessage("조회 실패");
+        } finally {
+            broker.shutdownNow();
+        }
     }
 
     private static final String TOPIC = "/topic/chat/10";
@@ -392,20 +434,115 @@ class ChatPresenceTrackerTest {
         return registry.findSubscriptions(message(SimpMessageType.MESSAGE, null, null, TOPIC)).keySet();
     }
 
-    private CompletableFuture<?> topicSubscription(DefaultSubscriptionRegistry shared, Connection connection,
-                                                   String session, String id, Registrations here, boolean release,
-                                                   ExecutorService broker) {
-        CompletableFuture<Void> registered = CompletableFuture.runAsync(() -> shared.registerSubscription(
-                message(SimpMessageType.SUBSCRIBE, session, id, TOPIC)), broker);
+    private CompletableFuture<?> topicSubscription(DefaultSubscriptionRegistry shared, OverlappingLookups lookups,
+                                                   Connection connection, String session, String id,
+                                                   Registrations here, boolean release, ExecutorService broker) {
+        CompletableFuture<Void> registered = CompletableFuture.runAsync(() -> lookups.during(
+                () -> shared.registerSubscription(message(SimpMessageType.SUBSCRIBE, session, id, TOPIC))), broker);
         CompletableFuture<Void> reported = registered.thenRunAsync(
                 () -> tracker.subscribed(connection, id, 10, here), broker);
         if (!release) {
             return reported;
         }
         return CompletableFuture.allOf(reported, registered.thenRunAsync(() -> {
-            shared.unregisterSubscription(message(SimpMessageType.UNSUBSCRIBE, session, id, null));
+            lookups.during(() -> shared.unregisterSubscription(
+                    message(SimpMessageType.UNSUBSCRIBE, session, id, null)));
             tracker.unsubscribed(connection, id, here);
         }, broker));
+    }
+
+    /**
+     * 메시지 발행처럼 다른 스레드에서 구독을 조회하고, 등록·해제와 겹친 조회를 센다. 조회는 등록이나 해제가 시작될 때마다 한 번만 한다. 캐시
+     * 한도 0에서는 조회마다 같은 잠금을 잡으므로, 쉬지 않고 조회하면 등록·해제가 잠금을 얻지 못해 끝나는 시간을 예측할 수 없다. 반대로 조회가
+     * 밀리면 등록·해제가 먼저 끝나 겹치지 않으므로 밀릴 수 있는 수도 제한한다.
+     */
+    private static final class OverlappingLookups implements AutoCloseable {
+
+        /** 등록·해제보다 뒤처질 수 있는 조회 수. */
+        static final int MAX_BEHIND = 6;
+
+        private final ExecutorService publisher = Executors.newSingleThreadExecutor();
+        private final Semaphore turns = new Semaphore(0); // 앞으로 할 조회 수
+        private final Semaphore room = new Semaphore(MAX_BEHIND); // 더 밀릴 수 있는 조회 수
+        private final AtomicBoolean finished = new AtomicBoolean();
+        private final AtomicInteger active = new AtomicInteger();
+        private final AtomicInteger changes = new AtomicInteger();
+        private final AtomicInteger count = new AtomicInteger();
+        private final AtomicInteger overlapped = new AtomicInteger();
+        private final Future<?> publishing;
+
+        OverlappingLookups(Runnable lookup) {
+            publishing = publisher.submit(() -> {
+                try {
+                    turns.acquire(); // close()의 인터럽트로도 끝난다
+                    while (!finished.get()) {
+                        lookUp(lookup);
+                        room.release();
+                        turns.acquire();
+                    }
+                    return null;
+                } finally {
+                    room.release(Integer.MAX_VALUE / 2); // 조회가 끝났거나 실패하면 등록·해제는 더 기다리지 않는다(최댓값은 넘침 오류)
+                }
+            });
+        }
+
+        private void lookUp(Runnable lookup) {
+            int before = changes.get();
+            boolean changing = active.get() > 0;
+            lookup.run();
+            count.incrementAndGet();
+            if (changing || active.get() > 0 || changes.get() != before) {
+                overlapped.incrementAndGet();
+            }
+        }
+
+        /** 등록이나 해제 하나를 실행한다. 조회가 {@link #MAX_BEHIND}번 밀려 있으면 따라올 때까지 기다린다. */
+        void during(Runnable change) {
+            room.acquireUninterruptibly();
+            active.incrementAndGet();
+            changes.incrementAndGet();
+            turns.release();
+            try {
+                change.run();
+            } finally {
+                active.decrementAndGet();
+            }
+        }
+
+        /** 조회 스레드가 밀린 조회를 마치고 다음 등록·해제를 기다릴 때까지 기다린다. */
+        void awaitIdle() throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (count.get() < changes.get() || !turns.hasQueuedThreads()) {
+                assertThat(System.nanoTime() - deadline).as("조회 스레드 대기").isNegative();
+                Thread.sleep(1);
+            }
+        }
+
+        /** 조회를 끝낸다. 조회가 실패했으면 여기서 드러난다. */
+        void finish() throws Exception {
+            finished.set(true);
+            turns.release(); // 기다리던 조회 스레드를 깨운다
+            publishing.get(5, TimeUnit.SECONDS);
+        }
+
+        int changes() {
+            return changes.get();
+        }
+
+        int count() {
+            return count.get();
+        }
+
+        int overlapped() {
+            return overlapped.get();
+        }
+
+        @Override
+        public void close() throws InterruptedException {
+            publisher.shutdownNow();
+            assertThat(publisher.awaitTermination(5, TimeUnit.SECONDS)).as("조회 스레드 종료").isTrue();
+        }
     }
 
     private static Void run(CyclicBarrier start, Runnable action) throws Exception {
