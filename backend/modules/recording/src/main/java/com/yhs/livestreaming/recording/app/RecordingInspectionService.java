@@ -99,6 +99,7 @@ public class RecordingInspectionService {
     private final RecordingFiles files;
     private final RecordingMediaControl media;
     private final RecordingDiskMonitor disk;
+    private final RecordingCapacityMonitor capacity;
     private final RecordingRepository recordings;
     private final RecordingStore store;
     private final RecordingIngestService ingest;
@@ -137,15 +138,17 @@ public class RecordingInspectionService {
 
     @Autowired
     public RecordingInspectionService(BroadcastQueryApi broadcasts, RecordingFiles files, RecordingMediaControl media,
-                                      RecordingDiskMonitor disk, RecordingRepository recordings, RecordingStore store,
+                                      RecordingDiskMonitor disk, RecordingCapacityMonitor capacity,
+                                      RecordingRepository recordings, RecordingStore store,
                                       RecordingIngestService ingest, MediaClock mediaClock,
                                       RecordingProperties properties, Clock clock) {
-        this(broadcasts, files, media, disk, recordings, store, ingest, mediaClock, properties, clock,
+        this(broadcasts, files, media, disk, capacity, recordings, store, ingest, mediaClock, properties, clock,
                 System::nanoTime, new ParallelCalls("recording-stop-")::forEach);
     }
 
     RecordingInspectionService(BroadcastQueryApi broadcasts, RecordingFiles files, RecordingMediaControl media,
-                               RecordingDiskMonitor disk, RecordingRepository recordings, RecordingStore store,
+                               RecordingDiskMonitor disk, RecordingCapacityMonitor capacity,
+                               RecordingRepository recordings, RecordingStore store,
                                RecordingIngestService ingest, MediaClock mediaClock,
                                RecordingProperties properties, Clock clock, LongSupplier nanos,
                                ParallelCalls.Runner parallel) {
@@ -153,6 +156,7 @@ public class RecordingInspectionService {
         this.files = files;
         this.media = media;
         this.disk = disk;
+        this.capacity = capacity;
         this.recordings = recordings;
         this.store = store;
         this.ingest = ingest;
@@ -169,9 +173,10 @@ public class RecordingInspectionService {
         watched.add(broadcastId);
     }
 
-    /** 10초 주기 검사: 디스크를 재고 모든 녹화를 본다. 놓친 LIVE 방송도 찾는다. */
+    /** 10초 주기 검사: 디스크와 다시보기 용량을 재고 모든 녹화를 본다. 놓친 LIVE 방송도 찾는다. */
     public void tick() {
         disk.check();
+        capacity.check();
         inspect(true);
     }
 
@@ -330,8 +335,8 @@ public class RecordingInspectionService {
         }
         FolderListing listing = files.list(broadcast.streamPathId());
         if (!listing.readable()) {
-            // 앞선 파일이 있는지 모른다. 녹화 불가로 확정하지 않고, 디스크 제한 중이면 송출 시작 시각으로 신규인지 가려 멈추기만 한다
-            if (disk.verdict().admissionBlock() != null) {
+            // 앞선 파일이 있는지 모른다. 녹화 불가로 확정하지 않고, 신규 제한 중이면 송출 시작 시각으로 신규인지 가려 멈추기만 한다
+            if (ingest.isAdmissionBlocked()) {
                 store.register(broadcast, ingest.admissionOfUnreadFolder(path.availableAt(), calls::sampleClock),
                         List.of());
                 watched.remove(broadcastId);
@@ -425,7 +430,7 @@ public class RecordingInspectionService {
      */
     private boolean isLateFileWaitOver(long recordingId) {
         Long since = writerStoppedSince.get(recordingId);
-        return since != null && nanos.getAsLong() - since >= RecordingDiskMonitor.LATE_FILE_WAIT.toNanos();
+        return since != null && nanos.getAsLong() - since >= ExistingFiles.LATE_FILE_WAIT.toNanos();
     }
 
     /** 쓰는 중인 파일의 크기와 수정 시각을 본다. 자라는 파일이 하나도 없으면 true다. */

@@ -18,6 +18,7 @@ import com.yhs.livestreaming.recording.out.PacketLog.Packet;
 import com.yhs.livestreaming.recording.out.ProgramRunner.Ending;
 import com.yhs.livestreaming.recording.out.ProgramRunner.Result;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.channels.FileChannel;
@@ -32,6 +33,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -378,9 +380,10 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             }
             requireDecodable(end[0] - DECODE_MICROS);
             try {
-                return new Merged(offsets, end[0] / 1_000, Files.size(part));
+                return new Merged(offsets, end[0] / 1_000, Files.size(part), hashOf(part),
+                        Files.getLastModifiedTime(part).toInstant());
             } catch (IOException ex) {
-                throw failed("병합 결과의 크기를 읽지 못했다", ex);
+                throw failed("병합 결과의 해시와 크기를 읽지 못했다", ex);
             }
         }
 
@@ -421,6 +424,19 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             if (result.exitCode() != 0) {
                 throw new PostprocessException(Reason.FAILED, "키프레임을 읽지 못했다: " + withoutPaths(result.errorTail()));
             }
+        }
+
+        /** 큰 파일은 수십 초가 걸리므로 읽는 동안에도 취소와 제한 시간을 본다. */
+        private String hashOf(Path path) throws IOException, PostprocessException {
+            MessageDigest digest = sha256();
+            byte[] buffer = new byte[1024 * 1024];
+            try (InputStream content = Files.newInputStream(path)) {
+                for (int read = content.read(buffer); read >= 0; read = content.read(buffer)) {
+                    digest.update(buffer, 0, read);
+                    budget.remaining();
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest());
         }
 
         private static MessageDigest sha256() {

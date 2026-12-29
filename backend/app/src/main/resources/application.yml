@@ -112,6 +112,14 @@ recording:
   postprocess:
     ffmpeg-path: ${RECORDING_FFMPEG_PATH:}
     ffprobe-path: ${RECORDING_FFPROBE_PATH:}
+  # 다시보기를 올릴 S3 호환 Storage(RC-D053·RC-D055, 로컬 SeaweedFS·R2). 비우면 업로드하지 않고, 일부만 넣거나 틀리면 오류를 남기고 업로드만
+  # 멈춘다. 키는 기본값 없이 환경변수로만 받는다. 서버마다 다른 버킷을 쓴다(기동할 때 끝나지 않은 업로드를 취소하기 때문이다). 신규 녹화를
+  # 제한하는 전체 용량 기준(기본 10GB)은 recording.storage.admission-threshold-bytes로 바꾼다(재시작 반영).
+  storage:
+    endpoint: ${RECORDING_STORAGE_ENDPOINT:}
+    bucket: ${RECORDING_STORAGE_BUCKET:}
+    access-key: ${RECORDING_STORAGE_ACCESS_KEY:}
+    secret-key: ${RECORDING_STORAGE_SECRET_KEY:}
 
 # Toss Payments 결제위젯 시크릿 키(DN-D019). 기본값 없는 필수 값이고 test_gsk_로 시작하지 않으면 기동하지 않는다.
 # 타임아웃(DN-D018, 연결 3초·승인 응답 60초·조회 응답 10초)은 코드 기본값(TossPaymentsProperties)을 쓴다. 바꿀 때는

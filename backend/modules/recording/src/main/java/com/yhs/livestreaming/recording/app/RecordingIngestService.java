@@ -3,11 +3,11 @@ package com.yhs.livestreaming.recording.app;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
-import com.yhs.livestreaming.recording.app.RecordingDiskMonitor.AdmissionBlock;
 import com.yhs.livestreaming.recording.domain.CloseEvidence;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
+import com.yhs.livestreaming.recording.domain.StopReason;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -33,17 +34,19 @@ public class RecordingIngestService {
     private final BroadcastQueryApi broadcasts;
     private final RecordingFiles files;
     private final RecordingDiskMonitor disk;
+    private final RecordingCapacityMonitor capacity;
     private final RecordingMediaControl media;
     private final MediaClock mediaClock;
     private final RecordingRepository recordings;
     private final RecordingStore store;
 
     public RecordingIngestService(BroadcastQueryApi broadcasts, RecordingFiles files, RecordingDiskMonitor disk,
-                                  RecordingMediaControl media, MediaClock mediaClock,
+                                  RecordingCapacityMonitor capacity, RecordingMediaControl media, MediaClock mediaClock,
                                   RecordingRepository recordings, RecordingStore store) {
         this.broadcasts = broadcasts;
         this.files = files;
         this.disk = disk;
+        this.capacity = capacity;
         this.media = media;
         this.mediaClock = mediaClock;
         this.recordings = recordings;
@@ -77,7 +80,7 @@ public class RecordingIngestService {
         }
         Optional<RecordingSegment> known = find(broadcast.broadcastId(), file);
         if (known.isPresent() && (!completed || known.get().getCloseEvidence() == CloseEvidence.HOOK
-                || known.get().getExcessDeletedAt() != null)) {
+                || known.get().getExcessDeletedAt() != null || isKeptByPublication(broadcast, known.get()))) {
             return HookResult.HANDLED;
         }
         FileLookup lookup = files.find(file.relativePath());
@@ -97,6 +100,12 @@ public class RecordingIngestService {
             store.close(recordingId, file.relativePath(), CloseEvidence.HOOK, duration, lookup);
         }
         return HookResult.HANDLED;
+    }
+
+    /** 공개한 녹화에 담긴 원본인지. 값이 고정됐고 파일은 이미 지웠을 수 있어 완료 Hook으로 할 일이 없다(RC-D054). */
+    private boolean isKeptByPublication(BroadcastStatusView broadcast, RecordingSegment segment) {
+        return !segment.isRegisteredAfterPublish()
+                && recordings.findByBroadcastId(broadcast.broadcastId()).filter(Recording::isPublished).isPresent();
     }
 
     private Optional<RecordingSegment> find(long broadcastId, RecordingFile file) {
@@ -132,25 +141,40 @@ public class RecordingIngestService {
     /**
      * 신규 제한 중에 만드는 녹화를 허용할지 정한다(RC-D026 (4), RC-D030, RC-D035). 하나라도 제한 전에 시작했으면 기존 녹화라 허용한다. 모두
      * 제한 뒤에 시작했음이 시각과 파일 목록 양쪽으로 분명할 때만 담을 영상이 없다고 확정한다. 기동 전에 바뀐 시계는 알 수 없어 시각만으로는
-     * 확정하지 않는다. 가릴 수 없으면 녹화는 멈추고 파일은 남긴다.
+     * 확정하지 않는다. 가릴 수 없으면 녹화는 멈추고 파일은 남긴다. 디스크와 다시보기 용량은 따로 판정해 하나라도 막으면 막는다(RC-D055 (5)).
+     * 이유는 디스크를 먼저 적는다.
      *
      * @param startedAt    MediaMTX 시계의 시작 시각
      * @param createdAfter 찾은 파일이 모두 제한 뒤에 만들어졌음을 확인했는지
      */
     private Admission admissionOf(List<Instant> startedAt, Predicate<AdmissionBlock> createdAfter,
                                   Runnable sampleClock) {
-        Optional<AdmissionBlock> blocked = disk.admissionBlock();
-        if (blocked.isEmpty()) {
+        List<AdmissionBlock> blocks = admissionBlocks();
+        if (blocks.isEmpty()) {
             return Admission.allowed();
         }
-        AdmissionBlock block = blocked.get();
         long seen = mediaClock.now();
         sampleClock.run();
-        Set<MediaClock.Order> orders = startedAt.stream()
-                .map(started -> mediaClock.judge(started, block.since(), seen)).collect(Collectors.toSet());
-        return orders.contains(MediaClock.Order.BEFORE) ? Admission.allowed()
-                : Admission.rejected(block.reason(),
-                        createdAfter.test(block) && orders.equals(Set.of(MediaClock.Order.AFTER)));
+        StopReason reason = null;
+        boolean proven = false;
+        for (AdmissionBlock block : blocks) {
+            Set<MediaClock.Order> orders = startedAt.stream()
+                    .map(started -> mediaClock.judge(started, block.since(), seen)).collect(Collectors.toSet());
+            if (!orders.contains(MediaClock.Order.BEFORE)) {
+                reason = reason == null ? block.reason() : reason;
+                proven |= createdAfter.test(block) && orders.equals(Set.of(MediaClock.Order.AFTER));
+            }
+        }
+        return reason == null ? Admission.allowed() : Admission.rejected(reason, proven);
+    }
+
+    private List<AdmissionBlock> admissionBlocks() {
+        return Stream.of(disk.admissionBlock(), capacity.admissionBlock()).flatMap(Optional::stream).toList();
+    }
+
+    /** 지금 신규 녹화를 제한하고 있는지. */
+    boolean isAdmissionBlocked() {
+        return !admissionBlocks().isEmpty();
     }
 
     private static Duration parseSeconds(String value) {

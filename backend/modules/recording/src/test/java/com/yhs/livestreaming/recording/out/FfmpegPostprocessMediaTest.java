@@ -25,10 +25,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -100,7 +103,7 @@ class FfmpegPostprocessMediaTest {
         Path path = root.resolve(file.relativePath());
         Files.createDirectories(path.getParent());
         Files.copy(samples.resolve(sample), path);
-        RecordingSegment segment = RecordingSegment.open(1, file, false);
+        RecordingSegment segment = RecordingSegment.open(1, file, false, false);
         ReflectionTestUtils.setField(segment, "id", index + 1L);
         segment.close(CloseEvidence.HOOK, Duration.ofSeconds(6), Files.size(path), Instant.EPOCH, Instant.EPOCH);
         segments.add(segment);
@@ -154,6 +157,10 @@ class FfmpegPostprocessMediaTest {
             String path = work.publish();
             assertThat(path).isEqualTo("processed/" + HEX + "/" + token + ".mp4");
             assertThat(merged.sizeBytes()).isEqualTo(Files.size(root.resolve(path)));
+            assertThat(merged.sha256()).as("업로드가 견줄 완성본의 해시(RC-D052 (4))").isEqualTo(HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(root.resolve(path)))));
+            assertThat(merged.modifiedAt().truncatedTo(ChronoUnit.MICROS)).as("이름을 바꾼 뒤에도 같다").isEqualTo(
+                    Files.getLastModifiedTime(root.resolve(path)).toInstant().truncatedTo(ChronoUnit.MICROS));
         }
 
         assertThat(filesUnder("processed")).as("임시 파일이 남지 않는다").hasSize(1);

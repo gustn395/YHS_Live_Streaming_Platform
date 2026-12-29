@@ -19,11 +19,11 @@ import java.util.concurrent.TimeUnit;
 /** {@link ServerMain}을 별도 프로세스로 띄우고 명령을 주고받는다. 서버 로그는 파일에 남긴다. 한 스레드에서 쓴다. */
 public final class ServerProcess implements AutoCloseable {
 
-    /** 서버 클래스패스(loadTest 실행 클래스패스). Gradle 태스크가 넣는다. 테스트 클래스는 들어 있지 않다. */
-    private static final String CLASSPATH_PROPERTY = "chatload.server-classpath";
+    /** 서버 클래스패스(loadTest 실행 클래스패스)를 적은 파일. Gradle 태스크가 넣는다. 테스트 클래스는 들어 있지 않다. */
+    private static final String CLASSPATH_FILE_PROPERTY = "chatload.server-classpath-file";
     /** 개발 PC의 설정이 측정 조건에 섞이지 않도록 물려받지 않는 환경변수의 접두사. */
     private static final List<String> NOT_INHERITED = List.of("SPRING_", "MEMBER_", "AUTH_", "CHAT_", "STREAMING_",
-            "BROADCAST_", "GOOGLE_", "SERVER_", "BACKEND_", "SPRINGDOC_", "MANAGEMENT_", "LOGGING_", "JAVA_TOOL_OPTIONS",
+            "BROADCAST_", "RECORDING_", "GOOGLE_", "SERVER_", "BACKEND_", "SPRINGDOC_", "MANAGEMENT_", "LOGGING_", "JAVA_TOOL_OPTIONS",
             "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS");
     private static final String CLOSED = "(closed)";
 
@@ -44,11 +44,11 @@ public final class ServerProcess implements AutoCloseable {
         Path arguments = Files.createTempFile("chatload", ".args");
         Process started = null;
         try {
-            String classpath = System.getProperty(CLASSPATH_PROPERTY);
-            if (classpath == null) {
-                throw new IllegalStateException(CLASSPATH_PROPERTY + "가 없다. Gradle 태스크로 실행한다");
+            String classpathFile = System.getProperty(CLASSPATH_FILE_PROPERTY);
+            if (classpathFile == null) {
+                throw new IllegalStateException(CLASSPATH_FILE_PROPERTY + "가 없다. Gradle 태스크로 실행한다");
             }
-            Files.writeString(arguments, "-cp \"" + classpath.replace("\\", "/") + "\"");
+            Files.writeString(arguments, "-cp \"" + Files.readString(Path.of(classpathFile)).replace("\\", "/") + "\"");
             List<String> command = new ArrayList<>(List.of(
                     Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                     "-Xms" + heap, "-Xmx" + heap, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",

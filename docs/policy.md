@@ -153,7 +153,7 @@
 
 ### recording
 
-확정 규칙이고 구현 중이다. 녹화 수집, 방송당 한도, 디스크 보호까지 있고 병합·공개·삭제·만료는 아직 없다. 작업별 상태는 [recording PROGRESS](recording/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](recording/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([RC-D001](recording/decisions.md#1-확정-결정)). 아래에 없는 수치와 세부 정책은 [미결](recording/decisions.md#2-미결)이다.
+확정 규칙이고 구현 중이다. 녹화 수집, 방송당 한도, 디스크 보호, 병합, 업로드와 공개 전환, 전체 용량 제한까지 있고 조회·대사·삭제·만료는 아직 없다. 작업별 상태는 [recording PROGRESS](recording/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](recording/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([RC-D001](recording/decisions.md#1-확정-결정)). 아래에 없는 수치와 세부 정책은 [미결](recording/decisions.md#2-미결)이다.
 
 - 모든 방송을 자동 녹화하고 처리와 검증이 끝나면 자동 공개한다. 방송 하나에 녹화(다시보기)는 최대 하나이고 DB 차원에서도 중복 생성을 막는다. 재연결 구간은 같은 녹화에 이어진다([RC-D003](recording/decisions.md#1-확정-결정)).
 - 전체 용량이나 로컬 디스크가 위험하면 신규 녹화를 제한하고 라이브와 기존 다시보기는 유지한다([RC-D014](recording/decisions.md#1-확정-결정)). 진행 중 녹화는 라이브를 유지한 채 녹화만 멈추고 그때까지의 영상을 "일부 녹화"로 공개한다. 중지의 기준은 DB이고, 중지 뒤에 생긴 파일은 쓰지 않는다([RC-D025](recording/decisions.md#1-확정-결정), [RC-D034](recording/decisions.md#1-확정-결정)).
@@ -164,6 +164,9 @@
 - 다시보기는 MP4 파일 하나이고 송출이 없던 구간은 건너뛴다([RC-D005](recording/decisions.md#1-확정-결정)). 유실·손상이 확인된 영상은 공개하지 않고 방송자에게 이유를 보인다([RC-D006](recording/decisions.md#1-확정-결정)). 빈 시간의 원인을 확인할 수 없거나 음성이 있는 구간과 없는 구간이 섞인 영상도 각각 다른 이유로 공개를 보류한다([RC-D042](recording/decisions.md#1-확정-결정)). 한도까지만 녹화된 영상은 "일부 녹화"로 공개한다([RC-D014](recording/decisions.md#1-확정-결정)). 실제 길이나 크기가 한도를 넘은 영상은 자르지 않고, 넘었다는 이유만으로 보류하지 않는다([RC-D044](recording/decisions.md#1-확정-결정)).
 - 송출은 이어졌는데 녹화가 빈 시간은 한 번 5초, 방송 전체 30초까지 허용한다. 재연결 사이의 송출이 없던 시간은 세지 않는다([RC-D041](recording/decisions.md#1-확정-결정)).
 - 병합은 진행 중 녹화를 우선한다. 병합 뒤에도 디스크 여유 10GB(진행 중 녹화가 없다고 확인되면 2GB)가 남을 때만 하고, 부족하면 실패로 보지 않고 기다린다([RC-D046](recording/decisions.md#1-확정-결정)). FFmpeg가 없거나 허용한 버전이 아니면 후처리만 멈춘다([RC-D045](recording/decisions.md#1-확정-결정)).
+- 업로드한 객체를 확인하고 메타데이터까지 저장한 녹화만 공개한다. 삭제되거나 만료된 방송은 올리지도 공개하지도 않는다([RC-D051](recording/decisions.md#1-확정-결정), [RC-D052](recording/decisions.md#1-확정-결정)). Storage 장애는 실패로 보지 않고 다시 시도한다([RC-D053](recording/decisions.md#1-확정-결정)).
+- 공개가 확정되면 서버의 원본과 병합 결과를 바로 지운다. 공개한 뒤 늦게 나타난 녹화 파일은 공개를 유지한 채 남겨 다시 판정한다([RC-D054](recording/decisions.md#1-확정-결정)).
+- 다시보기의 집계 용량이 10GB(10진) 이상이면 신규 녹화를 제한하고, 기준 미만이면 푼다. 신규 녹화를 제한하는 기준이며 실제 사용량이나 비용의 절대 상한이 아니다. 로컬 디스크에 따른 제한과 따로 판정한다([RC-D055](recording/decisions.md#1-확정-결정)).
 - 영상은 비공개 객체로 저장하고 짧은 서명 URL로만 재생한다. 응답에 내부 경로와 상세 오류를 내보내지 않는다([RC-D007](recording/decisions.md#1-확정-결정), [RC-D008](recording/decisions.md#1-확정-결정)).
 - 처리의 기준은 DB 작업 상태이고 이벤트와 Hook은 신호다. 유실은 대사로 복구하며, 같은 작업을 다시 실행해도 결과가 같아야 한다([RC-D009](recording/decisions.md#1-확정-결정), [RC-D010](recording/decisions.md#1-확정-결정)).
 - 방송을 삭제하면 다시보기도 삭제한다. 다시보기만 삭제하는 것은 소유자만 하고 방송·채팅·댓글은 남는다([RC-D012](recording/decisions.md#1-확정-결정)). 다시보기는 방송 종료 시각부터 30일 뒤 만료된다([RC-D013](recording/decisions.md#1-확정-결정)). 삭제와 만료는 물리 삭제를 기다리지 않고 공개 조회와 새 URL 발급을 막는다. 이미 발급한 URL은 그 유효 시간까지 남을 수 있다.

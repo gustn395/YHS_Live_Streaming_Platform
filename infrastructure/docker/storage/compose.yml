@@ -1,0 +1,29 @@
+# 로컬 다시보기 Storage(SeaweedFS, S3 호환. RC-D053). 개발·검증 전용이며 운영은 Cloudflare R2를 쓴다.
+# 실행(저장소 루트):
+#   1. 이 폴더의 .env.example을 .env로 복사하고 값을 채운다(.env는 커밋하지 않는다).
+#   2. docker compose -p yhs-storage -f infrastructure/docker/storage/compose.yml up -d
+#   3. 처음 한 번 버킷을 만든다:
+#      docker compose -p yhs-storage -f infrastructure/docker/storage/compose.yml exec seaweedfs sh -c 'echo "s3.bucket.create -name yhs-replay" | weed shell'
+#   4. Backend에 RECORDING_STORAGE_*를 넣는다(.env.example 참고).
+# `docker compose config` 출력에는 키가 들어가므로 화면·로그에 남기지 않는다.
+name: yhs-storage
+
+services:
+  seaweedfs:
+    # 테스트(SeaweedFsContainer)와 같은 버전으로 고정한다. 조각 MD5 검증·ETag·If-None-Match 동작을 이 버전에서 확인했다.
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    command: server -dir=/data -ip.bind=0.0.0.0 -s3 -s3.port=8333 -volume.max=20 -master.volumeSizeLimitMB=1024
+    environment:
+      AWS_ACCESS_KEY_ID: ${RECORDING_STORAGE_ACCESS_KEY:?RECORDING_STORAGE_ACCESS_KEY를 .env에 설정하세요}
+      AWS_SECRET_ACCESS_KEY: ${RECORDING_STORAGE_SECRET_KEY:?RECORDING_STORAGE_SECRET_KEY를 .env에 설정하세요}
+    volumes:
+      # 다시보기는 하나에 수 GB다. 여유 있는 디스크의 폴더를 직접 고르게 하고, 없으면 만들지 않고 실패시킨다.
+      - type: bind
+        source: ${STORAGE_DATA_DIR:?STORAGE_DATA_DIR를 .env에 설정하세요}
+        target: /data
+        bind:
+          create_host_path: false
+    ports:
+      # 이 PC에서만 접근한다. 관리 포트(9333·8888)는 열지 않는다.
+      - "127.0.0.1:8333:8333"

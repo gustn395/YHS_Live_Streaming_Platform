@@ -83,11 +83,21 @@ tasks.named<Jar>("jar") {
 
 // 별도 프로세스로 띄우는 서버의 클래스패스. 테스트 클래스를 뺀 운영 코드 + 서버 실행기다.
 val loadTestClasspath = loadTest.runtimeClasspath
+
+/** 클래스패스를 파일로 넘긴다. 값을 그대로 -D로 주면 Windows 명령줄 한도(32,767자)를 넘어 프로세스가 뜨지 않는다. */
+fun <T> T.passServerClasspath(property: String) where T : Task, T : JavaForkOptions {
+    doFirst {
+        val file = temporaryDir.resolve("server-classpath.txt")
+        file.writeText(loadTestClasspath.asPath)
+        systemProperty(property, file.path)
+    }
+}
+
 tasks.test {
     // 기본 512MB로는 캐시된 Spring 컨텍스트가 힙을 채워 Full GC가 반복된다(GC 뒤 사용량 최대 766MB, 2026-12-24 측정)
     maxHeapSize = "1536m"
     inputs.files(loadTestClasspath).withNormalizer(ClasspathNormalizer::class)
-    doFirst { systemProperty("chatload.server-classpath", loadTestClasspath.asPath) }
+    passServerClasspath("chatload.server-classpath-file")
 }
 
 // OpenAPI 스냅샷(RF-D020). 커밋된 docs/api/openapi.json을 test 태스크 입력으로 둬서 스냅샷만 바뀌어도 증분 실행에서 비교가 생략되지 않게 한다.
@@ -117,7 +127,7 @@ tasks.register<JavaExec>("chatLoadTest") {
     classpath = loadTestClasspath
     mainClass = "chatload.ChatLoadMain"
     jvmArgs("-Xms2g", "-Xmx2g")
-    doFirst { systemProperty("chatload.server-classpath", loadTestClasspath.asPath) }
+    passServerClasspath("chatload.server-classpath-file")
     outputs.upToDateWhen { false }
 }
 
@@ -128,7 +138,7 @@ tasks.register<JavaExec>("perfBaseline") {
     classpath = loadTestClasspath
     mainClass = "perfload.PerfBaselineMain"
     workingDir = projectDir
-    doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
+    passServerClasspath("perfload.server-classpath-file")
     outputs.upToDateWhen { false }
 }
 
@@ -140,7 +150,7 @@ tasks.register<JavaExec>("perfRf04") {
     classpath = loadTestClasspath
     mainClass = "perfload.PerfRf04Main"
     workingDir = projectDir
-    doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
+    passServerClasspath("perfload.server-classpath-file")
     outputs.upToDateWhen { false }
 }
 
@@ -152,7 +162,7 @@ tasks.register<JavaExec>("perfRf07") {
     classpath = loadTestClasspath
     mainClass = "perfload.PerfRf07Main"
     workingDir = projectDir
-    doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
+    passServerClasspath("perfload.server-classpath-file")
     outputs.upToDateWhen { false }
 }
 
@@ -163,7 +173,7 @@ tasks.register<JavaExec>("chatRf08") {
     classpath = loadTestClasspath
     mainClass = "chatload.Rf08Main"
     jvmArgs("-Xms2g", "-Xmx2g")
-    doFirst { systemProperty("chatload.server-classpath", loadTestClasspath.asPath) }
+    passServerClasspath("chatload.server-classpath-file")
     outputs.upToDateWhen { false }
 }
 
@@ -174,6 +184,6 @@ tasks.register<JavaExec>("perfRf08") {
     classpath = loadTestClasspath
     mainClass = "perfload.PerfRf08Main"
     workingDir = projectDir
-    doFirst { systemProperty("perfload.server-classpath", loadTestClasspath.asPath) }
+    passServerClasspath("perfload.server-classpath-file")
     outputs.upToDateWhen { false }
 }

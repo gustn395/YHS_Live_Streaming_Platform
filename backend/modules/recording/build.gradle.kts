@@ -11,6 +11,12 @@ dependencies {
     implementation(project(":modules:broadcast"))
     // Hook 수신 컨트롤러를 API 문서에서 숨기는 어노테이션(@Hidden)
     implementation(libs.springdoc.openapi.starter.webmvc.ui)
+    // 다시보기 업로드(RC-D052). 요청을 한 번에 하나만 보내므로 JDK HTTP 클라이언트를 쓰고, 기본으로 딸려 오는 두 클라이언트는 뺀다
+    implementation(libs.aws.sdk.s3) {
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+    }
+    implementation(libs.aws.sdk.url.connection.client)
 
     // 영속성 테스트: Testcontainers PostgreSQL + Flyway 마이그레이션(G-D009). streaming과 같은 묶음이다
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")

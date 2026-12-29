@@ -2,6 +2,7 @@ package com.yhs.livestreaming.recording.app;
 
 import com.yhs.livestreaming.recording.domain.FileScan;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
+import java.time.Instant;
 import java.util.List;
 import java.util.function.LongPredicate;
 
@@ -20,8 +21,10 @@ public interface PostprocessMedia {
     /**
      * @param offsets    병합한 파일마다 그 시작(0)이 결과의 어디인지(마이크로초)
      * @param durationMs 결과의 길이
+     * @param sha256     검증을 통과한 직후 결과 파일의 해시(RC-D052 (4))
+     * @param modifiedAt 그때 결과 파일의 수정 시각. 완성본 이름으로 바꿔도 같다
      */
-    record Merged(List<Long> offsets, long durationMs, long sizeBytes) {
+    record Merged(List<Long> offsets, long durationMs, long sizeBytes, String sha256, Instant modifiedAt) {
     }
 
     interface Work extends AutoCloseable {

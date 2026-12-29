@@ -1,5 +1,7 @@
 package com.yhs.livestreaming.recording.app;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -20,6 +22,9 @@ public interface RecordingFiles {
     Optional<Set<String>> listAll();
 
     FileLookup find(String relativePath);
+
+    /** 내용을 읽는다. {@link #find}가 FOUND가 아닐 파일이면 예외다. 닫는 것은 부르는 쪽이다. */
+    InputStream open(String relativePath) throws IOException;
 
     /** 크기와 수정 시각이 마감할 때와 같은지 삭제 직전에 다시 보고 지운다. */
     DeleteResult delete(String relativePath, long expectedSize, Instant expectedModifiedAt);
