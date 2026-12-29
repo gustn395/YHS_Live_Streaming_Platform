@@ -13,6 +13,7 @@ import com.yhs.livestreaming.recording.domain.RecordingJudge;
 import com.yhs.livestreaming.recording.domain.RecordingJudge.Judgement;
 import com.yhs.livestreaming.recording.domain.RecordingResult;
 import com.yhs.livestreaming.recording.domain.RecordingResult.Measures;
+import com.yhs.livestreaming.recording.domain.RecordingResult.ResultFile;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
 import com.yhs.livestreaming.recording.domain.ScannedFile;
 import com.yhs.livestreaming.recording.domain.SpaceWait;
@@ -286,8 +287,8 @@ public class PostprocessService {
                 requireUnchanged();
                 String path = work.publish(); // 이 뒤에는 실패할 일이 없어야 한다. 확정하지 않은 완성본이 남는다
                 stage = ProcessStage.CONFIRM;
-                return ProcessOutcome.processed(result.withFile(path, merged.sizeBytes(), merged.durationMs()),
-                        timeline, judgement.gaps());
+                return ProcessOutcome.processed(result.withFile(new ResultFile(path, merged.sizeBytes(),
+                        merged.durationMs(), merged.sha256(), merged.modifiedAt())), timeline, judgement.gaps());
             }
         }
 

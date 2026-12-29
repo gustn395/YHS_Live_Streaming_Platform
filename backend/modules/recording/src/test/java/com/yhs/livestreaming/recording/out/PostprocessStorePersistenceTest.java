@@ -29,6 +29,7 @@ import com.yhs.livestreaming.recording.domain.RecordingGap;
 import com.yhs.livestreaming.recording.domain.RecordingGap.GapKind;
 import com.yhs.livestreaming.recording.domain.RecordingResult;
 import com.yhs.livestreaming.recording.domain.RecordingResult.Measures;
+import com.yhs.livestreaming.recording.domain.RecordingResult.ResultFile;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
 import com.yhs.livestreaming.recording.domain.RecordingStatus;
 import com.yhs.livestreaming.recording.domain.StopReason;
@@ -148,7 +149,8 @@ class PostprocessStorePersistenceTest {
                     segment.getStartedAt()));
         }
         return ProcessOutcome.processed(RecordingResult.of(job.recordingId(), job.token(), NOTES)
-                .withFile("processed/" + HEX + "/" + job.token() + ".mp4", 190, 2000), timeline,
+                .withFile(new ResultFile("processed/" + HEX + "/" + job.token() + ".mp4", 190, 2000,
+                        "a".repeat(64), MODIFIED)), timeline,
                 List.of(new RecordingGap(job.recordingId(), MediaTrack.VIDEO, GapKind.UNKNOWN, MODIFIED,
                         MODIFIED.plusSeconds(1))));
     }

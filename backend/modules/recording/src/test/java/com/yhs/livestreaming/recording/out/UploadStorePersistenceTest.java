@@ -1,0 +1,506 @@
+package com.yhs.livestreaming.recording.out;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.yhs.livestreaming.broadcast.app.api.BroadcastInfoQueryApi;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastOverview;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
+import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
+import com.yhs.livestreaming.broadcast.app.api.StartedBroadcast;
+import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
+import com.yhs.livestreaming.recording.app.Admission;
+import com.yhs.livestreaming.recording.app.FileLookup;
+import com.yhs.livestreaming.recording.app.FolderListing;
+import com.yhs.livestreaming.recording.app.ObservedFile;
+import com.yhs.livestreaming.recording.app.PostprocessStore;
+import com.yhs.livestreaming.recording.app.ProcessJob;
+import com.yhs.livestreaming.recording.app.ProcessOutcome;
+import com.yhs.livestreaming.recording.app.RecordingRepository;
+import com.yhs.livestreaming.recording.app.RecordingStore;
+import com.yhs.livestreaming.recording.app.RecordingStore.Usage;
+import com.yhs.livestreaming.recording.app.UploadJob;
+import com.yhs.livestreaming.recording.app.UploadStore;
+import com.yhs.livestreaming.recording.app.UploadStore.Publication;
+import com.yhs.livestreaming.recording.domain.CloseEvidence;
+import com.yhs.livestreaming.recording.domain.HoldReason;
+import com.yhs.livestreaming.recording.domain.Overrun;
+import com.yhs.livestreaming.recording.domain.ProcessStage;
+import com.yhs.livestreaming.recording.domain.Recording;
+import com.yhs.livestreaming.recording.domain.RecordingFile;
+import com.yhs.livestreaming.recording.domain.RecordingResult;
+import com.yhs.livestreaming.recording.domain.RecordingResult.Measures;
+import com.yhs.livestreaming.recording.domain.RecordingResult.ResultFile;
+import com.yhs.livestreaming.recording.domain.RecordingSegment;
+import com.yhs.livestreaming.recording.domain.RecordingStatus;
+import com.yhs.livestreaming.recording.domain.StopReason;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/** 실제 PostgreSQL에서 공개 전환, 늦은 파일과의 경합, 정리 대상, 전체 용량(RC-T007·RC-T021·RC-T022·RC-T064·RC-T065). */
+@DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+@Import({GlobalJpaConfig.class, RecordingRepositoryAdapter.class, PostprocessRepositoryAdapter.class,
+        UploadRepositoryAdapter.class, RecordingStore.class, PostprocessStore.class, UploadStore.class,
+        UploadStorePersistenceTest.Config.class})
+@Testcontainers
+class UploadStorePersistenceTest {
+
+    /** 방송 ID별 종료 시각. 없는 방송은 삭제된 것이다. */
+    private static final Map<Long, Instant> ENDED = new HashMap<>();
+
+    @TestConfiguration
+    static class Config {
+        @Bean
+        Clock clock() {
+            return Clock.systemUTC();
+        }
+
+        @Bean
+        BroadcastInfoQueryApi broadcasts() {
+            return new BroadcastInfoQueryApi() {
+                @Override
+                public Optional<BroadcastOverview> findOverview(long id) {
+                    return Optional.ofNullable(ENDED.get(id)).map(at -> new BroadcastOverview(id, "t", at, at));
+                }
+
+                @Override
+                public List<BroadcastOverview> findOverviews(Collection<Long> ids) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public List<StartedBroadcast> findStartedBroadcasts(Instant after, long id, Instant before, int limit) {
+                    throw new UnsupportedOperationException();
+                }
+            };
+        }
+    }
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+
+    private static final String HEX = "0123456789abcdef0123456789abcdef";
+    private static final BroadcastStatusView BROADCAST =
+            new BroadcastStatusView(10, 20, BroadcastState.ENDED, null, HEX);
+    private static final Instant MODIFIED = Instant.parse("2026-12-29T00:30:00Z");
+    private static final Overrun NO_OVERRUN = new Overrun(null, false, 0, 0, Overrun.Cause.NONE);
+    private static final String ETAG = "0123456789abcdef0123456789abcdef-1";
+
+    @Autowired
+    private RecordingStore store;
+    @Autowired
+    private PostprocessStore postprocess;
+    @Autowired
+    private UploadStore uploads;
+    @Autowired
+    private RecordingRepository recordings;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private PlatformTransactionManager transactions;
+
+    @BeforeEach
+    void broadcastEndedJustNow() {
+        ENDED.clear();
+        ENDED.put(10L, Instant.now());
+    }
+
+    @AfterEach
+    void clean() {
+        jdbc.execute("TRUNCATE recordings, recording_segments, recording_results, recording_timeline, recording_gaps "
+                + "RESTART IDENTITY CASCADE");
+    }
+
+    private static RecordingFile file(int second) {
+        return RecordingFile.fromName(HEX, "2026-12-29_00-00-%02d-000000_Z.mp4".formatted(second)).orElseThrow();
+    }
+
+    private static FolderListing listing(RecordingFile... files) {
+        return FolderListing.of(Arrays.stream(files).map(file -> new ObservedFile(file, 100, MODIFIED)).toList());
+    }
+
+    private Recording recording() {
+        return recordings.findByBroadcastId(10).orElseThrow();
+    }
+
+    /** 파일 둘(초 1, 2)을 후처리까지 마친 녹화의 업로드 작업. */
+    private UploadJob processed() {
+        store.register(BROADCAST, Admission.allowed(), List.of(file(1), file(2)));
+        close(file(1));
+        close(file(2));
+        store.finishIngest(recording().getId(), listing(file(1), file(2)), Map.of());
+        return postprocess("a".repeat(64), 190);
+    }
+
+    private UploadJob postprocess(String sha256, long size) {
+        ProcessJob job = postprocess.claim(recording().getId()).orElseThrow();
+        RecordingResult result = RecordingResult.of(job.recordingId(), job.token(),
+                new Measures(2000, 200, true, false, 0, 0, NO_OVERRUN)).withFile(new ResultFile(
+                        "processed/" + HEX + "/" + job.token() + ".mp4", size, 2000, sha256,
+                        sha256 == null ? null : MODIFIED));
+        assertThat(postprocess.confirm(job, ProcessOutcome.processed(result, List.of(), List.of()))).isTrue();
+        return uploads.findUploadable().get(0);
+    }
+
+    private void close(RecordingFile file) {
+        store.close(recording().getId(), file.relativePath(), CloseEvidence.INDIRECT, null,
+                FileLookup.found(100, MODIFIED));
+    }
+
+    private Map<String, Object> result() {
+        return jdbc.queryForMap("SELECT * FROM recording_results");
+    }
+
+    // ---- 공개 전환 ----
+
+    @Test
+    void publishesTheStoredObjectAndTheCompletionTimeTogether() {
+        UploadJob job = processed();
+        Instant before = Instant.now().minusSeconds(1);
+
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.PUBLISHED);
+
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
+        assertThat(recording().getPublishedAt()).as("처리 완료 시각(RC-T007)").isAfter(before);
+        assertThat(result()).containsEntry("object_key", "recordings/" + HEX + "/" + job.token() + ".mp4")
+                .containsEntry("object_etag", ETAG);
+        assertThat(uploads.findUploadable()).isEmpty();
+        assertThat(uploads.settle(job)).isEqualTo(Publication.PUBLISHED);
+    }
+
+    /** 불완전하다고 판정한 녹화는 결과 파일이 있어도 공개하지 않는다(RC-T015). */
+    @Test
+    void neverPublishesAWithheldRecording() {
+        store.register(BROADCAST, Admission.allowed(), List.of(file(1)));
+        close(file(1));
+        store.finishIngest(recording().getId(), listing(file(1)), Map.of());
+        ProcessJob job = postprocess.claim(recording().getId()).orElseThrow();
+        String path = "processed/" + HEX + "/" + job.token() + ".mp4";
+        RecordingResult result = RecordingResult.of(job.recordingId(), job.token(),
+                new Measures(2000, 200, true, false, 0, 0, NO_OVERRUN))
+                .withFile(new ResultFile(path, 190, 2000, "a".repeat(64), MODIFIED));
+        assertThat(postprocess.confirm(job, ProcessOutcome.withheld(HoldReason.UNDETERMINED, result, List.of())))
+                .isTrue();
+
+        assertThat(uploads.findUploadable()).isEmpty();
+        assertThat(uploads.publish(new UploadJob(job.recordingId(), 10, HEX, job.token(), path, 190, "a".repeat(64),
+                MODIFIED, null), ETAG)).isNotEqualTo(Publication.PUBLISHED);
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+        assertThat(recording().getPublishedAt()).isNull();
+        assertThat(uploads.sumStoredBytes()).isZero();
+    }
+
+    /** 응답을 잃어 같은 공개를 다시 해도 결과와 시각이 그대로다. */
+    @Test
+    void repeatingAPublicationChangesNothing() {
+        UploadJob job = processed();
+        uploads.publish(job, ETAG);
+        Instant first = recording().getPublishedAt();
+
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.PUBLISHED);
+        assertThat(recording().getPublishedAt()).isEqualTo(first);
+    }
+
+    @Test
+    void doesNotPublishADeletedBroadcast() {
+        UploadJob job = processed();
+        ENDED.clear();
+
+        assertThat(uploads.isWanted(job)).isFalse();
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.UNUSED);
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PROCESSED);
+        assertThat(result()).containsEntry("object_key", null);
+    }
+
+    @Test
+    void doesNotPublishAfterThirtyDays() {
+        UploadJob job = processed();
+        ENDED.put(10L, Instant.now().minus(Duration.ofDays(30)).plusSeconds(60));
+        assertThat(uploads.isWanted(job)).isTrue();
+
+        ENDED.put(10L, Instant.now().minus(Duration.ofDays(30)));
+        assertThat(uploads.isWanted(job)).isFalse();
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.UNUSED);
+    }
+
+    /** DB 반영이 실패하면 아무것도 남지 않고, 결과는 유효하므로 객체를 지우면 안 된다. */
+    @Test
+    void aFailedPublicationLeavesTheResultPending() {
+        UploadJob job = processed();
+        jdbc.execute("ALTER TABLE recording_results ADD CONSTRAINT ck_test_fail CHECK (object_key IS NULL)");
+        try {
+            assertThatThrownBy(() -> uploads.publish(job, ETAG)).isInstanceOf(DataIntegrityViolationException.class);
+        } finally {
+            jdbc.execute("ALTER TABLE recording_results DROP CONSTRAINT ck_test_fail");
+        }
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PROCESSED);
+        assertThat(uploads.settle(job)).isEqualTo(Publication.PENDING);
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.PUBLISHED);
+    }
+
+    @Test
+    void anInvalidatedResultIsUnused() {
+        UploadJob job = processed();
+        store.register(BROADCAST, Admission.allowed(), List.of(file(3)));
+
+        assertThat(uploads.settle(job)).isEqualTo(Publication.UNUSED);
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.UNUSED);
+        assertThat(uploads.fail(job, 1)).isFalse();
+        assertThat(uploads.findUploadable()).isEmpty();
+    }
+
+    @Test
+    void recordsAnUploadThatCannotSucceed() {
+        UploadJob job = processed();
+
+        assertThat(uploads.fail(job, 1234)).isTrue();
+
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.FAILED);
+        assertThat(recording().getFailedStage()).isEqualTo(ProcessStage.UPLOAD);
+        assertThat(recording().getFailedElapsedMs()).isEqualTo(1234);
+        assertThat(uploads.findUploadable()).isEmpty();
+    }
+
+    /** RC-BE-04로 되돌린 기간에 만든 결과에는 해시가 없다. 대상에는 보여야 업로드하지 않고 실패로 남길 수 있다. */
+    @Test
+    void listsAResultWithoutAHashSoThatItCanBeRefused() {
+        store.register(BROADCAST, Admission.allowed(), List.of(file(1)));
+        close(file(1));
+        store.finishIngest(recording().getId(), listing(file(1)), Map.of());
+
+        UploadJob job = postprocess(null, 190);
+
+        assertThat(job.sha256()).isNull();
+        assertThatThrownBy(() -> jdbc.update("UPDATE recording_results SET object_key = ?, object_etag = 'x'",
+                job.objectKey())).as("해시 없이 공개할 수 없다").isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    // ---- 공개 전환과 구간 등록의 동시 실행(RC-T065) ----
+
+    /** 먼저 연 트랜잭션이 끝나기 전에 다른 쪽을 부르고, 기다리는지 본 뒤 커밋한다. */
+    private <T> T commitFirst(Runnable first, java.util.concurrent.Callable<T> second) throws Exception {
+        CountDownLatch written = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> holding = pool.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                first.run();
+                written.countDown();
+                try {
+                    release.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(written.await(20, TimeUnit.SECONDS)).isTrue();
+            Future<T> waiting = pool.submit(second);
+            Thread.sleep(300);
+            assertThat(waiting.isDone()).as("녹화 행의 잠금을 기다린다").isFalse();
+            release.countDown();
+            holding.get(20, TimeUnit.SECONDS);
+            return waiting.get(20, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aFileRegisteredFirstPreventsThePublication() throws Exception {
+        UploadJob job = processed();
+
+        Publication result = commitFirst(
+                () -> store.register(BROADCAST, Admission.allowed(), List.of(file(3))),
+                () -> uploads.publish(job, ETAG));
+
+        assertThat(result).isEqualTo(Publication.UNUSED);
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.RECORDING);
+        assertThat(recording().getResultInvalidatedAt()).isNotNull();
+        assertThat(segment(3).isRegisteredAfterPublish()).isFalse();
+        assertThat(uploads.findUncleaned()).as("공개하지 않았으니 지울 것도 없다").isEmpty();
+    }
+
+    @Test
+    void aFileRegisteredAfterThePublicationIsLateAndKept() throws Exception {
+        UploadJob job = processed();
+
+        commitFirst(() -> uploads.publish(job, ETAG), () -> {
+            store.register(BROADCAST, Admission.allowed(), List.of(file(3)));
+            return null;
+        });
+
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
+        assertThat(recording().getResultInvalidatedAt()).isNull();
+        assertThat(segment(3).isRegisteredAfterPublish()).isTrue();
+        assertThat(cleanable(job)).containsExactly(file(1).relativePath(), file(2).relativePath());
+    }
+
+    /** 어느 쪽이 이겨도 새 파일은 정리 대상이 되지 않고, 두 결과가 섞이지 않는다. */
+    @RepeatedTest(20)
+    void racingRegistrationAndPublicationNeverMixes() throws Exception {
+        UploadJob job = processed();
+        CyclicBarrier start = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        Publication published;
+        try {
+            Future<Publication> publishing = pool.submit(() -> {
+                start.await();
+                return uploads.publish(job, ETAG);
+            });
+            Future<?> registering = pool.submit(() -> {
+                start.await();
+                store.register(BROADCAST, Admission.allowed(), List.of(file(3)));
+                return null;
+            });
+            published = publishing.get(20, TimeUnit.SECONDS);
+            registering.get(20, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        boolean won = published == Publication.PUBLISHED;
+        assertThat(recording().getStatus()).isEqualTo(won ? RecordingStatus.PUBLISHED : RecordingStatus.RECORDING);
+        assertThat(segment(3).isRegisteredAfterPublish()).isEqualTo(won);
+        assertThat(uploads.findUncleaned()).hasSize(won ? 1 : 0);
+        if (won) {
+            assertThat(cleanable(job)).doesNotContain(file(3).relativePath());
+        }
+    }
+
+    // ---- 정리 대상 ----
+
+    private RecordingSegment segment(int second) {
+        return recordings.findSegments(recording().getId()).stream()
+                .filter(s -> s.getRelativePath().equals(file(second).relativePath())).findFirst().orElseThrow();
+    }
+
+    private List<String> cleanable(UploadJob job) {
+        return uploads.findCleanable(job).stream().map(RecordingSegment::getRelativePath).toList();
+    }
+
+    @Test
+    void nothingIsCleanableBeforeThePublication() {
+        UploadJob job = processed();
+        assertThat(uploads.findUncleaned()).isEmpty();
+        assertThat(uploads.findCleanable(job)).isEmpty();
+    }
+
+    /** 공개한 뒤 파일이 바뀌어도 기록은 후처리가 본 값 그대로다. 새 값으로 바꾸면 정리가 바뀐 파일을 "기록과 같다"고 보고 지운다. */
+    @Test
+    void aFileChangedAfterThePublicationKeepsItsRecordedSize() {
+        UploadJob job = processed();
+        uploads.publish(job, ETAG);
+        long id = recording().getId();
+        Instant closedAt = segment(2).getClosedAt();
+
+        store.close(id, file(2).relativePath(), CloseEvidence.HOOK, Duration.ofSeconds(9),
+                FileLookup.found(180, MODIFIED.plusSeconds(4)));
+        store.reopenIfChanged(id, file(2).relativePath(), FileLookup.found(180, MODIFIED.plusSeconds(4)), closedAt);
+
+        assertThat(segment(2).matches(100, MODIFIED)).isTrue();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
+        assertThat(recording().getIngestFinishedAt()).isNotNull();
+    }
+
+    /** 늦은 파일은 마감까지 기록하되 공개를 바꾸지 않는다. RC-BE-06이 다시 판정할 때 쓴다. */
+    @Test
+    void aLateFileIsClosedWithoutTouchingThePublication() {
+        UploadJob job = processed();
+        uploads.publish(job, ETAG);
+        store.register(BROADCAST, Admission.allowed(), List.of(file(3)));
+        close(file(3));
+
+        assertThat(segment(3).isClosed()).isTrue();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
+        assertThat(cleanable(job)).hasSize(2);
+        assertThat(recordings.findOpen()).isEmpty();
+    }
+
+    @Test
+    void excessFilesFoundAfterPostprocessingAreNotCleaned() {
+        store.register(BROADCAST, Admission.allowed(), List.of(file(1)));
+        long id = recording().getId();
+        store.requestStop(id, StopReason.DURATION_LIMIT, listing(file(1)), new Usage(1, 1));
+        store.resolveBoundary(id, listing(file(1)));
+        close(file(1));
+        store.finishIngest(id, listing(file(1)), Map.of());
+        store.markStopApplied(id);
+        store.markStopConfigRemoved(id);
+        UploadJob job = postprocess("a".repeat(64), 190);
+        store.register(BROADCAST, Admission.allowed(), List.of(file(3)));
+        uploads.publish(job, ETAG);
+
+        assertThat(cleanable(job)).containsExactly(file(1).relativePath());
+    }
+
+    @Test
+    void cleaningIsRecordedOnce() {
+        UploadJob job = processed();
+        uploads.publish(job, ETAG);
+        assertThat(uploads.findUncleaned()).singleElement().satisfies(uncleaned -> {
+            assertThat(uncleaned.objectEtag()).isEqualTo(ETAG);
+            assertThat(uncleaned.fileModifiedAt()).isEqualTo(MODIFIED);
+        });
+
+        uploads.markCleaned(job);
+
+        assertThat(uploads.findUncleaned()).isEmpty();
+        assertThat(result().get("local_cleaned_at")).isNotNull();
+    }
+
+    // ---- 전체 용량 ----
+
+    @Test
+    void countsEachResultOnceWhileWaitingAndAfterPublication() {
+        assertThat(uploads.sumStoredBytes()).isZero();
+        UploadJob job = processed();
+        assertThat(uploads.sumStoredBytes()).isEqualTo(190);
+
+        uploads.publish(job, ETAG);
+        assertThat(uploads.sumStoredBytes()).isEqualTo(190);
+        uploads.markCleaned(job);
+        assertThat(uploads.sumStoredBytes()).isEqualTo(190);
+    }
+
+    @Test
+    void doesNotCountInvalidatedOrFailedResults() {
+        UploadJob job = processed();
+        store.register(BROADCAST, Admission.allowed(), List.of(file(3)));
+        assertThat(uploads.sumStoredBytes()).isZero();
+        assertThat(uploads.settle(job)).isEqualTo(Publication.UNUSED);
+    }
+}

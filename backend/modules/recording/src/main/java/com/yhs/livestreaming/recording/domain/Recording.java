@@ -98,6 +98,10 @@ public class Recording extends BaseTimeEntity {
     @Column(name = "result_invalidated_at")
     private Instant resultInvalidatedAt;
 
+    /** 공개한 시각이자 처리가 끝난 시각. */
+    @Column(name = "published_at")
+    private Instant publishedAt;
+
     protected Recording() {
     }
 
@@ -114,8 +118,9 @@ public class Recording extends BaseTimeEntity {
      */
     public static Recording rejected(long broadcastId, long ownerId, String streamPathId, StopReason reason,
                                      Boundary boundary, Instant now) {
-        if (reason != StopReason.DISK_LOW && reason != StopReason.DISK_UNKNOWN) {
-            throw new IllegalArgumentException("only disk protection can reject a new recording");
+        if (reason != StopReason.DISK_LOW && reason != StopReason.DISK_UNKNOWN
+                && reason != StopReason.STORAGE_LIMIT) {
+            throw new IllegalArgumentException("only disk or storage protection can reject a new recording");
         }
         Recording recording = create(broadcastId, ownerId, streamPathId, false);
         recording.requestStop(reason, boundary, 0, 0, now);
@@ -205,9 +210,10 @@ public class Recording extends BaseTimeEntity {
     /**
      * 끝낸 뒤 결과에 영향을 주는 새 파일이나 바뀐 파일을 찾았을 때 수집을 다시 연다. 아직 쓰는 송출이 있을 수 있어 중지 설정도 다시
      * 관리한다. 후처리 중이면 그 작업의 소유권을 거두고, 이미 확정한 결과면 무효로 만든다.
+     * 공개한 녹화는 바꾸지 않는다. 원본을 지운 뒤에는 다시 병합할 수 없어, 공개를 내리면 영상을 되살릴 수 없다(RC-D054 (5)).
      */
     public boolean reopenIngest(Instant now) {
-        if (ingestFinishedAt == null) {
+        if (ingestFinishedAt == null || isPublished()) {
             return false;
         }
         ingestFinishedAt = null;
@@ -280,6 +286,37 @@ public class Recording extends BaseTimeEntity {
         return true;
     }
 
+    // ---- 공개(RC-D051) ----
+
+    public boolean isPublishable(String token) {
+        return status == RecordingStatus.PROCESSED && processToken.equals(token);
+    }
+
+    /** 업로드를 확인한 결과를 공개한다. */
+    public boolean publish(String token, Instant now) {
+        if (!isPublishable(token)) {
+            return false;
+        }
+        status = RecordingStatus.PUBLISHED;
+        publishedAt = micros(now);
+        return true;
+    }
+
+    /** 다시 시도해도 올릴 수 없는 결과를 실패로 남긴다(RC-D053 (3)). */
+    public boolean failUpload(String token, long elapsedMs) {
+        if (!isPublishable(token)) {
+            return false;
+        }
+        status = RecordingStatus.FAILED;
+        failedStage = ProcessStage.UPLOAD;
+        failedElapsedMs = elapsedMs;
+        return true;
+    }
+
+    public boolean isPublished() {
+        return status == RecordingStatus.PUBLISHED;
+    }
+
     private void clearProcessing() {
         status = RecordingStatus.RECORDING;
         processToken = null;
@@ -296,7 +333,7 @@ public class Recording extends BaseTimeEntity {
 
     /** 후처리를 시작했거나 끝냈는지. 그 뒤에 온 초과 파일은 결과를 바꾸지 않는다. */
     public boolean isPostprocessed() {
-        return isSettled() || status == RecordingStatus.PROCESSING;
+        return isSettled() || status == RecordingStatus.PROCESSING || isPublished();
     }
 
     private void requireStop() {
@@ -395,5 +432,9 @@ public class Recording extends BaseTimeEntity {
 
     public Instant getResultInvalidatedAt() {
         return resultInvalidatedAt;
+    }
+
+    public Instant getPublishedAt() {
+        return publishedAt;
     }
 }

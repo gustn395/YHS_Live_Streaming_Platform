@@ -8,6 +8,7 @@ import com.yhs.livestreaming.broadcast.app.api.PublishAllowance;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
+import java.io.InputStream;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,6 +32,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -55,6 +57,11 @@ final class RecordingFixture {
     /** 서비스와 FakeMedia가 함께 쓴다. */
     MediaClock mediaClock;
     RecordingDiskMonitor disk;
+    RecordingCapacityMonitor capacity;
+    /** 다시보기의 집계 용량. 기준은 1,000바이트다. */
+    long storedBytes;
+    boolean capacityFails;
+    int capacityQueries;
     RecordingStore store;
     RecordingIngestService ingest;
     RecordingInspectionService inspection;
@@ -83,10 +90,11 @@ final class RecordingFixture {
         BroadcastQueryApi query = new Broadcasts();
         mediaClock = new MediaClock(clock::nanos);
         disk = new RecordingDiskMonitor(files, properties, clock::nanos);
+        capacity = new RecordingCapacityMonitor(this::sumStoredBytes, 1_000, files, clock::nanos);
         store = new RecordingStore(recordings, transactions(), clock);
-        ingest = new RecordingIngestService(query, files, disk, media, mediaClock, recordings, store);
-        inspection = new RecordingInspectionService(query, files, media, disk, recordings, store, ingest, mediaClock,
-                properties, clock, clock::nanos, this::inParallel);
+        ingest = new RecordingIngestService(query, files, disk, capacity, media, mediaClock, recordings, store);
+        inspection = new RecordingInspectionService(query, files, media, disk, capacity, recordings, store, ingest,
+                mediaClock, properties, clock, clock::nanos, this::inParallel);
     }
 
     /**
@@ -111,6 +119,23 @@ final class RecordingFixture {
             end = done.compareTo(end) > 0 ? done : end;
         }
         clock.moveTo(started.plus(end));
+    }
+
+    private long sumStoredBytes() {
+        capacityQueries++;
+        if (capacityFails) {
+            throw new DataAccessResourceFailureException("db");
+        }
+        return storedBytes;
+    }
+
+    /** 1분 뒤 집계 용량이 기준에 닿고, 기존 파일 목록까지 모인 상태로 만든다. */
+    void fillStorageAndList() {
+        pass(Duration.ofSeconds(60));
+        storedBytes = 1_000;
+        capacity.check();
+        pass(Duration.ofSeconds(60));
+        capacity.check();
     }
 
     /** MediaMTX 시계의 지금. */
@@ -346,6 +371,11 @@ final class RecordingFixture {
             }
             return !readable || unreadable.contains(relativePath) ? FileLookup.unreadable()
                     : content.getOrDefault(relativePath, FileLookup.missing());
+        }
+
+        @Override
+        public InputStream open(String relativePath) {
+            throw new UnsupportedOperationException("수집은 내용을 읽지 않는다");
         }
 
         @Override

@@ -86,6 +86,12 @@ recording:
   # 녹화 후처리도 자동으로 돌리지 않는다(RC-D045).
   postprocess:
     enabled: false
+  # 개발 PC의 환경변수에 실제 Storage가 있어도 테스트는 접속하지 않는다(RC-D053).
+  storage:
+    endpoint: ""
+    bucket: ""
+    access-key: ""
+    secret-key: ""
 donation:
   # 테스트에서는 결제 대사를 자동으로 돌리지 않는다(DN-D031 (1)). 서비스는 테스트가 직접 호출한다.
   reconciliation:

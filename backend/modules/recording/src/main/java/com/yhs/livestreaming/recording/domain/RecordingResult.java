@@ -8,10 +8,11 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 /**
- * 후처리 결과(RC-D043). 녹화당 하나다. 무효가 된 뒤에도 파일을 정리할 수 있게 남으므로, 쓰는 쪽은 녹화 상태가 {@code PROCESSED}이고
- * 작업 토큰이 녹화의 것과 같은지 함께 확인한다.
+ * 후처리 결과(RC-D043). 녹화당 하나다. 무효가 된 뒤에도 파일을 정리할 수 있게 남으므로, 쓰는 쪽은 녹화 상태가 {@code PROCESSED}나
+ * {@code PUBLISHED}이고 작업 토큰이 녹화의 것과 같은지 함께 확인한다.
  */
 @Entity
 @Table(name = "recording_results")
@@ -67,6 +68,31 @@ public class RecordingResult extends BaseTimeEntity {
     @Column(name = "duration_ms")
     private Long durationMs;
 
+    /** 후처리 검증 직후 결과 파일의 해시(RC-D052 (4)). 이전 버전의 Backend가 만든 결과에는 없다. */
+    @Column(name = "sha256", length = 64)
+    private String sha256;
+
+    @Column(name = "file_modified_at")
+    private Instant fileModifiedAt;
+
+    @Column(name = "object_key")
+    private String objectKey;
+
+    @Column(name = "object_etag", length = 64)
+    private String objectEtag;
+
+    @Column(name = "local_cleaned_at")
+    private Instant localCleanedAt;
+
+    /**
+     * 결과 파일.
+     *
+     * @param sha256     검증을 통과한 직후의 해시
+     * @param modifiedAt 그때의 수정 시각
+     */
+    public record ResultFile(String relativePath, long sizeBytes, long durationMs, String sha256, Instant modifiedAt) {
+    }
+
     /**
      * 입력에서 잰 값.
      *
@@ -102,12 +128,24 @@ public class RecordingResult extends BaseTimeEntity {
         return result;
     }
 
-    public RecordingResult withFile(String relativePath, long sizeBytes, long durationMs) {
+    public RecordingResult withFile(ResultFile file) {
         RecordingResult result = of(recordingId, processToken, getMeasures());
-        result.relativePath = relativePath;
-        result.sizeBytes = sizeBytes;
-        result.durationMs = durationMs;
+        result.relativePath = file.relativePath();
+        result.sizeBytes = file.sizeBytes();
+        result.durationMs = file.durationMs();
+        result.sha256 = file.sha256();
+        result.fileModifiedAt = file.modifiedAt() == null ? null : file.modifiedAt().truncatedTo(ChronoUnit.MICROS);
         return result;
+    }
+
+    /** 확인한 객체를 남긴다. */
+    public void storedAs(String objectKey, String objectEtag) {
+        this.objectKey = objectKey;
+        this.objectEtag = objectEtag;
+    }
+
+    public void markLocalCleaned(Instant now) {
+        localCleanedAt = now.truncatedTo(ChronoUnit.MICROS);
     }
 
     public Long getRecordingId() {
@@ -133,5 +171,25 @@ public class RecordingResult extends BaseTimeEntity {
 
     public Long getDurationMs() {
         return durationMs;
+    }
+
+    public String getSha256() {
+        return sha256;
+    }
+
+    public Instant getFileModifiedAt() {
+        return fileModifiedAt;
+    }
+
+    public String getObjectKey() {
+        return objectKey;
+    }
+
+    public String getObjectEtag() {
+        return objectEtag;
+    }
+
+    public Instant getLocalCleanedAt() {
+        return localCleanedAt;
     }
 }

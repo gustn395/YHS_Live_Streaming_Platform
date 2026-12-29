@@ -3,6 +3,7 @@ package com.yhs.livestreaming.recording;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yhs.livestreaming.recording.app.RecordingProperties;
+import com.yhs.livestreaming.recording.app.StorageProperties;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -22,7 +23,7 @@ class RecordingSecretConfigurationTest {
     private static final String CONTROL = "control-api-secret-0123456789abcdefghi";
 
     @Configuration(proxyBeanMethods = false)
-    @EnableConfigurationProperties(RecordingProperties.class)
+    @EnableConfigurationProperties({RecordingProperties.class, StorageProperties.class})
     static class Config {
     }
 
@@ -86,6 +87,25 @@ class RecordingSecretConfigurationTest {
                             .isEqualTo("/opt/ffmpeg");
                     assertThat(context.getEnvironment().getProperty("recording.postprocess.ffprobe-path"))
                             .isEqualTo("/opt/ffprobe");
+                });
+    }
+
+    /** 다시보기 Storage 설정은 환경변수에서 오고, 없거나 틀려도 기동한다(RC-T063). 키에는 기본값이 없다. */
+    @Test
+    void storageSettingsComeFromTheEnvironmentAndMayBeMissing() {
+        environment(RECORDING).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(StorageProperties.class).isEmpty()).isTrue();
+        });
+        environment(RECORDING).withPropertyValues("RECORDING_STORAGE_ENDPOINT=not a url", "RECORDING_STORAGE_BUCKET=replay",
+                "RECORDING_STORAGE_ACCESS_KEY=access", "RECORDING_STORAGE_SECRET_KEY=secret").run(context -> {
+                    assertThat(context).hasNotFailed();
+                    StorageProperties storage = context.getBean(StorageProperties.class);
+                    assertThat(storage.problems()).containsExactly("endpoint");
+                    assertThat(storage.bucket()).isEqualTo("replay");
+                    assertThat(storage.accessKey()).isEqualTo("access");
+                    assertThat(storage.secretKey()).isEqualTo("secret");
+                    assertThat(storage.admissionThresholdBytes()).isEqualTo(10_000_000_000L);
                 });
     }
 

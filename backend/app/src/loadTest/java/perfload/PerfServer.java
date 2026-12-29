@@ -27,7 +27,7 @@ import java.util.stream.Stream;
 final class PerfServer implements AutoCloseable {
 
     /** 서버 클래스패스(loadTest 실행 클래스패스). Gradle 태스크가 넣는다. */
-    static final String CLASSPATH_PROPERTY = "perfload.server-classpath";
+    static final String CLASSPATH_FILE_PROPERTY = "perfload.server-classpath-file";
     /**
      * 부모 프로세스에서 물려받는 환경변수: OS·JVM 실행에 필요한 것만(대소문자 무시). 그 밖은 표기(점·소문자·다른 키 이름)와 관계없이
      * 물려받지 않는다. Spring이 환경변수를 프로파일 설정보다 우선하므로, 개발 PC의 값이 측정 격리를 바꾸지 못하게 한다(RF-D018 (2)).
@@ -63,16 +63,16 @@ final class PerfServer implements AutoCloseable {
         PerfServerMain.scenarioOptions(scenario); // 띄우기 전에 이름을 확인한다
         this.log = log;
         Files.createDirectories(log.toAbsolutePath().getParent());
-        String classpath = System.getProperty(CLASSPATH_PROPERTY);
-        if (classpath == null) {
-            throw new IllegalStateException(CLASSPATH_PROPERTY + "가 없다. Gradle 태스크 perfBaseline으로 실행한다");
+        String classpathFile = System.getProperty(CLASSPATH_FILE_PROPERTY);
+        if (classpathFile == null) {
+            throw new IllegalStateException(CLASSPATH_FILE_PROPERTY + "가 없다. Gradle 태스크 perfBaseline으로 실행한다");
         }
         // 클래스패스가 Windows 명령줄 길이 제한을 넘을 수 있어 인자 파일로 준다
         Path arguments = Files.createTempFile("perfload", ".args");
         workDir = Files.createTempDirectory("perfload-server");
         Process started = null;
         try {
-            Files.writeString(arguments, "-cp \"" + classpath.replace("\\", "/") + "\"");
+            Files.writeString(arguments, "-cp \"" + Files.readString(Path.of(classpathFile)).replace("\\", "/") + "\"");
             List<String> command = new ArrayList<>(List.of(
                     Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                     "-Xms" + heap, "-Xmx" + heap, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",

@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
  * <p>잰 차이는 끊김 없이 이어서 잰 구간에만 쓴다. 측정이 끊기거나 앞뒤 범위가 겹치지 않으면(재시작·시계 변경) 처음부터 다시 잰다. 시계가
  * 뒤로 갔으면 같은 시각이 두 번 나오므로, 버린 측정의 시계가 찍었을 수 있는 시각은 판정하지 않는다. 확실하지 않으면 UNKNOWN이다. 한계: 두
  * 측정 사이에 바뀌었다가 되돌아온 시계와, 이 객체가 재기 전(Backend 기동 전)에 뒤로 간 시계는 알 수 없다. 그래서 AFTER만으로 녹화 불가를
- * 확정하지 않고 파일 목록({@link RecordingDiskMonitor.AdmissionBlock})도 함께 본다(RC-D035 (8)).
+ * 확정하지 않고 파일 목록({@link AdmissionBlock})도 함께 본다(RC-D035 (8)).
  */
 @Component
 public class MediaClock {

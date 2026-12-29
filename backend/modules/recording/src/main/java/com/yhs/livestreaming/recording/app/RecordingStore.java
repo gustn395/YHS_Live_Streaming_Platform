@@ -81,7 +81,8 @@ public class RecordingStore {
 
     /** 구간을 마감한다. 이미 마감됐으면 그대로 둔다. */
     public void close(long recordingId, String relativePath, CloseEvidence evidence, Duration reported, FileLookup file) {
-        locked(recordingId, recording -> segment(recording, relativePath).ifPresent(segment -> {
+        locked(recordingId, recording -> segment(recording, relativePath)
+                .filter(segment -> !isFrozen(recording, segment)).ifPresent(segment -> {
             boolean unchanged = segment.matches(file.sizeBytes(), file.modifiedAt());
             if (segment.close(evidence, reported, file.sizeBytes(), file.modifiedAt(), clock.instant())) {
                 recordings.save(segment);
@@ -112,7 +113,7 @@ public class RecordingStore {
      * 미확정 경계를 정한다(RC-D036 (2)). 시각은 쓰지 않는다. 중지 전에 등록된 구간은 확실한 포함 대상이고, 그 밖의 파일이 하나도 없을 때만
      * 확정한다. 있으면 언제 시작됐는지 증명할 수 없어 미확정으로 둔다. 폴더를 읽은 뒤 늦은 Hook이 먼저 등록한 파일도 잠근 뒤에 다시 본다.
      *
-     * @param listing 녹화가 실제로 멈춘 것을 확인하고 {@link RecordingDiskMonitor#LATE_FILE_WAIT}이 지난 뒤에 읽은 폴더
+     * @param listing 녹화가 실제로 멈춘 것을 확인하고 {@link ExistingFiles#LATE_FILE_WAIT}이 지난 뒤에 읽은 폴더
      */
     public void resolveBoundary(long recordingId, FolderListing listing) {
         if (!listing.readable()) {
@@ -235,8 +236,17 @@ public class RecordingStore {
                 recording.isStopRequested() ? bytes - recording.getStopRequestedBytes() : 0);
     }
 
+    /**
+     * 공개한 녹화의 원본인지. 크기와 수정 시각을 더 바꾸지 않는다. 바꾸면 로컬 정리가 검증 뒤에 바뀐 파일을 "기록과 같다"고 보고 지운다
+     * (RC-D054 (2)).
+     */
+    private static boolean isFrozen(Recording recording, RecordingSegment segment) {
+        return recording.isPublished() && !segment.isRegisteredAfterPublish();
+    }
+
     private void reopen(Recording recording, RecordingSegment segment, long size, Instant modifiedAt, Instant closedAt) {
-        if (segment.isClosed() && segment.getClosedAt().equals(closedAt) && segment.reopenIfChanged(size, modifiedAt)) {
+        if (!isFrozen(recording, segment) && segment.isClosed() && segment.getClosedAt().equals(closedAt)
+                && segment.reopenIfChanged(size, modifiedAt)) {
             recordings.save(segment);
             reopenIngest(recording, segment);
             log.warn("마감 뒤 바뀐 녹화 파일을 다시 확인한다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
@@ -255,7 +265,8 @@ public class RecordingStore {
             String path = known.putIfAbsent(file.startOrder(), file.relativePath());
             if (path == null) {
                 RecordingSegment added = recordings.save(
-                        RecordingSegment.open(recording.getId(), file, recording.isStopRequested()));
+                        RecordingSegment.open(recording.getId(), file, recording.isStopRequested(),
+                                recording.isPublished()));
                 if (reopenIngest(recording, added)) {
                     log.warn("수집을 끝낸 뒤 새 녹화 파일을 찾았다: broadcastId={}", recording.getBroadcastId());
                 }
@@ -270,6 +281,11 @@ public class RecordingStore {
     private boolean reopenIngest(Recording recording, RecordingSegment segment) {
         if (recording.isPostprocessed() && recording.inclusionOf(segment) == Inclusion.EXCESS) {
             log.warn("후처리를 시작한 뒤 초과 녹화 파일을 찾았다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
+                    segment.getId());
+            return false;
+        }
+        if (recording.isPublished()) {
+            log.warn("공개한 뒤 늦은 녹화 파일을 찾아 남겨 둔다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
                     segment.getId());
             return false;
         }

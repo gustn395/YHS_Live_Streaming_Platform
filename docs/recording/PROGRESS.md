@@ -16,13 +16,13 @@ Issue 구성은 [RC-D001](decisions.md#1-확정-결정)(문서 1·BE 10·FE 5, �
 | RC-W02 | RC-BE-01 | R-01 | recording(streaming 연계) | 녹화 기술 POC: H264 협상과 녹화, 재연결 파일 병합, 타임라인, R2·SeaweedFS 호환, FFmpeg 실행 위치 | RC-W00 | 실제 협상 코덱과 파일의 영상·음성 트랙, 기존 PC·모바일 송출·시청 회귀, 타임라인 오차(누적 포함)와 정밀도, Range 탐색과 URL 만료 뒤 복구, 진행 중 녹화의 안전한 마감 가능 여부, 녹화 한도의 근거(비트레이트·파일 크기·처리 시간·디스크 사용량)를 재고 기록. 결정: [RC-D021](decisions.md#1-확정-결정)~[RC-D025](decisions.md#1-확정-결정). 결과: [POC 기록](../testing/poc-recording.md) | #270 | 완료(PR #277) |
 | RC-W03 | RC-BE-02 | — | **broadcast** | 공개 조회 계약 확장: 제목·시작·종료 시각의 단건·일괄 조회, 대사 대상 방송 조회 | RC-W00 | 일괄 조회에 N+1 없음. 대사 조회 범위를 호출자가 정하고 고정된 최근 기간으로 제한하지 않음. 삭제된 방송은 공개 대상에서 제외. 기존 계약 회귀와 모듈 경계 검사 통과. 결정: [BC-D080](../broadcast/decisions.md#1-확정-결정)~[BC-D083](../broadcast/decisions.md#1-확정-결정) | #276 | 완료(PR #278) |
 | RC-W04 | RC-BE-03 | R-02~R-06 | recording(MediaMTX 설정은 streaming과 확인) | 녹화 스키마·상태, MediaMTX 녹화 설정과 볼륨, 전용 Hook, 구간 등록, 방송 매핑, 녹화 불가 이유, 방송당 한도, 로컬 디스크 보호 | RC-W02 | 중복 이벤트·Hook에도 녹화 하나(DB 차원의 중복 생성 방지 포함), 재연결 구간 연결. Hook 실패·한도 초과·디스크 부족에도 라이브 유지. Hook 호출 주체·외부 노출·허용 디렉터리와 실제 경로·방송과 파일 매핑·FFmpeg에 넘길 파일 이름과 경로의 보안 검증([RC-D015](decisions.md#1-확정-결정)). 한도 누적과 재시작 유지([RC-D024](decisions.md#1-확정-결정)). 진행 중 녹화 중지의 의도·결과 구분, 멱등 복구, 재시작 뒤 재적용, 초과 파일 정리, Streaming 설정에 영향 없음([RC-D025](decisions.md#1-확정-결정)). 매핑에 새 broadcast 계약이 필요해지면 선행에 RC-W03을 더한다. 분할 경계 실측([RC-D029](decisions.md#1-확정-결정)). 결정: [RC-D026](decisions.md#1-확정-결정)~[RC-D039](decisions.md#1-확정-결정) | #280 | 완료(PR #284) |
-| RC-W05 | RC-BE-04 | R-07, R-09 | recording | 파일 마감 확인, MP4 병합(재인코딩 없음, [RC-D021](decisions.md#1-확정-결정)), 재생 검증, 유실·손상 판정, 타임라인 저장 | RC-W04 | 쓰는 중인 파일을 처리하지 않음. 무송출과 손상을 구분하고 불완전 영상은 공개 대상에서 제외. 타임라인이 정한 오차 안. FFmpeg 실패·시간 초과 뒤 재처리 가능. 영상 패킷까지 확인하는 필수 트랙 검증(근거: [POC 4장](../testing/poc-recording.md#4-코덱과-녹화-트랙)). FFmpeg 동시 실행 제한, 시간 초과·취소·Backend 종료 때 프로세스 정리, 불완전한 결과 처리([RC-D022](decisions.md#1-확정-결정)). FFmpeg를 실행할 때 인자를 안전하게 전달(파일 이름·경로 검증은 RC-W04, [RC-D015](decisions.md#1-확정-결정) (4)). 수집에서 넘겨받는 기준은 [module.md 2.4절](module.md#24-후처리rc-be-04가-지킬-기준). 후처리 직전 파일 마감 재확인([RC-D033](decisions.md#1-확정-결정)), 경계 미확정 파일은 병합하지 않음([RC-D034](decisions.md#1-확정-결정)), 병합 전 디스크 여유 확인과 동시 실행 수의 관계([RC-D030](decisions.md#1-확정-결정)), 한도를 크게 넘긴 영상의 처리([RC-D031](decisions.md#1-확정-결정)), 실제 파일 길이로 누적 시간을 다시 계산하고 넘친 영상을 처리([RC-D036](decisions.md#1-확정-결정) (7)). 결정: [RC-D040](decisions.md#1-확정-결정)~[RC-D050](decisions.md#1-확정-결정) | #285 | 진행 중 |
-| RC-W06 | RC-BE-05 | R-08 | recording | S3 호환 Storage 클라이언트, 분할 업로드, 업로드 확인, 공개 전환, 로컬 파일 정리, 전체 용량 보호 | RC-W05 | 업로드 성공 직후 DB 반영 실패에도 재실행 결과가 같음. 서버 장애·작업 취소 뒤 복구, 끝나지 않은 분할 업로드 정리. 이어 올리기는 실측으로 결정. Storage 호출 중 DB 트랜잭션 없음. SeaweedFS 자동 테스트, R2 수동 결과 기록(POC에서 넘긴 [R2 재확인 항목](../testing/poc-recording.md#12-제약과-미검증) 포함). 업로드한 원본을 지우기 직전 파일 마감 재확인([RC-D033](decisions.md#1-확정-결정)). 4GB를 크게 넘는 파일의 업로드와 전체 용량 영향([RC-D044](decisions.md#1-확정-결정)). 결정: [RC-U08](decisions.md#2-미결) | — | 대기 |
-| RC-W07 | RC-BE-06 | R-13 | recording | 주기 대사, 재시도, 작업 선점, 고착 작업 회수, 녹화 행이 없는 방송 복구 | RC-W03, RC-W06 | 이벤트 유실과 단계별 강제 종료 뒤 복구. 대사 주기보다 긴 중단 뒤 재시작해도 누락 없음. 이벤트와 대사가 동시에 실행돼도 한 번만 처리. 방송 조회의 회차 안에서 상한을 고정하고, 겹쳐 읽는 범위를 넘어 늦게 커밋된 방송도 보완 대사 등으로 복구([BC-D082](../broadcast/decisions.md#1-확정-결정)). Backend 비정상 종료 뒤 남은 FFmpeg 프로세스와 결과 파일 회수([RC-D022](decisions.md#1-확정-결정)). 녹화 중지의 재적용과 중지 설정 제거 실패 복구([RC-D025](decisions.md#1-확정-결정)). 복구할 수 없으면 이유 기록. 경계 미확정의 재판정과 장기 미해결 복구([RC-D034](decisions.md#1-확정-결정)), 방송을 찾을 수 없는 파일의 정리([RC-D033](decisions.md#1-확정-결정)), 처리 실패의 자동 재시도와 보류한 녹화의 재판정([RC-D042](decisions.md#1-확정-결정), [RC-D045](decisions.md#1-확정-결정)), 후처리를 시작한 뒤 발견된 초과 파일을 재시작 뒤에도 찾아 정리([RC-D050](decisions.md#1-확정-결정), RC-T061). 결정: [RC-U09](decisions.md#2-미결) | — | 대기 |
+| RC-W05 | RC-BE-04 | R-07, R-09 | recording | 파일 마감 확인, MP4 병합(재인코딩 없음, [RC-D021](decisions.md#1-확정-결정)), 재생 검증, 유실·손상 판정, 타임라인 저장 | RC-W04 | 쓰는 중인 파일을 처리하지 않음. 무송출과 손상을 구분하고 불완전 영상은 공개 대상에서 제외. 타임라인이 정한 오차 안. FFmpeg 실패·시간 초과 뒤 재처리 가능. 영상 패킷까지 확인하는 필수 트랙 검증(근거: [POC 4장](../testing/poc-recording.md#4-코덱과-녹화-트랙)). FFmpeg 동시 실행 제한, 시간 초과·취소·Backend 종료 때 프로세스 정리, 불완전한 결과 처리([RC-D022](decisions.md#1-확정-결정)). FFmpeg를 실행할 때 인자를 안전하게 전달(파일 이름·경로 검증은 RC-W04, [RC-D015](decisions.md#1-확정-결정) (4)). 수집에서 넘겨받는 기준은 [module.md 2.4절](module.md#24-후처리rc-be-04가-지킬-기준). 후처리 직전 파일 마감 재확인([RC-D033](decisions.md#1-확정-결정)), 경계 미확정 파일은 병합하지 않음([RC-D034](decisions.md#1-확정-결정)), 병합 전 디스크 여유 확인과 동시 실행 수의 관계([RC-D030](decisions.md#1-확정-결정)), 한도를 크게 넘긴 영상의 처리([RC-D031](decisions.md#1-확정-결정)), 실제 파일 길이로 누적 시간을 다시 계산하고 넘친 영상을 처리([RC-D036](decisions.md#1-확정-결정) (7)). 결정: [RC-D040](decisions.md#1-확정-결정)~[RC-D050](decisions.md#1-확정-결정) | #285 | 완료(PR #286) |
+| RC-W06 | RC-BE-05 | R-08 | recording | S3 호환 Storage 클라이언트, 분할 업로드, 업로드 확인, 공개 전환, 로컬 파일 정리, 전체 용량 보호 | RC-W05 | 업로드 성공 직후 DB 반영 실패에도 재실행 결과가 같음. 서버 장애·작업 취소 뒤 복구, 끝나지 않은 분할 업로드 정리. 이어 올리기는 실측으로 결정. Storage 호출 중 DB 트랜잭션 없음. SeaweedFS 자동 테스트, R2 수동 결과 기록(POC에서 넘긴 [R2 재확인 항목](../testing/poc-recording.md#12-제약과-미검증) 포함). 업로드한 원본을 지우기 직전 파일 마감 재확인([RC-D033](decisions.md#1-확정-결정)). 4GB를 크게 넘는 파일의 업로드와 전체 용량 영향([RC-D044](decisions.md#1-확정-결정)). 결정: [RC-D051](decisions.md#1-확정-결정)~[RC-D057](decisions.md#1-확정-결정) | #287 | 진행 중 |
+| RC-W07 | RC-BE-06 | R-13 | recording | 주기 대사, 재시도, 작업 선점, 고착 작업 회수, 녹화 행이 없는 방송 복구 | RC-W03, RC-W06 | 이벤트 유실과 단계별 강제 종료 뒤 복구. 대사 주기보다 긴 중단 뒤 재시작해도 누락 없음. 이벤트와 대사가 동시에 실행돼도 한 번만 처리. 방송 조회의 회차 안에서 상한을 고정하고, 겹쳐 읽는 범위를 넘어 늦게 커밋된 방송도 보완 대사 등으로 복구([BC-D082](../broadcast/decisions.md#1-확정-결정)). Backend 비정상 종료 뒤 남은 FFmpeg 프로세스와 결과 파일 회수([RC-D022](decisions.md#1-확정-결정)). 녹화 중지의 재적용과 중지 설정 제거 실패 복구([RC-D025](decisions.md#1-확정-결정)). 복구할 수 없으면 이유 기록. 경계 미확정의 재판정과 장기 미해결 복구([RC-D034](decisions.md#1-확정-결정)), 방송을 찾을 수 없는 파일의 정리([RC-D033](decisions.md#1-확정-결정)), 처리 실패의 자동 재시도와 보류한 녹화의 재판정([RC-D042](decisions.md#1-확정-결정), [RC-D045](decisions.md#1-확정-결정)), 후처리를 시작한 뒤 발견된 초과 파일을 재시작 뒤에도 찾아 정리([RC-D050](decisions.md#1-확정-결정), RC-T061). 업로드 단계에서 실패한 녹화의 재처리([RC-D053](decisions.md#1-확정-결정)), 공개 뒤 늦은 파일의 재판정과 정리([RC-D054](decisions.md#1-확정-결정)), DB와 객체 목록을 비교한 고아 객체 정리([RC-D056](decisions.md#1-확정-결정)). 결정: [RC-U09](decisions.md#2-미결) | — | 대기 |
 | RC-W08 | RC-BE-07 | R-10, R-14 | recording | 공개 목록·방송별 조회·상세, 서명 URL 발급, 타임라인 제공, 소유자용 상태·이유 조회, OpenAPI 스냅샷 갱신 | RC-W03, RC-W06 | 공개 조회에는 공개 상태만, 소유자 조회는 비로그인·타인 거부. 삭제·만료된 방송은 이벤트와 관계없이 차단. URL이 녹화 만료를 넘지 않음. 실제 파일이 없으면 정해진 오류로 응답. 내부 경로와 상세 오류 비노출. 명세와 응답 일치. 결정: [RC-U10](decisions.md#2-미결) | — | 대기 |
 | RC-W09 | RC-BE-08 | R-12 | recording | 소유자 삭제, 방송 삭제 연계, 30일 만료, 객체 삭제 재시도, 늦게 생긴 객체 정리 | RC-W07, RC-W08 | 후처리·업로드·재처리와 겹쳐도 재공개·재생성 없음. 삭제 이벤트 유실과 Storage 장애 뒤에도 최종 정리. 만료 시각부터 즉시 차단. 단독 삭제 때 방송·채팅·댓글 유지. 삭제한 방송의 녹화가 다시 생기지 않음([RC-D027](decisions.md#1-확정-결정)), 삭제 직전 파일 마감 재확인과 삭제된 방송의 남은 파일 정리([RC-D033](decisions.md#1-확정-결정)). 결정: [RC-U11](decisions.md#2-미결) | — | 대기 |
 | RC-W10 | RC-BE-09 | — | **chat** | 특정 시각부터 채팅을 조회하는 기능, 페이지 커서, 인덱스 검토, OpenAPI 스냅샷 갱신 | RC-W00 | 같은 시각의 메시지가 페이지 사이에서 누락·중복되지 않음. 기존 정렬·조회 계약 회귀 통과. 삭제·만료 메시지 제외. 실행 계획으로 인덱스 확인. Recording 의존 없음. 결정: [CH-D080](../chat/decisions.md#1-확정-결정)~[CH-D083](../chat/decisions.md#1-확정-결정) | #279 | 완료(PR #281) |
-| RC-W11 | RC-BE-10 | R-14 | recording(broadcast·chat 연계) | 정상·재연결·이벤트 유실·재시작·삭제·만료의 BE 통합 검증 | RC-W07, RC-W08, RC-W09, RC-W10 | 단계별 장애와 경합 뒤 녹화·업로드·공개가 한 번만 반영. 삭제·만료·권한 차단 확인. 처리 시간과 디스크 사용량 기록(60분을 넘는 녹화와 동시 녹화 포함, [POC 12장](../testing/poc-recording.md#12-제약과-미검증)). 실제 50개 동시 송출의 중지 지연과, MediaMTX 재시작 뒤 여러 방송에 중지를 다시 거는 지연을 잰다(RC-T054). 모듈 경계 검사 통과 | — | 대기 |
+| RC-W11 | RC-BE-10 | R-14 | recording(broadcast·chat 연계) | 정상·재연결·이벤트 유실·재시작·삭제·만료의 BE 통합 검증 | RC-W07, RC-W08, RC-W09, RC-W10 | 단계별 장애와 경합 뒤 녹화·업로드·공개가 한 번만 반영. 삭제·만료·권한 차단 확인. 처리 시간과 디스크 사용량 기록(60분을 넘는 녹화와 동시 녹화 포함, [POC 12장](../testing/poc-recording.md#12-제약과-미검증)). 실제 50개 동시 송출의 중지 지연과, MediaMTX 재시작 뒤 여러 방송에 중지를 다시 거는 지연을 잰다(RC-T054). 실제 배포 회선에서 외부 시청과 업로드가 대역폭을 나눠 쓸 때의 영향과 재업로드 시간을 다시 확인한다(RC-T068). 모듈 경계 검사 통과 | — | 대기 |
 
 기존 작업(broadcast 계획에서 넘어온 행, [broadcast PROGRESS](../broadcast/PROGRESS.md)):
 
@@ -45,7 +45,6 @@ React 작업은 착수 때 frontend [PROGRESS](../frontend/PROGRESS.md)에 `FE-W
 
 ## 2. 차단 요소
 
-- RC-W06(RC-BE-05)은 RC-W05(RC-BE-04)가 main에 병합돼야 시작한다.
 - RC-W06의 R2 확인에는 사용자가 만든 R2 계정과 버킷이 필요하다. 인증정보는 환경변수로만 받는다([RC-D020](decisions.md#1-확정-결정)).
 
 ## 3. 배포 전 확인
@@ -149,3 +148,63 @@ DB는 열과 테이블을 더하기만 한다. 되돌릴 때 DB·원본 파일·
 4. 다시 올리면 그동안 모인 녹화를 이어서 처리한다. 되돌린 동안은 송출 관찰이 없어 그 시간은 모름이다.
 
 더 이전(녹화가 없던 버전)으로 되돌릴 때는 이 절의 1을 한 뒤 3.2를 따른다.
+
+### 3.7 업로드와 공개(`V20261229_2`)를 넣고 되돌릴 때
+
+실제로 확인한 범위는 [regression-log](regression-log.md)의 RC-BE-05 기록이다.
+
+**넣기**: 버킷을 만들고 Backend에 `RECORDING_STORAGE_ENDPOINT`·`_BUCKET`·`_ACCESS_KEY`·`_SECRET_KEY`를 넣은 뒤 Backend만 바꾼다. 네 값이 모두 비면 업로드만 하지 않는다. 틀리면 "Storage 설정을 확인해야 한다"는 오류를 남기고 30분마다 한 번 확인한다. 환경변수를 고쳤으면 재기동한다.
+
+- **환경마다 다른 버킷을 쓴다.** 기동할 때와 하루 한 번, 그 버킷에서 끝나지 않은 다시보기 업로드를 모두 취소한다. 두 Backend가 한 버킷을 쓰면 서로의 업로드를 끊는다.
+- 이 버전 전에 후처리를 마친 `PROCESSED`는 해시가 없어 올리지 않는다. `FAILED`(단계 `UPLOAD`)로 남기고 파일을 지우지 않는다. RC-BE-06의 재처리 대상이다.
+
+**업로드만 멈추기**: 네 값을 비우고 재기동한다. 되돌리기보다 먼저 쓴다. 이미 공개한 다시보기와 용량 판정은 그대로다.
+
+**되돌리기(RC-BE-04 버전, `89cf96c3`)**
+
+이전 Backend는 중지 이유 `STORAGE_LIMIT`을 읽지 못한다. 수집이 끝나지 않은 녹화에 하나라도 있으면 **주기 검사와 송출 관찰이 매번 실패해 모든 녹화의 한도와 디스크 보호가 멈춘다.** 라이브는 정상이고 새 녹화의 행도 생기므로 겉으로 드러나지 않는다. 그래서 순서를 지키고 아래 확인을 통과한 뒤에만 켠다([RC-D057](decisions.md#1-확정-결정)).
+
+1. 새 Backend를 정상 종료하고 **완전히 끝난 것을 확인한다.** 살아 있으면 SQL을 실행한 뒤에 `STORAGE_LIMIT`을 다시 넣을 수 있다. 프로세스가 없고, 자동 재시작이 꺼져 있고, 아래 결과가 `0`이어야 한다. DB 도구를 열어 두었으면 닫고 센다. 올리던 업로드는 취소되고 녹화는 `PROCESSED`로 남는다.
+
+   ```bash
+   # 접속 정보는 PGHOST·PGPORT·PGDATABASE·PGUSER·PGPASSWORD로 준다. 2번과 3번도 같은 셸에서 한다
+   ask() { psql -X -v ON_ERROR_STOP=1 -qAt -c "$1"; }
+   ask "SELECT count(*) FROM pg_stat_activity
+     WHERE datname = current_database() AND usename IS NOT NULL AND pid <> pg_backend_pid()"
+   ```
+
+2. 이유를 바꾼다. 원래 이유는 사라지므로 출력된 `id`를 적어 둔다. 종료 코드가 0이 아니면 바뀐 것이 없다. 원인을 고쳐 다시 한다.
+
+   ```bash
+   ask "UPDATE recordings SET stop_reason = 'DISK_LOW'
+     WHERE stop_reason = 'STORAGE_LIMIT' AND (ingest_finished_at IS NULL OR stop_config_removed_at IS NULL)
+     RETURNING id"; echo "종료 코드 $?"
+   ```
+
+3. 남은 행을 센다. 접속 실패나 SQL 오류는 0건이 아니다. **"0건 확인"이 나올 때만 이전 Backend를 켠다.**
+
+   ```bash
+   if ! left=$(ask "SELECT count(*) FROM recordings
+     WHERE stop_reason = 'STORAGE_LIMIT' AND (ingest_finished_at IS NULL OR stop_config_removed_at IS NULL)")
+   then echo "조회 실패: 켜지 않는다"
+   elif [ "$left" = 0 ]; then echo "0건 확인: 이전 Backend를 켠다"
+   else echo "남은 행 $left: 켜지 않는다"; fi
+   ```
+
+4. 이전 Backend를 기동한다. Flyway WARN 1줄이 남는 것이 정상이다. 전체 용량 제한과 업로드는 없다.
+5. 녹화 검사가 실제로 도는지 본다. 녹화 행이 생긴 것은 증거가 아니다.
+   - 기동 뒤 1분 동안 로그에 "녹화 검사 실행 실패"와 "송출 관찰 실행 실패"가 없다.
+   - 송출 중인 녹화의 마지막 관찰 시각이 약 10초마다 늘어난다. 20초 간격으로 두 번 본다. 송출이 없으면 테스트 방송을 하나 송출한다.
+
+     ```bash
+     ask "SELECT r.broadcast_id, max(o.ended_at) FROM recordings r LEFT JOIN recording_observations o ON o.recording_id = r.id
+       WHERE r.ingest_finished_at IS NULL GROUP BY 1"
+     ```
+
+   - 그 방송이 끝나면 "녹화 수집 완료: broadcastId=…" 로그가 남고 `ingest_finished_at`이 채워진다. 앞의 둘은 고장을 빨리 찾는 확인이고, 주기 검사가 끝까지 돈 증거는 이것이다.
+
+   하나라도 어긋나면 2번과 3번을 다시 한다. 이전 Backend가 켜진 채로 해도 되고, 재기동 없이 다음 검사부터 돌아온다. 그래도 어긋나면 새 Backend로 되돌린다.
+6. 이전 Backend는 `PUBLISHED`도 읽지 못한다. 주기 검사 대상이 아니라 다른 녹화에는 영향이 없고, 그 녹화에 늦게 온 Hook만 500을 받는다. `PROCESSED`는 읽을 수 있어, 늦은 파일이 나타나면 결과가 무효가 된다.
+7. 다시 올리면 기다리던 `PROCESSED`를 이어서 올린다. **되돌린 기간에 이전 Backend가 후처리한 결과는 해시가 없어** 위의 "넣기"와 같이 `FAILED`(단계 `UPLOAD`)가 된다.
+
+공개하면서 지운 로컬 원본과 병합 결과는 되돌려도 돌아오지 않는다. 공개한 영상은 Storage에만 있으므로 되돌릴 때 버킷을 지우지 않는다.

@@ -7,5 +7,7 @@ public enum StopReason {
     DISK_LOW,
     /** 용량 조회 실패(RC-D030 (4)). */
     DISK_UNKNOWN,
-    UNSUPPORTED_CODEC
+    UNSUPPORTED_CODEC,
+    /** 다시보기의 집계 용량이 기준 이상이다(RC-D055). 신규 녹화에만 쓴다. */
+    STORAGE_LIMIT
 }

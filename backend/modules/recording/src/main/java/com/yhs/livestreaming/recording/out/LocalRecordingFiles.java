@@ -8,6 +8,7 @@ import com.yhs.livestreaming.recording.app.RecordingFiles;
 import com.yhs.livestreaming.recording.app.RecordingProperties;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -168,6 +169,16 @@ public class LocalRecordingFiles implements RecordingFiles {
             case FOUND -> now.sizeBytes() == expectedSize && now.modifiedAt().equals(expectedModifiedAt)
                     ? delete(relativePath) : DeleteResult.CHANGED;
         };
+    }
+
+    @Override
+    public InputStream open(String relativePath) throws IOException {
+        FileLookup now = find(relativePath);
+        if (!now.isFound()) {
+            throw new NoSuchFileException("recording file is " + now.status());
+        }
+        return Files.newInputStream(realRoot().orElseThrow(() -> new NoSuchFileException("root"))
+                .resolve(relativePath), LinkOption.NOFOLLOW_LINKS);
     }
 
     private DeleteResult delete(String relativePath) {

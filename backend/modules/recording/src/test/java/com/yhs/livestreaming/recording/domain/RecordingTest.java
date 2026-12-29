@@ -17,7 +17,7 @@ class RecordingTest {
 
     private static RecordingSegment segment(long order, boolean registeredAfterStop) {
         return RecordingSegment.open(1, new RecordingFile(PATH, "live/" + PATH + "/" + order, order, T0),
-                registeredAfterStop);
+                registeredAfterStop, false);
     }
 
     @Test

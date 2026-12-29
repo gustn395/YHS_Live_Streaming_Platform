@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /** 녹화 Hook 처리(RC-D026·RC-D027·RC-D030). RC-T002~RC-T006의 수집 규칙 몫이다. */
 class RecordingIngestServiceTest {
@@ -458,5 +459,29 @@ class RecordingIngestServiceTest {
 
         assertThat(f.created(f.writeFile(PATH, BOOT, 10))).isEqualTo(HookResult.HANDLED);
         assertThat(f.segments()).hasSize(1);
+    }
+
+    /** 공개한 뒤에는 원본이 지워진다. 늦게 온 완료 Hook에 다시 보내라고 답하면 끝없이 되풀이된다(RC-D054). */
+    @Test
+    void aLateCompletionHookOfACleanedOriginalIsNotRetriedForever() {
+        String file = f.writeFile(BOOT, 10);
+        f.created(file);
+        ReflectionTestUtils.setField(f.recording(), "status", RecordingStatus.PUBLISHED);
+        f.files.content.remove(file);
+
+        assertThat(f.completed(file, "10")).isEqualTo(HookResult.HANDLED);
+        assertThat(f.recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
+    }
+
+    /** 공개한 뒤에 나타난 파일은 지우지 않으므로, 확인하지 못하면 다시 받아야 한다. */
+    @Test
+    void aLateFileAfterPublicationStillNeedsItsCompletion() {
+        f.created(f.writeFile(BOOT, 10));
+        ReflectionTestUtils.setField(f.recording(), "status", RecordingStatus.PUBLISHED);
+        String late = f.writeFile(BOOT.plusSeconds(60), 10);
+        f.created(late);
+        f.files.content.remove(late);
+
+        assertThat(f.completed(late, "10")).isEqualTo(HookResult.RETRY);
     }
 }

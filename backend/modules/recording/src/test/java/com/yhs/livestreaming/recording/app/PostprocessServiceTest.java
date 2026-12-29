@@ -102,7 +102,7 @@ class PostprocessServiceTest {
                 public Merged verify() throws PostprocessException {
                     events.add("verify");
                     fail(failVerify);
-                    return new Merged(offsets, 20_000, 190);
+                    return new Merged(offsets, 20_000, 190, "a".repeat(64), MODIFIED);
                 }
 
                 @Override
@@ -159,7 +159,7 @@ class PostprocessServiceTest {
     private static RecordingSegment segment(long id, int second) {
         RecordingFile file = RecordingFile.fromName(HEX, "2026-12-29_00-00-%02d-000000_Z.mp4".formatted(second))
                 .orElseThrow();
-        RecordingSegment segment = RecordingSegment.open(1, file, false);
+        RecordingSegment segment = RecordingSegment.open(1, file, false, false);
         ReflectionTestUtils.setField(segment, "id", id);
         segment.close(CloseEvidence.HOOK, Duration.ofSeconds(10), 100, MODIFIED, MODIFIED);
         return segment;
