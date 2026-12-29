@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -29,20 +30,26 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 /** 업로드·공개·정리의 순서와 실패 처리(RC-T018~RC-T021·RC-T062~RC-T064·RC-T066). 파일은 실제 폴더를 쓴다. */
+@ExtendWith(OutputCaptureExtension.class)
 class UploadServiceTest {
 
     private static final String HEX = "0123456789abcdef0123456789abcdef";
@@ -63,6 +70,8 @@ class UploadServiceTest {
         private final Map<String, StoredObject> objects = new HashMap<>();
         private final List<String> calls = new ArrayList<>();
         private final Map<String, Reason> failures = new HashMap<>();
+        /** 확인할 때마다 일시 장애가 나는 객체. */
+        private final Set<String> unreachable = new HashSet<>();
         private boolean configured = true;
         private Runnable duringUpload = () -> { };
         /** 완성한 뒤 응답을 잃는지. */
@@ -91,6 +100,9 @@ class UploadServiceTest {
         @Override
         public Optional<StoredObject> find(String key) throws UploadException {
             called("find");
+            if (unreachable.contains(key)) {
+                throw new UploadException(Reason.TEMPORARY, "test");
+            }
             return Optional.ofNullable(objects.get(key));
         }
 
@@ -631,6 +643,109 @@ class UploadServiceTest {
         pass(Duration.ofMinutes(10));
         service.tick();
         assertThat(storage.calls.size()).isGreaterThan(asked);
+    }
+
+    /** 정리 하나가 Storage나 DB 때문에 실패해도 다른 녹화의 정리와 업로드는 같은 회차에 이어진다. */
+    @Test
+    void aCleaningThatFailsBlocksNeitherOtherCleaningsNorUploads() throws Exception {
+        UploadJob unreachable = published(job(1));
+        UploadJob unrecorded = published(job(2));
+        UploadJob fine = published(job(3));
+        uploadable.clear();
+        uncleaned.addAll(List.of(unreachable, unrecorded, fine));
+        UploadJob waiting = job(4);
+        storage.unreachable.add(unreachable.objectKey());
+        doThrow(new IllegalStateException("db")).when(store).markCleaned(unrecorded);
+
+        service.tick();
+
+        verify(store).markCleaned(fine);
+        verify(store).publish(eq(waiting), anyString());
+        assertThat(exists(unreachable.relativePath())).as("확인하지 못한 객체의 파일은 남긴다").isTrue();
+
+        storage.unreachable.clear();
+        uncleaned.removeAll(List.of(unrecorded, fine));
+        pass(Duration.ofMinutes(10));
+        service.tick();
+        verify(store).markCleaned(unreachable);
+        assertThat(exists(unreachable.relativePath())).isFalse();
+    }
+
+    /** 일시 장애로 미룬 뒤에 객체가 없다고 확인되면 그때 알린다. 되풀이하지는 않는다. */
+    @Test
+    void reportsAMissingObjectOnceEvenAfterATemporaryFailure(CapturedOutput output) throws Exception {
+        UploadJob job = published(job(1));
+        uploadable.clear();
+        uncleaned.add(job);
+        storage.unreachable.add(job.objectKey());
+        service.tick();
+        storage.unreachable.clear();
+        storage.objects.clear();
+
+        for (int i = 0; i < 2; i++) {
+            pass(Duration.ofMinutes(10));
+            service.tick();
+        }
+
+        assertThat(output.getAll().split("공개한 객체가 없거나 다르다", -1)).hasSize(2);
+    }
+
+    @Test
+    void aCleaningThatFailsRightAfterThePublicationDoesNotDelayTheNextUpload() throws Exception {
+        UploadJob first = job(1);
+        UploadJob second = job(2);
+        when(store.publish(eq(first), anyString())).thenAnswer(call -> {
+            uploadable.remove(first);
+            storage.unreachable.add(first.objectKey());
+            return Publication.PUBLISHED;
+        });
+
+        service.tick();
+        verify(store).publish(eq(second), anyString());
+        assertThat(exists(first.relativePath())).isTrue();
+
+        UploadJob third = job(3);
+        service.tick();
+        verify(store).publish(eq(third), anyString());
+    }
+
+    @Test
+    void aMisconfigurationFoundRightAfterThePublicationStillStopsEverything() throws Exception {
+        UploadJob first = job(1);
+        UploadJob second = job(2);
+        when(store.publish(eq(first), anyString())).thenAnswer(call -> {
+            uploadable.remove(first);
+            storage.failures.put("find", Reason.MISCONFIGURED);
+            return Publication.PUBLISHED;
+        });
+
+        service.tick();
+        storage.calls.clear();
+        pass(Duration.ofMinutes(29));
+        service.tick();
+
+        verify(store, never()).publish(eq(second), anyString());
+        assertThat(storage.calls).isEmpty();
+        assertThat(exists(first.relativePath())).isTrue();
+    }
+
+    @Test
+    void stoppingWhileCleaningStartsNeitherAnotherCleaningNorAnUpload() throws Exception {
+        UploadJob first = published(job(1));
+        UploadJob second = published(job(2));
+        uploadable.clear();
+        uncleaned.addAll(List.of(first, second));
+        job(3);
+        when(store.findCleanable(first)).thenAnswer(call -> {
+            service.stop();
+            throw new IllegalStateException("db");
+        });
+
+        service.tick();
+
+        assertThat(storage.calls).containsExactly("sweep", "find");
+        assertThat(exists(second.relativePath())).isTrue();
+        verify(store, never()).publish(any(), anyString());
     }
 
     // ---- 미완료 업로드 정리와 종료 ----

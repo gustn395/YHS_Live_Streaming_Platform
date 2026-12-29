@@ -3,6 +3,8 @@ package com.yhs.livestreaming.recording.out;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.mockito.Mockito.RETURNS_DEFAULTS;
+import static org.mockito.Mockito.mock;
 
 import com.yhs.livestreaming.recording.app.StorageProperties;
 import com.yhs.livestreaming.recording.app.UploadException;
@@ -21,8 +23,12 @@ import java.security.KeyStore;
 import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -99,6 +105,66 @@ class S3ReplayStorageTlsTest {
             // 클라이언트가 끊었다
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    private static Reason accessFailure(String endpoint, SSLSocketFactory factory) {
+        S3ReplayStorage storage = new S3ReplayStorage(new StorageProperties(endpoint, "bucket", "access", "secret", null),
+                new Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(10)), factory);
+        return catchThrowableOfType(UploadException.class, storage::checkAccess).getReason();
+    }
+
+    /** 인증서 예외는 SSLHandshakeException 안쪽에 있고, 그 안에 다른 원인이 더 있을 수 있다. */
+    @Test
+    void anUntrustedCertificateIsAMisconfiguration() {
+        assertThat(accessFailure("https://localhost:" + server.getLocalPort(),
+                HttpsURLConnection.getDefaultSSLSocketFactory())).isEqualTo(Reason.MISCONFIGURED);
+    }
+
+    @Test
+    void aCertificateForAnotherHostIsAMisconfiguration() {
+        assertThat(accessFailure("https://127.0.0.1:" + server.getLocalPort(), tls.getSocketFactory()))
+                .isEqualTo(Reason.MISCONFIGURED);
+    }
+
+    /** 지금 JDK는 협상 중에 호스트를 확인해 위의 예외를 낸다. 협상 뒤에 확인하는 경로의 예외도 같게 본다. */
+    @Test
+    void anUnverifiedPeerIsAMisconfiguration() {
+        SSLSocketFactory unverified = mock(SSLSocketFactory.class, call -> {
+            if (call.getMethod().getReturnType() == Socket.class) {
+                throw new SSLPeerUnverifiedException("test");
+            }
+            return RETURNS_DEFAULTS.answer(call);
+        });
+        assertThat(accessFailure("https://localhost:" + server.getLocalPort(), unverified))
+                .isEqualTo(Reason.MISCONFIGURED);
+    }
+
+    /** 원인이 없는 SSLHandshakeException이다. */
+    @Test
+    void havingNoProtocolInCommonIsAMisconfiguration() throws Exception {
+        ((SSLServerSocket) server).setEnabledProtocols(new String[] {"TLSv1.3"});
+        SSLContext old = SSLContext.getInstance("TLSv1.2");
+        old.init(null, null, null);
+        assertThat(accessFailure("https://localhost:" + server.getLocalPort(), old.getSocketFactory()))
+                .isEqualTo(Reason.MISCONFIGURED);
+    }
+
+    /** 이것도 SSLHandshakeException이지만 원인이 EOFException이다. 서버가 재시작하는 동안에도 생기므로 기다리면 풀린다. */
+    @Test
+    void aConnectionDroppedDuringTheHandshakeIsTemporary() throws Exception {
+        try (ServerSocket dropping = new ServerSocket(0)) {
+            threads.execute(() -> {
+                while (!dropping.isClosed()) {
+                    try (Socket socket = dropping.accept()) {
+                        socket.getInputStream().read(new byte[4096]);
+                    } catch (IOException ex) {
+                        // 테스트가 닫았다
+                    }
+                }
+            });
+            assertThat(accessFailure("https://localhost:" + dropping.getLocalPort(), tls.getSocketFactory()))
+                    .isEqualTo(Reason.TEMPORARY);
         }
     }
 

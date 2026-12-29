@@ -15,6 +15,7 @@ import java.io.UncheckedIOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.security.cert.CertificateException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -285,7 +286,16 @@ public class S3ReplayStorage implements ReplayStorage {
         return refused && (code == null || !RETRYABLE.contains(code)) ? Reason.MISCONFIGURED : Reason.TEMPORARY;
     }
 
+    /**
+     * 주소나 인증서가 틀렸는지. 인증서 예외는 안쪽에 다른 원인이 더 있을 수 있어 전체를 본다. SSLHandshakeException은 협상 중에 연결이 끊겨도
+     * 나오므로(원인 EOFException) 더 안쪽 원인이 없을 때만 설정 오류로 본다.
+     */
     private static boolean isAddressProblem(Throwable failure) {
+        for (Throwable cause = failure; cause != null && cause != cause.getCause(); cause = cause.getCause()) {
+            if (cause instanceof CertificateException) {
+                return true;
+            }
+        }
         Throwable root = rootOf(failure);
         return root instanceof UnknownHostException || root instanceof SSLHandshakeException
                 || root instanceof SSLPeerUnverifiedException;

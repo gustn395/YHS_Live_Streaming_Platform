@@ -34,7 +34,7 @@ public class UploadService {
     private static final Duration FIRST_WAIT = Duration.ofMinutes(1);
     private static final Duration LONGEST_WAIT = Duration.ofMinutes(30);
     private static final Duration SWEEP_INTERVAL = Duration.ofDays(1);
-    /** 객체가 없거나 파일을 지우지 못해 정리를 미룬 녹화를 다시 보는 간격. */
+    /** 객체를 확인하지 못했거나 파일을 지우지 못해 정리를 미룬 녹화를 다시 보는 간격. */
     private static final Duration CLEAN_WAIT = Duration.ofMinutes(10);
 
     private final UploadStore store;
@@ -51,6 +51,8 @@ public class UploadService {
     /** 마지막으로 실패한 때. 하나가 계속 실패해도 다른 녹화를 먼저 올린다. */
     private final Map<Long, Long> failedAt = new HashMap<>();
     private final Map<Long, Long> cleanAfter = new HashMap<>();
+    /** 공개한 객체가 없거나 다르다고 이미 알린 녹화. */
+    private final Set<Long> reportedMissing = new HashSet<>();
 
     @Autowired
     public UploadService(UploadStore store, ReplayStorage storage, RecordingFiles files) {
@@ -257,11 +259,30 @@ public class UploadService {
         }
     }
 
-    /** 객체가 있는지 한 번 더 본 뒤에 지운다. 이미 없는 파일은 지운 것으로, 바뀐 파일은 남길 것으로 보고 끝낸다. */
+    /** Storage의 일시 장애나 DB 오류는 그 녹화의 정리만 미루고 다른 녹화는 계속한다. 설정 오류처럼 그 밖의 이유는 위로 넘긴다. */
     private void clean(UploadJob job, StoredObject object) throws UploadException {
+        try {
+            deleteLocal(job, object);
+        } catch (UploadException ex) {
+            if (ex.getReason() != Reason.TEMPORARY) {
+                throw ex;
+            }
+            cleaningFailed(job, ex.getMessage());
+        } catch (RuntimeException ex) {
+            cleaningFailed(job, "DB 등 내부 오류: " + ex.getClass().getName());
+        }
+    }
+
+    private void cleaningFailed(UploadJob job, String message) {
+        log.warn("로컬 정리를 {}분 뒤에 다시 한다: recordingId={}, {}", CLEAN_WAIT.toMinutes(), job.recordingId(), message);
+        postponeCleaning(job);
+    }
+
+    /** 객체가 있는지 한 번 더 본 뒤에 지운다. 이미 없는 파일은 지운 것으로, 바뀐 파일은 남길 것으로 보고 끝낸다. */
+    private void deleteLocal(UploadJob job, StoredObject object) throws UploadException {
         if (!storage.find(job.objectKey()).equals(Optional.of(object))) {
             storage.checkAccess(); // 버킷이 없어도 객체가 없다고 답한다. 설정 오류면 전체를 멈춘다
-            if (!cleanAfter.containsKey(job.recordingId())) {
+            if (reportedMissing.add(job.recordingId())) {
                 log.error("공개한 객체가 없거나 다르다. 로컬 파일을 지우지 않는다: recordingId={}", job.recordingId());
             }
             postponeCleaning(job);
@@ -274,6 +295,7 @@ public class UploadService {
         if (done) {
             store.markCleaned(job);
             cleanAfter.remove(job.recordingId());
+            reportedMissing.remove(job.recordingId());
         } else {
             postponeCleaning(job);
         }

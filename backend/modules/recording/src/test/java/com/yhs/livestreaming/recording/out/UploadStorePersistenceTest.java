@@ -43,6 +43,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -313,30 +314,43 @@ class UploadStorePersistenceTest {
 
     // ---- 공개 전환과 구간 등록의 동시 실행(RC-T065) ----
 
-    /** 먼저 연 트랜잭션이 끝나기 전에 다른 쪽을 부르고, 기다리는지 본 뒤 커밋한다. */
+    /** 먼저 연 트랜잭션이 끝나기 전에 다른 쪽을 부르고, 그 잠금을 기다리는 것을 DB에서 본 뒤 커밋한다. 못 봐도 두 트랜잭션을 끝내고 나간다. */
     private <T> T commitFirst(Runnable first, java.util.concurrent.Callable<T> second) throws Exception {
-        CountDownLatch written = new CountDownLatch(1);
+        CompletableFuture<Integer> written = new CompletableFuture<>();
         CountDownLatch release = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             Future<?> holding = pool.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
                 first.run();
-                written.countDown();
+                written.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
                 try {
                     release.await(20, TimeUnit.SECONDS);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                 }
             }));
-            assertThat(written.await(20, TimeUnit.SECONDS)).isTrue();
+            int holder = written.get(20, TimeUnit.SECONDS);
             Future<T> waiting = pool.submit(second);
-            Thread.sleep(300);
-            assertThat(waiting.isDone()).as("녹화 행의 잠금을 기다린다").isFalse();
+            awaitBlockedBy(holder, waiting);
             release.countDown();
             holding.get(20, TimeUnit.SECONDS);
             return waiting.get(20, TimeUnit.SECONDS);
         } finally {
-            pool.shutdownNow();
+            release.countDown();
+            pool.shutdown();
+            if (!pool.awaitTermination(20, TimeUnit.SECONDS)) {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    private void awaitBlockedBy(int holder, Future<?> waiting) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))",
+                Integer.class, holder) == 0) {
+            assertThat(waiting.isDone()).as("잠금을 기다리지 않고 끝났다").isFalse();
+            assertThat(System.nanoTime() - deadline).as("10초 안에 잠금 대기를 보지 못했다").isNegative();
+            Thread.sleep(20);
         }
     }
 

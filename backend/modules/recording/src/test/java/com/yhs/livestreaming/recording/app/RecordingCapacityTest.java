@@ -12,6 +12,12 @@ import com.yhs.livestreaming.recording.domain.RecordingStatus;
 import com.yhs.livestreaming.recording.domain.StopReason;
 import java.time.Duration;
 import java.util.OptionalLong;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /** 다시보기 전체 용량에 따른 신규 녹화 제한(RC-T022, RC-D055). 기준은 1,000바이트다. */
@@ -150,6 +156,67 @@ class RecordingCapacityTest {
     void hookBeforeTheFirstInspectionAsksForTheTotal() {
         f.storedBytes = 1_000;
         assertThat(f.capacity.admissionBlock()).map(AdmissionBlock::reason).contains(StopReason.STORAGE_LIMIT);
+    }
+
+    /** 첫 검사 전의 Hook 조회가 늦게 끝나도 그 뒤에 시작한 조회의 판정을 되돌리지 않고, 주기 검사도 그 Hook을 기다리지 않는다. */
+    @Test
+    void aQueryThatFinishesLateDoesNotUndoANewerVerdict() throws Exception {
+        CountDownLatch asked = new CountDownLatch(1);
+        CountDownLatch answer = new CountDownLatch(1);
+        AtomicInteger queries = new AtomicInteger();
+        RecordingCapacityMonitor capacity = new RecordingCapacityMonitor(() -> {
+            if (queries.getAndIncrement() > 0) {
+                return 1_000;
+            }
+            asked.countDown();
+            await(answer);
+            return 0;
+        }, 1_000, f.files, () -> 0);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> hook = pool.submit(capacity::admissionBlock);
+            assertThat(asked.await(10, TimeUnit.SECONDS)).isTrue();
+            pool.submit(capacity::check).get(10, TimeUnit.SECONDS);
+            answer.countDown();
+            hook.get(10, TimeUnit.SECONDS);
+        } finally {
+            answer.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(capacity.admissionBlock()).map(AdmissionBlock::reason).contains(StopReason.STORAGE_LIMIT);
+    }
+
+    /** 판정이 한 번이라도 있으면 주기 검사의 조회가 느려도 Hook은 마지막 판정을 바로 쓴다. */
+    @Test
+    void aSlowPeriodicQueryDoesNotHoldHooks() throws Exception {
+        CountDownLatch asked = new CountDownLatch(1);
+        CountDownLatch answer = new CountDownLatch(1);
+        AtomicInteger queries = new AtomicInteger();
+        RecordingCapacityMonitor capacity = new RecordingCapacityMonitor(() -> {
+            if (queries.getAndIncrement() > 0) {
+                asked.countDown();
+                await(answer);
+            }
+            return 1_000;
+        }, 1_000, f.files, () -> 0);
+        capacity.check();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            pool.submit(capacity::check);
+            assertThat(asked.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(pool.submit(capacity::admissionBlock).get(10, TimeUnit.SECONDS)).isPresent();
+        } finally {
+            answer.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(20, TimeUnit.SECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test

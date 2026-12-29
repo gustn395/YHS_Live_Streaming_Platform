@@ -21,6 +21,9 @@ public class RecordingCapacityMonitor {
     private final long thresholdBytes;
     private final LongSupplier nanos;
     private final ExistingFiles existing;
+    /** 마지막으로 시작한 조회와, 판정에 반영한 조회의 번호. */
+    private long lastQuery;
+    private long appliedQuery;
     private boolean checked;
     private boolean failing;
     /** 제한이 시작된 때(단조 시계). 제한하지 않으면 null이다. */
@@ -44,26 +47,39 @@ public class RecordingCapacityMonitor {
         blockedSince().ifPresent(existing::collect);
     }
 
+    /**
+     * 주기 검사와 첫 검사 전의 Hook이 함께 부를 수 있다. 조회를 줄 세우면 DB가 느릴 때 기존 녹화의 한도·디스크 검사가 Hook의 조회까지 기다리므로,
+     * 잠그지 않고 조회한 뒤 먼저 시작한 조회의 늦은 결과를 버린다.
+     */
     private void measure() {
+        long query = nextQuery();
         long bytes;
         try {
             bytes = storedBytes.getAsLong();
         } catch (RuntimeException ex) {
-            queryFailed(ex);
+            queryFailed(query, ex);
             return;
         }
-        record(bytes);
+        record(query, bytes);
     }
 
-    private synchronized void queryFailed(RuntimeException ex) {
-        if (!failing) {
+    private synchronized long nextQuery() {
+        return ++lastQuery;
+    }
+
+    private synchronized void queryFailed(long query, RuntimeException ex) {
+        if (query > appliedQuery && !failing) {
             failing = true;
             log.warn("다시보기 용량을 조회하지 못해 마지막 판정을 유지한다: 신규 제한={}, type={}", blockedSince != null,
                     ex.getClass().getName());
         }
     }
 
-    private synchronized void record(long bytes) {
+    private synchronized void record(long query, long bytes) {
+        if (query < appliedQuery) {
+            return;
+        }
+        appliedQuery = query;
         checked = true;
         failing = false;
         boolean full = bytes >= thresholdBytes;
