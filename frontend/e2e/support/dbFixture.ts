@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 /**
  * Broadcast 독립 E2E의 SQL Fixture(BC-D014, FE-D105, 실행 대상 고정 FE-D108). Streaming 없이 LIVE·INTERRUPTED·ENDED를 만들 방법이 없으므로, 그 테스트가 앱으로
@@ -93,6 +94,50 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Fixture 사후 확인 실패(방송 %)', b_id;
   END IF;
+END
+$fixture$;
+`;
+
+/** 종료된 방송의 공개된 다시보기. 녹화·결과 테이블의 CHECK를 모두 지키는 최소 행이고 종료 시각은 방송과 같다(RC-D080). */
+const RECORDING_SQL = `
+SELECT set_config('e2e.broadcast_id', :'broadcast_id', true),
+       set_config('e2e.owner_id', :'owner_id', true),
+       set_config('e2e.duration_ms', :'duration_ms', true),
+       set_config('e2e.size_bytes', :'size_bytes', true),
+       set_config('e2e.stream_path_id', :'stream_path_id', true),
+       set_config('e2e.process_token', :'process_token', true);
+DO $fixture$
+DECLARE
+  v_path   text        := current_setting('e2e.stream_path_id');
+  v_token  text        := current_setting('e2e.process_token');
+  v_ms     bigint      := current_setting('e2e.duration_ms')::bigint;
+  v_bytes  bigint      := current_setting('e2e.size_bytes')::bigint;
+  t        timestamptz := now();
+  r_id     bigint;
+BEGIN
+  IF current_database() <> 'yhs' THEN
+    RAISE EXCEPTION 'Fixture 대상이 E2E DB(yhs)가 아님: %', current_database();
+  END IF;
+
+  INSERT INTO recordings (broadcast_id, owner_id, stream_path_id, status, admitted, boundary_state, ingest_finished_at,
+                          process_token, process_started_at, published_at, broadcast_ended_at, created_at, updated_at)
+  SELECT b.id, b.owner_id, v_path, 'PUBLISHED', true, 'NOT_REQUESTED', t, v_token, t, t, b.ended_at, t, t
+    FROM broadcasts b
+   WHERE b.id = current_setting('e2e.broadcast_id')::bigint
+     AND b.owner_id = current_setting('e2e.owner_id')::bigint
+     AND b.status = 'ENDED' AND b.ended_at IS NOT NULL AND b.deleted_at IS NULL
+  RETURNING id INTO r_id;
+  IF r_id IS NULL THEN
+    RAISE EXCEPTION 'Fixture 대상 방송이 없음(종료·미삭제·소유자 일치 방송 1건이어야 함)';
+  END IF;
+
+  INSERT INTO recording_results (recording_id, process_token, input_duration_ms, input_bytes, has_audio, audio_observed,
+                                 video_interval_ms, short_audio_loss_ms, over_estimated, over_ms, over_bytes, over_cause,
+                                 relative_path, size_bytes, duration_ms, sha256, file_modified_at, object_key, object_etag,
+                                 local_cleaned_at, created_at, updated_at)
+  VALUES (r_id, v_token, v_ms, v_bytes, true, true, 100, 0, false, 0, 0, 'NONE',
+          'processed/' || v_path || '/' || v_token || '.mp4', v_bytes, v_ms, md5(v_token) || md5(v_path), t,
+          'recordings/' || v_path || '/' || v_token || '.mp4', 'e2e', t, t, t);
 END
 $fixture$;
 `;
@@ -436,6 +481,35 @@ export async function insertComments(
   );
 }
 
+/**
+ * 그 테스트가 끝낸 방송(ENDED)에 공개된 다시보기 하나를 넣는다(E2E-25, FE-D251). Storage에는 올리지 않고 객체 키만 돌려준다.
+ * 로컬 파일은 이미 정리한 것으로 두어 정리 작업이 파일을 찾지 않는다.
+ */
+export async function insertPublishedRecording(
+  target: { broadcastId: number; ownerId: number; durationMs: number; sizeBytes: number },
+  run: DockerRunner = runDocker,
+): Promise<{ objectKey: string }> {
+  assertSafeId('방송 ID', target.broadcastId);
+  assertSafeId('회원 ID', target.ownerId);
+  assertSafeId('영상 길이', target.durationMs);
+  assertSafeId('파일 크기', target.sizeBytes);
+  const streamPathId = randomBytes(16).toString('hex');
+  const token = randomUUID();
+  await runFixtureSql(
+    RECORDING_SQL,
+    {
+      broadcast_id: String(target.broadcastId),
+      owner_id: String(target.ownerId),
+      duration_ms: String(target.durationMs),
+      size_bytes: String(target.sizeBytes),
+      stream_path_id: streamPathId,
+      process_token: token,
+    },
+    run,
+  );
+  return { objectKey: `recordings/${streamPathId}/${token}.mp4` };
+}
+
 /** 확인한 E2E DB에서 상수 SQL을 한 트랜잭션으로 실행한다. 값은 psql 변수로만 넘긴다. */
 async function runFixtureSql(sql: string, variables: Record<string, string>, run: DockerRunner): Promise<void> {
   const containerId = await verifiedE2eDatabaseContainerId(run);
@@ -466,7 +540,7 @@ async function runFixtureSql(sql: string, variables: Record<string, string>, run
  */
 function unknownOutcome(cause: string): Error {
   return new Error(
-    `Fixture 결과 불명${cause}. Fixture 변경(방송 상태·세션 이력, 채팅 기록 또는 댓글)이 이미 커밋됐을 수 있습니다. ` +
+    `Fixture 결과 불명${cause}. Fixture 변경(방송 상태·세션 이력, 채팅 기록, 댓글 또는 다시보기)이 이미 커밋됐을 수 있습니다. ` +
       `E2E 스택을 초기화한 뒤(\`docker compose -p ${COMPOSE_PROJECT} -f infrastructure/docker/e2e/compose.yml down -v\`, test-spec 3장) 다시 실행하세요.`,
   );
 }

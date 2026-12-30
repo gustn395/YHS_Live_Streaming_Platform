@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertComments, insertDonationMessage, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
+import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertComments, insertDonationMessage, insertPublishedRecording, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: spawnMock }));
@@ -381,5 +381,28 @@ describe('applyBroadcastState 기본 실행기', () => {
     await expect(applyBroadcastState({ broadcastId: 11, ownerId: 7, state: 'LIVE' })).rejects.toThrow(
       /Fixture 실패\(psql 오류로 롤백됨, 종료 코드 3\).*syntax error/s,
     );
+  });
+});
+
+describe('insertPublishedRecording', () => {
+  it('값은 psql 변수로만 넘기고 Storage에 올릴 객체 키를 돌려준다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    const { objectKey } = await insertPublishedRecording({ broadcastId: 11, ownerId: 7, durationMs: 40_000, sizeBytes: 1_234 }, run);
+
+    const [, streamPathId, token] = /^recordings\/([0-9a-f]{32})\/([0-9a-f-]{36})\.mp4$/.exec(objectKey) ?? [];
+    const variables = calls[1]?.args.filter((_, i, args) => args[i - 1] === '-v').slice(1);
+    expect(variables).toEqual(['broadcast_id=11', 'owner_id=7', 'duration_ms=40000', 'size_bytes=1234', `stream_path_id=${streamPathId}`, `process_token=${token}`]);
+    expect(calls[1]?.input).not.toContain(objectKey);
+  });
+
+  it.each([
+    ['방송 ID', { broadcastId: 0 }],
+    ['회원 ID', { ownerId: -1 }],
+    ['영상 길이', { durationMs: 1.5 }],
+    ['파일 크기', { sizeBytes: 0 }],
+  ])('%s가 1 이상의 정수가 아니면 docker를 부르지 않는다', async (_name, over) => {
+    const { run, calls } = recorder([]);
+    await expect(insertPublishedRecording({ broadcastId: 11, ownerId: 7, durationMs: 40_000, sizeBytes: 1, ...over }, run)).rejects.toThrow('Fixture 입력 오류');
+    expect(calls).toEqual([]);
   });
 });

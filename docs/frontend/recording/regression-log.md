@@ -4,4 +4,42 @@ FE recording 모듈에서 실제로 실행한 테스트 결과만 적는다. 작
 
 ## 1. 실행 기록
 
-- 해당 없음 (구현 전)
+### 2026-12-30 RC-FE-02(Issue #295) 다시보기 목록·상세·플레이어(FE-T130), 자동 녹화·공개 안내(FE-T129 (5)) — 브랜치 `feature/295-frontend-recording-replay`, 기준 abb2004 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run src/features/recording`, `npx vitest run src/app/pages` | API·주소 30건, 제어기 30건, 화면 33건이 구현이 없어 실패. 기존 화면 테스트 534건은 통과 |
+| 변이 검사 | 제어기의 방어 코드 5개를 하나씩 제거 | 5개 모두 해당 테스트가 실패 |
+| Vitest 전체 | `npx vitest run` | 145파일 3174건 통과 |
+| 정적 검사 | `npx tsc -b --noEmit`, `npx eslint .` | 오류 0 |
+| E2E Full | `npx playwright test`(로컬, 실제 Backend. 기존 `yhs-e2e` 볼륨을 두고 DB 비밀번호와 Redis 번호만 새로 씀, HIBP·OIDC·Toss 스텁, 메일 `localhost` 조건은 [FE-08 표](../regression-log.md)와 같음) | 1차: 25건 중 23건 통과, E2E-17·E2E-18 실패(재실행에서도 재현). Backend의 JSP 수정 화면이 `ClassNotFoundException: ...edit_jsp`로 500이었고, OS Temp의 Tomcat 작업 폴더에서 먼저 컴파일된 `new`·`list` 결과가 사라져 있었다. **원인 미확정**: 실행 중 임시 파일이 소실된 것으로 추정하지만 확인하지 못했다. 앱 코드는 바꾸지 않고 `java.io.tmpdir`를 따로 두어 재기동하자 두 건이 통과했다(폴더 분리와 재기동의 효과는 구분하지 못함). 2차(같은 조건, 빈 Redis DB): **25건 모두 통과**(7.3분, E2E-25 포함) |
+| 리뷰 반영 RED | `npx vitest run src/features/recording/...` | 자체 리뷰에서 찾은 결함 3건의 새 테스트 7건이 실패: 실패·만료된 URL의 재생을 복구 성공으로 셈, 녹화 만료에 맞춘 URL(최대 3초 이름)을 늘릴 수 있다고 봄, 코드 없는 404를 볼 수 없음으로 확정 |
+| 리뷰 반영 뒤 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` | 145파일 3183건 통과 / 0 / 0. 제어기의 고친 조건 4개를 하나씩 되돌리면 모두 실패 |
+| 리뷰 반영 뒤 E2E | `npx playwright test recording broadcast` | E2E-16~19·25 5건 통과. 앞선 시도 1회는 로컬 환경 스크립트가 만든 키 형식 문제로 Backend가 뜨지 않아 실행되지 않았다. Full은 반영 전 결과이며 다시 하지 않았다 |
+| 일시정지 판정 보완 | `npx vitest run src/features/recording/replayPlayback.test.ts` | 실패 직후 0.5초 안이라도 다시 재생한 뒤의 일시정지를 무시하는 결함을 새 테스트로 재현(1건 실패)하고 고쳤다. 43건 통과 |
+| Commit 전 최종 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` / `npx playwright test recording` | 145파일 3185건 통과 / 0 / 0 / 0 / E2E-25 통과. Vitest 첫 실행은 바꾸지 않은 `SignupForm.test.tsx` 1건이 5초 제한을 넘겨 실패했고(다른 작업의 Testcontainers가 함께 실행 중), 단독과 전체 재실행은 통과했다 |
+| CodeRabbit 리뷰 반영(6c25cc29 뒤 작업 트리) | `npx playwright test recording`, `--repeat-each 10` | E2E-25에 교체 직전 위치 기준의 되감김·건너뜀 검증과 404 뒤 영상 숨김을 더했다. CSS를 고치기 전에는 `hidden`인 영상이 보여 실패했다. 자체 리뷰에서 첫 재생이 6초보다 늦으면 거짓 실패하는 순서를 찾아, 재생이 진행된 뒤 두 번째 URL을 돌려주게 고쳤다. 재생 전 8초 지연과 첫 URL 3초 지연을 넣으면 고치기 전은 모두 실패, 고친 뒤는 모두 통과한다. 교체 위치를 1초 되감거나 2초 건너뛰게 바꾼 변이도 각각 실패한다. 최종 코드 10회 반복 통과 |
+| CodeRabbit 리뷰 반영 뒤 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` / `npx playwright test`(Full) | 145파일 3185건 통과 / 0 / 0 / 0 / 25건 통과(6.7분). #294를 병합하기 전 결과다 |
+
+로컬 실재생([FE-D251](decisions.md#1-확정-결정) (2)·(3)): SeaweedFS 4.59, H264+Opus 10분 시험 영상(약 191MB), 저장소에 없는 일회성 Playwright 스크립트. 서명 URL과 키는 기록하지 않았다.
+
+| 상황 | Chromium 158 | 정식 Chrome |
+| --- | --- | --- |
+| (가) 실제 Backend가 발급한 URL(3600초)의 재생과 500초로 탐색 | 통과, 206 응답 | 통과, 206 응답 |
+| (나) 직접 서명한 약 5분 30초 URL의 교체. 재생 중 1.5배, 이어서 일시정지 상태 | 통과. 위치 차이 0.1초·0초, 발급 간격 30초·30초(발급 직후 반복 없음) | 통과. 같음 |
+| (다) 6초 만에 실제로 만료된 URL로 탐색 | 통과. 탐색부터 재생 가능까지 1.0초 | 통과. 0.4초 |
+| (라) 화면은 유효하다고 알지만 Storage가 거부 | 처음에는 실패(아래). 고친 뒤 통과, 3.0초 | 통과, 33.5초(Chrome이 오류를 알리기까지 약 31초) |
+
+리뷰 반영과 일시정지 판정 보완 뒤 정식 Chrome과 같은 SeaweedFS·영상으로 (가)~(라)를 다시 하고 세 상황을 더했다. 8건(준비 포함) 모두 통과했다.
+
+| 상황 | 결과 |
+| --- | --- |
+| (가)~(라) | 통과. (나) 위치 차이 0.3초·0초, 발급 간격 30초·30초, (다) 0.4초, (라) 33.6초 |
+| (마) 약 11초 재생한 뒤 실패하고, 새 URL도 바로 실패 | 통과. 발급은 2회에서 멈추고 "다시 시도" 버튼. 실패를 알린 뒤 브라우저의 일시정지까지 1.1ms |
+| (바) 만료 뒤 받아 둔 영상이 12초 더 재생되는 동안 발급이 연속 503(응답은 대역) | 통과. 발급은 처음 1회와 만료 뒤 2회에서 멈추고 버튼 표시 |
+| (사) 녹화 만료보다 2.2초 이른 URL(Backend와 같은 계산으로 직접 서명) | 통과. 남은 시간 5분을 지나도 선제 갱신 없음 |
+
+- (라) 실패의 원인: Chromium이 `error` 1ms 뒤 스스로 일시정지하는데, 교체할 때 이를 사용자의 일시정지로 보고 재생을 잇지 않았다. 가짜 영상이 이 동작을 흉내 내지 않아 Vitest가 놓쳤다.
+  가짜 영상을 실제 동작에 맞춰 9건 실패를 확인한 뒤 고쳤다.
+- 화면 확인: 1000px과 320px에서 가로로 넘치지 않는다. 상세에서 방송자와 방송 시작이 붙어 보이던 것을 고쳤다.
+- 미실행: R2, 실기기(Android·iOS), Firefox·Safari. RC-FE-05의 몫이거나([RC-D020](../../recording/decisions.md#1-확정-결정)) 검증 대상이 아니다.

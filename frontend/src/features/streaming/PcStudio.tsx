@@ -66,6 +66,7 @@ export function PcStudio({ client, broadcast, onActiveChange, autoRefresh, endin
             {screen !== null && !hasSound(state) && <p>{STUDIO_TEXT.noSound}</p>}
             {notice !== null && <p>{notice}</p>}
           </div>
+          {notice === null && <p className={styles.note}>{STUDIO_TEXT.recordingPolicy}</p>}
           {screen !== null && !screen.ended && !screen.hasAudio && <p className={styles.note}>{STUDIO_TEXT.noScreenAudio}</p>}
 
           <div className={styles.actions}>

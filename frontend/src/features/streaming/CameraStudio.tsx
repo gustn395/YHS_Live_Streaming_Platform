@@ -72,6 +72,7 @@ export function CameraStudio({ client, broadcast, onActiveChange, autoRefresh, e
             {wakeLockUnavailable && <p>{CAMERA_TEXT.wakeLockUnavailable}</p>}
             {notice !== null && <p>{notice}</p>}
           </div>
+          {notice === null && <p className={styles.note}>{STUDIO_TEXT.recordingPolicy}</p>}
 
           <div className={styles.actions}>
             {camera === null || camera.status === 'ended' ? (
