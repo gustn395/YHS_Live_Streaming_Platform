@@ -27,16 +27,17 @@ class RecordingReconcileRunnerTest {
     @Test
     void repeatsOnOneThreadEvenAfterFailuresAndDoubleStart() throws Exception {
         CountDownLatch rounds = new CountDownLatch(5);
-        List<String> threads = new CopyOnWriteArrayList<>();
+        List<Thread> threads = new CopyOnWriteArrayList<>();
         runner = new RecordingReconcileRunner(() -> {
-            threads.add(Thread.currentThread().getName());
+            threads.add(Thread.currentThread());
             rounds.countDown();
             throw new IllegalStateException("boom");
         }, () -> { }, Duration.ofMillis(10), true);
         runner.start();
         runner.start();
         assertThat(rounds.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(threads).containsOnly(threads.get(0)).allMatch(name -> name.startsWith("recording-reconcile-"));
+        assertThat(threads).as("이름은 실행기가 둘이어도 같다").containsOnly(threads.get(0))
+                .allMatch(thread -> thread.getName().startsWith("recording-reconcile-"));
     }
 
     @Test

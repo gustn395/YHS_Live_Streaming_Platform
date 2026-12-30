@@ -445,20 +445,49 @@ class PostprocessServiceTest {
         assertThat(judged()).isEmpty();
     }
 
-    /** 파일을 읽지 못했거나 그 사이 바뀌었거나 멈췄으면 판정하지 않고 나중에 다시 본다. */
+    /** 파일을 읽지 못했거나 그 사이 바뀌었거나 멈췄으면 판정하지 않고 10분 뒤에 다시 본다. */
     @Test
-    void aLateFileIsNotJudgedWhenItCannotBeRead() {
-        late();
+    void aLateFileThatCannotBeReadIsJudgedLater() {
         given(files.find(any())).willReturn(FileLookup.unreadable());
-        service.tick();
-        late();
+        notJudgedUntilLater();
+        assertThat(events).isEmpty();
+        judgedAfterTheWait();
+    }
+
+    @Test
+    void aLateFileThatDiffersFromTheDatabaseIsJudgedLater() {
         given(files.find(any())).willReturn(FileLookup.found(101, MODIFIED));
-        service.tick();
-        late();
-        given(files.find(any())).willReturn(FileLookup.found(100, MODIFIED));
+        notJudgedUntilLater();
+        assertThat(events).isEmpty();
+        judgedAfterTheWait();
+    }
+
+    @Test
+    void aCancelledInspectionOfALateFileIsRepeatedLater() {
         media.failInspect = Reason.CANCELLED;
+        notJudgedUntilLater();
+        assertThat(events).containsExactly("open 7", "inspect", "close");
+        judgedAfterTheWait();
+    }
+
+    private void notJudgedUntilLater() {
+        late();
         service.tick();
+        verify(files).find(any());
+        late();
+        now += Duration.ofMinutes(10).toNanos() - 1;
+        service.tick();
+        verify(files).find(any());
         verify(store, never()).judgeLate(any(), any());
+    }
+
+    private void judgedAfterTheWait() {
+        given(files.find(any())).willReturn(FileLookup.found(100, MODIFIED));
+        media.failInspect = null;
+        late();
+        now += 1;
+        service.tick();
+        assertThat(judged()).isPresent();
     }
 
     @Test

@@ -100,7 +100,7 @@ public class Recording extends BaseTimeEntity {
     @Column(name = "failed_elapsed_ms")
     private Long failedElapsedMs;
 
-    /** 확정한 결과가 쓸 수 없게 된 시각. 입력이 다시 마감돼 처리를 시작하면 비운다(RC-D060 (1)). */
+    /** 확정한 결과가 쓸 수 없게 된 시각. 입력이 다시 마감돼 처리를 시작하거나 보류로 끝나면 비운다(RC-D060). */
     @Column(name = "result_invalidated_at")
     private Instant resultInvalidatedAt;
 
@@ -283,6 +283,7 @@ public class Recording extends BaseTimeEntity {
             status = RecordingStatus.WITHHELD;
             holdReason = ingestHold;
             processStartedAt = micros(now);
+            resultInvalidatedAt = null;
         }
     }
 

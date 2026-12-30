@@ -50,6 +50,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -249,6 +251,34 @@ class PostprocessStorePersistenceTest {
         assertThat(again.segments()).as("늦은 파일까지 다시 병합한다").hasSize(3);
         assertThat(postprocess.confirm(again, processed(again))).isTrue();
         assertThat(postprocess.findProcessable()).as("같은 변경으로 반복하지 않는다").isEmpty();
+    }
+
+    /** 원본이 돌아와 결과가 무효가 된 뒤 다시 사라져도 보류로 끝난다. 무효 표시가 남으면 제약이 저장을 막는다. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSourceThatDisappearsAgainIsWithheldAgain(boolean stopped) {
+        store.register(BROADCAST, Admission.allowed(), List.of(file(1), file(2)));
+        long id = recording().getId();
+        if (stopped) {
+            store.requestStop(id, StopReason.DURATION_LIMIT, listing(file(1), file(2)), new Usage(1, 1));
+            store.resolveBoundary(id, listing(file(1), file(2)));
+            store.markStopApplied(id);
+        }
+        close(id, file(1), CloseEvidence.HOOK);
+        close(id, file(2), CloseEvidence.HOOK);
+        for (int round = 0; round < 2; round++) {
+            store.addSourceMissing(id, listing(file(2)), Duration.ofHours(24));
+            if (stopped) {
+                store.markStopConfigRemoved(id);
+            }
+            assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+            assertThat(recording().getHoldReason()).isEqualTo(HoldReason.LOST);
+            assertThat(recording().getResultInvalidatedAt()).isNull();
+            if (round == 0) {
+                store.reopenReturned(id, listing(file(1), file(2)));
+                assertThat(recording().getResultInvalidatedAt()).isNotNull();
+            }
+        }
     }
 
     /** 간접 증거로 마감한 구간의 완료 Hook이 뒤늦게 와도 파일이 그대로면 결과는 유효하다. */

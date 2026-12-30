@@ -13,7 +13,7 @@ import java.util.List;
  * 공개한 뒤 늦게 온 파일로 확인한 유실(RC-D062). 늦은 파일에 데이터가 있으면 그 시간에 송출이 있었다는 증거다. 그 시간이 공개한 영상에 없을
  * 때만 유실로 세고, 모름은 세지 않는다. 외부를 부르지 않는다.
  *
- * @param found   새로 확인한 유실 구간. 이미 유실로 기록한 시간은 뺀다
+ * @param found   새로 남길 공백. 확인한 유실은 PUBLISHING, 늦은 파일 안의 0.5초 넘는 빈 시간은 UNKNOWN이다. 이미 기록한 시간은 뺀다
  * @param exceeds 이미 기록한 유실과 합쳐 기준(RC-D041 (1))을 넘었는지
  */
 public record LateLoss(List<RecordingGap> found, boolean exceeds) {
@@ -32,6 +32,7 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
                 - Math.max(entry.start(), late.start()) > RecordingJudge.MAX_OVERLAP)) {
             return new LateLoss(List.of(), false);
         }
+        long publishedEnd = merged.stream().mapToLong(Interval::end).max().orElse(Long.MIN_VALUE);
         List<RecordingGap> found = new ArrayList<>();
         boolean exceeds = false;
         for (MediaTrack track : MediaTrack.values()) {
@@ -39,21 +40,55 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
                     && gap.getKind() == GapKind.PUBLISHING).map(LateLoss::rangeOf).toList();
             List<Interval> anyGap = gaps.stream().filter(gap -> gap.getTrack() == track).map(LateLoss::rangeOf)
                     .toList();
-            List<Interval> added = new ArrayList<>(subtract(subtract(receivedBy(late, track),
-                    subtract(merged, anyGap)), known));
-            added.removeIf(range -> range.length() <= TrackScanner.SHORT);
-            added.forEach(range -> found.add(new RecordingGap(recordingId, track, GapKind.PUBLISHING,
-                    instant(range.start()), instant(range.end()))));
+            List<Interval> published = subtract(merged, anyGap);
+            List<Interval> received = receivedBy(late, track);
+            List<Interval> added = new ArrayList<>(subtract(subtract(received, published), known));
+            // 음성의 짧은 공백은 누적에 더한다. 영상은 프레임 간격이 원래 변한다(RC-D041 (2)·(3))
+            added.removeIf(range -> track == MediaTrack.VIDEO && range.length() <= TrackScanner.SHORT);
+            added.forEach(range -> found.add(gap(recordingId, track, GapKind.PUBLISHING, range)));
+            if (!received.isEmpty()) {
+                // 다음 늦은 파일이 이 빈 시간의 앞뒤를 한 유실로 볼 수 있게 남긴다. 세지는 않는다
+                subtract(subtract(subtract(List.of(whole(late)), received), published), anyGap).stream()
+                        .filter(range -> range.length() > TrackScanner.SHORT)
+                        .forEach(range -> found.add(gap(recordingId, track, GapKind.UNKNOWN, range)));
+            }
             List<Interval> lost = new ArrayList<>(known);
             lost.addAll(added);
-            exceeds |= !added.isEmpty() && exceedsLimit(union(lost));
+            List<Interval> apart = new ArrayList<>(published);
+            List<Interval> connected = new ArrayList<>(List.of(whole(late)));
+            gaps.stream().filter(gap -> gap.getTrack() == track).forEach(gap ->
+                    (gap.getKind() == GapKind.NOT_PUBLISHING ? apart : connected).add(rangeOf(gap)));
+            exceeds |= !added.isEmpty() && exceedsLimit(union(lost), apart, connected, publishedEnd);
         }
         return new LateLoss(List.copyOf(found), exceeds);
     }
 
-    private static boolean exceedsLimit(List<Interval> lost) {
-        return lost.stream().anyMatch(range -> range.length() > RecordingJudge.MAX_GAP)
-                || lost.stream().mapToLong(Interval::length).sum() > RecordingJudge.MAX_TOTAL;
+    /**
+     * 한 번의 유실은 공개한 영상에 없는 이어진 시간이고, 그 안에서 송출을 확인한 시간만 더한다. 더하는 방식은 {@link RecordingJudge}와 같다.
+     *
+     * @param apart        공개한 영상에 있거나 송출이 없던 시간. 이것을 사이에 둔 유실은 따로다
+     * @param connected    같은 송출이 이어졌다고 볼 수 있는 시간. 떨어진 유실은 그 사이가 이 안에 있을 때 잇는다
+     * @param publishedEnd 공개한 영상의 끝. 그 뒤에는 관찰 기록이 없어 0.5초까지는 파일이 바뀌며 생긴 틈으로 본다. 그 앞의 기록 없는 틈은
+     *                     0.5초 이하라 남기지 않은 무송출일 수 있어 잇지 않는다
+     */
+    private static boolean exceedsLimit(List<Interval> lost, List<Interval> apart, List<Interval> connected,
+                                        long publishedEnd) {
+        long total = 0;
+        long single = 0;
+        Interval last = null;
+        for (Interval range : lost) {
+            Interval between = last == null ? null : new Interval(last.end(), range.start());
+            boolean joined = between != null && apart.stream().noneMatch(between::overlaps)
+                    && (between.start() >= publishedEnd && between.length() <= TrackScanner.SHORT
+                    || subtract(List.of(between), connected).isEmpty());
+            single = (joined ? single : 0) + range.length();
+            total += range.length();
+            if (single > RecordingJudge.MAX_GAP) {
+                return true;
+            }
+            last = range;
+        }
+        return total > RecordingJudge.MAX_TOTAL;
     }
 
     private static List<Interval> receivedBy(ScannedFile late, MediaTrack track) {
@@ -61,8 +96,12 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
         if (scan.isEmpty()) {
             return List.of();
         }
-        List<Interval> holes = scan.intervals().stream()
-                .filter(hole -> track == MediaTrack.AUDIO || hole.length() > RecordingJudge.STILL_SCREEN).toList();
+        List<Interval> holes = new ArrayList<>(scan.intervals());
+        if (track == MediaTrack.AUDIO) {
+            holes.addAll(scan.shortLosses());
+        } else {
+            holes.removeIf(hole -> hole.length() <= RecordingJudge.STILL_SCREEN);
+        }
         return subtract(List.of(new Interval(scan.firstMicros(), Math.max(scan.firstMicros(), scan.endMicros()))), holes)
                 .stream().map(range -> new Interval(late.start() + range.start(), late.start() + range.end())).toList();
     }
@@ -99,6 +138,14 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
             }
         }
         return result;
+    }
+
+    private static Interval whole(ScannedFile file) {
+        return new Interval(file.start(), file.end());
+    }
+
+    private static RecordingGap gap(long recordingId, MediaTrack track, GapKind kind, Interval range) {
+        return new RecordingGap(recordingId, track, kind, instant(range.start()), instant(range.end()));
     }
 
     private static Interval rangeOf(RecordingGap gap) {

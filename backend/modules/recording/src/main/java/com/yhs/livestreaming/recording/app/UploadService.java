@@ -88,8 +88,7 @@ public class UploadService {
                 }
             }
             cleanAll();
-            uploadAll();
-            compareObjects();
+            uploadThenCompare();
             if (!stopping) {
                 succeeded();
             }
@@ -98,6 +97,24 @@ public class UploadService {
         } catch (RuntimeException ex) {
             pause(Reason.TEMPORARY, "DB 등 내부 오류: " + ex.getClass().getName());
         }
+    }
+
+    /**
+     * 업로드가 실패해도 대사는 때가 됐으면 한다. 대사는 스스로 실패를 처리하고 던지지 않으므로 기다리는 시간은 업로드의 실패가 정한다. 설정 오류와
+     * 종료는 모두 멈춘다.
+     */
+    private void uploadThenCompare() throws UploadException {
+        try {
+            uploadAll();
+        } catch (UploadException | RuntimeException ex) {
+            boolean stopsAll = ex instanceof UploadException failure
+                    && (failure.getReason() == Reason.MISCONFIGURED || failure.getReason() == Reason.CANCELLED);
+            if (!stopsAll) {
+                compareObjects();
+            }
+            throw ex;
+        }
+        compareObjects();
     }
 
     /** 보내던 조각을 끊고 새로 시작하지 않는다. */
@@ -402,12 +419,15 @@ public class UploadService {
         }
     }
 
-    /** Storage의 일시 장애나 DB 오류는 그 녹화의 정리만 미루고 다른 녹화는 계속한다. 설정 오류처럼 그 밖의 이유는 위로 넘긴다. */
+    /**
+     * Storage의 일시 장애, 되살릴 로컬 결과의 읽기 실패, DB 오류는 그 녹화의 정리만 미루고 다른 녹화는 계속한다. 설정 오류처럼 그 밖의 이유는
+     * 위로 넘긴다.
+     */
     private void clean(UploadJob job, StoredObject object) throws UploadException {
         try {
             deleteLocal(job, object);
         } catch (UploadException ex) {
-            if (ex.getReason() != Reason.TEMPORARY) {
+            if (ex.getReason() != Reason.TEMPORARY && ex.getReason() != Reason.UNREADABLE) {
                 throw ex;
             }
             cleaningFailed(job, ex.getMessage());

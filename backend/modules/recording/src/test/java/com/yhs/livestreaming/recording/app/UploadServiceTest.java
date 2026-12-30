@@ -75,6 +75,8 @@ class UploadServiceTest {
         private final Map<String, Reason> failures = new HashMap<>();
         /** 확인할 때마다 일시 장애가 나는 객체. */
         private final Set<String> unreachable = new HashSet<>();
+        /** 올리는 동안 로컬 결과를 읽지 못하는 객체. */
+        private final Set<String> unreadable = new HashSet<>();
         private boolean configured = true;
         private int lists;
         private Runnable duringUpload = () -> { };
@@ -115,6 +117,9 @@ class UploadServiceTest {
                 throws UploadException {
             called("upload");
             duringUpload.run();
+            if (unreadable.contains(key)) {
+                throw new UploadException(Reason.UNREADABLE, "test");
+            }
             if (cancelled.getAsBoolean()) {
                 throw new UploadException(Reason.CANCELLED, "test");
             }
@@ -741,6 +746,58 @@ class UploadServiceTest {
         assertThat(storage.lists).isEqualTo(2);
     }
 
+    /** 업로드가 계속 실패해도 대사는 하루 한 번 한다. 업로드를 다시 할 때마다 하지는 않는다. */
+    @ParameterizedTest
+    @EnumSource(value = Reason.class, names = {"TEMPORARY", "UNREADABLE"})
+    void anUploadThatKeepsFailingDoesNotStopTheComparison(Reason reason) throws Exception {
+        job(1);
+        storage.failures.put("upload", reason);
+        String key = orphan();
+        service.tick();
+        assertThat(storage.objects).doesNotContainKey(key);
+        for (int minute = 0; minute < 60; minute++) {
+            pass(Duration.ofMinutes(1));
+            service.tick();
+        }
+        assertThat(storage.lists).isEqualTo(1);
+    }
+
+    @Test
+    void anInternalErrorWhileUploadingDoesNotStopTheComparison(CapturedOutput output) {
+        when(store.findUploadable()).thenThrow(new DataAccessResourceFailureException("test"));
+        service.tick();
+        assertThat(storage.lists).isEqualTo(1);
+        assertThat(output).contains("업로드를 1분 뒤에 다시 한다").contains("DataAccessResourceFailureException");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Reason.class, names = {"MISCONFIGURED", "CANCELLED"})
+    void anUploadFailureThatStopsEverythingStopsTheComparisonToo(Reason reason) throws Exception {
+        job(1);
+        storage.failures.put("upload", reason);
+        service.tick();
+        assertThat(storage.lists).isZero();
+    }
+
+    /** 대사까지 실패해도 다시 하는 시각과 알리는 이유는 업로드의 실패가 정한다. */
+    @ParameterizedTest
+    @EnumSource(value = Reason.class, names = {"TEMPORARY", "MISCONFIGURED", "CANCELLED"})
+    void aFailedComparisonDoesNotHideTheUploadFailure(Reason comparison, CapturedOutput output) throws Exception {
+        UploadJob job = job(1);
+        storage.failures.put("upload", Reason.UNREADABLE);
+        storage.failures.put("list", comparison);
+        service.tick();
+        assertThat(storage.lists).isEqualTo(1);
+        assertThat(output).contains("업로드를 1분 뒤에 다시 한다: reason=UNREADABLE").contains("객체 대사 실패")
+                .doesNotContain("Storage 설정을 확인해야 한다");
+
+        storage.failures.remove("upload");
+        pass(Duration.ofMinutes(1));
+        service.tick();
+        verify(store).publish(eq(job), anyString());
+        assertThat(storage.lists).as("실패한 대사는 30분 뒤에 다시 한다").isEqualTo(1);
+    }
+
     /** 응답을 잃어도 장부에는 남도록 올리기 전에 적는다. */
     @Test
     void recordsTheObjectBeforeUploading() throws Exception {
@@ -831,6 +888,34 @@ class UploadServiceTest {
         service.tick();
         verify(store).markCleaned(unreachable);
         assertThat(exists(unreachable.relativePath())).isFalse();
+    }
+
+    /** 사라진 객체를 되살릴 파일을 읽지 못하면 그 녹화만 미룬다. */
+    @Test
+    void aLocalResultThatCannotBeReadWhileRestoringBlocksNothingElse() throws Exception {
+        UploadJob lost = published(job(1));
+        UploadJob fine = published(job(2));
+        storage.objects.remove(lost.objectKey());
+        storage.unreadable.add(lost.objectKey());
+        when(store.isRestorable(lost)).thenReturn(true);
+        uploadable.clear();
+        uncleaned.addAll(List.of(lost, fine));
+        UploadJob waiting = job(3);
+
+        service.tick();
+
+        verify(store).markCleaned(fine);
+        verify(store).publish(eq(waiting), anyString());
+        assertThat(exists(lost.relativePath())).isTrue();
+
+        uncleaned.remove(fine);
+        storage.calls.clear();
+        pass(Duration.ofMinutes(10).minusNanos(1));
+        service.tick();
+        assertThat(storage.calls).as("10분 동안 다시 요청하지 않는다").isEmpty();
+        pass(Duration.ofNanos(1));
+        service.tick();
+        assertThat(storage.calls).contains("upload");
     }
 
     /** 일시 장애로 미룬 뒤에 객체가 다르다고 확인되면 그때 알린다. 되풀이하지는 않는다. */
