@@ -11,7 +11,7 @@ public interface UploadRepository {
     /** 공개를 기다리는 결과. 수집이 끝난 순서대로다. */
     List<UploadJob> findUploadable();
 
-    /** 공개했지만 로컬 정리가 끝나지 않은 결과. */
+    /** 공개했지만 로컬 정리가 끝나지 않은 결과. 정리 권한을 얻은 뒤 보류된 것도 든다(RC-D068). */
     List<UploadJob> findUncleaned();
 
     Optional<RecordingResult> findResult(long recordingId);

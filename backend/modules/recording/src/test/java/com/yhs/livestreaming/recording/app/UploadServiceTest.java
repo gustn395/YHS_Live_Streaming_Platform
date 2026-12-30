@@ -184,7 +184,7 @@ class UploadServiceTest {
         when(store.findUncleaned()).thenAnswer(call -> List.copyOf(uncleaned));
         when(store.findPublished()).thenAnswer(call -> List.copyOf(publishedJobs));
         when(store.isWanted(any())).thenReturn(true);
-        when(store.findCleanable(any())).thenReturn(List.of());
+        when(store.startCleaning(any())).thenReturn(Optional.of(List.of()));
         when(store.publish(any(), anyString())).thenAnswer(call -> {
             uploadable.remove(call.<UploadJob>getArgument(0));
             return Publication.PUBLISHED;
@@ -244,7 +244,7 @@ class UploadServiceTest {
     void uploadsVerifiesPublishesAndThenCleans() throws Exception {
         UploadJob job = job(1);
         RecordingSegment original = segment(1);
-        when(store.findCleanable(any())).thenReturn(List.of(original));
+        when(store.startCleaning(any())).thenReturn(Optional.of(List.of(original)));
 
         service.tick();
 
@@ -565,7 +565,7 @@ class UploadServiceTest {
         uncleaned.add(job);
         RecordingSegment first = segment(1);
         RecordingSegment second = segment(2);
-        when(store.findCleanable(job)).thenReturn(List.of(first, second));
+        when(store.startCleaning(job)).thenReturn(Optional.of(List.of(first, second)));
         Files.delete(root.resolve(job.relativePath()));
         Files.delete(root.resolve(first.getRelativePath()));
 
@@ -573,6 +573,69 @@ class UploadServiceTest {
 
         assertThat(exists(second.getRelativePath())).isFalse();
         verify(store).markCleaned(job);
+    }
+
+    /** 앞 녹화를 처리하는 사이 보류됐다. 한 번 읽은 목록만 믿고 지우지 않는다. */
+    @Test
+    void deletesNothingWithoutTheRightToClean() throws Exception {
+        UploadJob withheld = published(job(1));
+        UploadJob fine = published(job(2));
+        uploadable.clear();
+        uncleaned.addAll(List.of(withheld, fine));
+        when(store.startCleaning(withheld)).thenReturn(Optional.empty());
+
+        service.tick();
+
+        assertThat(exists(withheld.relativePath())).isTrue();
+        verify(store, never()).markCleaned(withheld);
+        assertThat(exists(fine.relativePath())).isFalse();
+    }
+
+    /** 권한을 저장했는지 모르면 지우지 않고 나중에 DB를 다시 본다. */
+    @Test
+    void deletesNothingWhenTheRightToCleanIsUncertain() throws Exception {
+        UploadJob job = published(job(1));
+        uploadable.clear();
+        uncleaned.add(job);
+        when(store.startCleaning(job)).thenThrow(new DataAccessResourceFailureException("commit"))
+                .thenReturn(Optional.of(List.of()));
+
+        service.tick();
+        assertThat(exists(job.relativePath())).isTrue();
+
+        pass(Duration.ofMinutes(10));
+        service.tick();
+        assertThat(exists(job.relativePath())).isFalse();
+        verify(store).markCleaned(job);
+    }
+
+    /** 객체를 확인하지 못했거나 다르면 권한부터 얻지 않는다. 그래야 그 사이의 보류가 파일을 지킨다. */
+    @Test
+    void asksForTheRightOnlyAfterTheObjectIsConfirmed() throws Exception {
+        UploadJob job = published(job(1));
+        uploadable.clear();
+        uncleaned.add(job);
+        storage.objects.put(job.objectKey(), new StoredObject(job.sizeBytes(), "other-1"));
+        service.tick();
+        verify(store, never()).startCleaning(any());
+    }
+
+    /** 정리 권한을 얻은 뒤 보류됐는데 객체가 없다. 되살리지 않는 녹화라 파일을 남기고 한 번만 알린다(RC-D068 (6)). */
+    @Test
+    void warnsOnceWhenTheObjectOfAnUnrestorableRecordingIsMissing(CapturedOutput output) throws Exception {
+        UploadJob job = published(job(1));
+        uploadable.clear();
+        uncleaned.add(job);
+        storage.objects.remove(job.objectKey());
+        when(store.isRestorable(job)).thenReturn(false);
+
+        service.tick();
+        pass(Duration.ofMinutes(10));
+        service.tick();
+
+        assertThat(exists(job.relativePath())).isTrue();
+        verify(store, never()).startCleaning(any());
+        assertThat(output.getAll().split("객체가 없고 되살릴 수 없는 녹화라", -1)).hasSize(2);
     }
 
     /** 후처리 검증 뒤에 바뀐 원본은 지우지 않는다(④ 요청 회귀 테스트). */
@@ -583,7 +646,7 @@ class UploadServiceTest {
         uncleaned.add(job);
         RecordingSegment changed = segment(1);
         RecordingSegment same = segment(2);
-        when(store.findCleanable(job)).thenReturn(List.of(changed, same));
+        when(store.startCleaning(job)).thenReturn(Optional.of(List.of(changed, same)));
         write(changed.getRelativePath(), "original 1 and more");
 
         service.tick();
@@ -850,7 +913,7 @@ class UploadServiceTest {
         when(folder.getRelativePath()).thenReturn(segment(1).getRelativePath() + ".d");
         when(folder.getSizeBytes()).thenReturn(1L);
         when(folder.getModifiedAt()).thenReturn(Instant.EPOCH);
-        when(store.findCleanable(job)).thenReturn(List.of(folder));
+        when(store.startCleaning(job)).thenReturn(Optional.of(List.of(folder)));
 
         service.tick();
         int asked = storage.calls.size();
@@ -983,7 +1046,7 @@ class UploadServiceTest {
         uploadable.clear();
         uncleaned.addAll(List.of(first, second));
         job(3);
-        when(store.findCleanable(first)).thenAnswer(call -> {
+        when(store.startCleaning(first)).thenAnswer(call -> {
             service.stop();
             throw new IllegalStateException("db");
         });

@@ -81,6 +81,10 @@ public class RecordingResult extends BaseTimeEntity {
     @Column(name = "object_etag", length = 64)
     private String objectEtag;
 
+    /** 로컬 파일을 지울 권한을 얻은 시각(RC-D068). 비우지 않는다. */
+    @Column(name = "local_cleaning_started_at")
+    private Instant localCleaningStartedAt;
+
     @Column(name = "local_cleaned_at")
     private Instant localCleanedAt;
 
@@ -146,6 +150,16 @@ public class RecordingResult extends BaseTimeEntity {
     public void storedAs(String objectKey, String objectEtag) {
         this.objectKey = objectKey;
         this.objectEtag = objectEtag;
+    }
+
+    /** 처음 얻은 시각을 남긴다. */
+    public void startLocalCleaning(Instant now) {
+        localCleaningStartedAt = localCleaningStartedAt == null ? now.truncatedTo(ChronoUnit.MICROS)
+                : localCleaningStartedAt;
+    }
+
+    public boolean isLocalCleaningStarted() {
+        return localCleaningStartedAt != null;
     }
 
     public void markLocalCleaned(Instant now) {

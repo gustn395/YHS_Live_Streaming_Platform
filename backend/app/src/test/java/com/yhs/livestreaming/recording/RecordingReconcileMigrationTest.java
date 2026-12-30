@@ -8,16 +8,16 @@ import java.util.Map;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-/** 대사 마이그레이션({@code V20261230_3})을 새 DB와, 다시보기 조회({@code V20261230_2})까지 적용하고 데이터가 있는 DB에 적용한다. */
+/** 대사({@code V20261230_3})와 정리 권한({@code V20261230_4})을 새 DB와, 그 앞 버전까지 적용하고 데이터가 있는 DB에 적용한다. */
 class RecordingReconcileMigrationTest {
 
-    private static final String PREVIOUS = "20261230.2";
-    private static final String VERSION = "20261230.3";
+    private static final String VERSION = "20261230.4";
 
     private static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
 
@@ -41,14 +41,16 @@ class RecordingReconcileMigrationTest {
                 postgres.getUsername(), postgres.getPassword());
     }
 
-    @Test
-    void aNewDatabaseAndAnUpgradedOneEndUpTheSame() {
-        JdbcTemplate fresh = database("fresh");
+    @ParameterizedTest
+    @ValueSource(strings = {"20261230.2", "20261230.3"})
+    void aNewDatabaseAndAnUpgradedOneEndUpTheSame(String previous) {
+        String suffix = previous.replace('.', '_');
+        JdbcTemplate fresh = database("fresh_" + suffix);
         Flyway.configure().dataSource(fresh.getDataSource()).load().migrate();
 
-        JdbcTemplate upgraded = database("upgraded");
-        Flyway.configure().dataSource(upgraded.getDataSource()).target(PREVIOUS).load().migrate();
-        assertThat(versions(upgraded)).contains(PREVIOUS).doesNotContain(VERSION);
+        JdbcTemplate upgraded = database("upgraded_" + suffix);
+        Flyway.configure().dataSource(upgraded.getDataSource()).target(previous).load().migrate();
+        assertThat(versions(upgraded)).contains(previous).doesNotContain(VERSION);
         ReplayFixtures data = new ReplayFixtures(upgraded);
         long owner = data.member("방송자", "ACTIVE");
         Instant ended = ReplayFixtures.NOW;
@@ -70,6 +72,8 @@ class RecordingReconcileMigrationTest {
                 .containsEntry("failure_count", 0).containsEntry("next_retry_at", null)
                 .containsEntry("boundary_forced", false).containsEntry("ingest_hold", null)
                 .containsEntry("source_missing_ms", 0L).containsEntry("withdrawn_at", null));
+        assertThat(upgraded.queryForList("SELECT local_cleaning_started_at FROM recording_results", Instant.class))
+                .as("이미 공개한 결과는 아직 권한을 얻지 않았다").isNotEmpty().containsOnlyNulls();
         assertThat(upgraded.update("UPDATE recordings SET hold_reason = 'BOUNDARY_UNKNOWN' WHERE id = ?", withheld))
                 .isEqualTo(1);
     }

@@ -341,7 +341,7 @@ public class UploadService {
     }
 
     private void checkMissing(UploadJob job) throws UploadException {
-        if (storage.find(job.objectKey()).isEmpty()) {
+        if (storage.find(job.objectKey()).isEmpty() && store.isRestorable(job)) {
             restore(job);
         }
     }
@@ -360,11 +360,8 @@ public class UploadService {
         return true;
     }
 
-    /** 없는 것을 확인한 공개 객체를 로컬 결과로 다시 올린다. 할 수 없으면 기록하고 공개는 그대로 둔다. */
+    /** 없는 것을 확인했고 되살려도 되는 공개 객체를 로컬 결과로 다시 올린다. 할 수 없으면 기록하고 공개는 그대로 둔다. */
     private void restore(UploadJob job) throws UploadException {
-        if (!store.isRestorable(job)) {
-            return;
-        }
         FileLookup local = files.find(job.relativePath());
         if (local.status() == FileLookup.Status.UNREADABLE) {
             throw new UploadException(Reason.TEMPORARY, "녹화 폴더를 읽지 못했다");
@@ -441,21 +438,33 @@ public class UploadService {
         postponeCleaning(job);
     }
 
-    /** 객체가 있는지 한 번 더 본 뒤에 지운다. 이미 없는 파일은 지운 것으로, 바뀐 파일은 남길 것으로 보고 끝낸다. */
+    /**
+     * 객체가 있는지 한 번 더 보고, 지울 권한을 DB에서 얻은 뒤에 지운다(RC-D068). 권한을 얻지 못하면 아무것도 지우지 않는다. 이미
+     * 없는 파일은 지운 것으로, 바뀐 파일은 남길 것으로 보고 끝낸다.
+     */
     private void deleteLocal(UploadJob job, StoredObject object) throws UploadException {
         Optional<StoredObject> stored = storage.find(job.objectKey());
         if (!stored.equals(Optional.of(object))) {
             storage.checkAccess(); // 버킷이 없어도 객체가 없다고 답한다. 설정 오류면 전체를 멈춘다
             if (stored.isEmpty()) {
-                restore(job);
+                if (store.isRestorable(job)) {
+                    restore(job);
+                } else if (reportedMissing.add(job.recordingId())) {
+                    log.warn("객체가 없고 되살릴 수 없는 녹화라 로컬 파일을 지우지 않는다: recordingId={}", job.recordingId());
+                }
             } else if (reportedMissing.add(job.recordingId())) {
                 log.error("공개한 객체가 다르다. 로컬 파일을 지우지 않는다: recordingId={}", job.recordingId());
             }
             postponeCleaning(job);
             return;
         }
+        Optional<List<RecordingSegment>> originals = store.startCleaning(job);
+        if (originals.isEmpty()) {
+            log.info("정리할 권한을 얻지 못해 로컬 파일을 남긴다(공개가 보류로 바뀌었거나 이미 정리했다): recordingId={}", job.recordingId());
+            return;
+        }
         boolean done = delete(job, job.relativePath(), job.sizeBytes(), job.fileModifiedAt());
-        for (RecordingSegment segment : store.findCleanable(job)) {
+        for (RecordingSegment segment : originals.get()) {
             done &= delete(job, segment.getRelativePath(), segment.getSizeBytes(), segment.getModifiedAt());
         }
         if (done) {

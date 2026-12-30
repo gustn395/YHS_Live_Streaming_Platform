@@ -99,25 +99,39 @@ public class UploadStore {
     }
 
     /**
-     * 공개한 녹화의 원본 가운데 지워도 되는 것(RC-D054 (4)). 공개 전에 등록된 포함 대상은 모두 후처리가 판정을 끝낸 것이다. 그 뒤에 등록됐다면
-     * 결과가 무효가 돼 공개되지 않았다.
+     * 로컬 파일을 지울 권한을 얻고 지울 원본을 돌려준다(RC-D068). 공개를 보류로 바꾸는 쪽도 녹화 행을 잠그므로 하나가 먼저다. 보류가 먼저면
+     * 권한이 없어 병합 결과와 원본을 모두 남긴다. 권한을 얻었으면 그 뒤에 보류돼도 끝까지 지운다.
+     *
+     * <p>대상은 공개 전에 등록된 포함 대상이다(RC-D054 (4)). 권한은 공개한 뒤에만 얻고, 공개한 뒤에는 경계도 "공개 뒤 등록" 표시도 바뀌지 않는다.
+     * 그래서 다시 물어도 대상이 같고 늦은 파일은 들어오지 않는다.
+     *
+     * @return 권한이 없거나 이미 끝났으면 비어 있다. 이때 아무것도 지우면 안 된다
      */
-    public List<RecordingSegment> findCleanable(UploadJob job) {
+    public Optional<List<RecordingSegment>> startCleaning(UploadJob job) {
         return transaction.execute(status -> {
-            Recording recording = recordings.findById(job.recordingId()).orElseThrow();
-            return isPublishedBy(recording, job) ? recordings.findSegments(recording.getId()).stream()
+            Recording recording = recordings.lockById(job.recordingId()).orElseThrow();
+            Optional<RecordingResult> result = findCurrentResult(recording, job)
+                    .filter(found -> found.getLocalCleanedAt() == null)
+                    .filter(found -> found.isLocalCleaningStarted() || recording.isPublished());
+            result.ifPresent(found -> found.startLocalCleaning(clock.instant()));
+            return result.map(found -> recordings.findSegments(recording.getId()).stream()
                     .filter(segment -> !segment.isRegisteredAfterPublish()
-                            && recording.inclusionOf(segment) == Inclusion.INCLUDED).toList()
-                    : List.<RecordingSegment>of();
+                            && recording.inclusionOf(segment) == Inclusion.INCLUDED).toList());
         });
     }
 
+    /** 권한을 얻은 정리가 끝났음을 남긴다. 그 사이 보류됐어도 남긴다. */
     public void markCleaned(UploadJob job) {
-        transaction.executeWithoutResult(status -> {
-            if (isPublishedBy(recordings.lockById(job.recordingId()).orElseThrow(), job)) {
-                uploads.findResult(job.recordingId()).orElseThrow().markLocalCleaned(clock.instant());
-            }
-        });
+        transaction.executeWithoutResult(status -> findCurrentResult(
+                recordings.lockById(job.recordingId()).orElseThrow(), job)
+                .filter(RecordingResult::isLocalCleaningStarted)
+                .ifPresent(result -> result.markLocalCleaned(clock.instant())));
+    }
+
+    /** 작업이 만든 결과가 지금도 그 녹화의 결과이면 돌려준다. */
+    private Optional<RecordingResult> findCurrentResult(Recording recording, UploadJob job) {
+        return uploads.findResult(recording.getId()).filter(result -> job.token().equals(recording.getProcessToken())
+                && job.token().equals(result.getProcessToken()));
     }
 
     // ---- 객체 장부와 대사(RC-D064) ----

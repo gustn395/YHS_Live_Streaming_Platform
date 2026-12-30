@@ -462,14 +462,15 @@ class UploadStorePersistenceTest {
     }
 
     private List<String> cleanable(UploadJob job) {
-        return uploads.findCleanable(job).stream().map(RecordingSegment::getRelativePath).toList();
+        return uploads.startCleaning(job).orElseThrow().stream().map(RecordingSegment::getRelativePath).toList();
     }
 
     @Test
     void nothingIsCleanableBeforeThePublication() {
         UploadJob job = processed();
         assertThat(uploads.findUncleaned()).isEmpty();
-        assertThat(uploads.findCleanable(job)).isEmpty();
+        assertThat(uploads.startCleaning(job)).isEmpty();
+        assertThat(result().get("local_cleaning_started_at")).isNull();
     }
 
     /** 공개한 뒤 파일이 바뀌어도 기록은 후처리가 본 값 그대로다. 새 값으로 바꾸면 정리가 바뀐 파일을 "기록과 같다"고 보고 지운다. */
@@ -528,11 +529,83 @@ class UploadStorePersistenceTest {
             assertThat(uncleaned.objectEtag()).isEqualTo(ETAG);
             assertThat(uncleaned.fileModifiedAt()).isEqualTo(MODIFIED);
         });
+        uploads.markCleaned(job);
+        assertThat(result().get("local_cleaned_at")).as("권한 없이는 끝낼 수 없다").isNull();
 
+        uploads.startCleaning(job);
         uploads.markCleaned(job);
 
         assertThat(uploads.findUncleaned()).isEmpty();
         assertThat(result().get("local_cleaned_at")).isNotNull();
+        assertThat(uploads.startCleaning(job)).as("끝난 정리는 다시 하지 않는다").isEmpty();
+    }
+
+    // ---- 정리 권한과 보류의 순서(RC-T085) ----
+
+    /** 보류가 먼저 커밋되면 기다리던 정리는 권한을 얻지 못한다. */
+    @Test
+    void cleaningCannotStartOnceTheWithholdingCommitted() throws Exception {
+        LateFile late = publishedWithALateFile();
+        UploadJob job = uploads.findUncleaned().get(0);
+
+        Optional<List<RecordingSegment>> started = commitFirst(
+                () -> assertThat(postprocess.judgeLate(late, Optional.of(scanned(late, 9)))).isTrue(),
+                () -> uploads.startCleaning(job));
+
+        assertThat(started).isEmpty();
+        assertThat(result().get("local_cleaning_started_at")).isNull();
+        assertThat(uploads.findUncleaned()).isEmpty();
+    }
+
+    /** 정리가 먼저 권한을 얻으면 보류는 그대로 반영되고, 정리는 같은 대상으로 끝까지 이어진다. */
+    @Test
+    void aWithholdingAfterTheCleaningStartedKeepsItsRightAndItsFiles() throws Exception {
+        LateFile late = publishedWithALateFile();
+        UploadJob job = uploads.findUncleaned().get(0);
+
+        boolean withheld = commitFirst(() -> assertThat(cleanable(job)).hasSize(2),
+                () -> postprocess.judgeLate(late, Optional.of(scanned(late, 9))));
+
+        assertThat(withheld).isTrue();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+        Object startedAt = result().get("local_cleaning_started_at");
+        assertThat(uploads.findUncleaned()).as("다시 기동해도 이어서 한다").containsExactly(job);
+        assertThat(cleanable(job)).containsExactly(file(1).relativePath(), file(2).relativePath());
+        assertThat(result().get("local_cleaning_started_at")).as("처음 시각을 둔다").isEqualTo(startedAt);
+        uploads.markCleaned(job);
+        assertThat(uploads.findUncleaned()).isEmpty();
+    }
+
+    /** 권한을 얻은 뒤의 늦은 파일, 바뀐 파일, 중지 요청은 대상 범위를 바꾸지 않는다. */
+    @Test
+    void theFilesToCleanStayTheSameAfterTheCleaningStarted() {
+        UploadJob job = processed();
+        uploads.publish(job, ETAG);
+        List<String> before = cleanable(job);
+        long id = recording().getId();
+
+        store.addFiles(id, List.of(file(3), file(0)));
+        close(file(3));
+        store.reopenIfChanged(id, file(2).relativePath(), FileLookup.found(180, MODIFIED), segment(2).getClosedAt());
+        store.requestStop(id, StopReason.DURATION_LIMIT, listing(file(1), file(4)), new Usage(1, 1));
+
+        assertThat(cleanable(job)).isEqualTo(before).containsExactly(file(1).relativePath(), file(2).relativePath());
+        assertThat(segment(0).isRegisteredAfterPublish()).as("앞선 시각의 파일도 늦은 파일이다").isTrue();
+        assertThat(segment(2).matches(100, MODIFIED)).isTrue();
+    }
+
+    /** 다른 작업의 결과로는 권한을 얻지 못한다. */
+    @Test
+    void anotherTokenCannotStartOrFinishTheCleaning() {
+        UploadJob job = processed();
+        uploads.publish(job, ETAG);
+        UploadJob other = new UploadJob(job.recordingId(), 10, 20, HEX, "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                job.relativePath(), 190, job.sha256(), MODIFIED, ETAG);
+        assertThat(uploads.startCleaning(other)).isEmpty();
+        uploads.startCleaning(job);
+        uploads.markCleaned(other);
+        assertThat(uploads.startCleaning(other)).isEmpty();
+        assertThat(uploads.findUncleaned()).hasSize(1);
     }
 
     // ---- 공개 뒤 늦은 파일(RC-T073) ----
@@ -695,6 +768,7 @@ class UploadStorePersistenceTest {
 
         uploads.publish(job, ETAG);
         assertThat(uploads.sumStoredBytes()).isEqualTo(190);
+        uploads.startCleaning(job);
         uploads.markCleaned(job);
         assertThat(uploads.sumStoredBytes()).isEqualTo(190);
     }

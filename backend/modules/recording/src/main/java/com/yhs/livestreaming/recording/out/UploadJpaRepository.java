@@ -21,7 +21,8 @@ interface UploadJpaRepository extends JpaRepository<RecordingResult, Long> {
             select new com.yhs.livestreaming.recording.app.UploadJob(r.id, r.broadcastId, r.ownerId, r.streamPathId,
                 s.processToken, s.relativePath, s.sizeBytes, s.sha256, s.fileModifiedAt, s.objectEtag)
             from Recording r join RecordingResult s on s.recordingId = r.id and s.processToken = r.processToken
-            where r.status = com.yhs.livestreaming.recording.domain.RecordingStatus.PUBLISHED
+            where (r.status = com.yhs.livestreaming.recording.domain.RecordingStatus.PUBLISHED
+                    or s.localCleaningStartedAt is not null)
                 and s.objectKey is not null and s.localCleanedAt is null
             order by r.publishedAt, r.id""")
     List<UploadJob> findUncleaned();
