@@ -199,6 +199,9 @@ class UploadStorePersistenceTest {
 
         assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
         assertThat(recording().getPublishedAt()).as("처리 완료 시각(RC-T007)").isAfter(before);
+        assertThat(jdbc.queryForObject("SELECT broadcast_ended_at FROM recordings", java.sql.Timestamp.class))
+                .as("만료의 기준 시각도 같은 트랜잭션에서 남는다(RC-T081)")
+                .isEqualTo(java.sql.Timestamp.from(ENDED.get(10L).truncatedTo(java.time.temporal.ChronoUnit.MICROS)));
         assertThat(result()).containsEntry("object_key", "recordings/" + HEX + "/" + job.token() + ".mp4")
                 .containsEntry("object_etag", ETAG);
         assertThat(uploads.findUploadable()).isEmpty();

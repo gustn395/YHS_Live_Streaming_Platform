@@ -120,6 +120,8 @@ recording:
     bucket: ${RECORDING_STORAGE_BUCKET:}
     access-key: ${RECORDING_STORAGE_ACCESS_KEY:}
     secret-key: ${RECORDING_STORAGE_SECRET_KEY:}
+  # 재생 URL을 발급할 때 객체를 동시에 확인하는 수(RC-D082, 기본 16)는 코드 기본값(PlaybackProperties)을 쓴다. 바꿀 때는
+  # recording.playback.max-concurrent-checks를 쓴다(재시작 반영).
 
 # Toss Payments 결제위젯 시크릿 키(DN-D019). 기본값 없는 필수 값이고 test_gsk_로 시작하지 않으면 기동하지 않는다.
 # 타임아웃(DN-D018, 연결 3초·승인 응답 60초·조회 응답 10초)은 코드 기본값(TossPaymentsProperties)을 쓴다. 바꿀 때는

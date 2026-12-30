@@ -450,6 +450,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/broadcasts/{broadcastId}/recording/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 내 방송의 녹화 상태
+         * @description 방송자가 자기 방송의 녹화 상태와 이유를 조회한다. 다른 회원에게는 녹화가 있는지도 알리지 않는다. 응답은 캐시하지 않는다(Cache-Control: no-store).
+         */
+        get: operations["getRecordingStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broadcasts/{broadcastId}/recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 방송의 다시보기
+         * @description 방송 하나의 공개된 다시보기를 조회한다. 로그인하지 않아도 된다. 없거나 아직 공개하지 않았거나 만료됐으면 빈 목록이다. 방송자가 탈퇴했어도 빈 목록이며, 전체 수에는 들어 있을 수 있다.
+         */
+        get: operations["listBroadcastRecordings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/broadcasts/{id}": {
         parameters: {
             query?: never;
@@ -776,6 +816,66 @@ export interface paths {
          * @description Google로 가입한 회원이 탈퇴 본인 확인용 4자리 인증 번호를 현재 이메일로 받는다. 인증 번호는 5분 동안, 이 로그인 세션에서만 쓸 수 있고 새로 받으면 이전 번호는 무효다. 발급 간격(60초)·횟수 제한은 로그인 인증 번호와 함께 센다. 비밀번호로 가입한 회원은 쓸 수 없다(비밀번호로 탈퇴). 계정 상태 처리는 내 정보 조회와 같다. 요청 본문 expectedMemberId(필수)에 화면이 확인한 회원 ID를 보낸다. 로그인한 회원과 다르면 아무것도 바꾸지 않고 409이며 쿠키·CSRF 토큰은 그대로다.
          */
         post: operations["issueWithdrawalOtp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 다시보기 목록
+         * @description 공개된 다시보기를 최근에 끝난 방송부터 조회한다. 로그인하지 않아도 된다. 삭제된 방송과 탈퇴한 방송자의 다시보기는 페이지를 읽은 뒤 뺀다. 그래서 전체 수(totalElements)와 전체 페이지 수에는 빠진 항목이 들어 있고, items가 size보다 적거나 비어도 뒤 페이지가 있을 수 있다. 끝까지 읽었는지는 totalPages로 판단한다.
+         */
+        get: operations["listRecordings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recordings/{recordingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 다시보기 상세
+         * @description 다시보기 하나와 타임라인을 조회한다. 로그인하지 않아도 된다. 타임라인은 영상 위치를 실제 시각으로 바꾸는 데 쓴다.
+         */
+        get: operations["getRecording"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recordings/{recordingId}/playback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 재생 URL 발급
+         * @description 영상을 재생할 서명 URL을 발급한다. 로그인하지 않아도 된다. 부를 때마다 볼 수 있는지와 파일이 있는지를 확인한다. URL은 최대 1시간 유효하고 다시보기 만료를 넘지 않는다. 방송이 삭제되거나 방송자가 탈퇴하면 새 URL은 발급하지 않지만, 이미 발급한 URL은 만료될 때까지 쓸 수 있다. 응답은 캐시하지 않는다(Cache-Control: no-store).
+         */
+        get: operations["issuePlaybackUrl"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1661,6 +1761,210 @@ export interface components {
             donorNickname: string;
             /** @description 후원 메시지(없으면 null). HTML로 해석하지 않는 일반 텍스트다 */
             message: string | null;
+        };
+        /** @description 다시보기 상세 */
+        RecordingDetailResponse: {
+            /**
+             * Format: int64
+             * @description 방송 ID
+             * @example 10
+             */
+            broadcastId: number;
+            /**
+             * Format: int64
+             * @description 영상 길이(밀리초)
+             * @example 3600000
+             */
+            durationMs: number;
+            /**
+             * Format: date-time
+             * @description 방송 종료 시각
+             */
+            endedAt: string;
+            /**
+             * Format: date-time
+             * @description 만료 시각(방송 종료 30일 뒤). 이 시각부터 볼 수 없다
+             */
+            expiresAt: string;
+            /**
+             * Format: int64
+             * @description 녹화 ID
+             * @example 1
+             */
+            id: number;
+            /**
+             * Format: int64
+             * @description 방송자 회원 ID
+             * @example 3
+             */
+            ownerId: number;
+            /**
+             * @description 방송자 닉네임
+             * @example 방송자
+             */
+            ownerNickname: string;
+            /** @description 일부 녹화. true면 방송 도중 녹화가 멈춰 방송의 뒷부분이 없다 */
+            partial: boolean;
+            /**
+             * Format: date-time
+             * @description 방송 시작 시각
+             */
+            startedAt: string;
+            /** @description 영상 위치와 실제 시각의 대응. 영상 위치순이다 */
+            timeline: components["schemas"]["RecordingTimelineSection"][];
+            /**
+             * @description 방송 제목
+             * @example Spring Boot 방송
+             */
+            title: string;
+        };
+        /** @description 다시보기 목록 한 페이지(방송 종료 시각 내림차순, 같으면 녹화 ID 내림차순) */
+        RecordingPageResponse: {
+            /** @description 이 페이지의 다시보기. size보다 적거나 비어도 뒤 페이지가 있을 수 있다 */
+            items: components["schemas"]["RecordingResponse"][];
+            /**
+             * Format: int32
+             * @description 페이지 번호(0부터)
+             * @example 0
+             */
+            page: number;
+            /**
+             * Format: int32
+             * @description 페이지 크기(1~100)
+             * @example 20
+             */
+            size: number;
+            /**
+             * Format: int64
+             * @description 전체 수. 목록에서 빠진 삭제된 방송과 탈퇴한 방송자의 다시보기도 센다
+             * @example 3
+             */
+            totalElements: number;
+            /**
+             * Format: int32
+             * @description 전체 페이지 수. 마지막 페이지인지는 items가 아니라 이 값으로 판단한다
+             * @example 1
+             */
+            totalPages: number;
+        };
+        /** @description 재생 URL */
+        RecordingPlaybackResponse: {
+            /**
+             * Format: date-time
+             * @description URL의 만료 시각(최대 1시간 뒤이고 다시보기 만료를 넘지 않는다). 이어서 보려면 새로 발급받는다
+             */
+            expiresAt: string;
+            /** @description 영상의 서명 URL. 만료 전까지 Range 요청으로 재생할 수 있다 */
+            url: string;
+        };
+        /** @description 다시보기 */
+        RecordingResponse: {
+            /**
+             * Format: int64
+             * @description 방송 ID
+             * @example 10
+             */
+            broadcastId: number;
+            /**
+             * Format: int64
+             * @description 영상 길이(밀리초)
+             * @example 3600000
+             */
+            durationMs: number;
+            /**
+             * Format: date-time
+             * @description 방송 종료 시각
+             */
+            endedAt: string;
+            /**
+             * Format: date-time
+             * @description 만료 시각(방송 종료 30일 뒤). 이 시각부터 볼 수 없다
+             */
+            expiresAt: string;
+            /**
+             * Format: int64
+             * @description 녹화 ID
+             * @example 1
+             */
+            id: number;
+            /**
+             * Format: int64
+             * @description 방송자 회원 ID
+             * @example 3
+             */
+            ownerId: number;
+            /**
+             * @description 방송자 닉네임
+             * @example 방송자
+             */
+            ownerNickname: string;
+            /** @description 일부 녹화. true면 방송 도중 녹화가 멈춰 방송의 뒷부분이 없다 */
+            partial: boolean;
+            /**
+             * Format: date-time
+             * @description 방송 시작 시각
+             */
+            startedAt: string;
+            /**
+             * @description 방송 제목
+             * @example Spring Boot 방송
+             */
+            title: string;
+        };
+        /** @description 방송자가 보는 녹화 상태 */
+        RecordingStatusResponse: {
+            /**
+             * Format: int64
+             * @description 방송 ID
+             * @example 10
+             */
+            broadcastId: number;
+            /**
+             * Format: date-time
+             * @description 만료 시각. status가 PUBLISHED나 EXPIRED일 때만 있다
+             */
+            expiresAt: string | null;
+            /**
+             * @description 공개를 보류한 이유. status가 WITHHELD일 때만 있다
+             * @enum {string|null}
+             */
+            holdReason: "LOST" | "UNDETERMINED" | "UNSUPPORTED_TRACKS" | null;
+            /**
+             * Format: int64
+             * @description 녹화 ID
+             * @example 1
+             */
+            recordingId: number;
+            /**
+             * @description RECORDING(녹화 파일을 모으는 중. 방송이 끝난 뒤에도 잠시 이 상태일 수 있다), PROCESSING(처리 중이거나 아직 공개 조회에 나오지 않음), PUBLISHED(공개), EXPIRED(만료), WITHHELD(공개 보류), UNAVAILABLE(볼 수 있는 녹화가 없음), FAILED(처리 실패)
+             * @enum {string}
+             */
+            status: "RECORDING" | "PROCESSING" | "PUBLISHED" | "EXPIRED" | "WITHHELD" | "UNAVAILABLE" | "FAILED";
+            /**
+             * @description 녹화를 멈췄거나 허용하지 않은 이유. 없으면 null
+             * @enum {string|null}
+             */
+            stopReason: "DURATION_LIMIT" | "SIZE_LIMIT" | "DISK_LOW" | "DISK_UNKNOWN" | "UNSUPPORTED_CODEC" | "STORAGE_LIMIT" | null;
+        };
+        /** @description 영상의 한 구간. 끊긴 동안은 영상에 없으므로 구간마다 실제 시각을 따로 계산한다 */
+        RecordingTimelineSection: {
+            /**
+             * Format: date-time
+             * @description videoStartMs의 실제 시각
+             */
+            startedAt: string;
+            /**
+             * Format: int64
+             * @description 구간이 끝나는 영상 위치(밀리초). 이 위치는 다음 구간에 속한다
+             * @example 60000
+             */
+            videoEndMs: number;
+            /**
+             * Format: int64
+             * @description 구간이 시작하는 영상 위치(밀리초)
+             * @example 0
+             */
+            videoStartMs: number;
         };
         /** @description 일반 회원가입 요청 */
         SignupRequest: {
@@ -3511,6 +3815,138 @@ export interface operations {
             };
         };
     };
+    getRecordingStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 방송 ID */
+                broadcastId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 녹화 상태 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingStatusResponse"];
+                };
+            };
+            /** @description 범위를 넘는 방송 ID. code=COMMON_BAD_REQUEST */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 방송자가 아님. code=AUTH_ACCESS_DENIED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없거나 삭제된 방송(code=BROADCAST_NOT_FOUND), 녹화가 없는 방송(code=RECORDING_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 서버 오류. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listBroadcastRecordings: {
+        parameters: {
+            query?: {
+                /** @description 페이지 번호(0부터, 기본 0) */
+                page?: number;
+                /** @description 페이지 크기(1~100, 기본 20) */
+                size?: number;
+            };
+            header?: never;
+            path: {
+                /** @description 방송 ID */
+                broadcastId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 다시보기 한 페이지 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingPageResponse"];
+                };
+            };
+            /** @description page·size 범위 위반 또는 page×size 초과(code=COMMON_INVALID_INPUT), 숫자가 아니거나 범위를 넘는 page·size, 범위를 넘는 방송 ID(code=COMMON_BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없거나 삭제된 방송. code=BROADCAST_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 방송·회원 조회 장애 등 서버 오류. 빈 목록으로 바꾸지 않는다. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     getDetail: {
         parameters: {
             query?: never;
@@ -4794,6 +5230,158 @@ export interface operations {
                 };
             };
             /** @description 메일 발송 실패(code=MEMBER_OTP_DELIVERY_UNAVAILABLE) 또는 인증 저장소 장애(code=AUTH_SESSION_STORE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listRecordings: {
+        parameters: {
+            query?: {
+                /** @description 페이지 번호(0부터, 기본 0) */
+                page?: number;
+                /** @description 페이지 크기(1~100, 기본 20) */
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 다시보기 한 페이지 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingPageResponse"];
+                };
+            };
+            /** @description page·size 범위 위반 또는 page×size 초과(code=COMMON_INVALID_INPUT), 숫자가 아니거나 범위를 넘는 page·size(code=COMMON_BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 방송·회원 조회 장애 등 서버 오류. 빈 목록으로 바꾸지 않는다. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getRecording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 녹화 ID */
+                recordingId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 다시보기 상세 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingDetailResponse"];
+                };
+            };
+            /** @description 범위를 넘는 녹화 ID. code=COMMON_BAD_REQUEST */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없는 녹화, 공개 전·공개 보류·만료, 삭제된 방송, 탈퇴한 방송자. 이유는 구분하지 않는다. code=RECORDING_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 방송·회원 조회 장애 등 서버 오류. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    issuePlaybackUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 녹화 ID */
+                recordingId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 재생 URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingPlaybackResponse"];
+                };
+            };
+            /** @description 범위를 넘는 녹화 ID. code=COMMON_BAD_REQUEST */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없는 녹화, 공개 전·공개 보류·만료, 삭제된 방송, 탈퇴한 방송자. 이유는 구분하지 않는다(code=RECORDING_NOT_FOUND). 영상 파일이 Storage에 없음(code=RECORDING_FILE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 방송·회원 조회 장애 등 서버 오류. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 파일이 있는지 확인하지 못함(code=RECORDING_STORAGE_UNAVAILABLE) 또는 동시에 확인하는 요청이 한도에 참(code=RECORDING_PLAYBACK_BUSY). 잠시 뒤 다시 요청할 수 있다 */
             503: {
                 headers: {
                     [name: string]: unknown;

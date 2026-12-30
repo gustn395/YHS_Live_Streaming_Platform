@@ -18,7 +18,8 @@
 | --- | --- | --- |
 | broadcast | 상태 이벤트(시작·중단·재개·종료·삭제) 소비. 신호로만 쓴다([RC-D009](decisions.md#1-확정-결정)) | 계약 있음 |
 | broadcast | `BroadcastQueryApi.findStatusByStreamPathId`로 파일 경로를 방송에 연결([BC-D073](../broadcast/decisions.md#1-확정-결정), [BC-D079](../broadcast/decisions.md#1-확정-결정)) | 계약 있음 |
-| broadcast | `BroadcastInfoQueryApi`로 제목·시작·종료 시각의 단건·일괄 조회와 시작한 방송 조회([BC-D080](../broadcast/decisions.md#1-확정-결정)~[BC-D082](../broadcast/decisions.md#1-확정-결정)). 복구 대상 판정과 회차 관리는 Recording이 한다 | 계약 구현(RC-BE-02, PR #278). Recording의 사용은 구현 전 |
+| broadcast | `BroadcastInfoQueryApi`로 제목·시작·종료 시각의 단건·일괄 조회와 시작한 방송 조회([BC-D080](../broadcast/decisions.md#1-확정-결정)~[BC-D082](../broadcast/decisions.md#1-확정-결정)). 복구 대상 판정과 회차 관리는 Recording이 한다 | 계약 구현(RC-BE-02, PR #278). 제목과 시각의 단건·일괄 조회는 사용 중(RC-BE-07). 시작한 방송 조회의 사용은 구현 전 |
+| member | `MemberQueryApi`로 방송자의 닉네임과 탈퇴 여부를 확인([MB-D029](../member/decisions.md#1-확정-결정), [RC-D080](decisions.md#1-확정-결정)) | 사용 중(RC-BE-07) |
 | streaming | Java 계약은 쓰지 않는다. MediaMTX 설정과 녹화 Hook은 기존 송출 설정과 맞추고([RC-D015](decisions.md#1-확정-결정)), 경로별 녹화 중지가 송출·시청·인증·신호 Hook 설정에 영향을 주지 않게 한다([RC-D025](decisions.md#1-확정-결정) (6)). 녹화 Hook은 전용 비밀을, Control API는 기존 비밀을 쓴다([RC-D028](decisions.md#1-확정-결정)). 송출 연결과 트랙은 Control API로 직접 확인한다([RC-D032](decisions.md#1-확정-결정)) | 구현됨(RC-BE-03, 2장) |
 | chat | 직접 쓰지 않는다. React가 시각 기준 채팅 조회와 타임라인을 조합한다([CH-D079](../chat/decisions.md#1-확정-결정)) | 시각 기준 조회 `from` 있음(RC-BE-09, [CH-D080](../chat/decisions.md#1-확정-결정)). 화면 조합은 없음(RC-FE-04) |
 
@@ -69,16 +70,17 @@ MediaMTX 녹화 파일 ─ Hook ─┐
 | 이번 실행이 만들었고 쓰지 않는 것이 확정된 객체 | DB에서 미사용 확인 | RC-BE-05 | 없음 |
 | 그 밖의 고아 객체 | DB와 객체 목록의 차이 | RC-BE-06 | 없음 |
 
-### 1.4 REST API(원안)
+### 1.4 REST API
 
-원문 4.1의 경로다. 응답·오류 코드·소유자용 조회 경로는 RC-BE-07([RC-U10](decisions.md#2-미결))과 RC-BE-08에서 정한다.
+조회는 [RC-D080](decisions.md#1-확정-결정)~[RC-D084](decisions.md#1-확정-결정)가 정한다. 삭제의 응답과 오류 코드는 RC-BE-08에서 정한다.
 
 | Method | 경로 | 기능 | 권한 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/recordings` | 다시보기 목록 | 공개 |
-| GET | `/api/v1/recordings/{id}` | 다시보기 상세 | 공개 |
-| GET | `/api/v1/broadcasts/{id}/recordings` | 방송별 다시보기 | 공개 |
-| GET | `/api/v1/recordings/{id}/playback` | 서명 URL. 타임라인을 여기에 담을지는 RC-BE-07에서 정한다 | 공개 |
+| GET | `/api/v1/recordings` | 다시보기 목록(페이지) | 공개 |
+| GET | `/api/v1/recordings/{id}` | 다시보기 상세와 타임라인 | 공개 |
+| GET | `/api/v1/broadcasts/{id}/recordings` | 방송별 다시보기(목록과 같은 형식) | 공개 |
+| GET | `/api/v1/recordings/{id}/playback` | 서명 URL과 그 만료 시각 | 공개 |
+| GET | `/api/v1/broadcasts/{id}/recording/status` | 처리 상태와 녹화 중지·공개 보류 이유 | 소유자 |
 | DELETE | `/api/v1/recordings/{id}` | 다시보기 삭제 | 소유자 |
 
 ### 1.5 데이터 모델 요구
@@ -87,13 +89,13 @@ RC-BE-03이 만드는 녹화·구간의 규칙은 [RC-D026](decisions.md#1-확�
 
 - 녹화: 방송마다 최대 하나이고 DB 차원에서도 중복 생성을 막는다(`broadcast_id` UNIQUE, 삭제된 녹화 포함, [RC-D003](decisions.md#1-확정-결정), [RC-D027](decisions.md#1-확정-결정)), 소유자 ID, 신규 허용 여부([RC-D026](decisions.md#1-확정-결정)), 작업 상태와 시도 횟수·이유, 최종 객체 위치·길이·크기, 방송 종료 시각 기준 만료 판정에 필요한 값, 누적 녹화 시간과 원본 크기([RC-D024](decisions.md#1-확정-결정)), 녹화 중지 의도와 마감 결과, 중지 이유, 마지막 포함 대상 파일의 경계(미요청·없음·미확정·확정을 구분)([RC-D025](decisions.md#1-확정-결정), [RC-D034](decisions.md#1-확정-결정)).
 - 구간: 녹화 안에서 순서(파일 이름의 마이크로초 시작 시각)가 유일하고 같은 파일(정규화한 상대 경로)을 두 번 등록하지 않는다([RC-D027](decisions.md#1-확정-결정)). 길이는 추정값과 확정값을 구분한다([RC-D033](decisions.md#1-확정-결정)). 송출 세션 ID는 필수가 아니다([RC-D003](decisions.md#1-확정-결정)).
-- 업로드와 공개: 결과의 SHA-256, 객체 위치, 공개 시각, 로컬 정리 완료 시각, 구간이 공개 뒤에 등록됐는지([RC-D051](decisions.md#1-확정-결정), [RC-D052](decisions.md#1-확정-결정), [RC-D054](decisions.md#1-확정-결정)). 전체 용량은 따로 저장하지 않고 결과 행의 합으로 구한다([RC-D055](decisions.md#1-확정-결정)).
+- 업로드와 공개: 결과의 SHA-256, 객체 위치, 공개 시각, 방송 종료 시각([RC-D081](decisions.md#1-확정-결정)), 로컬 정리 완료 시각, 구간이 공개 뒤에 등록됐는지([RC-D051](decisions.md#1-확정-결정), [RC-D052](decisions.md#1-확정-결정), [RC-D054](decisions.md#1-확정-결정)). 전체 용량은 따로 저장하지 않고 결과 행의 합으로 구한다([RC-D055](decisions.md#1-확정-결정)).
 - 타임라인: 영상 위치와 실제 시각(UTC)의 대응. 구간 시작 시각은 파일 이름에서 읽어 ms로 저장한다([RC-D023](decisions.md#1-확정-결정)). 구간의 영상 위치는 완료 Hook의 길이가 아니라 병합에 쓰는 것과 같은 파일 길이로 누적한다. 부동소수점으로 더하면 경계의 첫 프레임이 앞 구간으로 넘어갈 수 있다(근거: [POC 6장](../testing/poc-recording.md#6-타임라인)).
 - 다른 모듈 테이블로 가는 FK는 두지 않는다.
 
 ## 2. As-Is
 
-2026-12-29 저장소 기준. 녹화 수집(RC-BE-03), 후처리(RC-BE-04), 업로드와 공개 전환(RC-BE-05)까지 있다. 공개로 바뀐 영상을 조회하는 API(RC-BE-07)와 대사(RC-BE-06), 삭제·만료(RC-BE-08)는 없다. 녹화 기술 POC([poc/recording](../../poc/recording/))는 실험 전용이라 제품 코드·설정과 이어지지 않는다.
+2026-12-30 저장소 기준. 녹화 수집(RC-BE-03), 후처리(RC-BE-04), 업로드와 공개 전환(RC-BE-05), 다시보기 조회와 재생 URL(RC-BE-07)이 있다. 대사(RC-BE-06)와 삭제·만료의 물리 정리(RC-BE-08)는 없다. 만료된 다시보기의 조회 차단은 있다. 녹화 기술 POC([poc/recording](../../poc/recording/))는 실험 전용이라 제품 코드·설정과 이어지지 않는다.
 
 ### 2.1 구성
 
@@ -126,6 +128,12 @@ RC-BE-03이 만드는 녹화·구간의 규칙은 [RC-D026](decisions.md#1-확�
 | `app.UploadStore` | 공개 전환·실패·정리 완료를 저장하는 짧은 트랜잭션, 올릴 대상과 지울 수 있는 구간의 조회 |
 | `out.S3ReplayStorage` | S3 호환 Storage 클라이언트(AWS SDK v2). 분할 업로드, 확인, 미완료 업로드 취소 |
 | `domain.MultipartDigest` | 결과의 SHA-256과, 완성된 객체가 가져야 할 ETag 계산 |
+| `in.ApiV1RecordingController`·`ApiV1RecordingSpec`, `in.RecordingPublicEndpoints` | 다시보기 REST와 API 명세, 비로그인에 여는 GET 네 경로 |
+| `app.ReplayQueryService`, `app.ReplayRepository` | 공개 조회. 공개 상태와 만료는 SQL로, 방송 삭제와 방송자 탈퇴는 두 모듈의 계약으로 거른다([RC-D080](decisions.md#1-확정-결정)) |
+| `app.PlaybackService`·`PlaybackCheck` | 재생 URL 발급과 객체 확인의 동시 실행 제한([RC-D082](decisions.md#1-확정-결정)) |
+| `out.S3PlaybackStorage` | 재생용 Storage 클라이언트. 서명은 AWS SDK, 객체 확인은 JDK `HttpClient` |
+| `app.OwnerRecordingService` | 소유자에게 보이는 상태와 이유([RC-D083](decisions.md#1-확정-결정)) |
+| `in.BroadcastEndBackfillRunner`, `app.BroadcastEndBackfillService` | 기동 뒤 종료 시각이 없는 공개 녹화를 채운다([RC-D081](decisions.md#1-확정-결정)). 실패한 묶음이 있으면 1분부터 30분까지 간격을 늘려 다시 한다. 전용 스레드 |
 
 ### 2.2 동작 기준(구현하면서 정한 세부)
 
@@ -164,7 +172,7 @@ RC-BE-03이 만드는 녹화·구간의 규칙은 [RC-D026](decisions.md#1-확�
 
 **업로드와 공개**
 
-- **객체 이름**: `recordings/<경로 식별자>/<작업 토큰>.mp4`. 후처리할 때마다 토큰이 달라 옛 결과와 섞이지 않는다.
+- **객체 이름**: `recordings/<경로 식별자>/<작업 토큰>.mp4`. 후처리할 때마다 토큰이 달라 옛 결과와 섞이지 않는다. 경로 식별자는 재생 서명 URL의 경로에만 보인다([RC-D084](decisions.md#1-확정-결정)).
 - **"업로드 중" 상태는 없다.** 어디서 멈춰도 다음 기동이 처음부터 다시 하고, 이미 올라간 객체는 확인해 재사용한다. 기다리는 시간은 메모리에만 있어 재시작하면 바로 다시 한다.
 - **요청 횟수**: SDK의 자동 재시도를 껐다. 조각은 16MiB이고 각각 한 번만 보낸다. 하나라도 실패하면 업로드를 취소하고 처음부터 다시 한다. 다만 응답 없이 연결이 끊기면 JDK가 본문이 없는 요청(확인·조회·삭제)을 한 번 더 보낼 수 있다. 되풀이해도 결과가 같은 요청뿐이다.
 - **제한 시간**: 연결 5초, 응답 60초, 요청 하나 전체 5분. 16MiB 조각이 초당 약 56KB보다 느리면 넘는다. TLS 소켓은 닫을 때도 쓰기 잠금을 기다려, 상대가 받기를 멈추면 전체 제한이 듣지 않는다. 그래서 `SO_LINGER` 1초를 둔다(`LingeringSslSocketFactory`).
@@ -173,9 +181,16 @@ RC-BE-03이 만드는 녹화·구간의 규칙은 [RC-D026](decisions.md#1-확�
 - **공개 뒤의 원본**: 공개하면 담긴 구간의 크기와 수정 시각을 고정한다. 정리는 이 값과 같은 파일만 지우므로 검증 뒤에 바뀐 파일은 남는다. 공개한 뒤 처음 등록된 구간은 `registered_after_publish`로 표시하고 지우지 않는다. 순서는 시각이 아니라 녹화 행 잠금으로 정한다.
 - **정리**: 객체가 기록과 같은지 다시 확인한 뒤 병합 결과와 원본을 지운다. 객체가 없거나, 파일을 지우지 못하거나, Storage의 일시 장애나 DB 오류가 나면 그 녹화만 10분 뒤 다시 하고 다른 녹화의 정리와 업로드는 계속한다. 그래서 Storage가 응답하지 않으면 밀린 정리마다 응답 제한까지 기다린 뒤 업로드로 간다. 객체가 없다고 나오면 버킷이 없는 것인지 먼저 확인해 설정 오류와 구분한다. 이미 지운 원본의 완료 Hook이 늦게 와도 처리한 것으로 답한다.
 - **집계 용량**: 주기 검사마다 합계를 한 번 조회하고 방송별 판정은 그 결과를 쓴다. 조회가 실패하면 마지막 판정을 유지하고 나머지 검사는 계속한다. 첫 검사 전의 Hook도 조회할 수 있어, 먼저 시작한 조회가 늦게 끝나면 그 결과를 버린다. 아직 한 번도 조회하지 못했으면 이 기준으로는 제한하지 않는다.
+- **재생 객체 확인**: 1분짜리로 서명한 URL에 `Range: bytes=0-0` GET을 보내고 본문은 받지 않는다. HEAD의 404에는 본문이 없어 객체가 없는 것과 버킷이 없는 것을 구분할 수 없다. 200·206이면 있음, 404이면서 코드가 `NoSuchKey`일 때만 없음이고 나머지는 모두 확인 실패다. 404의 본문은 약 8KB까지만 받는다. Storage가 Range를 무시하고 영상 전체를 보내도 연결을 끊어 받지 않는다.
+- **재생 확인의 HTTP 클라이언트**: 업로드가 쓰는 `HttpURLConnection`은 쓰지 않는다. 본문을 닫아도 512KB까지는 뒤에서 마저 받고 연결을 남겨 두며, 조금씩 오는 응답을 전체 제한 시간으로 끊지 못했다(2026-12-30 테스트로 확인). `HttpClient`는 받을 양을 정해 끊을 수 있다. 연결 1초, 이름 조회 뒤 전체 2.5초, 요청이 기다리는 시간은 모두 3초다. 연결이 끊기면 `HttpClient`가 안에서 한 번 더 보낼 수 있지만 전체 시간은 늘지 않는다.
+- **소유자 상태**: 종료 시각을 채우지 못한 공개 녹화는 공개 조회에 나오지 않으므로 소유자에게도 `PROCESSING`으로 보인다. 수집이 끝나지 않았으면 방송이 끝난 뒤에도 `RECORDING`이다.
+- **이름 조회**: 취소할 수 없어, 자리를 쥔 스레드가 먼저 끝까지 조회한다. 조회가 멈추면 요청은 3초 뒤 503을 받고 자리는 조회가 끝난 뒤에 돌아온다. 이어지는 요청은 JVM이 기억한 주소를 쓴다.
 
 ### 2.3 한계
 
+- 재생 URL의 유효 시간과 서명은 SeaweedFS로만 확인했다. R2와 브라우저의 재생·탐색은 RC-FE-05에서 확인한다.
+- 종료 시각을 채우지 못한 공개 녹화는 조회되지 않는다. 방송이 삭제됐으면 계속 비어 있는 것이 정상이다. 확인과 복구는 [PROGRESS 3.8](PROGRESS.md#38-다시보기-조회v20261230_2를-넣고-되돌릴-때)이다.
+- 객체 확인의 동시 실행 수는 서버마다 따로 세고, 요청자별 제한은 없다. 한 사람이 자리를 모두 쓰면 다른 사람의 재생 URL 발급도 503이다.
 - 올릴 수 없다고 남긴 결과(`FAILED`, 단계 `UPLOAD`)는 자동으로 다시 하지 않는다. 결과 파일과 원본을 남기고 RC-BE-06이 재처리한다.
 - 공개하지 못한 객체가 Storage에 남을 수 있다. 재사용한 객체가 쓰이지 않게 됐거나 삭제 요청이 실패한 경우다. 집계 용량에 들어가지 않으며 RC-BE-06이 목록을 비교해 찾는다([RC-D056](decisions.md#1-확정-결정)).
 - 집계 용량이 기준에 닿으면 삭제와 만료(RC-BE-08)가 생기기 전에는 저절로 풀리지 않는다. 업로드를 기다리다 방송이 삭제되거나 만료된 결과는 올리지 않지만, 로컬 파일이 남아 있어 그때까지 함께 센다.
@@ -232,12 +247,14 @@ RC-BE-03이 만드는 녹화·구간의 규칙은 [RC-D026](decisions.md#1-확�
 
 ## 3. 공개 API
 
-- 다른 모듈에 주는 계약(`app.api`)과 공개 REST API는 아직 없다. 공개로 바뀐 영상도 조회 API(RC-BE-07)가 생길 때까지 볼 수 없다.
+- 다른 모듈에 주는 계약(`app.api`)은 없다.
+- REST API는 1.4의 GET 다섯 개가 있다. 요청·응답·오류는 [OpenAPI 스냅샷](../api/openapi.json)의 `Recording` 태그를 따른다. 삭제(DELETE)는 없다(RC-BE-08).
 
 ## 4. 다른 모듈 의존
 
 - global: JPA 공통 설정, `BaseTimeEntity`, `Clock`.
-- broadcast `app.api`: `BroadcastQueryApi`(방송 매핑·상태), 방송 이벤트 5종.
+- broadcast `app.api`: `BroadcastQueryApi`(방송 매핑·상태·소유자), `BroadcastInfoQueryApi`(제목·시각, 최대 100개씩), 방송 이벤트 5종.
+- member `app.api`: `MemberQueryApi`(닉네임과 탈퇴 여부, 최대 100명씩).
 - streaming: 코드 의존 없음. `application.yml`이 Streaming Hook 비밀(같은지 비교만)과 Control API 비밀·주소를 넘긴다.
 
 ## 5. 데이터 모델
