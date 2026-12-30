@@ -433,6 +433,47 @@ class PurgeStorePersistenceTest {
         assertThat(uploads.sumStoredBytes()).isZero();
     }
 
+    /** 로컬 파일이 남아 결과 행을 지우지 못해도, 객체가 없는 것을 확인했으면 세지 않는다. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void theStoredBytesDropWhileTheLocalFilesRemain(boolean expired) {
+        UploadJob job = processed();
+        uploads.recordObject(job);
+        uploads.publish(job, ETAG);
+        if (expired) {
+            expire();
+        } else {
+            purges.delete(id());
+        }
+        purges.localFailed(id());
+        assertThat(uploads.sumStoredBytes()).as("객체 삭제를 아직 확인하지 않았다").isEqualTo(190);
+
+        uploads.markObjectDeleted(job.objectKey());
+        assertThat(purges.finish(id())).isFalse();
+        assertThat(count("recording_results")).isEqualTo(1);
+        assertThat(uploads.sumStoredBytes()).isZero();
+    }
+
+    /** 장부에는 녹화 하나의 객체가 여럿일 수 있다. 지금 결과의 객체만 본다. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void onlyTheObjectOfTheCurrentResultDecidesTheStoredBytes(boolean published) {
+        UploadJob job = processed();
+        uploads.recordObject(job);
+        String gone = job.objectKey().replace(job.token(), "00000000-0000-0000-0000-000000000001");
+        String left = job.objectKey().replace(job.token(), "00000000-0000-0000-0000-000000000002");
+        jdbc.update("INSERT INTO recording_objects (object_key, recording_id, created_at, deleted_at) "
+                + "VALUES (?, ?, now(), now()), (?, ?, now(), NULL)", gone, id(), left, id());
+        if (published) {
+            uploads.publish(job, ETAG);
+            assertThat(uploads.sumStoredBytes()).as("공개 중. 장부가 여러 행이어도 한 번만 센다").isEqualTo(190);
+        }
+        purges.delete(id());
+        assertThat(uploads.sumStoredBytes()).as("다른 객체를 지운 것은 관계없다").isEqualTo(190);
+        uploads.markObjectDeleted(job.objectKey());
+        assertThat(uploads.sumStoredBytes()).as("다른 객체가 남은 것도 관계없다").isZero();
+    }
+
     // ---- 늦은 파일(④ 조건) ----
 
     @ParameterizedTest

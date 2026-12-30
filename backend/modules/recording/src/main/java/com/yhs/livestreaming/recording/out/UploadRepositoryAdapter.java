@@ -83,15 +83,19 @@ public class UploadRepositoryAdapter implements UploadRepository {
 
     /**
      * 녹화당 결과가 하나이고 한 상태에만 있으므로, 대기에서 공개나 보류로 바뀌어도 두 번 세거나 빠지지 않는다. 공개를 내렸거나 지운 결과도 객체가
-     * 남아 있는 동안은 센다.
+     * 남아 있는 동안은 센다. 장부는 지금 결과의 객체 이름({@link UploadJob#objectKeyOf})과 같은 행만 본다. 공개했던 결과는 장부가 없으면
+     * 지운 것을 확인하지 못한 것이므로 세고, 공개 전에 지운 결과는 장부에 있을 때만 센다.
      */
     @Override
     public long sumStoredBytes() {
         return jdbc.queryForObject("""
                 SELECT coalesce(sum(s.size_bytes), 0) FROM recordings r
                 JOIN recording_results s ON s.recording_id = r.id AND s.process_token = r.process_token
-                WHERE r.status = 'PROCESSED' OR s.object_key IS NOT NULL
-                    OR r.deleted_at IS NOT NULL AND EXISTS (SELECT 1 FROM recording_objects o
-                        WHERE o.recording_id = r.id AND o.deleted_at IS NULL)""", Long.class);
+                LEFT JOIN recording_objects o ON o.object_key = coalesce(s.object_key,
+                    ? || r.stream_path_id || '/' || s.process_token || '.mp4')
+                WHERE r.status = 'PROCESSED'
+                    OR s.object_key IS NOT NULL AND o.deleted_at IS NULL
+                    OR r.deleted_at IS NOT NULL AND o.object_key IS NOT NULL AND o.deleted_at IS NULL""", Long.class,
+                UploadJob.KEY_PREFIX);
     }
 }

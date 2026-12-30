@@ -33,6 +33,6 @@ public interface UploadRepository {
 
     void markObjectDeleted(String objectKey, Instant now);
 
-    /** 업로드 대기의 결과와, 객체를 가리키거나 지웠지만 객체가 남았을 수 있는 결과의 크기(RC-D055 (3)·RC-D062 (5)·RC-D071 (5)). */
+    /** 업로드 대기의 결과와, 올린 객체를 지운 것이 확인되지 않은 결과의 크기(RC-D055 (3)·RC-D062 (5)·RC-D071 (5)). */
     long sumStoredBytes();
 }

@@ -501,6 +501,23 @@ class UploadEndToEndTest {
         assertThat(recording().getPurgedAt()).isNotNull();
     }
 
+    /** 로컬 파일을 지우지 못해도 객체는 지우고, 그만큼 용량을 줄인다. */
+    @Test
+    void theObjectAndItsBytesGoEvenWhenTheLocalFilesCannotBeDeleted() {
+        onDelete = path -> DeleteResult.FAILED;
+        service().tick();
+        assertThat(uploads.sumStoredBytes()).isEqualTo(MERGED.length);
+        purges.delete(recording().getId());
+        service().tick();
+
+        assertThat(objects()).isZero();
+        assertThat(original).exists();
+        assertThat(recording().getLocalPurgeFailureCount()).isEqualTo(1);
+        assertThat(recording().getPurgedAt()).isNull();
+        assertThat(count("recording_results")).isEqualTo(1);
+        assertThat(uploads.sumStoredBytes()).isZero();
+    }
+
     /** Storage 삭제가 실패하고 Backend가 다시 떠도 이어서 끝낸다. 삭제 표시는 그대로다. */
     @Test
     void continuesAfterAStorageFailureAndARestart() {
