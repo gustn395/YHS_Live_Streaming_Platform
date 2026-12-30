@@ -219,7 +219,7 @@ class UploadServiceTest {
         String token = UUID.randomUUID().toString();
         String relative = "processed/" + HEX + "/" + token + ".mp4";
         Path path = write(relative, CONTENT);
-        UploadJob job = new UploadJob(id, id, HEX, token, relative, CONTENT.length(),
+        UploadJob job = new UploadJob(id, id, 20, HEX, token, relative, CONTENT.length(),
                 sha256(CONTENT.getBytes(StandardCharsets.US_ASCII)), modifiedAt(path), null);
         uploadable.add(job);
         return job;
@@ -317,7 +317,7 @@ class UploadServiceTest {
     void aResultWithoutAHashIsRefusedOnceAndKept() throws Exception {
         UploadJob made = job(1);
         uploadable.clear();
-        UploadJob old = new UploadJob(1, 1, HEX, made.token(), made.relativePath(), made.sizeBytes(), null, null, null);
+        UploadJob old = new UploadJob(1, 1, 20, HEX, made.token(), made.relativePath(), made.sizeBytes(), null, null, null);
         uploadable.add(old);
 
         service.tick();
@@ -553,7 +553,7 @@ class UploadServiceTest {
     private UploadJob published(UploadJob job) {
         StoredObject object = objectOf(CONTENT.getBytes(StandardCharsets.US_ASCII));
         storage.objects.put(job.objectKey(), object);
-        return new UploadJob(job.recordingId(), job.broadcastId(), job.streamPathId(), job.token(), job.relativePath(),
+        return new UploadJob(job.recordingId(), job.broadcastId(), job.ownerId(), job.streamPathId(), job.token(), job.relativePath(),
                 job.sizeBytes(), job.sha256(), job.fileModifiedAt(), object.etag());
     }
 
@@ -812,7 +812,7 @@ class UploadServiceTest {
     void aMissingBucketFoundWhileCleaningIsAMisconfiguration() throws Exception {
         UploadJob job = job(1);
         uploadable.clear();
-        uncleaned.add(new UploadJob(1, 1, HEX, job.token(), job.relativePath(), job.sizeBytes(), job.sha256(),
+        uncleaned.add(new UploadJob(1, 1, 20, HEX, job.token(), job.relativePath(), job.sizeBytes(), job.sha256(),
                 job.fileModifiedAt(), "etag-1"));
         storage.failures.put("check", Reason.MISCONFIGURED);
 

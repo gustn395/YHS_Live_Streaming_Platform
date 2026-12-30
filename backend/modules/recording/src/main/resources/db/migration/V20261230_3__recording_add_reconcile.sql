@@ -1,6 +1,6 @@
 -- recording 대사·재시도·정리 스키마(RC-W07). 근거: RC-D058~RC-D066.
 -- 새 열은 모두 비울 수 있거나 기본값이 있고, 새 열과 상태를 묶는 제약은 이전 버전의 Backend가 상태를 바꿔도 깨지지 않는 것만 둔다.
--- 이전 버전은 강제로 정한 경계를 모른다. 되돌리기 전에 할 일은 docs/recording/PROGRESS.md 3.8에 있다.
+-- 이전 버전은 강제로 정한 경계를 모른다. 되돌리기 전에 할 일은 docs/recording/PROGRESS.md 3.9에 있다.
 
 ALTER TABLE recordings
     -- 실패와 고착을 합친 횟수와 다음 재시도 시각(RC-D059). 다음 시각은 상태가 FAILED일 때만 뜻이 있다

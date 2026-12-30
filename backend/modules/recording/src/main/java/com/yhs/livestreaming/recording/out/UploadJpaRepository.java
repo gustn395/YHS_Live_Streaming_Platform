@@ -9,7 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 interface UploadJpaRepository extends JpaRepository<RecordingResult, Long> {
 
     @Query("""
-            select new com.yhs.livestreaming.recording.app.UploadJob(r.id, r.broadcastId, r.streamPathId,
+            select new com.yhs.livestreaming.recording.app.UploadJob(r.id, r.broadcastId, r.ownerId, r.streamPathId,
                 s.processToken, s.relativePath, s.sizeBytes, s.sha256, s.fileModifiedAt, s.objectEtag)
             from Recording r join RecordingResult s on s.recordingId = r.id and s.processToken = r.processToken
             where r.status = com.yhs.livestreaming.recording.domain.RecordingStatus.PROCESSED
@@ -18,7 +18,7 @@ interface UploadJpaRepository extends JpaRepository<RecordingResult, Long> {
     List<UploadJob> findUploadable();
 
     @Query("""
-            select new com.yhs.livestreaming.recording.app.UploadJob(r.id, r.broadcastId, r.streamPathId,
+            select new com.yhs.livestreaming.recording.app.UploadJob(r.id, r.broadcastId, r.ownerId, r.streamPathId,
                 s.processToken, s.relativePath, s.sizeBytes, s.sha256, s.fileModifiedAt, s.objectEtag)
             from Recording r join RecordingResult s on s.recordingId = r.id and s.processToken = r.processToken
             where r.status = com.yhs.livestreaming.recording.domain.RecordingStatus.PUBLISHED
@@ -27,7 +27,7 @@ interface UploadJpaRepository extends JpaRepository<RecordingResult, Long> {
     List<UploadJob> findUncleaned();
 
     @Query("""
-            select new com.yhs.livestreaming.recording.app.UploadJob(r.id, r.broadcastId, r.streamPathId,
+            select new com.yhs.livestreaming.recording.app.UploadJob(r.id, r.broadcastId, r.ownerId, r.streamPathId,
                 s.processToken, s.relativePath, s.sizeBytes, s.sha256, s.fileModifiedAt, s.objectEtag)
             from Recording r join RecordingResult s on s.recordingId = r.id and s.processToken = r.processToken
             where r.status = com.yhs.livestreaming.recording.domain.RecordingStatus.PUBLISHED

@@ -261,7 +261,7 @@ class RecordingRecoveryTest {
         Recording recording = finished();
         recording.startProcessing("a", T0);
         recording.completeProcessing("a");
-        recording.publish("a", T0);
+        recording.publish("a", T0, T0);
 
         assertThat(recording.withdraw("other", T0)).isFalse();
         assertThat(recording.withdraw("a", T0.plusSeconds(1))).isTrue();

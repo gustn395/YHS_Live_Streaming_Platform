@@ -8,7 +8,7 @@ import java.util.List;
 /** 후처리 대상과 결과의 저장소. */
 public interface PostprocessRepository {
 
-    record Candidate(long recordingId, long broadcastId) {
+    record Candidate(long recordingId, long broadcastId, long ownerId) {
     }
 
     /** 지금 후처리를 시작할 수 있는 녹화. 처음 하는 것이 먼저고 재시도가 뒤다. 그 안에서는 수집이 끝난 순서대로다. */

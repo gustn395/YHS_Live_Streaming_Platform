@@ -8,8 +8,10 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
 import com.yhs.livestreaming.broadcast.app.api.StartedBroadcast;
 import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
+import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.recording.app.Admission;
 import com.yhs.livestreaming.recording.app.FileLookup;
+import com.yhs.livestreaming.recording.app.FakeMembers;
 import com.yhs.livestreaming.recording.app.FolderListing;
 import com.yhs.livestreaming.recording.app.ObservedFile;
 import com.yhs.livestreaming.recording.app.PostprocessStore;
@@ -90,6 +92,11 @@ class UploadEndToEndTest {
         }
 
         @Bean
+        FakeMembers members() {
+            return new FakeMembers();
+        }
+
+        @Bean
         BroadcastInfoQueryApi broadcasts() {
             return new BroadcastInfoQueryApi() {
                 @Override
@@ -132,6 +139,8 @@ class UploadEndToEndTest {
     @Autowired
     private UploadStore uploads;
     @Autowired
+    private FakeMembers members;
+    @Autowired
     private RecordingRepository recordings;
     @Autowired
     private JdbcTemplate jdbc;
@@ -150,6 +159,7 @@ class UploadEndToEndTest {
     @BeforeEach
     void processedRecording() throws Exception {
         ENDED.put(10L, Instant.now());
+        members.statuses.clear();
         RecordingFile file = RecordingFile.fromName(HEX, "2026-12-29_00-00-01-000000_Z.mp4").orElseThrow();
         original = write(file.relativePath(), "original".getBytes(StandardCharsets.US_ASCII));
         store.register(new BroadcastStatusView(10, 20, BroadcastState.ENDED, null, HEX), Admission.allowed(),
@@ -268,5 +278,42 @@ class UploadEndToEndTest {
         assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PROCESSED);
         assertThat(objects()).isZero();
         assertThat(merged).exists();
+    }
+
+    /** 올리는 동안 방송자가 탈퇴했다. 공개하지 않고 방금 만든 객체만 지운다. */
+    @Test
+    void anOwnerWithdrawingDuringTheUploadIsNotPublished() {
+        onUpload = this::withdraw;
+        service().tick();
+        assertThat(requests).contains("upload");
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PROCESSED);
+        assertThat(objects()).isZero();
+        assertThat(merged).exists();
+        requests.clear();
+        service().tick();
+        assertThat(requests).as("다시 올리지 않는다").doesNotContain("upload");
+    }
+
+    /** 사라진 객체를 되살리는 동안 방송자가 탈퇴했다. 다시 올린 객체를 남기지 않고 그 뒤에도 되살리지 않는다. */
+    @Test
+    void anOwnerWithdrawingDuringTheRestorationLeavesNoObject() throws Exception {
+        service().tick();
+        String key = objectKey();
+        write(uploads.findPublished().get(0).relativePath(), MERGED);
+        raw.deleteObject(b -> b.bucket(BUCKET).key(key));
+        requests.clear();
+
+        onUpload = this::withdraw;
+        service().tick();
+        assertThat(requests).contains("upload");
+        assertThat(objects()).isZero();
+        requests.clear();
+        service().tick();
+        assertThat(requests).as("다시 올리지 않는다").doesNotContain("upload");
+        assertThat(objects()).isZero();
+    }
+
+    private void withdraw() {
+        members.statuses.put(20L, MemberAccountStatus.WITHDRAWN);
     }
 }

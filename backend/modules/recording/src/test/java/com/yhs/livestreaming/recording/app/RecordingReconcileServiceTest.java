@@ -9,6 +9,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastInfoQueryApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastOverview;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.StartedBroadcast;
+import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.recording.app.MediaPath.VideoCodec;
 import com.yhs.livestreaming.recording.app.ReconcileRepository.Reason;
 import com.yhs.livestreaming.recording.domain.HoldReason;
@@ -27,6 +28,8 @@ import java.util.Optional;
 import java.util.TreeMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 /** 방송과 녹화 폴더의 대사(RC-T003·RC-T024·RC-T026·RC-T061·RC-T069·RC-T074). */
@@ -90,6 +93,8 @@ class RecordingReconcileServiceTest {
         }
     }
 
+    private final FakeMembers members = new FakeMembers();
+
     @BeforeEach
     void setUp() {
         end(BROADCAST, PATH, BOOT, BOOT.plusSeconds(60));
@@ -98,7 +103,7 @@ class RecordingReconcileServiceTest {
 
     private void start() {
         service = new RecordingReconcileService(info, f.new Broadcasts(),
-                new ReplayEligibility(info, f.clock), f.files, f.recordings, f.store, f.inspection, ledger,
+                new ReplayEligibility(info, members, f.clock), f.files, f.recordings, f.store, f.inspection, ledger,
                 new ExcessFiles(f.files, f.recordings, f.store), f.clock, f.clock::nanos);
     }
 
@@ -286,8 +291,10 @@ class RecordingReconcileServiceTest {
     }
 
     /** 중지 뒤의 초과 파일이 후처리를 시작한 뒤에 나타났다. 두 번 같은 모습일 때 마감하고 지운다. */
-    @Test
-    void anExcessFileFoundAfterPostprocessingIsClosedAndDeleted() {
+    @ParameterizedTest
+    @EnumSource(value = MemberAccountStatus.class, names = {"ACTIVE", "WITHDRAWN"})
+    void anExcessFileFoundAfterPostprocessingIsClosedAndDeleted(MemberAccountStatus owner) {
+        members.statuses.put(20L, owner); // 탈퇴는 공개만 막고 파일 정리는 막지 않는다
         String file = f.writeFile(BOOT, 10);
         f.media.paths.put(PATH, MediaPath.publishing("c1", BOOT, VideoCodec.H264));
         f.broadcast(BroadcastState.LIVE);
@@ -329,7 +336,7 @@ class RecordingReconcileServiceTest {
     void aFileAddedAfterPublicationIsClosedButKept() {
         finished();
         processed();
-        f.recording().publish("t", f.clock.instant());
+        f.recording().publish("t", f.clock.instant(), f.clock.instant());
         String late = f.writeFile(BOOT.plusSeconds(20), 10);
         round();
         round();

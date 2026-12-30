@@ -221,7 +221,7 @@ public class RecordingReconcileService {
      * 파일, 증명할 수 없는 파일)은 여기서 마감한다. 그중 초과 파일만 지운다.
      */
     private void check(Recording recording, Map<String, Look> before) {
-        if (recording.isOpen() || !eligibility.isPublishable(recording.getBroadcastId())) {
+        if (recording.isOpen() || !eligibility.isRetained(recording.getBroadcastId())) {
             return;
         }
         long id = recording.getId();

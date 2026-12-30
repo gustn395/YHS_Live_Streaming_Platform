@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.recording.app;
 
+import com.yhs.livestreaming.broadcast.app.api.BroadcastOverview;
 import com.yhs.livestreaming.recording.domain.Inclusion;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingResult;
@@ -24,7 +25,7 @@ public class UploadStore {
         PUBLISHED,
         /** 아직 공개하지 않았지만 결과는 유효하다. 객체를 지우면 안 된다. */
         PENDING,
-        /** 결과가 무효가 됐거나 방송이 삭제·만료됐다. 이 결과의 객체는 아무도 쓰지 않는다. */
+        /** 결과가 무효가 됐거나 공개할 자격을 잃었다(방송 삭제·만료, 방송자 탈퇴). 이 결과의 객체는 아무도 쓰지 않는다. */
         UNUSED
     }
 
@@ -54,22 +55,25 @@ public class UploadStore {
         return uploads.findUncleaned();
     }
 
-    /** 삭제되거나 만료되지 않은 방송인지. 아니면 올리지 않는다. */
+    /** 공개할 자격이 있는지. 아니면 올리지 않는다. */
     public boolean isWanted(UploadJob job) {
-        return eligibility.isPublishable(job.broadcastId());
+        return eligibility.isPublishable(job.broadcastId(), job.ownerId());
     }
 
     /** 업로드를 확인한 객체를 기록하고 공개한다. 예외로 끝나면 커밋됐는지 {@link #settle}로 확인한다. */
     public Publication publish(UploadJob job, String objectEtag) {
         return transaction.execute(status -> {
             Recording recording = recordings.lockById(job.recordingId()).orElseThrow();
-            Publication now = judge(recording, job);
-            if (now == Publication.PENDING) {
-                uploads.findResult(job.recordingId()).orElseThrow().storedAs(job.objectKey(), objectEtag);
-                recording.publish(job.token(), clock.instant());
+            if (isPublishedBy(recording, job)) {
                 return Publication.PUBLISHED;
             }
-            return now;
+            Optional<BroadcastOverview> broadcast = eligibility.findPublishable(job.broadcastId(), job.ownerId());
+            if (!recording.isPublishable(job.token()) || broadcast.isEmpty()) {
+                return Publication.UNUSED;
+            }
+            uploads.findResult(job.recordingId()).orElseThrow().storedAs(job.objectKey(), objectEtag);
+            recording.publish(job.token(), broadcast.get().endedAt(), clock.instant());
+            return Publication.PUBLISHED;
         });
     }
 
@@ -158,8 +162,11 @@ public class UploadStore {
             recordings.lockById(job.recordingId()).orElseThrow();
             Optional<RecordingResult> result = uploads.findResult(job.recordingId())
                     .filter(found -> job.objectKey().equals(found.getObjectKey()));
-            result.ifPresent(RecordingResult::objectFound);
-            return result.isPresent() && isWanted(job);
+            boolean keep = result.isPresent() && isWanted(job);
+            if (keep) {
+                result.get().objectFound();
+            }
+            return keep;
         }));
     }
 

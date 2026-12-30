@@ -51,7 +51,7 @@
 - 정지·탈퇴 회원은 방송을 관리·시작·재연결할 수 없고, 송출 자격증명 발급과 새 Publish도 허용하지 않는다. 진행 중인 방송의 즉시 강제 종료는 하지 않는다([BC-D011](broadcast/decisions.md#1-확정-결정)). 연결이 남은 정지·탈퇴 회원의 송출은 Streaming 대사가 차단한다. 차단 뒤 방송 상태는 기존 상태 전이 및 자동 종료 정책을 따른다([ST-D050](streaming/decisions.md#1-확정-결정)). 차단 시각은 보장하지 않는다. 명시적 종료는 예외로 소유자만 확인하고 회원 ACTIVE는 보지 않는다([BC-D060](broadcast/decisions.md#1-확정-결정)).
 - 방송 생성은 ACTIVE 회원만 할 수 있다. 소유자가 PENDING·DISABLED·WITHDRAWN이면 403, 회원이 없으면 500이다. 생성 중 회원 상태 확인의 잠금 대기 시간 초과(SQLState 55P03)만 409로 응답한다. 판정·잠금 세부는 [BC-D068](broadcast/decisions.md#1-확정-결정)·[BC-D069](broadcast/decisions.md#1-확정-결정)를 따른다.
 - streaming은 broadcast 공개 계약(전이 명령·조회)으로만 상태 전이와 송출 허용 여부를 요청하고, 전이 명령은 호출자 트랜잭션 밖에서 부른다. 결과·충돌·조회·재연결 세션·종료 판정 세부는 [BC-D050](broadcast/decisions.md#1-확정-결정)~[BC-D061](broadcast/decisions.md#1-확정-결정)을 따른다.
-- 송출 경로 식별자는 비밀이 아니며 공개 응답에 넣지 않는다. 송출 자격증명은 streaming이 발급·검증한다([BC-D006](broadcast/decisions.md#1-확정-결정)).
+- 송출 경로 식별자는 비밀이 아니며 공개 응답에 별도 필드로 넣지 않는다. WHIP·WHEP 주소와 다시보기 서명 URL의 경로에 들어 있는 것만 예외다([ST-D022](streaming/decisions.md#1-확정-결정), [RC-D084](recording/decisions.md#1-확정-결정)). 송출 자격증명은 streaming이 발급·검증한다([BC-D006](broadcast/decisions.md#1-확정-결정)).
 - 방송 상세는 broadcast 소유 데이터만 제공하고, 다른 모듈 연계 영역은 그 모듈이 구현할 때 연결한다([BC-D013](broadcast/decisions.md#1-확정-결정)). 방송 생성의 중복 요청은 서버에서 막지 않는다([BC-D012](broadcast/decisions.md#1-확정-결정)).
 - 방송 제목·설명 입력 규칙과 상세·내 방송 응답은 [BC-D024](broadcast/decisions.md#1-확정-결정)~[BC-D027](broadcast/decisions.md#1-확정-결정)을 따른다. 공개 목록은 LIVE·INTERRUPTED 방송만 비로그인으로 보이고 노출·정렬·검색·페이지는 [BC-D031](broadcast/decisions.md#1-확정-결정)~[BC-D034](broadcast/decisions.md#1-확정-결정)을 따른다.
 - 방송 수정·삭제는 삭제 제외 조회 → 소유권 → 상태 순서로 판정한다(없거나 삭제된 방송 404, 존재하는 타인 방송 403). 수정은 삭제되지 않은 모든 상태에서 제목·설명만 바꾸고, 논리 삭제는 READY·ENDED만 허용한다(LIVE·INTERRUPTED는 409). 수정·삭제 경쟁의 낙관적 잠금 충돌은 409이며 자동 재시도하지 않는다([BC-D028](broadcast/decisions.md#1-확정-결정)~[BC-D030](broadcast/decisions.md#1-확정-결정)).
@@ -153,7 +153,7 @@
 
 ### recording
 
-확정 규칙이고 구현 중이다. 녹화 수집, 방송당 한도, 디스크 보호, 병합, 업로드와 공개 전환, 전체 용량 제한까지 있고 조회·대사·삭제·만료는 아직 없다. 작업별 상태는 [recording PROGRESS](recording/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](recording/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([RC-D001](recording/decisions.md#1-확정-결정)). 아래에 없는 수치와 세부 정책은 [미결](recording/decisions.md#2-미결)이다.
+확정 규칙이고 구현 중이다. 녹화 수집, 방송당 한도, 디스크 보호, 병합, 업로드와 공개 전환, 전체 용량 제한, 다시보기 조회와 재생 URL, 대사와 재시도까지 있고 삭제·만료의 물리 정리는 아직 없다. 작업별 상태는 [recording PROGRESS](recording/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](recording/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([RC-D001](recording/decisions.md#1-확정-결정)). 아래에 없는 수치와 세부 정책은 [미결](recording/decisions.md#2-미결)이다.
 
 - 모든 방송을 자동 녹화하고 처리와 검증이 끝나면 자동 공개한다. 방송 하나에 녹화(다시보기)는 최대 하나이고 DB 차원에서도 중복 생성을 막는다. 재연결 구간은 같은 녹화에 이어진다([RC-D003](recording/decisions.md#1-확정-결정)).
 - 전체 용량이나 로컬 디스크가 위험하면 신규 녹화를 제한하고 라이브와 기존 다시보기는 유지한다([RC-D014](recording/decisions.md#1-확정-결정)). 진행 중 녹화는 라이브를 유지한 채 녹화만 멈추고 그때까지의 영상을 "일부 녹화"로 공개한다. 중지의 기준은 DB이고, 중지 뒤에 생긴 파일은 쓰지 않는다([RC-D025](recording/decisions.md#1-확정-결정), [RC-D034](recording/decisions.md#1-확정-결정)).
@@ -164,7 +164,7 @@
 - 다시보기는 MP4 파일 하나이고 송출이 없던 구간은 건너뛴다([RC-D005](recording/decisions.md#1-확정-결정)). 유실·손상이 확인된 영상은 공개하지 않고 방송자에게 이유를 보인다([RC-D006](recording/decisions.md#1-확정-결정)). 빈 시간의 원인을 확인할 수 없거나 음성이 있는 구간과 없는 구간이 섞인 영상도 각각 다른 이유로 공개를 보류한다([RC-D042](recording/decisions.md#1-확정-결정)). 한도까지만 녹화된 영상은 "일부 녹화"로 공개한다([RC-D014](recording/decisions.md#1-확정-결정)). 실제 길이나 크기가 한도를 넘은 영상은 자르지 않고, 넘었다는 이유만으로 보류하지 않는다([RC-D044](recording/decisions.md#1-확정-결정)).
 - 송출은 이어졌는데 녹화가 빈 시간은 한 번 5초, 방송 전체 30초까지 허용한다. 재연결 사이의 송출이 없던 시간은 세지 않는다([RC-D041](recording/decisions.md#1-확정-결정)).
 - 병합은 진행 중 녹화를 우선한다. 병합 뒤에도 디스크 여유 10GB(진행 중 녹화가 없다고 확인되면 2GB)가 남을 때만 하고, 부족하면 실패로 보지 않고 기다린다([RC-D046](recording/decisions.md#1-확정-결정)). FFmpeg가 없거나 허용한 버전이 아니면 후처리만 멈춘다([RC-D045](recording/decisions.md#1-확정-결정)).
-- 업로드한 객체를 확인하고 메타데이터까지 저장한 녹화만 공개한다. 삭제되거나 만료된 방송은 올리지도 공개하지도 않는다([RC-D051](recording/decisions.md#1-확정-결정), [RC-D052](recording/decisions.md#1-확정-결정)). Storage 장애는 실패로 보지 않고 다시 시도한다([RC-D053](recording/decisions.md#1-확정-결정)).
+- 업로드한 객체를 확인하고 메타데이터까지 저장한 녹화만 공개한다. 삭제되거나 만료된 방송과 방송자가 탈퇴한 방송은 올리지도 공개하지도 않는다([RC-D051](recording/decisions.md#1-확정-결정), [RC-D052](recording/decisions.md#1-확정-결정), [RC-D067](recording/decisions.md#1-확정-결정)). Storage 장애는 실패로 보지 않고 다시 시도한다([RC-D053](recording/decisions.md#1-확정-결정)).
 - 공개가 확정되면 서버의 원본과 병합 결과를 바로 지운다. 공개한 뒤 늦게 나타난 녹화 파일은 남겨 다시 판정하고, 유실 기준을 넘은 것이 확인될 때만 공개를 보류로 바꾼다. 확인하지 못하면 공개를 유지한다([RC-D054](recording/decisions.md#1-확정-결정), [RC-D062](recording/decisions.md#1-확정-결정)).
 - 녹화를 멈춘 경계를 끝내 확인할 수 없으면 확실한 파일까지만 "일부 녹화"로 처리하고, 확실한 파일이 없으면 별도 이유로 공개를 보류한다. 녹화가 허용되지 않은 방송은 기존 이유를 유지한다. 넣어도 되는지 확인하지 못한 파일은 지우지 않는다([RC-D061](recording/decisions.md#1-확정-결정)).
 - 처리에 실패했거나 멈춘 작업은 최대 3번 자동으로 다시 하고, 그래도 안 되면 실패로 남기고 파일을 보존한다([RC-D059](recording/decisions.md#1-확정-결정)). 보류한 녹화는 입력 파일이 바뀔 때만 다시 처리한다([RC-D060](recording/decisions.md#1-확정-결정)).
@@ -172,7 +172,7 @@
 - 다시보기의 집계 용량이 10GB(10진) 이상이면 신규 녹화를 제한하고, 기준 미만이면 푼다. 신규 녹화를 제한하는 기준이며 실제 사용량이나 비용의 절대 상한이 아니다. 로컬 디스크에 따른 제한과 따로 판정한다([RC-D055](recording/decisions.md#1-확정-결정)).
 - 영상은 비공개 객체로 저장하고 짧은 서명 URL로만 재생한다. 응답에 내부 경로와 상세 오류를 내보내지 않는다([RC-D007](recording/decisions.md#1-확정-결정), [RC-D008](recording/decisions.md#1-확정-결정)).
 - 처리의 기준은 DB 작업 상태이고 이벤트와 Hook은 신호다. 유실은 대사로 복구하며, 같은 작업을 다시 실행해도 결과가 같아야 한다([RC-D009](recording/decisions.md#1-확정-결정), [RC-D010](recording/decisions.md#1-확정-결정)).
-- 방송을 삭제하면 다시보기도 삭제한다. 다시보기만 삭제하는 것은 소유자만 하고 방송·채팅·댓글은 남는다([RC-D012](recording/decisions.md#1-확정-결정)). 다시보기는 방송 종료 시각부터 30일 뒤 만료된다([RC-D013](recording/decisions.md#1-확정-결정)). 삭제와 만료는 물리 삭제를 기다리지 않고 공개 조회와 새 URL 발급을 막는다. 이미 발급한 URL은 그 유효 시간까지 남을 수 있다.
+- 방송을 삭제하면 다시보기도 삭제한다. 다시보기만 삭제하는 것은 소유자만 하고 방송·채팅·댓글은 남는다([RC-D012](recording/decisions.md#1-확정-결정)). 다시보기는 방송 종료 시각부터 30일 뒤 만료된다([RC-D013](recording/decisions.md#1-확정-결정)). 삭제와 만료는 물리 삭제를 기다리지 않고 공개 조회와 새 URL 발급을 막는다. 방송자가 탈퇴해도 같고, 정지된 방송자의 다시보기는 유지한다. 공개할 수 있는지 확인하지 못하면 공개하지 않는다([RC-D080](recording/decisions.md#1-확정-결정)). 재생 URL은 최대 1시간 유효하고 녹화 만료를 넘지 않는다. 새 발급을 막는 것과 이미 발급한 URL은 다르다. 삭제나 탈퇴 전에 발급했거나 그와 겹친 요청이 받은 URL은 그 유효 시간까지 남을 수 있다([RC-D082](recording/decisions.md#1-확정-결정)).
 - 다시보기에는 댓글을 보이지 않고 당시 채팅을 영상 위치에 맞춰 보인다([RC-D016](recording/decisions.md#1-확정-결정)). 채팅 보관은 Chat의 30일 규칙을 그대로 따르므로 영상보다 먼저 사라질 수 있다([RC-D017](recording/decisions.md#1-확정-결정)).
 
 ## 3. 공통 결정 이력

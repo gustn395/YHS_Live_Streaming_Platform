@@ -14,7 +14,8 @@ interface PostprocessJpaRepository extends JpaRepository<RecordingResult, Long> 
 
     /** 조건은 {@code Recording.startProcessing}과 같다. 여기서 고른 뒤 잠그고 다시 확인한다. */
     @Query("""
-            select new com.yhs.livestreaming.recording.app.PostprocessRepository$Candidate(r.id, r.broadcastId)
+            select new com.yhs.livestreaming.recording.app.PostprocessRepository$Candidate(r.id, r.broadcastId,
+                r.ownerId)
             from Recording r
             where (r.status = com.yhs.livestreaming.recording.domain.RecordingStatus.RECORDING
                     or r.status = com.yhs.livestreaming.recording.domain.RecordingStatus.FAILED

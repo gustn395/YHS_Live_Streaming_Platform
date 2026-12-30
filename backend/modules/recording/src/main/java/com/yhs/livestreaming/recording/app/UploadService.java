@@ -251,7 +251,7 @@ public class UploadService {
             }
             case PENDING -> throw new UploadException(Reason.TEMPORARY, "공개를 저장하지 못했다. 올린 객체는 다시 쓴다");
             case UNUSED -> {
-                log.info("올리는 동안 결과가 무효가 됐거나 방송이 삭제·만료됐다: recordingId={}, created={}", job.recordingId(),
+                log.info("올리는 동안 결과가 무효가 됐거나 공개할 자격을 잃었다: recordingId={}, created={}", job.recordingId(),
                         created);
                 if (created) {
                     storage.delete(job.objectKey());
@@ -394,7 +394,7 @@ public class UploadService {
         if (store.confirmRestored(job)) {
             log.warn("사라진 공개 객체를 로컬 결과로 다시 올렸다: recordingId={}", job.recordingId());
         } else {
-            log.info("다시 올리는 동안 방송이 삭제·만료돼 객체를 지운다: recordingId={}", job.recordingId());
+            log.info("다시 올리는 동안 공개할 자격을 잃어 객체를 지운다: recordingId={}", job.recordingId());
             storage.delete(job.objectKey());
         }
     }

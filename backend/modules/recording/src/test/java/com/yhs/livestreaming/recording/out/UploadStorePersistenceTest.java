@@ -9,8 +9,10 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
 import com.yhs.livestreaming.broadcast.app.api.StartedBroadcast;
 import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
+import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.recording.app.Admission;
 import com.yhs.livestreaming.recording.app.FileLookup;
+import com.yhs.livestreaming.recording.app.FakeMembers;
 import com.yhs.livestreaming.recording.app.FolderListing;
 import com.yhs.livestreaming.recording.app.LateFile;
 import com.yhs.livestreaming.recording.app.ObservedFile;
@@ -101,6 +103,11 @@ class UploadStorePersistenceTest {
         }
 
         @Bean
+        FakeMembers members() {
+            return new FakeMembers();
+        }
+
+        @Bean
         BroadcastInfoQueryApi broadcasts() {
             return new BroadcastInfoQueryApi() {
                 @Override
@@ -139,6 +146,8 @@ class UploadStorePersistenceTest {
     @Autowired
     private UploadStore uploads;
     @Autowired
+    private FakeMembers members;
+    @Autowired
     private RecordingRepository recordings;
     @Autowired
     private JdbcTemplate jdbc;
@@ -149,6 +158,7 @@ class UploadStorePersistenceTest {
     void broadcastEndedJustNow() {
         ENDED.clear();
         ENDED.put(10L, Instant.now());
+        members.statuses.clear();
     }
 
     @AfterEach
@@ -208,6 +218,9 @@ class UploadStorePersistenceTest {
 
         assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
         assertThat(recording().getPublishedAt()).as("처리 완료 시각(RC-T007)").isAfter(before);
+        assertThat(jdbc.queryForObject("SELECT broadcast_ended_at FROM recordings", java.sql.Timestamp.class))
+                .as("만료의 기준 시각도 같은 트랜잭션에서 남는다(RC-T081)")
+                .isEqualTo(java.sql.Timestamp.from(ENDED.get(10L).truncatedTo(java.time.temporal.ChronoUnit.MICROS)));
         assertThat(result()).containsEntry("object_key", "recordings/" + HEX + "/" + job.token() + ".mp4")
                 .containsEntry("object_etag", ETAG);
         assertThat(uploads.findUploadable()).isEmpty();
@@ -229,8 +242,8 @@ class UploadStorePersistenceTest {
                 .isTrue();
 
         assertThat(uploads.findUploadable()).isEmpty();
-        assertThat(uploads.publish(new UploadJob(job.recordingId(), 10, HEX, job.token(), path, 190, "a".repeat(64),
-                MODIFIED, null), ETAG)).isNotEqualTo(Publication.PUBLISHED);
+        assertThat(uploads.publish(new UploadJob(job.recordingId(), 10, 20, HEX, job.token(), path, 190,
+                "a".repeat(64), MODIFIED, null), ETAG)).isNotEqualTo(Publication.PUBLISHED);
         assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
         assertThat(recording().getPublishedAt()).isNull();
         assertThat(uploads.sumStoredBytes()).isZero();
@@ -245,6 +258,23 @@ class UploadStorePersistenceTest {
 
         assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.PUBLISHED);
         assertThat(recording().getPublishedAt()).isEqualTo(first);
+    }
+
+    /** 올리는 동안 탈퇴했다. 정지는 막지 않는다(RC-D080 (1)). */
+    @Test
+    void doesNotPublishForAWithdrawnOwner() {
+        UploadJob job = processed();
+        assertThat(job.ownerId()).isEqualTo(20);
+        members.statuses.put(20L, MemberAccountStatus.WITHDRAWN);
+
+        assertThat(uploads.isWanted(job)).isFalse();
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.UNUSED);
+        assertThat(uploads.settle(job)).isEqualTo(Publication.UNUSED);
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PROCESSED);
+        assertThat(result().get("object_key")).isNull();
+
+        members.statuses.put(20L, MemberAccountStatus.DISABLED);
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.PUBLISHED);
     }
 
     @Test
@@ -640,6 +670,13 @@ class UploadStorePersistenceTest {
         assertThat(result().get("object_missing_at")).isNotNull();
         uploads.markObjectsFound(Set.of(published.objectKey()));
         assertThat(result().get("object_missing_at")).isNull();
+
+        members.statuses.put(20L, MemberAccountStatus.WITHDRAWN);
+        assertThat(uploads.isRestorable(published)).as("탈퇴").isFalse();
+        uploads.markObjectMissing(published);
+        assertThat(uploads.confirmRestored(published)).as("올리는 동안 탈퇴").isFalse();
+        assertThat(result().get("object_missing_at")).as("객체를 지우므로 없다는 기록을 둔다").isNotNull();
+        members.statuses.clear();
 
         ENDED.put(10L, Instant.now().minus(Duration.ofDays(31)));
         assertThat(uploads.isRestorable(published)).as("만료").isFalse();

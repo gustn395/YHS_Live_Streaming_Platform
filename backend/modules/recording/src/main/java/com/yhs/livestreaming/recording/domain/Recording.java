@@ -133,6 +133,10 @@ public class Recording extends BaseTimeEntity {
     @Column(name = "withdrawn_at")
     private Instant withdrawnAt;
 
+    /** 방송이 끝난 시각이자 만료의 기준(RC-D081). 이전 버전이 공개한 녹화는 채우기 전까지 비어 있다. */
+    @Column(name = "broadcast_ended_at")
+    private Instant broadcastEndedAt;
+
     protected Recording() {
     }
 
@@ -434,13 +438,14 @@ public class Recording extends BaseTimeEntity {
         return status == RecordingStatus.PROCESSED && processToken.equals(token);
     }
 
-    /** 업로드를 확인한 결과를 공개한다. */
-    public boolean publish(String token, Instant now) {
+    /** 업로드를 확인한 결과를 공개하고 만료의 기준이 되는 방송 종료 시각을 함께 남긴다. */
+    public boolean publish(String token, Instant broadcastEndedAt, Instant now) {
         if (!isPublishable(token)) {
             return false;
         }
         status = RecordingStatus.PUBLISHED;
         publishedAt = micros(now);
+        this.broadcastEndedAt = broadcastEndedAt == null ? null : micros(broadcastEndedAt);
         return true;
     }
 
@@ -623,5 +628,10 @@ public class Recording extends BaseTimeEntity {
 
     public Instant getWithdrawnAt() {
         return withdrawnAt;
+    }
+
+    /** 공개한 녹화의 방송 종료 시각. 아직 채우지 않았으면 null이다. */
+    public Instant getBroadcastEndedAt() {
+        return broadcastEndedAt;
     }
 }

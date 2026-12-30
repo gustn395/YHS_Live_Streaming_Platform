@@ -243,8 +243,8 @@ public class PostprocessService {
         long id = candidate.recordingId();
         try {
             Long until = unreadableUntil.get(id);
-            if ((until == null || nanos.getAsLong() - until >= 0) && eligibility.isPublishable(candidate.broadcastId())
-                    && hasSpace(id)) {
+            if ((until == null || nanos.getAsLong() - until >= 0)
+                    && eligibility.isPublishable(candidate.broadcastId(), candidate.ownerId()) && hasSpace(id)) {
                 unreadableUntil.remove(id);
                 store.claim(id).ifPresent(this::process);
             }

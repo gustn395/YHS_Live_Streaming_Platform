@@ -150,7 +150,7 @@ class PostprocessServiceTest {
                 URI.create("http://127.0.0.1:1"), null, null, null, null, null, null, null);
         service = new PostprocessService(store, observations, media, files, activity, eligibility, properties,
                 () -> now, millis -> { });
-        given(eligibility.isPublishable(anyLong())).willReturn(true);
+        given(eligibility.isPublishable(anyLong(), anyLong())).willReturn(true);
         given(files.usableBytes()).willReturn(OptionalLong.of(100 * GB));
         given(files.find(any())).willReturn(FileLookup.found(100, MODIFIED));
         given(store.confirm(any(), any())).willReturn(true);
@@ -160,7 +160,7 @@ class PostprocessServiceTest {
     private void candidates(long... ids) {
         List<Candidate> found = new ArrayList<>();
         for (long id : ids) {
-            found.add(new Candidate(id, id));
+            found.add(new Candidate(id, id, 20));
             given(store.inputBytes(id)).willReturn(GB);
             given(store.claim(id)).willReturn(Optional.of(new ProcessJob(id, id, HEX, "token-" + id,
                     List.of(segment(1, 0), segment(2, 10)), null, null)));
@@ -215,7 +215,7 @@ class PostprocessServiceTest {
 
     @Test
     void skipsBroadcastsThatCannotBePublishedAnyMore() {
-        given(eligibility.isPublishable(1)).willReturn(false);
+        given(eligibility.isPublishable(1, 20)).willReturn(false);
         service.tick();
         verify(store, never()).claim(1);
     }
@@ -399,7 +399,7 @@ class PostprocessServiceTest {
         candidates(1, 2);
         List<Candidate> before = store.findProcessable();
         candidates(3);
-        List<Candidate> after = List.of(new Candidate(3, 3), new Candidate(2, 2));
+        List<Candidate> after = List.of(new Candidate(3, 3, 20), new Candidate(2, 2, 20));
         given(store.findProcessable()).willReturn(before).willReturn(after);
         service.tick();
         assertThat(events.stream().filter(event -> event.startsWith("open")).toList())
