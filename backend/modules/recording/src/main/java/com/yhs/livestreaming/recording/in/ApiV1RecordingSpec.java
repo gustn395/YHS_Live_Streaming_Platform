@@ -92,8 +92,8 @@ public interface ApiV1RecordingSpec {
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
             @ApiResponse(responseCode = "500", description = "방송·회원 조회 장애 등 서버 오류. code=COMMON_INTERNAL_ERROR",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
-            @ApiResponse(responseCode = "503", description = "파일이 있는지 확인하지 못함(code=RECORDING_STORAGE_UNAVAILABLE) 또는 동시에 확인하는 "
-                    + "요청이 한도에 참(code=RECORDING_PLAYBACK_BUSY). 잠시 뒤 다시 요청할 수 있다",
+            @ApiResponse(responseCode = "503", description = "파일이 있는지 확인하지 못했거나 재생할 수 있는 URL을 만들지 못함"
+                    + "(code=RECORDING_STORAGE_UNAVAILABLE) 또는 동시에 확인하는 요청이 한도에 참(code=RECORDING_PLAYBACK_BUSY). 잠시 뒤 다시 요청할 수 있다",
                     content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
     })
     ResponseEntity<RecordingPlaybackResponse> issuePlaybackUrl(@Parameter(description = "녹화 ID") long recordingId);

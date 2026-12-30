@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * 재생 URL 발급(RC-D082). 공개 자격 → 객체 확인 → 서명 순서다. 객체를 확인하는 동안 트랜잭션과 DB 연결을 잡지 않는다. 자격을 확인한 뒤 커밋된
- * 삭제·탈퇴와 겹친 요청은 허용하지만, 만료는 서명하기 직전에 다시 본다.
+ * 삭제·탈퇴와 겹친 요청은 허용하지만, 만료는 서명하기 직전과 서명한 뒤에 다시 본다.
  */
 @Service
 public class PlaybackService {
@@ -47,10 +47,25 @@ public class PlaybackService {
         if (validFor.isZero()) {
             throw RecordingErrorCode.NOT_FOUND.toException();
         }
+        PlaybackUrl url;
         try {
-            return storage.sign(replay.row().objectKey(), validFor);
+            url = storage.sign(replay.row().objectKey(), validFor);
         } catch (RuntimeException ex) {
             log.error("재생 URL에 서명하지 못했다: recordingId={}, type={}", recordingId, ex.getClass().getName());
+            throw RecordingErrorCode.STORAGE_UNAVAILABLE.toException();
+        }
+        requireUsable(recordingId, url.expiresAt(), replay.expiresAt());
+        return url;
+    }
+
+    /** 서명은 그 순간의 시각부터 세므로, 남은 시간을 잰 뒤 늦어지면 URL이 녹화보다 오래 남거나 이미 끝나 있을 수 있다. */
+    private void requireUsable(long recordingId, Instant urlExpiresAt, Instant recordingExpiresAt) {
+        Instant now = clock.instant();
+        if (!now.isBefore(recordingExpiresAt)) {
+            throw RecordingErrorCode.NOT_FOUND.toException();
+        }
+        if (urlExpiresAt.isAfter(recordingExpiresAt) || !now.isBefore(urlExpiresAt)) {
+            log.warn("서명이 늦어져 재생 URL을 발급하지 않는다: recordingId={}", recordingId);
             throw RecordingErrorCode.STORAGE_UNAVAILABLE.toException();
         }
     }

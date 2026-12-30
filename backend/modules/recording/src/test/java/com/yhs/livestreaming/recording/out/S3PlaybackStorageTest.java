@@ -13,6 +13,8 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
@@ -82,6 +84,23 @@ class S3PlaybackStorageTest {
         String signed = storage.sign(KEY, Duration.ofMinutes(1)).url();
         assertThat(get(signed.substring(0, signed.indexOf('?')), "bytes=0-").statusCode()).isEqualTo(403);
         assertThat(get(signed.replace("a.mp4", "b.mp4"), "bytes=0-").statusCode()).as("다른 객체").isEqualTo(403);
+    }
+
+    /** 녹화 만료와 비교하는 값이 Storage가 보는 만료 시각과 같아야 한다(RC-D082). */
+    @Test
+    void theReportedTimeIsTheOneInTheSignature() {
+        PlaybackUrl signed = storage.sign(KEY, Duration.ofSeconds(1234));
+
+        Instant signedAt = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmssX").parse(query(signed, "X-Amz-Date"),
+                Instant::from);
+
+        assertThat(query(signed, "X-Amz-Expires")).isEqualTo("1234");
+        assertThat(signed.expiresAt()).isEqualTo(signedAt.plusSeconds(1234));
+    }
+
+    private static String query(PlaybackUrl signed, String name) {
+        return Arrays.stream(URI.create(signed.url()).getQuery().split("&")).filter(p -> p.startsWith(name + "="))
+                .map(p -> p.substring(name.length() + 1)).findFirst().orElseThrow();
     }
 
     @Test

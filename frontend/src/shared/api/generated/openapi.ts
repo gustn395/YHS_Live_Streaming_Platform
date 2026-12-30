@@ -5381,7 +5381,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description 파일이 있는지 확인하지 못함(code=RECORDING_STORAGE_UNAVAILABLE) 또는 동시에 확인하는 요청이 한도에 참(code=RECORDING_PLAYBACK_BUSY). 잠시 뒤 다시 요청할 수 있다 */
+            /** @description 파일이 있는지 확인하지 못했거나 재생할 수 있는 URL을 만들지 못함(code=RECORDING_STORAGE_UNAVAILABLE) 또는 동시에 확인하는 요청이 한도에 참(code=RECORDING_PLAYBACK_BUSY). 잠시 뒤 다시 요청할 수 있다 */
             503: {
                 headers: {
                     [name: string]: unknown;

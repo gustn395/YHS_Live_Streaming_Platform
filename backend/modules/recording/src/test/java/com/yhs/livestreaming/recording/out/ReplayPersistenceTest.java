@@ -121,6 +121,28 @@ class ReplayPersistenceTest {
         assertThat(replays.findPublishedByBroadcast(1, BEFORE, 0, 20)).isEmpty();
     }
 
+    /** 토큰이 다르면 무효가 된 작업의 결과다. */
+    @Test
+    void neverReadsTheResultOfAnotherProcessToken() {
+        long current = fixture.published(1, 20, T, false);
+        long stale = fixture.published(2, 20, T, false);
+        jdbc.update("UPDATE recording_results SET process_token = ? WHERE recording_id = ?", ReplayFixture.token(99),
+                stale);
+
+        Page<ReplayRow> all = replays.findPublished(BEFORE, 0, 20);
+        Page<ReplayRow> ofCurrent = replays.findPublishedByBroadcast(1, BEFORE, 0, 20);
+        Page<ReplayRow> ofStale = replays.findPublishedByBroadcast(2, BEFORE, 0, 20);
+
+        assertThat(all).extracting(ReplayRow::recordingId).containsExactly(current);
+        assertThat(all.getTotalElements()).isEqualTo(1);
+        assertThat(ofCurrent).extracting(ReplayRow::recordingId).containsExactly(current);
+        assertThat(ofCurrent.getTotalElements()).isEqualTo(1);
+        assertThat(ofStale).isEmpty();
+        assertThat(ofStale.getTotalElements()).isZero();
+        assertThat(replays.findPublishedById(current, BEFORE)).isPresent();
+        assertThat(replays.findPublishedById(stale, BEFORE)).isEmpty();
+    }
+
     @Test
     void readsOnlyTheRecordingOfTheBroadcast() {
         fixture.published(1, 20, T, false);

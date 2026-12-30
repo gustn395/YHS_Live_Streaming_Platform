@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** 재생 URL 발급(RC-D082, RC-T030·RC-T032·RC-T033). */
 class PlaybackServiceTest {
@@ -134,6 +136,47 @@ class PlaybackServiceTest {
     void aSigningFailureIsUnavailable() {
         doThrow(new IllegalStateException("x")).when(storage).sign(anyString(), any());
         assertThat(refusal()).isEqualTo(RecordingErrorCode.STORAGE_UNAVAILABLE);
+    }
+
+    /** 서명하는 동안 시간이 흘러 녹화가 만료됐으면 URL의 만료 시각이 어떻든 볼 수 없는 녹화다. */
+    @ParameterizedTest
+    @ValueSource(longs = {-1000, 0, 1000})
+    void doesNotIssueWhenTheRecordingExpiredWhileSigning(long urlPastRecordingMs) {
+        clock.now = EXPIRY.minusSeconds(10);
+        signsAt(EXPIRY, EXPIRY.plusMillis(urlPastRecordingMs));
+        assertThat(refusal()).isEqualTo(RecordingErrorCode.NOT_FOUND);
+    }
+
+    /** 남은 시간을 잰 뒤 서명이 늦어지면 URL이 녹화보다 오래 남는다. 녹화는 아직 볼 수 있으므로 다시 시도하게 한다. */
+    @Test
+    void aUrlThatOutlivesTheRecordingIsNotIssued() {
+        clock.now = EXPIRY.minusSeconds(10);
+        signsAt(EXPIRY.minusSeconds(5), EXPIRY.plusMillis(1));
+        assertThat(refusal()).isEqualTo(RecordingErrorCode.STORAGE_UNAVAILABLE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 0})
+    void aUrlThatIsAlreadyExpiredIsNotIssued(long urlRemainingMs) {
+        Instant now = EXPIRY.minusSeconds(5);
+        clock.now = EXPIRY.minusSeconds(10);
+        signsAt(now, now.plusMillis(urlRemainingMs));
+        assertThat(refusal()).isEqualTo(RecordingErrorCode.STORAGE_UNAVAILABLE);
+    }
+
+    @Test
+    void aUrlMayEndExactlyWithTheRecording() {
+        clock.now = EXPIRY.minusSeconds(10);
+        signsAt(EXPIRY.minusMillis(1), EXPIRY);
+        assertThat(service.issue(1).expiresAt()).isEqualTo(EXPIRY);
+    }
+
+    /** 서명이 끝난 시각과 서명된 URL의 만료 시각을 정한다. */
+    private void signsAt(Instant finished, Instant urlExpiresAt) {
+        doAnswer(call -> {
+            clock.now = finished;
+            return new PlaybackUrl("https://signed", urlExpiresAt);
+        }).when(storage).sign(anyString(), any());
     }
 
     @Test

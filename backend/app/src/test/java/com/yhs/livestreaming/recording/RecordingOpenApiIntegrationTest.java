@@ -59,6 +59,19 @@ class RecordingOpenApiIntegrationTest {
                 OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME))));
     }
 
+    /** 명세의 enum은 type과 따로 검사하므로, 값이 없을 수 있으면 enum에도 JSON null이 있어야 한다. */
+    @Test
+    void theReasonsMayBeNull() throws Exception {
+        String properties = "$.components.schemas.RecordingStatusResponse.properties.";
+        docs().andExpect(jsonPath(properties + "stopReason.type", Matchers.contains("string", "null")))
+                .andExpect(jsonPath(properties + "stopReason.enum", Matchers.contains("DURATION_LIMIT", "SIZE_LIMIT",
+                        "DISK_LOW", "DISK_UNKNOWN", "UNSUPPORTED_CODEC", "STORAGE_LIMIT", null)))
+                .andExpect(jsonPath(properties + "holdReason.type", Matchers.contains("string", "null")))
+                .andExpect(jsonPath(properties + "holdReason.enum", Matchers.contains("LOST", "UNDETERMINED",
+                        "UNSUPPORTED_TRACKS", null)))
+                .andExpect(jsonPath(properties + "status.enum", Matchers.not(Matchers.hasItem((Object) null))));
+    }
+
     @Test
     void explainsTheErrorsAndTheLimitOfTheTotals() throws Exception {
         docs().andExpect(jsonPath(LIST + ".description", Matchers.allOf(Matchers.containsString("전체 수"),

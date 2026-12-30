@@ -1305,7 +1305,7 @@
           },
           "holdReason" : {
             "description" : "공개를 보류한 이유. status가 WITHHELD일 때만 있다",
-            "enum" : [ "LOST", "UNDETERMINED", "UNSUPPORTED_TRACKS" ],
+            "enum" : [ "LOST", "UNDETERMINED", "UNSUPPORTED_TRACKS", null ],
             "type" : [ "string", "null" ]
           },
           "recordingId" : {
@@ -1321,7 +1321,7 @@
           },
           "stopReason" : {
             "description" : "녹화를 멈췄거나 허용하지 않은 이유. 없으면 null",
-            "enum" : [ "DURATION_LIMIT", "SIZE_LIMIT", "DISK_LOW", "DISK_UNKNOWN", "UNSUPPORTED_CODEC", "STORAGE_LIMIT" ],
+            "enum" : [ "DURATION_LIMIT", "SIZE_LIMIT", "DISK_LOW", "DISK_UNKNOWN", "UNSUPPORTED_CODEC", "STORAGE_LIMIT", null ],
             "type" : [ "string", "null" ]
           }
         },
@@ -5632,7 +5632,7 @@
                 }
               }
             },
-            "description" : "파일이 있는지 확인하지 못함(code=RECORDING_STORAGE_UNAVAILABLE) 또는 동시에 확인하는 요청이 한도에 참(code=RECORDING_PLAYBACK_BUSY). 잠시 뒤 다시 요청할 수 있다"
+            "description" : "파일이 있는지 확인하지 못했거나 재생할 수 있는 URL을 만들지 못함(code=RECORDING_STORAGE_UNAVAILABLE) 또는 동시에 확인하는 요청이 한도에 참(code=RECORDING_PLAYBACK_BUSY). 잠시 뒤 다시 요청할 수 있다"
           }
         },
         "summary" : "재생 URL 발급",
