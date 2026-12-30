@@ -107,12 +107,14 @@ class LocalRecordingFilesTest {
     @Test
     void listsEveryBroadcastButNeverAnIncompleteList() throws Exception {
         assertThat(files.listAll()).as("녹화가 한 번도 없었다").contains(Set.of());
+        assertThat(files.listFolders()).contains(Set.of());
         write(directory.resolve(NAME));
         String other = "f".repeat(32);
         write(directory.resolveSibling(other).resolve(NAME));
         write(directory.resolveSibling("not-a-broadcast").resolve(NAME));
         write(directory.resolve("other.txt"));
         assertThat(files.listAll()).contains(Set.of(FILE, "live/" + other + "/" + NAME));
+        assertThat(files.listFolders()).contains(Set.of(directory.getFileName().toString(), other));
 
         linkDirectory(directory.resolveSibling("e".repeat(32)), directory);
         assertThat(files.listAll()).as("읽지 못한 폴더가 하나라도 있으면 목록이 아니다").isEmpty();

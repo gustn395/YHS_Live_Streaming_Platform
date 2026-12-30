@@ -8,7 +8,6 @@ import com.yhs.livestreaming.recording.app.MediaPath.VideoCodec;
 import com.yhs.livestreaming.recording.app.RecordingStore.Usage;
 import com.yhs.livestreaming.recording.domain.BoundaryState;
 import com.yhs.livestreaming.recording.domain.CloseEvidence;
-import com.yhs.livestreaming.recording.domain.Inclusion;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
@@ -89,6 +88,13 @@ public class RecordingInspectionService {
     /** 닫힌 파일이 이 안에 쓰는 중이었을 때만 미룬다. 주기 10초에 짧은 회차 하나를 더한 값이다. */
     private static final Duration SPLIT_SEEN_WITHIN = Duration.ofSeconds(12);
 
+    /** 원본이 없는 시간을 세는 간격의 상한이자 저장하는 단위. */
+    private static final Duration MISSING_STEP = Duration.ofMinutes(1);
+
+    /** @param confirmedNanos 아직 저장하지 않은 확인 시간 */
+    private record MissingCount(long seenNanos, long confirmedNanos) {
+    }
+
     private record Verified(MediaPath connection, Set<String> files) {
     }
 
@@ -102,6 +108,7 @@ public class RecordingInspectionService {
     private final RecordingCapacityMonitor capacity;
     private final RecordingRepository recordings;
     private final RecordingStore store;
+    private final ExcessFiles excess;
     private final RecordingIngestService ingest;
     private final MediaClock mediaClock;
     private final RecordingProperties properties;
@@ -110,8 +117,10 @@ public class RecordingInspectionService {
     private final RecordingFailureLog failures;
     private final ParallelCalls.Runner parallel;
 
-    /** 시작 이벤트를 받았거나 LIVE인데 아직 녹화가 없는 방송. 끝난 방송의 누락은 RC-BE-06 대사가 맡는다. */
+    /** 시작 이벤트를 받았거나 LIVE인데 아직 녹화가 없는 방송. 끝난 방송의 누락은 대사({@code RecordingReconcileService})가 찾아 여기에 더한다. */
     private final Set<Long> watched = ConcurrentHashMap.newKeySet();
+    /** 대사가 찾은 방송이 끝난 때(단조 시계). 녹화가 생기면 지운다. */
+    private final Map<Long, Long> endedNanos = new ConcurrentHashMap<>();
     /** 쓰는 중인 파일의 마지막 모습. 상대 경로 → 관찰. */
     private Map<String, Observation> observations = new HashMap<>();
     /** H264임을 확인한 연결과 그때까지 등록된 파일. 재연결하면 다시 확인한다(RC-D032 (1)). */
@@ -120,6 +129,8 @@ public class RecordingInspectionService {
     private final Map<Long, CodecWatch> codecWatches = new HashMap<>();
     /** 중지를 저장한 뒤 녹화가 실제로 멈춘 것을 이 프로세스가 처음 확인한 때(단조 시계). 재시작하면 다시 확인하고 기다린다. */
     private final Map<Long, Long> writerStoppedSince = new HashMap<>();
+    /** 등록한 파일이 폴더에 없는 녹화. */
+    private final Map<Long, MissingCount> sourceMissing = new HashMap<>();
     /** 파일 없이 미지원 코덱으로 보이는 방송의 연결과 처음 본 때. */
     private final Map<Long, Sighting> unsupportedWithoutFile = new HashMap<>();
     /** 다음 파일을 기다리느라 한도 중지를 처음 미룬 때. 지우지 않아 한 녹화에서 한 번만 미룬다. */
@@ -159,6 +170,7 @@ public class RecordingInspectionService {
         this.capacity = capacity;
         this.recordings = recordings;
         this.store = store;
+        this.excess = new ExcessFiles(files, recordings, store);
         this.ingest = ingest;
         this.mediaClock = mediaClock;
         this.properties = properties;
@@ -170,6 +182,14 @@ public class RecordingInspectionService {
 
     /** 방송이 시작·재개됐다. 녹화 Hook이 유실돼도 다음 회차가 파일과 코덱을 확인한다. */
     public void watch(long broadcastId) {
+        watched.add(broadcastId);
+    }
+
+    /**
+     * 끝난 방송의 녹화를 찾게 한다(RC-D058 (3)). 신규 제한보다 먼저 끝난 방송의 파일은 모두 제한 전에 시작했으므로 기존 녹화다(RC-D026 (4)).
+     */
+    void watchEnded(long broadcastId, Instant endedAt) {
+        endedNanos.put(broadcastId, nanos.getAsLong() - Duration.between(endedAt, clock.instant()).toNanos());
         watched.add(broadcastId);
     }
 
@@ -214,6 +234,7 @@ public class RecordingInspectionService {
         verified.keySet().retainAll(ids);
         codecWatches.keySet().retainAll(ids);
         writerStoppedSince.keySet().retainAll(ids);
+        sourceMissing.keySet().retainAll(ids);
         limitDelayedSince.keySet().retainAll(ids);
         unsupportedWithoutFile.keySet().retainAll(watched);
         lastControlled.keySet().retainAll(ids);
@@ -300,14 +321,16 @@ public class RecordingInspectionService {
         Optional<BroadcastStatusView> broadcast = broadcasts.findStatus(broadcastId);
         if (recordings.findByBroadcastId(broadcastId).isPresent()) {
             watched.remove(broadcastId);
+            endedNanos.remove(broadcastId);
             return;
         }
         if (broadcast.isPresent()) {
             FolderListing listing = files.list(broadcast.get().streamPathId());
             if (!listing.files().isEmpty()) {
                 ingest.registerNew(broadcast.get(), true, listing.files().stream().map(ObservedFile::file).toList(),
-                        calls::sampleClock);
+                        calls::sampleClock, endedNanos.get(broadcastId));
                 watched.remove(broadcastId);
+                endedNanos.remove(broadcastId);
                 return;
             }
             if (!listing.readable()) {
@@ -634,21 +657,8 @@ public class RecordingInspectionService {
     }
 
     private void deleteExcess(Recording recording) {
-        for (RecordingSegment segment : recordings.findSegments(recording.getId())) {
-            if (!isUndeletedExcess(recording, segment) || !segment.isClosed()) {
-                continue;
-            }
-            Instant closedAt = segment.getClosedAt();
-            switch (files.delete(segment.getRelativePath(), segment.getSizeBytes(), segment.getModifiedAt())) {
-                case DELETED, MISSING -> store.markExcessDeleted(recording.getId(), segment.getRelativePath());
-                case CHANGED -> {
-                    FileLookup now = files.find(segment.getRelativePath());
-                    if (now.isFound()) {
-                        store.reopenIfChanged(recording.getId(), segment.getRelativePath(), now, closedAt);
-                    }
-                }
-                case FAILED -> failures.warn("초과 녹화 파일을 지우지 못했다", recording.getBroadcastId());
-            }
+        if (!excess.delete(recording)) {
+            failures.warn("초과 녹화 파일을 지우지 못했다", recording.getBroadcastId());
         }
     }
 
@@ -657,14 +667,22 @@ public class RecordingInspectionService {
         if (target.getIngestFinishedAt() == null) {
             Map<String, Instant> closings = recordings.findSegments(id).stream().filter(RecordingSegment::isClosed)
                     .collect(Collectors.toMap(RecordingSegment::getRelativePath, RecordingSegment::getClosedAt));
-            if (!store.finishIngest(id, files.list(target.getStreamPathId()), closings)) {
+            FolderListing listing = files.list(target.getStreamPathId());
+            if (target.getBoundaryState() == BoundaryState.UNDETERMINED && isLateFileWaitOver(id)) {
+                store.settleBoundary(id, listing);
+            }
+            if (!listing.readable() || store.finishIngest(id, listing, closings)) {
+                sourceMissing.remove(id);
+            } else {
                 failures.warn("등록한 녹화 파일이 폴더에 없어 수집을 끝낼 수 없다", target.getBroadcastId());
+                countMissing(id, listing);
             }
         }
         Recording recording = reload(target);
         if (recording.getIngestFinishedAt() == null || !recording.isStopRequested()
                 || recording.getStopConfigRemovedAt() != null
-                || recordings.findSegments(id).stream().anyMatch(segment -> isUndeletedExcess(recording, segment))) {
+                || recordings.findSegments(id).stream().anyMatch(segment -> ExcessFiles.isUndeleted(recording, segment)
+                        && files.find(segment.getRelativePath()).status() != FileLookup.Status.MISSING)) {
             return;
         }
         if (calls.findPath(recording.getStreamPathId()).state() != MediaPath.State.IDLE) {
@@ -680,8 +698,23 @@ public class RecordingInspectionService {
         }
     }
 
-    private static boolean isUndeletedExcess(Recording recording, RecordingSegment segment) {
-        return recording.inclusionOf(segment) == Inclusion.EXCESS && segment.getExcessDeletedAt() == null;
+    /**
+     * 파일이 없음을 이어서 확인한 시간만 센다(RC-D066 (4)). 처음 확인한 때와 멈췄거나 읽지 못한 동안은 세지 않고, 검사가 밀린 사이도 한 간격에
+     * 1분까지만 센다. 1분마다 저장하므로 재시작하면 최대 1분을 잃는다.
+     */
+    private void countMissing(long recordingId, FolderListing listing) {
+        long now = nanos.getAsLong();
+        MissingCount last = sourceMissing.get(recordingId);
+        if (last == null) {
+            sourceMissing.put(recordingId, new MissingCount(now, 0));
+            return;
+        }
+        long confirmed = last.confirmedNanos() + Math.min(now - last.seenNanos(), MISSING_STEP.toNanos());
+        if (confirmed >= MISSING_STEP.toNanos()) {
+            store.addSourceMissing(recordingId, listing, Duration.ofNanos(confirmed));
+            confirmed = 0;
+        }
+        sourceMissing.put(recordingId, new MissingCount(now, confirmed));
     }
 
     private Recording reload(Recording recording) {

@@ -101,6 +101,7 @@ main 대상 PR, main push, 수동 실행(`workflow_dispatch`) 때 [`.github/work
 | `RECORDING_STORAGE_ADMISSIONTHRESHOLDBYTES` | `10000000000` | 다시보기의 집계 용량이 이 값 이상이면 신규 녹화를 제한한다(속성 `recording.storage.admission-threshold-bytes`). 0 이하면 기동 실패([RC-D055](../docs/recording/decisions.md#1-확정-결정)) |
 | `RECORDING_INSPECTION_ENABLED` | `true` | 녹화 주기 검사(속성 `recording.inspection.enabled`). 끄면 한도와 디스크 보호가 동작하지 않으므로 테스트에서만 끈다 |
 | `RECORDING_POSTPROCESS_ENABLED` | `true` | 녹화 후처리(속성 `recording.postprocess.enabled`). 끄면 병합만 멈추고 녹화와 송출 관찰은 계속한다 |
+| `RECORDING_RECONCILE_ENABLED` | `true` | 녹화 대사(속성 `recording.reconcile.enabled`). 끄면 방송·녹화 폴더 대사만 멈추고 재시도와 객체 대사는 계속한다 |
 | `STREAMING_MEDIA_PUBLIC_BASE_URL` | `https://localhost:8443` | 송출 준비·재생 정보 응답의 WHIP·WHEP 주소 출처(브라우저가 보는 Caddy 주소, 경로 없는 `https://호스트[:포트]`, `http`는 loopback만). 송출 URL은 `{값}/live/{streamPathId}/whip`, 시청 URL은 `{값}/live/{streamPathId}/whep`. 형식이 틀리면 기동 실패([ST-D022](../docs/streaming/decisions.md#1-확정-결정)) |
 | `TOSS_PAYMENTS_SECRET_KEY` | 없음 | Toss Payments 결제위젯 연동 시크릿 키. `test_gsk_`로 시작하는 테스트 키만 받는다. 없거나 다른 키면 기동 실패. 결제를 부르지 않는 로컬 실행에는 형식만 맞는 가짜 값(예: `test_gsk_` + `openssl rand -hex 24`)을 넣어도 된다([DN-D019](../docs/donation/decisions.md#1-확정-결정)) |
 | `TOSS_PAYMENTS_CONNECTTIMEOUT`, `TOSS_PAYMENTS_CONFIRMREADTIMEOUT`, `TOSS_PAYMENTS_LOOKUPREADTIMEOUT` | `3s`, `60s`, `10s` | Toss 연결, 승인 응답, 조회 응답 타임아웃(본문을 다 받을 때까지). 0 이하면 기동 실패([DN-D018](../docs/donation/decisions.md#1-확정-결정)) |

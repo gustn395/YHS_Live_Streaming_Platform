@@ -31,11 +31,12 @@ public final class RecordingJudge {
     }
 
     private static final long SECOND = 1_000_000;
-    private static final long MAX_GAP = 5 * SECOND;
-    private static final long MAX_TOTAL = 30 * SECOND;
+    /** 아래 기준은 공개 뒤 늦은 파일의 판정({@link LateLoss})도 함께 쓴다. */
+    static final long MAX_GAP = 5 * SECOND;
+    static final long MAX_TOTAL = 30 * SECOND;
     /** 정지 화면을 고려한 파일 안 영상 간격의 기준(RC-D047 (1)). */
-    private static final long STILL_SCREEN = 2 * SECOND;
-    private static final long MAX_OVERLAP = 2 * SECOND;
+    static final long STILL_SCREEN = 2 * SECOND;
+    static final long MAX_OVERLAP = 2 * SECOND;
 
     private final long recordingId;
     private final List<ScannedFile> files;
@@ -96,7 +97,8 @@ public final class RecordingJudge {
     private static boolean isMergeable(List<ScannedFile> merged) {
         return merged.stream().map(file -> file.scan().tracks()).distinct().count() <= 1
                 && merged.stream().allMatch(file -> file.scan().tracks().stream()
-                        .allMatch(track -> track.kind() != null)
+                        .allMatch(track -> track.kind() != null
+                                && (track.kind() != MediaTrack.VIDEO || track.codec().equals("h264")))
                 && file.scan().tracks().stream().filter(track -> track.kind() == MediaTrack.VIDEO).count() == 1
                 && file.scan().tracks().stream().filter(track -> track.kind() == MediaTrack.AUDIO).count() <= 1);
     }

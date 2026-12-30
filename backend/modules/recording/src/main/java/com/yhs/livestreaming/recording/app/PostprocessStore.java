@@ -1,9 +1,12 @@
 package com.yhs.livestreaming.recording.app;
 
 import com.yhs.livestreaming.recording.domain.Inclusion;
+import com.yhs.livestreaming.recording.domain.LateLoss;
 import com.yhs.livestreaming.recording.domain.ProcessStage;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
+import com.yhs.livestreaming.recording.domain.RecordingStatus;
+import com.yhs.livestreaming.recording.domain.ScannedFile;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
@@ -43,13 +46,47 @@ public class PostprocessStore {
     }
 
     public List<PostprocessRepository.Candidate> findProcessable() {
-        return results.findProcessable();
+        return results.findProcessable(clock.instant());
+    }
+
+    /**
+     * 처리 중으로 남은 작업을 실패로 거둔다(RC-D059). 후처리를 하는 스레드가 처리 중인 것이 없을 때만 부른다. 그래서 시간으로 추정하지 않아도
+     * 남은 작업에는 모두 주인이 없다.
+     */
+    public int recoverInterrupted() {
+        int recovered = 0;
+        for (long recordingId : results.findProcessing()) {
+            recovered += Boolean.TRUE.equals(transaction.execute(status -> {
+                Recording recording = recordings.lockById(recordingId).orElseThrow();
+                return recording.recoverInterrupted(recording.getProcessToken(), clock.instant());
+            })) ? 1 : 0;
+        }
+        return recovered;
     }
 
     /** 병합할 파일의 크기 합. 공간을 확인할 때 쓰는 어림값이고 잠그지 않는다. */
     public long inputBytes(long recordingId) {
         return Optional.ofNullable(transaction.execute(status -> includedOf(recordings.findById(recordingId)
                 .orElseThrow()).stream().mapToLong(RecordingSegment::getSizeBytes).sum())).orElseThrow();
+    }
+
+    /** 그 폴더의 녹화에서 병합할 파일의 크기 합. 녹화가 없거나 크기를 모르면 0이다. */
+    public long inputBytesOf(String streamPathId) {
+        return Optional.ofNullable(transaction.execute(status -> recordings.findByStreamPathId(streamPathId).stream()
+                .flatMap(recording -> includedOf(recording).stream()).filter(RecordingSegment::isClosed)
+                .mapToLong(RecordingSegment::getSizeBytes).sum())).orElseThrow();
+    }
+
+    /**
+     * 결과 파일을 아무도 쓰지 않는지(RC-D063 (2)). 후처리하는 스레드가 처리 중인 것이 없을 때 묻는다. 녹화가 없으면 DB를 잘못 연결했을 수 있어
+     * 쓰지 않는다고 하지 않는다.
+     */
+    public boolean isUnusedResult(String streamPathId, String relativePath) {
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            Optional<Recording> recording = recordings.findByStreamPathId(streamPathId);
+            return recording.isPresent() && recording.get().getStatus() != RecordingStatus.PROCESSING
+                    && !results.isResultFile(relativePath);
+        }));
     }
 
     /** 동시에 불러도 하나만 받는다. 그 사이 조건이 달라졌으면 비어 있다. */
@@ -87,12 +124,48 @@ public class PostprocessStore {
     }
 
     public boolean fail(ProcessJob job, ProcessStage stage, long elapsedMs) {
-        return change(job, recording -> recording.failProcessing(job.token(), stage, elapsedMs));
+        return change(job, recording -> recording.failProcessing(job.token(), stage, elapsedMs, clock.instant()));
     }
 
     /** 결과 없이 놓는다. 공간 부족이나 취소처럼 실패로 세지 않는 경우다. */
     public boolean release(ProcessJob job) {
         return change(job, recording -> recording.releaseProcessing(job.token()));
+    }
+
+    /** 원본이 없거나 달라 수집부터 다시 확인하게 한다. */
+    public boolean awaitSources(ProcessJob job) {
+        return change(job, recording -> recording.awaitSources(job.token()));
+    }
+
+    public List<LateFile> findLateFiles() {
+        return results.findLateFiles();
+    }
+
+    /**
+     * 공개한 뒤 늦게 온 파일의 판정을 남긴다(RC-D062). 유실이 기준을 넘은 것이 확인되면 공개를 내린다. 결과와 객체, 파일은 그대로 둔다.
+     *
+     * @param scan 검사하지 못했거나 손상돼 아무것도 확인할 수 없으면 비어 있다. 그러면 공개를 유지한다
+     * @return 공개를 내렸는지
+     */
+    public boolean judgeLate(LateFile late, Optional<ScannedFile> scan) {
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            Recording recording = recordings.lockById(late.recordingId()).orElseThrow();
+            Optional<RecordingSegment> segment = recordings.findSegments(recording.getId()).stream()
+                    .filter(now -> now.getId().equals(late.segment().getId()) && now.getLateCheckedAt() == null
+                            && now.matches(late.segment().getSizeBytes(), late.segment().getModifiedAt())).findFirst();
+            if (!recording.isPublished() || segment.isEmpty()) {
+                return false;
+            }
+            segment.get().markLateChecked(clock.instant());
+            recordings.save(segment.get());
+            if (scan.isEmpty()) {
+                return false;
+            }
+            LateLoss loss = LateLoss.of(recording.getId(), results.findTimeline(recording.getId()),
+                    results.findGaps(recording.getId()), scan.get());
+            results.addGaps(loss.found());
+            return loss.exceeds() && recording.withdraw(recording.getProcessToken(), clock.instant());
+        }));
     }
 
     /** 행을 잠가 진행 중인 확정이 끝나기를 기다린 뒤 판정한다. */

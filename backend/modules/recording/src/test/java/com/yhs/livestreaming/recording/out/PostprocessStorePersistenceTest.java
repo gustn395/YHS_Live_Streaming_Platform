@@ -245,8 +245,10 @@ class PostprocessStorePersistenceTest {
         assertThat(recording().getResultInvalidatedAt()).isNotNull();
         close(id, file(3), CloseEvidence.HOOK);
         assertThat(store.finishIngest(id, listing(file(1), file(2), file(3)), Map.of())).isTrue();
-        assertThat(postprocess.findProcessable()).as("재처리는 RC-BE-06이 정한다").isEmpty();
-        assertThat(postprocess.claim(id)).isEmpty();
+        ProcessJob again = postprocess.claim(id).orElseThrow();
+        assertThat(again.segments()).as("늦은 파일까지 다시 병합한다").hasSize(3);
+        assertThat(postprocess.confirm(again, processed(again))).isTrue();
+        assertThat(postprocess.findProcessable()).as("같은 변경으로 반복하지 않는다").isEmpty();
     }
 
     /** 간접 증거로 마감한 구간의 완료 Hook이 뒤늦게 와도 파일이 그대로면 결과는 유효하다. */
@@ -370,7 +372,7 @@ class PostprocessStorePersistenceTest {
         assertThat(postprocess.confirm(old, processed(old))).isFalse();
         assertThat(postprocess.confirm(current, processed(current))).isTrue();
         assertThat(postprocess.confirm(old, processed(old))).isFalse();
-        // RC-BE-06이 재처리를 허용한 경우: 이전 결과가 남지 않고 한 벌이다
+        // 다시 처리해도 이전 결과가 남지 않고 한 벌이다
         jdbc.update("UPDATE recordings SET status = 'RECORDING' WHERE id = ?", id);
         ProcessJob again = postprocess.claim(id).orElseThrow();
         assertThat(postprocess.confirm(again, processed(again))).isTrue();
@@ -395,6 +397,78 @@ class PostprocessStorePersistenceTest {
         assertThat(postprocess.fail(failing, ProcessStage.MERGE, 1234)).isTrue();
         assertThat(recording().getFailedStage()).isEqualTo(ProcessStage.MERGE);
         assertThat(recording().getFailedElapsedMs()).isEqualTo(1234);
+    }
+
+    // ---- 고착과 재시도(RC-T027·RC-T070) ----
+
+    @Test
+    void anInterruptedJobIsRecoveredOnceAndWaitsForItsRetry() {
+        long id = finished();
+        ProcessJob lost = postprocess.claim(id).orElseThrow();
+
+        assertThat(postprocess.recoverInterrupted()).isEqualTo(1);
+
+        assertThat(recording().getFailedStage()).isEqualTo(ProcessStage.INTERRUPTED);
+        assertThat(recording().getFailureCount()).isEqualTo(1);
+        assertThat(postprocess.recoverInterrupted()).isZero();
+        assertThat(postprocess.findProcessable()).isEmpty();
+        assertThat(postprocess.confirm(lost, processed(lost))).as("거둔 작업은 확정하지 못한다").isFalse();
+
+        jdbc.update("UPDATE recordings SET next_retry_at = now() - interval '1 second'");
+        assertThat(postprocess.findProcessable()).hasSize(1);
+        ProcessJob retry = postprocess.claim(id).orElseThrow();
+        assertThat(postprocess.confirm(retry, processed(retry))).isTrue();
+        assertThat(count("recording_results")).isEqualTo(1);
+    }
+
+    @Test
+    void retriesComeAfterFirstAttempts() {
+        long failed = finished();
+        postprocess.fail(postprocess.claim(failed).orElseThrow(), ProcessStage.MERGE, 1);
+        jdbc.update("UPDATE recordings SET next_retry_at = now() - interval '1 hour', "
+                + "ingest_finished_at = now() - interval '1 day'");
+        jdbc.update("INSERT INTO recordings (broadcast_id, owner_id, stream_path_id, status, admitted, boundary_state, "
+                + "ingest_finished_at, created_at, updated_at) VALUES (11, 20, ?, 'RECORDING', true, 'NOT_REQUESTED', "
+                + "now(), now(), now())", "f".repeat(32));
+        jdbc.update("INSERT INTO recording_segments (recording_id, relative_path, start_order, started_at, "
+                + "registered_after_stop, created_at, updated_at) SELECT id, 'live/' || stream_path_id || "
+                + "'/2026-12-29_00-00-01-000000_Z.mp4', 1, now(), false, now(), now() FROM recordings "
+                + "WHERE broadcast_id = 11");
+
+        assertThat(postprocess.findProcessable()).extracting(PostprocessRepository.Candidate::broadcastId)
+                .containsExactly(11L, 10L);
+    }
+
+    @Test
+    void aJobWhoseSourcesAreGoneReturnsToIngest() {
+        long id = finished();
+        ProcessJob job = postprocess.claim(id).orElseThrow();
+
+        assertThat(postprocess.awaitSources(job)).isTrue();
+
+        assertThat(recordings.findOpen()).extracting(Recording::getId).containsExactly(id);
+        assertThat(postprocess.confirm(job, processed(job))).isFalse();
+    }
+
+    /** 결과 행이 가리키거나 처리 중인 작업의 것이면 쓰는 것이고, 녹화가 없으면 DB를 잘못 연결했을 수 있다(RC-T074). */
+    @Test
+    void aResultIsUnusedOnlyWhenItsRecordingPointsElsewhere() {
+        long id = finished();
+        ProcessJob old = postprocess.claim(id).orElseThrow();
+        String oldPath = "processed/" + HEX + "/" + old.token() + ".mp4";
+        assertThat(postprocess.isUnusedResult(HEX, oldPath)).as("처리 중").isFalse();
+        postprocess.release(old);
+        assertThat(postprocess.isUnusedResult(HEX, oldPath)).isTrue();
+
+        ProcessJob current = postprocess.claim(id).orElseThrow();
+        postprocess.confirm(current, processed(current));
+        String path = "processed/" + HEX + "/" + current.token() + ".mp4";
+        assertThat(postprocess.isUnusedResult(HEX, path)).isFalse();
+        assertThat(postprocess.isUnusedResult(HEX, oldPath)).isTrue();
+        assertThat(postprocess.isUnusedResult("f".repeat(32), "processed/" + "f".repeat(32) + "/" + old.token()
+                + ".mp4")).isFalse();
+        assertThat(postprocess.inputBytesOf(HEX)).isEqualTo(200);
+        assertThat(postprocess.inputBytesOf("f".repeat(32))).isZero();
     }
 
     /** 새 상태의 행은 이전 Backend가 읽는 주기 검사 목록에 들어갈 수 없다. */

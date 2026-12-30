@@ -1,8 +1,12 @@
 package com.yhs.livestreaming.recording.out;
 
+import com.yhs.livestreaming.recording.app.LateFile;
 import com.yhs.livestreaming.recording.app.PostprocessRepository;
 import com.yhs.livestreaming.recording.app.PostprocessRepository.Candidate;
 import com.yhs.livestreaming.recording.app.ProcessOutcome;
+import com.yhs.livestreaming.recording.domain.RecordingGap;
+import com.yhs.livestreaming.recording.domain.TimelineEntry;
+import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Repository;
 
@@ -22,8 +26,38 @@ public class PostprocessRepositoryAdapter implements PostprocessRepository {
     }
 
     @Override
-    public List<Candidate> findProcessable() {
-        return results.findProcessable();
+    public List<Candidate> findProcessable(Instant now) {
+        return results.findProcessable(now);
+    }
+
+    @Override
+    public List<Long> findProcessing() {
+        return results.findProcessing();
+    }
+
+    @Override
+    public List<LateFile> findLateFiles() {
+        return results.findLateFiles();
+    }
+
+    @Override
+    public List<TimelineEntry> findTimeline(long recordingId) {
+        return timelines.findByRecordingIdOrderBySequence(recordingId);
+    }
+
+    @Override
+    public List<RecordingGap> findGaps(long recordingId) {
+        return gaps.findByRecordingId(recordingId);
+    }
+
+    @Override
+    public void addGaps(List<RecordingGap> added) {
+        gaps.saveAll(added);
+    }
+
+    @Override
+    public boolean isResultFile(String relativePath) {
+        return results.existsByRelativePath(relativePath);
     }
 
     @Override

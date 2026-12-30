@@ -1,14 +1,15 @@
 package com.yhs.livestreaming.recording.app;
 
-import com.yhs.livestreaming.broadcast.app.api.BroadcastInfoQueryApi;
-import com.yhs.livestreaming.broadcast.app.api.BroadcastOverview;
 import com.yhs.livestreaming.recording.domain.Inclusion;
 import com.yhs.livestreaming.recording.domain.Recording;
+import com.yhs.livestreaming.recording.domain.RecordingResult;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,20 +28,20 @@ public class UploadStore {
         UNUSED
     }
 
-    /** 다시보기 보관 기간(RC-D013). */
-    static final Duration RETENTION = Duration.ofDays(30);
+    /** 쓰지 않는 객체를 지우기 전에 두는 시간(RC-D064 (2)). */
+    private static final Duration UNUSED_AGE = Duration.ofDays(7);
 
     private final RecordingRepository recordings;
     private final UploadRepository uploads;
-    private final BroadcastInfoQueryApi broadcasts;
+    private final ReplayEligibility eligibility;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
-    public UploadStore(RecordingRepository recordings, UploadRepository uploads, BroadcastInfoQueryApi broadcasts,
+    public UploadStore(RecordingRepository recordings, UploadRepository uploads, ReplayEligibility eligibility,
                        PlatformTransactionManager transactions, Clock clock) {
         this.recordings = recordings;
         this.uploads = uploads;
-        this.broadcasts = broadcasts;
+        this.eligibility = eligibility;
         this.transaction = new TransactionTemplate(transactions);
         this.clock = clock;
     }
@@ -55,9 +56,7 @@ public class UploadStore {
 
     /** 삭제되거나 만료되지 않은 방송인지. 아니면 올리지 않는다. */
     public boolean isWanted(UploadJob job) {
-        Optional<BroadcastOverview> broadcast = broadcasts.findOverview(job.broadcastId());
-        return broadcast.isPresent() && (broadcast.get().endedAt() == null
-                || clock.instant().isBefore(broadcast.get().endedAt().plus(RETENTION)));
+        return eligibility.isPublishable(job.broadcastId());
     }
 
     /** 업로드를 확인한 객체를 기록하고 공개한다. 예외로 끝나면 커밋됐는지 {@link #settle}로 확인한다. */
@@ -92,7 +91,7 @@ public class UploadStore {
 
     public boolean fail(UploadJob job, long elapsedMs) {
         return Boolean.TRUE.equals(transaction.execute(status -> recordings.lockById(job.recordingId()).orElseThrow()
-                .failUpload(job.token(), elapsedMs)));
+                .failUpload(job.token(), elapsedMs, clock.instant())));
     }
 
     /**
@@ -115,6 +114,72 @@ public class UploadStore {
                 uploads.findResult(job.recordingId()).orElseThrow().markLocalCleaned(clock.instant());
             }
         });
+    }
+
+    // ---- 객체 장부와 대사(RC-D064) ----
+
+    /** 올리기 전에 적는다. 그래야 응답을 잃은 객체도 이 환경이 만든 것임을 안다. */
+    public void recordObject(UploadJob job) {
+        transaction.executeWithoutResult(status -> uploads.recordObject(job.objectKey(), job.recordingId(),
+                clock.instant()));
+    }
+
+    /**
+     * 지워도 되는 객체인지. 새 업로드는 늘 새 토큰의 이름을 쓰므로, 참이었던 것이 다시 쓰이는 일은 없다.
+     *
+     * @param objectModifiedAt Storage가 알려 준 시각. 장부의 시각과 함께 본다
+     */
+    public boolean isUnusedObject(String objectKey, Instant objectModifiedAt) {
+        Instant limit = clock.instant().minus(UNUSED_AGE);
+        return !objectModifiedAt.isAfter(limit) && uploads.isUnusedObject(objectKey, limit);
+    }
+
+    public void markObjectDeleted(String objectKey) {
+        transaction.executeWithoutResult(status -> uploads.markObjectDeleted(objectKey, clock.instant()));
+    }
+
+    public List<UploadJob> findPublished() {
+        return uploads.findPublished();
+    }
+
+    /** 사라진 객체를 다시 올려도 되는지: 지금도 이 결과로 공개돼 있고 공개할 자격이 있다. */
+    public boolean isRestorable(UploadJob job) {
+        return Boolean.TRUE.equals(transaction.execute(status -> isPublishedBy(
+                recordings.lockById(job.recordingId()).orElseThrow(), job) && isWanted(job)));
+    }
+
+    /**
+     * 다시 올린 객체를 반영한다. 올리는 동안 보류로 바뀌었어도 결과가 가리키는 객체라 둔다.
+     *
+     * @return 다시 올린 객체를 두어도 되는지. 아니면 지운다
+     */
+    public boolean confirmRestored(UploadJob job) {
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            recordings.lockById(job.recordingId()).orElseThrow();
+            Optional<RecordingResult> result = uploads.findResult(job.recordingId())
+                    .filter(found -> job.objectKey().equals(found.getObjectKey()));
+            result.ifPresent(RecordingResult::objectFound);
+            return result.isPresent() && isWanted(job);
+        }));
+    }
+
+    /** 되살릴 수 없는 객체를 기록한다. 공개 상태는 그대로다. @return 처음 기록했는지 */
+    public boolean markObjectMissing(UploadJob job) {
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            if (!isPublishedBy(recordings.lockById(job.recordingId()).orElseThrow(), job)) {
+                return false;
+            }
+            RecordingResult result = uploads.findResult(job.recordingId()).orElseThrow();
+            boolean first = result.getObjectMissingAt() == null;
+            result.markObjectMissing(clock.instant());
+            return first;
+        }));
+    }
+
+    /** 없다고 기록했지만 목록에 다시 보이는 것을 정정한다. */
+    public void markObjectsFound(Set<String> present) {
+        transaction.executeWithoutResult(status -> uploads.findMissingObjects().stream()
+                .filter(result -> present.contains(result.getObjectKey())).forEach(RecordingResult::objectFound));
     }
 
     public long sumStoredBytes() {

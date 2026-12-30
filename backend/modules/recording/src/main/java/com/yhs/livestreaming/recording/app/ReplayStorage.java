@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.recording.app;
 
 import java.io.InputStream;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
@@ -28,6 +29,9 @@ public interface ReplayStorage {
             throws UploadException;
 
     void delete(String key) throws UploadException;
+
+    /** 다시보기 객체 전부. 끝까지 읽지 못하면 예외다. */
+    List<ListedObject> list() throws UploadException;
 
     /** 끝나지 않은 다시보기 업로드를 모두 취소한다. 진행 중인 업로드가 없을 때만 부른다. @return 취소한 수 */
     int abortUnfinished() throws UploadException;

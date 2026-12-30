@@ -1,6 +1,7 @@
 package com.yhs.livestreaming.recording.app;
 
 import com.yhs.livestreaming.recording.domain.RecordingResult;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,6 +16,20 @@ public interface UploadRepository {
 
     Optional<RecordingResult> findResult(long recordingId);
 
-    /** 업로드 대기와 공개를 합한 결과 파일의 크기(RC-D055 (3)). */
+    /** 공개한 결과 전부. 로컬 정리가 끝난 것도 든다. */
+    List<UploadJob> findPublished();
+
+    /** 객체가 없다고 기록한 결과. */
+    List<RecordingResult> findMissingObjects();
+
+    /** 올리려는 객체를 장부에 적는다(RC-D064 (1)). 이미 있으면 만든 시각을 새로 적는다. */
+    void recordObject(String objectKey, long recordingId, Instant now);
+
+    /** 장부에 {@code recordedBefore} 전부터 있고, 그 녹화가 다른 객체로 공개돼 있는지(RC-D064 (2)). */
+    boolean isUnusedObject(String objectKey, Instant recordedBefore);
+
+    void markObjectDeleted(String objectKey, Instant now);
+
+    /** 업로드 대기의 결과와, 객체를 가리키는 결과의 크기(RC-D055 (3)·RC-D062 (5)). */
     long sumStoredBytes();
 }

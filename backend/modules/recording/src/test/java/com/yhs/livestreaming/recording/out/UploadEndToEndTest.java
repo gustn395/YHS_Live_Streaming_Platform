@@ -22,6 +22,7 @@ import com.yhs.livestreaming.recording.app.StorageProperties;
 import com.yhs.livestreaming.recording.app.RecordingStore;
 import com.yhs.livestreaming.recording.app.UploadJob;
 import com.yhs.livestreaming.recording.app.UploadService;
+import com.yhs.livestreaming.recording.app.ReplayEligibility;
 import com.yhs.livestreaming.recording.app.UploadStore;
 import com.yhs.livestreaming.recording.domain.CloseEvidence;
 import com.yhs.livestreaming.recording.domain.Overrun;
@@ -74,7 +75,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({GlobalJpaConfig.class, RecordingRepositoryAdapter.class, PostprocessRepositoryAdapter.class,
         UploadRepositoryAdapter.class, RecordingStore.class, PostprocessStore.class, UploadStore.class,
-        UploadEndToEndTest.Config.class})
+        ReplayEligibility.class, UploadEndToEndTest.Config.class})
 @Testcontainers
 class UploadEndToEndTest {
 

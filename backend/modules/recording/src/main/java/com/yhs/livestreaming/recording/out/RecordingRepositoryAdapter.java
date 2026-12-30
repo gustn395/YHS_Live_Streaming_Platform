@@ -46,6 +46,11 @@ public class RecordingRepositoryAdapter implements RecordingRepository {
     }
 
     @Override
+    public Optional<Recording> findByStreamPathId(String streamPathId) {
+        return recordings.findByStreamPathId(streamPathId);
+    }
+
+    @Override
     public Optional<Recording> lockByBroadcastId(long broadcastId) {
         return recordings.findByBroadcastIdForUpdate(broadcastId);
     }
