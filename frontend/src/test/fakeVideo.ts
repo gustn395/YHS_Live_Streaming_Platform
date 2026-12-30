@@ -58,6 +58,7 @@ export class FakeVideo extends EventTarget {
     this.position = 0;
     this.emit('loadedmetadata');
     if (start > 0) this.seekTo(start);
+    this.emit('loadeddata');
   }
   /** 사용자의 탐색. */
   seekTo(seconds: number) {
@@ -78,6 +79,10 @@ export class FakeVideo extends EventTarget {
       this.emit('ended');
       return;
     }
+  }
+  /** timeupdate가 아직 오지 않은 채 재생이 나아갔다. */
+  advanceSilently(seconds: number) {
+    this.position += seconds;
   }
   /** 재생 실패. Chromium은 error를 알린 직후 스스로 일시정지한다(2026-12-30 Chromium 158 실측). 표준에는 없는 동작이라 끌 수 있다. */
   fail({ autoPause = true } = {}) {

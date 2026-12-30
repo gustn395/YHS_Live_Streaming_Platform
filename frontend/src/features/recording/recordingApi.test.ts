@@ -38,6 +38,21 @@ describe('다시보기 API', () => {
     await expect(fetchRecording(client, 5)).rejects.toMatchObject({ failure: { kind: 'invalid-response' } });
   });
 
+  it('상세의 타임라인을 읽는다', async () => {
+    const timeline = [{ videoStartMs: 0, videoEndMs: 60_000, startedAt: '2026-12-30T01:00:02.500Z' }];
+    server.use(http.get('*/api/v1/recordings/5', () => HttpResponse.json({ ...item(), timeline })));
+    await expect(fetchRecording(client, 5)).resolves.toMatchObject({ id: 5, timeline: [{ videoStartMs: 0, videoEndMs: 60_000, startedAt: Date.UTC(2026, 11, 30, 1, 0, 2, 500) }] });
+  });
+
+  it.each([
+    ['없음', undefined],
+    ['빈 배열', []],
+    ['형식 오류', [{ videoStartMs: 0 }]],
+  ])('타임라인만 쓸 수 없으면 영상 정보는 그대로 쓴다: %s', async (_name, timeline) => {
+    server.use(http.get('*/api/v1/recordings/5', () => HttpResponse.json({ ...item(), timeline })));
+    await expect(fetchRecording(client, 5)).resolves.toMatchObject({ id: 5, durationMs: 3_665_000, timeline: null });
+  });
+
   it('재생 URL과 만료 시각을 돌려준다', async () => {
     server.use(http.get('*/api/v1/recordings/5/playback', () => HttpResponse.json({ url: 'https://storage.test/a.mp4?sig=1', expiresAt: '2026-12-30T03:00:00Z' })));
     await expect(fetchPlaybackUrl(client, 5)).resolves.toEqual({ url: 'https://storage.test/a.mp4?sig=1', expiresAt: Date.UTC(2026, 11, 30, 3) });

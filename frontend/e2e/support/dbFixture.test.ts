@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertComments, insertDonationMessage, insertPublishedRecording, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
+import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertComments, insertDonationMessage, insertPublishedRecording, insertReplayChats, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: spawnMock }));
@@ -384,14 +384,19 @@ describe('applyBroadcastState 기본 실행기', () => {
   });
 });
 
+const TIMELINE = [
+  { videoStartMs: 0, videoEndMs: 20_000, startedAfterMs: 0 },
+  { videoStartMs: 20_000, videoEndMs: 40_000, startedAfterMs: 60_000 },
+];
+
 describe('insertPublishedRecording', () => {
   it('값은 psql 변수로만 넘기고 Storage에 올릴 객체 키를 돌려준다', async () => {
     const { run, calls } = recorder([ONE_CONTAINER, OK]);
-    const { objectKey } = await insertPublishedRecording({ broadcastId: 11, ownerId: 7, durationMs: 40_000, sizeBytes: 1_234 }, run);
+    const { objectKey } = await insertPublishedRecording({ broadcastId: 11, ownerId: 7, durationMs: 40_000, sizeBytes: 1_234, timeline: TIMELINE }, run);
 
     const [, streamPathId, token] = /^recordings\/([0-9a-f]{32})\/([0-9a-f-]{36})\.mp4$/.exec(objectKey) ?? [];
     const variables = calls[1]?.args.filter((_, i, args) => args[i - 1] === '-v').slice(1);
-    expect(variables).toEqual(['broadcast_id=11', 'owner_id=7', 'duration_ms=40000', 'size_bytes=1234', `stream_path_id=${streamPathId}`, `process_token=${token}`]);
+    expect(variables).toEqual(['broadcast_id=11', 'owner_id=7', 'duration_ms=40000', 'size_bytes=1234', `stream_path_id=${streamPathId}`, `process_token=${token}`, `timeline=${JSON.stringify(TIMELINE)}`]);
     expect(calls[1]?.input).not.toContain(objectKey);
   });
 
@@ -400,9 +405,43 @@ describe('insertPublishedRecording', () => {
     ['회원 ID', { ownerId: -1 }],
     ['영상 길이', { durationMs: 1.5 }],
     ['파일 크기', { sizeBytes: 0 }],
-  ])('%s가 1 이상의 정수가 아니면 docker를 부르지 않는다', async (_name, over) => {
+    ['타임라인 없음', { timeline: [] }],
+    ['이어지지 않은 타임라인', { timeline: [TIMELINE[0]!, { ...TIMELINE[1]!, videoStartMs: 21_000 }] }],
+    ['영상 길이와 다른 타임라인', { timeline: [TIMELINE[0]!] }],
+  ])('입력이 틀리면 docker를 부르지 않는다: %s', async (_name, over) => {
     const { run, calls } = recorder([]);
-    await expect(insertPublishedRecording({ broadcastId: 11, ownerId: 7, durationMs: 40_000, sizeBytes: 1, ...over }, run)).rejects.toThrow('Fixture 입력 오류');
+    await expect(insertPublishedRecording({ broadcastId: 11, ownerId: 7, durationMs: 40_000, sizeBytes: 1, timeline: TIMELINE, ...over }, run)).rejects.toThrow('Fixture 입력 오류');
+    expect(calls).toEqual([]);
+  });
+});
+
+// E2E-25 다시보기의 채팅(FE-D257). 방송 시작부터의 시각을 정해 넣는다.
+describe('insertReplayChats', () => {
+  const messages = [
+    { senderId: 7, afterMs: 2_000, content: '시작' },
+    { senderId: 8, afterMs: 62_000, content: '응원', amount: 5_000 },
+  ];
+
+  it('값은 psql 변수로만 넘기고 chat_messages에만 넣는다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, OK]);
+    await insertReplayChats({ broadcastId: 11, messages }, run);
+    const variables = calls[1]?.args.filter((_, i, args) => args[i - 1] === '-v').slice(1);
+    expect(variables).toEqual(['broadcast_id=11', `messages=${JSON.stringify(messages)}`]);
+    const sql = calls[1]!.input!;
+    expect(sql).not.toContain('응원');
+    expect(sql.match(/\b(?:INSERT INTO|UPDATE|DELETE FROM)\s+\w+/g)).toEqual(['INSERT INTO chat_messages']);
+  });
+
+  it.each([
+    ['방송 ID', { broadcastId: 0 }],
+    ['회원 ID', { messages: [{ ...messages[0]!, senderId: 0 }] }],
+    ['시각', { messages: [{ ...messages[0]!, afterMs: -1 }] }],
+    ['금액', { messages: [{ ...messages[1]!, amount: 0 }] }],
+    ['내용', { messages: [{ ...messages[0]!, content: '' }] }],
+    ['메시지 없음', { messages: [] }],
+  ])('입력이 틀리면 docker를 부르지 않는다: %s', async (_name, over) => {
+    const { run, calls } = recorder([]);
+    await expect(insertReplayChats({ broadcastId: 11, messages, ...over }, run)).rejects.toThrow('Fixture 입력 오류');
     expect(calls).toEqual([]);
   });
 });

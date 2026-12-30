@@ -5,14 +5,13 @@ import { BROADCAST_TIME_FORMAT, type BroadcastStatus } from '../broadcast';
 import type { ChatMessage } from './chatApi';
 import { ChatInputArea } from './ChatComposer';
 import { ChatConnectionCount } from './ChatConnectionCount';
+import { ChatMessageBody } from './ChatMessageBody';
 import styles from './ChatPanel.module.css';
+import { anchoredScrollTop, isAtBottom, readAnchor, type ScrollAnchor } from './chatScroll';
 import { CHAT_TEXT } from './chatText';
 import type { ChatConnectionView } from './useChatConnection';
 import { useChatDelete, type ChatDelete } from './useChatDelete';
 import { useChatLog } from './useChatLog';
-
-/** 맨 아래로 보는 여유(px). 소수 배율에서 scrollTop이 끝값에 조금 못 미치는 것도 맨 아래다. */
-const BOTTOM_SLACK_PX = 24;
 
 interface ChatLineProps {
   message: ChatMessage;
@@ -21,20 +20,6 @@ interface ChatLineProps {
   actions: Pick<ChatDelete, 'ask' | 'cancel' | 'confirm'>;
 }
 
-/** 후원 메시지의 내용(FE-D231). 닉네임과 메시지의 글 방향이 옆의 금액 자리를 바꾸지 않게 bdi로 격리한다. */
-function DonationBody({ message }: { message: ChatMessage }) {
-  return (
-    <>
-      <span className={styles.donationLabel}>{CHAT_TEXT.donation}</span> <bdi className={styles.donor}>{message.senderNickname}</bdi>{' '}
-      <span className={styles.amount} data-part="amount">
-        {CHAT_TEXT.donationAmount(message.donationAmount!)}
-      </span>{' '}
-      {message.content !== null && <bdi data-part="content">{message.content}</bdi>}{' '}
-    </>
-  );
-}
-
-/** 본문과 닉네임은 사용자가 쓴 값이다. React 텍스트로만 넣어 HTML로 해석하지 않는다(CHAT-19). */
 const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLineProps) {
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -63,14 +48,7 @@ const ChatLine = memo(function ChatLine({ message, deletion, actions }: ChatLine
   const deleteConfirm = donation ? CHAT_TEXT.donationDeleteConfirm : CHAT_TEXT.deleteConfirm;
   return (
     <li className={donation ? `${styles.message} ${styles.donation}` : styles.message} data-message-id={message.messageId}>
-      {donation ? (
-        <DonationBody message={message} />
-      ) : (
-        <>
-          <span className={styles.nickname}>{message.senderNickname}</span>
-          <span data-part="content">{message.content}</span>
-        </>
-      )}
+      <ChatMessageBody message={message} />
       <time className={styles.time} dateTime={message.createdAt}>
         {BROADCAST_TIME_FORMAT.format(new Date(message.createdAt))}
       </time>
@@ -147,8 +125,7 @@ export function ChatPanel({ client, broadcastId, ownerId, status, loginHref, onS
   const hasOlder = log.cursor !== null;
 
   const logRef = useRef<HTMLDivElement>(null);
-  /** 위를 볼 때 화면에 보이는 첫 메시지와, 상자 위 끝에서 그 메시지까지의 거리. */
-  const anchorRef = useRef<{ id: string; offset: number } | null>(null);
+  const anchorRef = useRef<ScrollAnchor | null>(null);
   /** 패널 안에서 마지막으로 포커스를 받은 요소. */
   const focusedRef = useRef<HTMLElement | null>(null);
   const [following, setFollowing] = useState(true);
@@ -164,8 +141,8 @@ export function ChatPanel({ client, broadcastId, ownerId, status, loginHref, onS
       return;
     }
     const anchor = anchorRef.current;
-    const line = anchor === null ? null : el.querySelector<HTMLElement>(`[data-message-id="${anchor.id}"]`);
-    if (anchor !== null && line !== null) el.scrollTop = line.offsetTop - anchor.offset;
+    const top = anchor === null ? null : anchoredScrollTop(el, anchor);
+    if (top !== null) el.scrollTop = top;
   }, [messages, following, trim]);
 
   // 포커스가 있던 버튼이 사라지면 포커스를 목록에 남긴다. 다른 곳으로 옮긴 포커스는 건드리지 않는다
@@ -178,10 +155,9 @@ export function ChatPanel({ client, broadcastId, ownerId, status, loginHref, onS
   const onScroll = () => {
     const el = logRef.current;
     if (el === null) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK_PX;
+    const atBottom = isAtBottom(el);
     if (!atBottom) {
-      const line = [...el.querySelectorAll<HTMLElement>('[data-message-id]')].find((li) => li.offsetTop + li.offsetHeight > el.scrollTop);
-      anchorRef.current = line === undefined ? null : { id: line.dataset.messageId!, offset: line.offsetTop - el.scrollTop };
+      anchorRef.current = readAnchor(el);
       if (following) setSeen({ newest, liveCount: log.liveCount });
     }
     setFollowing(atBottom);

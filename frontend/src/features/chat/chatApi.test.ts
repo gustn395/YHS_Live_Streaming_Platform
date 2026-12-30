@@ -59,6 +59,20 @@ describe('fetchChatHistory', () => {
     expect(search).toBe('?after=0&size=100');
   });
 
+  it('from은 시각 문자열을 그대로 보낸다(CH-D081)', async () => {
+    let query: URLSearchParams | null = null;
+    server.use(
+      http.get(CHATS, ({ request }) => {
+        query = new URL(request.url).searchParams;
+        return HttpResponse.json({ items: [ITEM], nextCursor: null, hasNext: false });
+      }),
+    );
+
+    await fetchChatHistory(createApiClient(), 10, { from: '2026-12-30T01:00:00.123Z', size: 40 });
+
+    expect(Object.fromEntries(query!)).toEqual({ from: '2026-12-30T01:00:00.123Z', size: '40' });
+  });
+
   it('before·size를 주지 않으면 쿼리 없이 부른다(서버 기본값)', async () => {
     let search = 'x';
     server.use(

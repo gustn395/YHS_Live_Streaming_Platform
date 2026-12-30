@@ -109,7 +109,7 @@ Backend 계약([chat module](../../chat/module.md) 1.6)은 바꾸지 않는다. 
 아래 통신 계층은 2.2의 채팅 패널이 쓴다.
 
 - 기록 조회(`src/features/chat/chatApi.ts`): `fetchChatHistory(client, broadcastId, query?, signal?)`가 `GET /api/v1/broadcasts/{id}/chats`를
-  인증 범위 `none`으로 부른다(쿼리 `before`·`after`·`size`는 준 것만). 응답 파서는 `items` 배열, 항목마다 `messageId` 양의 정수, `senderId`는 TEXT면 양의 정수·DONATION이면 `null`([CH-D077](../../chat/decisions.md#1-확정-결정), 필드가 없으면 형식 오류), `broadcastId`가 요청 방송과 같음,
+  인증 범위 `none`으로 부른다(쿼리 `before`·`after`·`from`·`size`는 준 것만). 응답 파서는 `items` 배열, 항목마다 `messageId` 양의 정수, `senderId`는 TEXT면 양의 정수·DONATION이면 `null`([CH-D077](../../chat/decisions.md#1-확정-결정), 필드가 없으면 형식 오류), `broadcastId`가 요청 방송과 같음,
   `messageType` `TEXT`·`DONATION`, `senderNickname` 문자열, `content` 문자열(DONATION은 `null`도 가능), `donationAmount`는 DONATION이면 양의 정수·TEXT면 `null`(필드가 없어도 `null`로 읽음, [chat module](../../chat/module.md) 1.6), `createdAt` ISO-8601 UTC, `hasNext` boolean, `nextCursor`는 `hasNext`면 양의 정수·아니면 `null`인지 확인하고,
   어긋나면 공통 오류 `invalid-response`로 던진다. 항목 파서 `parseChatMessage`는 Topic 메시지와 같이 쓴다.
 - CSRF 토큰(`src/shared/api/apiClient.ts`, [FE-D140](../decisions.md#1-확정-결정)): `ApiClient.obtainCsrfToken(signal?)`가 상태 변경 요청과 같은 토큰 획득기(쿠키를 매번 다시 읽고,
@@ -204,7 +204,7 @@ Backend 계약([chat module](../../chat/module.md) 1.6)은 바꾸지 않는다. 
 ### 2.7 후원 메시지 표시 (CH-FE-06 #263)
 
 - 메시지 묶음(`chatLog.ts`): 유형으로 거르는 코드가 없다. 병합·중복 제거·보관 건수·`liveCount`("새 메시지" 버튼)·복구·삭제 ID가 TEXT와 같다. 그래서 후원 메시지만 있는 화면도 재연결하면 가장 오래된 후원 메시지부터 `after`로 복구한다([FE-D231](decisions.md#1-확정-결정) (4)).
-- 한 줄 표시(`ChatPanel.tsx`): `ChatLine`이 DONATION이면 `DonationBody`를 그린다. "후원"·닉네임·금액·메시지 순서이고 메시지가 null이면 요소를 만들지 않는다. 닉네임과 메시지는 `<bdi>`로 격리한다. TEXT 줄의 요소와 스타일은 그대로다([FE-D231](decisions.md#1-확정-결정) (2)·(5)).
+- 한 줄 표시(`ChatMessageBody.tsx`): 라이브 채팅과 [Chat Replay](../recording/module.md#2-as-is)가 함께 쓰고, DONATION이면 `DonationBody`를 그린다. "후원"·닉네임·금액·메시지 순서이고 메시지가 null이면 요소를 만들지 않는다. 닉네임과 메시지는 `<bdi>`로 격리한다. TEXT 줄의 요소와 스타일은 그대로다([FE-D231](decisions.md#1-확정-결정) (2)·(5)).
   금액 형식은 `CHAT_TEXT.donationAmount`(`toLocaleString('ko-KR')` + "원")다. 배경과 왼쪽 테두리는 기존 색상 토큰을 쓴다.
 - 삭제 버튼: 조건식은 TEXT와 하나다. DONATION은 `senderId`가 null이라 방송 소유자만 조건을 만족한다. 후원자 본인은 서버 권한이 있어도 화면에서 지울 수 없다([FE-D232](decisions.md#1-확정-결정) (2)). 버튼 이름(`○○의 후원 메시지 삭제`)과 확인 문구만 유형으로 나눈다([FE-D233](decisions.md#1-확정-결정)).
 - 검증([FE-D234](decisions.md#1-확정-결정)): E2E-22가 화면을 열기 전에 `insertDonationMessage`(`e2e/support/dbFixture.ts`)로 시청자의 후원 메시지 2건(공백 없는 300자, 메시지 없음)을 넣는다. 이 함수는 `chat_messages`에만 INSERT하고, 후원 ID는 Donation 발급 값과 겹치지 않게 9×10^18부터 이미 있는 값의 다음을 쓴다.
@@ -222,6 +222,7 @@ Backend 계약([chat module](../../chat/module.md) 1.6)은 바꾸지 않는다. 
 | `openChatConnection`, `ChatConnectionState`, `CHAT_CLOSE_TIMEOUT_MS` | `chatConnection.ts` | 연결 하나의 수명. 화면은 보통 Hook을 쓴다 |
 | `useChatConnection`, `ChatConnectionView` | `useChatConnection.ts` | 방송 ID·인증 세대에 맞춘 연결·재연결과 상태 |
 | `ChatPanel` | `ChatPanel.tsx` | 방송 상세의 채팅 패널(조회·작성·삭제·재연결). `onStatusSignal`·`onBroadcastDeleted`로 화면에 알린다. `MemberProfileProvider` 안에서 쓴다. 방송이 바뀌면 `key`로 새로 마운트해 쓴다 |
+| `ChatReplayPanel`, `ChatReplayHandle` | `ChatReplayPanel.tsx` | 다시보기의 채팅. 화면이 위치 변환(`axis`)을 넘기고 `follow`로 재생 위치를 알린다. 설계와 규칙은 [recording module 2.2절](../recording/module.md#2-as-is) |
 | `useChatLog`, `ChatLogView`, `HISTORY_WAIT_MS` | `useChatLog.ts` | 연결·기록 조회·보관을 묶은 패널 상태 |
 | `ChatLog`, `CHAT_LOG_LIMIT` | `chatLog.ts` | 메시지 묶음과 병합·보관 순수 함수 |
 

@@ -36,6 +36,8 @@ export interface ChatHistoryQuery {
   before?: number;
   /** 이 messageId 초과, 오름차순(CH-D040). before와 함께 쓰지 않는다. */
   after?: number;
+  /** 이 시각(ISO-8601 UTC) 이후의 첫 메시지부터 오름차순(CH-D080). 다른 커서와 함께 쓰지 않는다. 서버가 동시 실행을 제한해 503 CHAT_HISTORY_BUSY를 줄 수 있다(CH-D083). */
+  from?: string;
   /** 1~100, 없으면 서버 기본 30(CH-D012 (2)). */
   size?: number;
 }
@@ -84,9 +86,10 @@ export function fetchChatConnectionCount(client: ApiClient, broadcastId: number,
 
 /** 채팅 기록 조회(`GET /api/v1/broadcasts/{id}/chats`). 비로그인도 쓰는 공개 경로라 인증 영향 범위는 none이다(FE-D010). */
 export function fetchChatHistory(client: ApiClient, broadcastId: number, query: ChatHistoryQuery = {}, signal?: AbortSignal): Promise<ChatHistoryPage> {
-  const params: Record<string, number> = {};
+  const params: Record<string, number | string> = {};
   if (query.before !== undefined) params.before = query.before;
   if (query.after !== undefined) params.after = query.after;
+  if (query.from !== undefined) params.from = query.from;
   if (query.size !== undefined) params.size = query.size;
   return client.request(
     {

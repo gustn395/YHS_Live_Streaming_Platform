@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../shared/api/apiError';
 import { FakeVideo } from '../../test/fakeVideo';
 import type { PlaybackUrl } from './recordingApi';
-import { startReplay, type ReplayState, type ReplayVideo } from './replayPlayback';
+import { startReplay, type Playhead, type ReplayState, type ReplayVideo } from './replayPlayback';
 
 // FE-T130: 재생 URL 교체(FE-D249)와 실패 복구(FE-D250). 시계는 가짜 타이머, 영상은 표준의 load 동작을 흉내 낸 FakeVideo다.
 const MIN = 60_000;
@@ -21,6 +21,7 @@ interface Request {
 let video: FakeVideo;
 let requests: Request[];
 let states: ReplayState[];
+let playheads: Playhead[];
 let replay: ReturnType<typeof startReplay>;
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -34,6 +35,7 @@ function start(recordingExpiresAt = START + 30 * 24 * HOUR) {
     issueUrl: (signal) => new Promise((resolve, reject) => requests.push({ signal, resolve, reject })),
     recordingExpiresAt,
     onState: (next) => states.push(next),
+    onPlayhead: (next) => playheads.push(next),
   });
 }
 
@@ -62,6 +64,7 @@ beforeEach(() => {
   video = new FakeVideo();
   requests = [];
   states = [];
+  playheads = [];
 });
 afterEach(() => {
   replay.dispose();
@@ -556,5 +559,171 @@ describe('이전 영상의 이벤트와 늦은 응답', () => {
     replay.dispose();
     await advance(HOUR);
     expect(requests).toHaveLength(1);
+  });
+});
+
+// FE-T132: 채팅이 따라갈 재생 위치(FE-D254 (6)). 교체에 따른 내부 탐색은 알리지 않는다.
+describe('재생 위치 알림', () => {
+  const seeks = () => playheads.filter(({ seek }) => seek).map(({ seconds }) => seconds);
+  /** 100초에서 재생하다 만료 5분 전이 되어 교체 응답을 받은 상태. 새 영상의 메타데이터는 아직이다. */
+  async function swapping() {
+    await ready();
+    void video.play();
+    video.seekTo(100);
+    await advance(55 * MIN);
+    playheads = [];
+    await issue('b');
+  }
+
+  it('재생하는 위치와 배속을 알리고 사용자의 탐색은 따로 표시한다', async () => {
+    await ready();
+    void video.play();
+    video.playFor(1);
+    expect(playheads.at(-1)).toEqual({ seconds: 1, rate: 1, seek: false });
+    expect(seeks()).toEqual([]);
+    video.seekTo(50);
+    expect(seeks()).toEqual([50]);
+    video.playbackRate = 2;
+    video.emit('ratechange');
+    expect(playheads.at(-1)).toEqual({ seconds: 50, rate: 2, seek: false });
+  });
+
+  it('끝까지 재생하면 남은 위치를 모두 지난 것으로 알린다', async () => {
+    await ready(HOUR, 3);
+    void video.play();
+    video.playFor(5);
+    expect(playheads.at(-1)).toEqual({ seconds: Number.POSITIVE_INFINITY, rate: 1, seek: false });
+  });
+
+  it('URL 교체로 위치를 되돌리는 동안에는 탐색도 0초도 알리지 않고 이어서 알린다', async () => {
+    await swapping();
+    video.emit('timeupdate');
+    video.loaded();
+    expect(playheads.filter(({ seek, seconds }) => seek || seconds < 100)).toEqual([]);
+    video.playFor(1);
+    expect(playheads.at(-1)).toEqual({ seconds: 101, rate: 1, seek: false });
+  });
+
+  it('탐색 이벤트보다 먼저 온 시각 변경은 재생으로 알리지 않는다', async () => {
+    await ready();
+    void video.play();
+    playheads = [];
+    video.currentTime = 300;
+    video.emit('timeupdate');
+    expect(playheads).toEqual([]);
+    video.emit('seeking');
+    expect(playheads).toEqual([{ seconds: 300, rate: 1, seek: true }]);
+  });
+
+  it('교체 중에 옮긴 위치는 탐색으로 확인하기 전에 재생으로 알리지 않는다', async () => {
+    await swapping();
+    video.currentTime = 300;
+    video.emit('timeupdate');
+    expect(playheads).toEqual([]);
+    video.loaded();
+    expect(playheads[0]).toEqual({ seconds: 300, rate: 1, seek: true });
+  });
+
+  it('되돌린 위치가 조금 달라져도 내부 탐색으로 본다', async () => {
+    await swapping();
+    video.currentTime = 100.04;
+    video.loaded();
+    expect(seeks()).toEqual([]);
+  });
+
+  it('메타데이터를 읽기 전에 사용자가 옮기면 그 위치의 탐색으로 알린다', async () => {
+    await swapping();
+    video.currentTime = 30;
+    video.loaded();
+    expect(seeks()).toEqual([30]);
+  });
+
+  it('내부 탐색이 끝난 뒤의 탐색은 같은 위치여도 사용자의 탐색이다', async () => {
+    await swapping();
+    video.loaded();
+    video.seekTo(100);
+    expect(seeks()).toEqual([100]);
+  });
+
+  it('0초에서 교체하면 내부 탐색이 없으므로 다음 탐색은 0초여도 사용자의 탐색이다', async () => {
+    await ready();
+    await advance(55 * MIN);
+    await issue('b');
+    video.loaded();
+    playheads = [];
+    video.seekTo(0);
+    expect(seeks()).toEqual([0]);
+  });
+
+  it('교체한 영상이 실패해도 표시가 남지 않아 다음 교체와 사용자의 탐색을 구분한다', async () => {
+    await swapping();
+    video.fail();
+    await advance(2_000);
+    await issue('c');
+    video.loaded();
+    expect(seeks()).toEqual([]);
+    video.seekTo(100);
+    expect(seeks()).toEqual([100]);
+  });
+
+  it('교체한 영상이 실패하기 전에 사용자가 옮긴 위치를 잃지 않는다', async () => {
+    await swapping();
+    video.currentTime = 30;
+    video.fail();
+    expect(seeks()).toEqual([30]);
+    await advance(2_000);
+    await issue('c');
+    video.loaded();
+    expect(seeks()).toEqual([30]);
+    expect(video.currentTime).toBe(30);
+  });
+
+  it('실패해 다음 교체를 기다리는 동안 탐색 이벤트 없이 옮긴 위치도 탐색으로 알린다', async () => {
+    await swapping();
+    video.fail();
+    video.currentTime = 30;
+    video.emit('ratechange');
+    expect(playheads.filter(({ seconds }) => seconds === 30)).toEqual([]);
+    await advance(2_000);
+    await issue('c');
+    video.loaded();
+    expect(seeks()).toEqual([30]);
+  });
+
+  it('탐색 이벤트가 오기 전에 주소가 바뀌어도 그 탐색을 알린다', async () => {
+    await ready();
+    void video.play();
+    video.seekTo(100);
+    await advance(55 * MIN);
+    playheads = [];
+    video.currentTime = 30;
+    await issue('b');
+    video.loaded();
+    expect(seeks()).toEqual([30]);
+  });
+
+  it('재생하다가 교체하면 마지막으로 알린 위치보다 나아갔어도 탐색이 아니다', async () => {
+    await ready();
+    void video.play();
+    video.seekTo(100);
+    await advance(55 * MIN);
+    playheads = [];
+    video.advanceSilently(1);
+    await issue('b');
+    // 메타데이터 전에 실패해 한 번 더 교체해도 같다
+    video.fail();
+    await advance(2_000);
+    await issue('c');
+    video.loaded();
+    expect(seeks()).toEqual([]);
+  });
+
+  it('교체 중에 화면을 떠나면 더 알리지 않는다', async () => {
+    await swapping();
+    replay.dispose();
+    playheads = [];
+    video.loaded();
+    video.seekTo(5);
+    expect(playheads).toEqual([]);
   });
 });

@@ -105,7 +105,8 @@ SELECT set_config('e2e.broadcast_id', :'broadcast_id', true),
        set_config('e2e.duration_ms', :'duration_ms', true),
        set_config('e2e.size_bytes', :'size_bytes', true),
        set_config('e2e.stream_path_id', :'stream_path_id', true),
-       set_config('e2e.process_token', :'process_token', true);
+       set_config('e2e.process_token', :'process_token', true),
+       set_config('e2e.timeline', :'timeline', true);
 DO $fixture$
 DECLARE
   v_path   text        := current_setting('e2e.stream_path_id');
@@ -138,6 +139,59 @@ BEGIN
   VALUES (r_id, v_token, v_ms, v_bytes, true, true, 100, 0, false, 0, 0, 'NONE',
           'processed/' || v_path || '/' || v_token || '.mp4', v_bytes, v_ms, md5(v_token) || md5(v_path), t,
           'recordings/' || v_path || '/' || v_token || '.mp4', 'e2e', t, t, t);
+
+  -- 구간마다 마감된 원본 파일 하나. 파일 이름의 시각은 형식만 맞춘다
+  WITH sections AS (
+    SELECT s.*, (s.n - 1)::integer AS sequence, b.started_at + make_interval(secs => s."startedAfterMs" / 1000.0) AS section_started_at
+      FROM ROWS FROM (jsonb_to_recordset(current_setting('e2e.timeline')::jsonb)
+                      AS ("videoStartMs" bigint, "videoEndMs" bigint, "startedAfterMs" bigint)) WITH ORDINALITY AS s("videoStartMs", "videoEndMs", "startedAfterMs", n)
+      JOIN broadcasts b ON b.id = current_setting('e2e.broadcast_id')::bigint
+  ), segments AS (
+    INSERT INTO recording_segments (recording_id, relative_path, start_order, started_at, registered_after_stop, closed_at, close_evidence,
+                                    duration_ms, duration_source, size_bytes, modified_at, created_at, updated_at)
+    SELECT r_id, 'live/' || v_path || '/' || to_char(section_started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD_HH24-MI-SS-US') || '_Z.mp4', n, section_started_at,
+           false, t, 'HOOK', "videoEndMs" - "videoStartMs", 'HOOK', v_bytes, t, t, t
+      FROM sections
+    RETURNING id, start_order
+  )
+  INSERT INTO recording_timeline (recording_id, sequence, segment_id, video_start_ms, video_end_ms, started_at)
+  SELECT r_id, s.sequence, g.id, s."videoStartMs", s."videoEndMs", s.section_started_at
+    FROM sections s
+    JOIN segments g ON g.start_order = s.n;
+END
+$fixture$;
+`;
+
+/**
+ * 다시보기의 채팅(E2E-25, FE-D257). 방송 시작부터의 시각을 정해 넣는다. ID는 DB가 배열 순서대로 발급한다(CH-D008). amount가 있으면 후원이고,
+ * donation_id는 DONATION_MESSAGE_SQL과 같은 범위에서 이어서 쓴다.
+ */
+const REPLAY_CHATS_SQL = `
+SELECT set_config('e2e.broadcast_id', :'broadcast_id', true),
+       set_config('e2e.messages', :'messages', true);
+DO $fixture$
+DECLARE
+  b_id     bigint := current_setting('e2e.broadcast_id')::bigint;
+  first_id bigint := 9000000000000000000;
+  v_start  timestamptz;
+  m        jsonb;
+  won      bigint;
+BEGIN
+  IF current_database() <> 'yhs' THEN
+    RAISE EXCEPTION 'Fixture 대상이 E2E DB(yhs)가 아님: %', current_database();
+  END IF;
+  SELECT started_at INTO v_start FROM broadcasts WHERE id = b_id AND status = 'ENDED' AND deleted_at IS NULL;
+  IF v_start IS NULL THEN
+    RAISE EXCEPTION 'Fixture 대상 방송 없음(종료·미삭제 방송이어야 함)';
+  END IF;
+  FOR m IN SELECT value FROM jsonb_array_elements(current_setting('e2e.messages')::jsonb) LOOP
+    won := (m ->> 'amount')::bigint;
+    INSERT INTO chat_messages (broadcast_id, sender_id, client_message_id, message_type, content, donation_id, donation_amount, created_at)
+    VALUES (b_id, (m ->> 'senderId')::bigint, CASE WHEN won IS NULL THEN gen_random_uuid() END,
+            CASE WHEN won IS NULL THEN 'TEXT' ELSE 'DONATION' END, m ->> 'content',
+            CASE WHEN won IS NOT NULL THEN (SELECT COALESCE(MAX(donation_id) + 1, first_id) FROM chat_messages WHERE donation_id >= first_id) END,
+            won, v_start + make_interval(secs => (m ->> 'afterMs')::bigint / 1000.0));
+  END LOOP;
 END
 $fixture$;
 `;
@@ -481,18 +535,29 @@ export async function insertComments(
   );
 }
 
+/** 영상의 한 구간. startedAfterMs는 방송 시작부터 그 구간을 송출하기 시작할 때까지다. */
+export interface FixtureSection {
+  videoStartMs: number;
+  videoEndMs: number;
+  startedAfterMs: number;
+}
+
 /**
  * 그 테스트가 끝낸 방송(ENDED)에 공개된 다시보기 하나를 넣는다(E2E-25, FE-D251). Storage에는 올리지 않고 객체 키만 돌려준다.
  * 로컬 파일은 이미 정리한 것으로 두어 정리 작업이 파일을 찾지 않는다.
  */
 export async function insertPublishedRecording(
-  target: { broadcastId: number; ownerId: number; durationMs: number; sizeBytes: number },
+  target: { broadcastId: number; ownerId: number; durationMs: number; sizeBytes: number; timeline: readonly FixtureSection[] },
   run: DockerRunner = runDocker,
 ): Promise<{ objectKey: string }> {
   assertSafeId('방송 ID', target.broadcastId);
   assertSafeId('회원 ID', target.ownerId);
   assertSafeId('영상 길이', target.durationMs);
   assertSafeId('파일 크기', target.sizeBytes);
+  const { timeline } = target;
+  if (timeline.length === 0 || timeline.some((section, i) => section.videoStartMs !== (timeline[i - 1]?.videoEndMs ?? 0)) || timeline.at(-1)!.videoEndMs !== target.durationMs) {
+    throw new Error('Fixture 입력 오류: 타임라인은 0부터 영상 길이까지 이어져야 합니다');
+  }
   const streamPathId = randomBytes(16).toString('hex');
   const token = randomUUID();
   await runFixtureSql(
@@ -504,10 +569,27 @@ export async function insertPublishedRecording(
       size_bytes: String(target.sizeBytes),
       stream_path_id: streamPathId,
       process_token: token,
+      timeline: JSON.stringify(timeline),
     },
     run,
   );
   return { objectKey: `recordings/${streamPathId}/${token}.mp4` };
+}
+
+/** 그 테스트가 끝낸 방송(ENDED)에 방송 시작부터 afterMs 뒤에 쓴 채팅을 넣는다. 배열 순서가 messageId 순서다. amount가 있으면 후원이다. */
+export async function insertReplayChats(
+  target: { broadcastId: number; messages: readonly { senderId: number; afterMs: number; content: string; amount?: number }[] },
+  run: DockerRunner = runDocker,
+): Promise<void> {
+  assertSafeId('방송 ID', target.broadcastId);
+  if (target.messages.length === 0) throw new Error('Fixture 입력 오류: 채팅이 없습니다');
+  for (const { senderId, afterMs, content, amount } of target.messages) {
+    assertSafeId('회원 ID', senderId);
+    assertSafeId('시각', afterMs);
+    if (amount !== undefined) assertSafeId('후원 금액', amount);
+    if (content === '') throw new Error('Fixture 입력 오류: 채팅 내용이 없습니다');
+  }
+  await runFixtureSql(REPLAY_CHATS_SQL, { broadcast_id: String(target.broadcastId), messages: JSON.stringify(target.messages) }, run);
 }
 
 /** 확인한 E2E DB에서 상수 SQL을 한 트랜잭션으로 실행한다. 값은 psql 변수로만 넘긴다. */
