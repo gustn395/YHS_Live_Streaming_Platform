@@ -129,9 +129,9 @@ BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a3
   `waitUntil(마감, onDone, {tickMs, onTick}?)`(지난 시각은 즉시, `setTimeout` 최대값(2^31-1ms) 이하로 나눠 대기, tick 간격마다 남은 ms, 취소 함수 반환).
   로그인·OTP·회원가입 폼이 쓴다.
 - 서버 상태 캐시(`src/shared/query/queryClient.ts`, [RF-D023](../refactoring/decisions.md#1-확정-결정) (3), RF-06 #226): `createQueryClient()`가 기본값을 정한다. 자동 재시도·창 포커스·네트워크 복구
-  재조회 없음, 받아 둔 결과가 있을 때 구독 시작의 재조회 없음(`refetchOnMount: false`, 방송 목록만 화면 옵션으로 켬), Query·Mutation 모두 `networkMode: 'always'`(오프라인에서 보류했다가 복구 뒤 실행하지 않음, FE-D007), `staleTime` 0(받은 즉시 재조회 대상. 언제 다시 조회할지는 각 Hook이 정함), `gcTime` 5분.
+  재조회 없음, 받아 둔 결과가 있을 때 구독 시작의 재조회 없음(`refetchOnMount: false`, 방송 목록·후원·다시보기 화면은 화면 옵션으로 켬), Query·Mutation 모두 `networkMode: 'always'`(오프라인에서 보류했다가 복구 뒤 실행하지 않음, FE-D007), `staleTime` 0(받은 즉시 재조회 대상. 언제 다시 조회할지는 각 Hook이 정함), `gcTime` 5분.
   `AppProviders`가 앱 수명 동안 하나를 만들어 `QueryClientProvider` → `AuthProvider` → `RouterProvider` 순서로 감싼다(테스트는 `queryClient` prop으로 따로 준다).
-  Query 실행은 기존 API Client·Parser를 그대로 부르고, 인증·CSRF 처리는 바꾸지 않는다. 쓰는 화면은 broadcast 목록·상세·스튜디오와 comment 목록·쓰기다
+  Query 실행은 기존 API Client·Parser를 그대로 부르고, 인증·CSRF 처리는 바꾸지 않는다. 쓰는 화면은 broadcast 목록·상세·스튜디오, comment 목록·쓰기, donation, recording 목록·상세·방송 상세의 다시보기 링크다
   ([broadcast module 1.1](broadcast/module.md#11-서버-상태-캐시-rf-06), [comment module 1.5](comment/module.md#15-서버-상태-캐시-rf-06)).
 - 로그인·OTP 폼 공용(FE-04 S6 리뷰 반영): `src/shared/api/formFailure.ts`(`classifyFormFailure`: 취소·CSRF 403·CSRF 쿠키 실패·전송(network·timeout·형식 오류)·
   429(`Retry-After`)·503·그 밖의 HTTP(403 포함, 권한 없음 화면으로 보내지 않음)), `src/shared/ui/formFeedback.ts`(`useBanner`: 보일 때마다 key를 올려 다시 알림,
@@ -214,7 +214,7 @@ BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a3
     수신을 하고, 401 복구는 잠금을 놓은 뒤 한다(GET 재요청은 다시 잠금). 잠금 메서드가 없으면 `ApiRequestError`로 보내지 않는다. 실패 분류는 FE-D061 (4)이고,
     보유 상한은 lockSignal의 이유(`TimeoutError`)로만 판정한다. AuthProvider는 생명주기가 있을 때만 `runWithAuthLock`을 붙이고(잠금 안에서 인증 상태 재확인),
     생명주기의 `runExclusive`는 대기 초과 timeout·대기 중 취소 canceled를 beforeSend로 던지며 Web Locks 미지원이면 잠금 없이 실행한다.
-  - `src/app/layout/AppLayout.tsx`(+CSS·`layoutText.ts`): `MemberProfileProvider`(앱 단일 Client) + Header(서비스 이름·`방송 보기`(BC-FE-01)·`내 정보`·닉네임 말줄임·`LogoutButton`) + `Outlet`.
+  - `src/app/layout/AppLayout.tsx`(+CSS·`layoutText.ts`): `MemberProfileProvider`(앱 단일 Client) + Header(서비스 이름·`방송 보기`(BC-FE-01)·`다시보기`(RC-FE-02)·`내 정보`·닉네임 말줄임·`LogoutButton`) + `Outlet`.
     `src/app/pages/MyInfoPage.tsx`(+CSS): 표시 항목 `dl`, 조회 중 `status`, 실패 `alert`+`다시 시도`. FE-10부터 프로필이 있으면 `LogoutAllSection`(주체별 `key`, FE-13부터 화면 주체 `owner` 전달),
     FE-11부터 `회원 탈퇴` 링크(LOCAL·GOOGLE 공통).
   - 회원 탈퇴(FE-11)와 닉네임 수정 한계: [member/module.md](member/module.md#2-as-is) 2장 "내 정보·회원 탈퇴"로 옮겼다.
@@ -222,7 +222,8 @@ BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a3
 - 공개 방송 목록(BC-FE-01): [broadcast/module.md](broadcast/module.md#2-as-is) 2장으로 옮겼다([FE-D090](decisions.md#1-확정-결정)).
 - 라우팅(`src/app/router.tsx`): `/`(공개, 가입 링크), `/login`(로그인), `/login/otp`(OTP, 일반·Google 공용), `/signup`·`/signup/complete`(공개, `RedirectIfAuthenticated`로 감쌈, FE-D053),
   `/password-reset/request`·`/password-reset`(공개, FE-D063), `/broadcasts`(공개, 인증 초기화를 기다리지 않음, FE-D093),
-  `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보·방송 보기 링크)·`/app/me`(`MyInfoPage`)·`/app/me/password`(`PasswordChangePage`)·`/app/me/withdrawal`(`WithdrawalPage`, FE-11)·`/app/broadcasts/:id/studio`(`StudioPage`, ST-FE-02), `*`(404),
+  `/recordings`·`/recordings/:id`(공개, 같은 방식, [recording/module.md](recording/module.md#2-as-is)),
+  `/forbidden`, `RequireAuth` → `AppLayout` 아래 `/app`(`ProtectedHome`: 환영 문구·내 정보·방송 보기·다시보기 링크)·`/app/me`(`MyInfoPage`)·`/app/me/password`(`PasswordChangePage`)·`/app/me/withdrawal`(`WithdrawalPage`, FE-11)·`/app/broadcasts/:id/studio`(`StudioPage`, ST-FE-02), `*`(404),
   루트 `errorElement`(`RouteError`, 오류 상세 미노출).
 - 빌드 검사: `scripts/forbidTestModules.ts`(Vite build 플러그인, `enforce: 'pre'`, `src/test`·`*.test.*`·`msw` 모듈 load 시 실패. `?raw`·`?url` 포함),
   `scripts/checkDist.ts`(dist에서 가안 표지·경로와 Toss 시크릿 키 형식 검색, [donation module](donation/module.md) 2.3).

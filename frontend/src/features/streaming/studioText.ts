@@ -18,6 +18,9 @@ export const STUDIO_TEXT = {
   modeScreen: '화면 방송',
   modeCamera: '카메라 방송',
   modeLocked: '방송 방식은 화면·카메라·마이크를 모두 끈 뒤에 바꿀 수 있습니다.',
+  /** 자동 녹화·공개 안내(FE-D252). 녹화 불가 안내(recordingNotice)가 있으면 보이지 않는다. */
+  recordingPolicy:
+    '방송은 자동으로 녹화되며, 녹화본은 처리 완료 후 누구나 볼 수 있는 다시보기로 공개됩니다. 상황에 따라 녹화되지 않거나 일부만 녹화될 수 있습니다.',
   broadcastStatus: (label: string) => `방송 상태: ${label}`,
   ended: '방송이 종료되어 송출을 끝냈습니다.',
   preview: '화면 미리보기',

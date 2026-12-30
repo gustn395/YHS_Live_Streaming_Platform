@@ -101,8 +101,8 @@ recording 모듈 결정 이력·이유·미결의 원본이다. 현재 유효한
 | RC-U10 | API 세부: 오류 코드, 소유자에게 보일 이유의 범위, 서명 URL 유효 시간, 탈퇴 회원의 다시보기 노출 | 확정 ([RC-D080](#1-확정-결정)~[RC-D083](#1-확정-결정)) | RC-BE-07 |
 | RC-U11 | 삭제 세부: 재시도 간격, 삭제 기록 보존(삭제 뒤 재생성 방지 유지, [RC-D027](#1-확정-결정)), 삭제된 방송의 남은 파일 정리([RC-D033](#1-확정-결정)) | 미결 | RC-BE-08 |
 | RC-U12 | Chat 조회 세부: 시각 기준 커서(같은 시각 메시지의 누락·중복), 기존 정렬 계약과의 관계, 인덱스. 결정은 chat decisions에 적는다 | 확정 ([CH-D080](../chat/decisions.md#1-확정-결정)~[CH-D082](../chat/decisions.md#1-확정-결정). 인덱스 채택 결과도 CH-D082에 있다) | RC-BE-09 |
-| RC-U13 | 송출 안내 세부: 자동 녹화·공개와 녹화 불가 안내의 문구, 위치(자동 녹화·공개 안내는 RC-FE-02가 맡는다, [FE-D235](../frontend/streaming/decisions.md#1-확정-결정)). 결정은 FE streaming decisions에 적는다 | 부분 확정(녹화 불가 안내 → [FE-D245](../frontend/streaming/decisions.md#1-확정-결정)). 자동 녹화·공개 안내는 미결 | RC-FE-01(녹화 불가), RC-FE-02(자동 녹화·공개) |
-| RC-U14 | 다시보기 화면 세부: 화면 경로, 목록 표시, 소유자 관리 위치. 결정은 FE recording decisions에 적는다 | 미결 | RC-FE-02, RC-FE-03 |
+| RC-U13 | 송출 안내 세부: 자동 녹화·공개와 녹화 불가 안내의 문구, 위치(자동 녹화·공개 안내는 RC-FE-02가 맡는다, [FE-D235](../frontend/streaming/decisions.md#1-확정-결정)). 결정은 FE streaming decisions에 적는다 | 확정 (녹화 불가 안내 → [FE-D245](../frontend/streaming/decisions.md#1-확정-결정), 자동 녹화·공개 안내 → [FE-D252](../frontend/streaming/decisions.md#1-확정-결정)) | RC-FE-01(녹화 불가), RC-FE-02(자동 녹화·공개) |
+| RC-U14 | 다시보기 화면 세부: 화면 경로, 목록 표시, 소유자 관리 위치. 결정은 FE recording decisions에 적는다 | 부분 확정(화면 경로와 목록·상세 표시 → [FE-D247](../frontend/recording/decisions.md#1-확정-결정), [FE-D248](../frontend/recording/decisions.md#1-확정-결정)). 소유자 관리 위치는 미결 | RC-FE-02, RC-FE-03 |
 | RC-U15 | Chat Replay 세부: 미리 읽는 양, 탐색 때 보여 줄 이전 메시지 수, 지연 보정, 구간 끝의 종료 판단 방식과 허용 범위(서버 시각이 역전되면 종료 시각을 넘은 메시지 뒤에 유효한 메시지가 더 있을 수 있다, [CH-D080](../chat/decisions.md#1-확정-결정) (4)·(5)), 채팅 조회가 503 `CHAT_HISTORY_BUSY`일 때의 재시도 간격·횟수([CH-D083](../chat/decisions.md#1-확정-결정)). 결정은 FE recording decisions에 적는다 | 미결 | RC-FE-04 |
 | RC-U16 | 독립 디스크 보호: Backend가 오래 멈춘 동안 이미 연결된 송출의 녹화가 디스크를 채우지 않게 하는 장치를 둘지. 둔다면 실행 위치, 라이브를 유지하는 방법, 장치 자체의 감시([RC-D039](#1-확정-결정)) | 미결 | 실제 운영을 시작하기 전 |
 
@@ -132,3 +132,4 @@ recording 모듈 결정 이력·이유·미결의 원본이다. 현재 유효한
 | 2026-12-30 | RC-D067 기록. RC-D066 (2)의 탈퇴 회원 조건을 이행하고, 재생 URL 발급과 보류의 경쟁, 복구 실패로 남는 객체의 담당을 정함 | Issue #291(RC-BE-06)에 RC-BE-07을 병합할 때의 라운드와 통합 리뷰 |
 | 2026-12-30 | RC-D080~RC-D083 기록, RC-U10 결정. 함께 진행하는 RC-BE-06이 앞 번호를 써서 080부터 붙였다 | Issue #292(RC-BE-07) 1·2라운드와 승인 조건 |
 | 2026-12-30 | RC-D084 기록(BC-D079 (3)의 예외) | Issue #292(RC-BE-07) 보안 리뷰 뒤 라운드와 사용자 조건 |
+| 2026-12-30 | RC-U13 확정(자동 녹화·공개 안내는 FE streaming FE-D252), RC-U14 부분 확정(FE recording FE-D247·FE-D248, 소유자 관리 위치는 미결) | Issue #295(RC-FE-02) 1라운드 |

@@ -23,6 +23,7 @@ import { createFakeLocks } from '../../test/fakeLocks';
 import { chatMessage } from '../../test/chatHarness';
 import { FakeWebSocket, stompFrame } from '../../test/fakeStompSocket';
 import { server } from '../../test/msw/server';
+import { problem, recording, recordingPage } from '../../test/recordingFixtures';
 import { apiClient } from '../apiClient';
 import { AppProviders } from '../AppProviders';
 import { appRoutes } from '../router';
@@ -35,6 +36,7 @@ const LIST = '*/api/v1/broadcasts';
 const ME = '*/api/v1/members/me';
 const COMMENTS = '*/api/v1/broadcasts/:id/comments';
 const DONATIONS = '*/api/v1/broadcasts/:id/donations';
+const RECORDINGS = '*/api/v1/broadcasts/:id/recordings';
 const DONATION_SUMMARY = '*/api/v1/broadcasts/:id/donations/summary';
 const REFRESH = '*/api/v1/auth/refresh';
 const PROBLEM = { 'Content-Type': 'application/problem+json' };
@@ -180,6 +182,8 @@ beforeEach(() => {
     // 후원(FE-T117)은 기본으로 없다
     http.get(DONATIONS, () => HttpResponse.json({ items: [], nextCursor: null, hasNext: false })),
     http.get(DONATION_SUMMARY, () => HttpResponse.json({ totalAmount: 0, donationCount: 0 })),
+    // 다시보기(FE-T130)는 기본으로 없다
+    http.get(RECORDINGS, () => HttpResponse.json(recordingPage([]))),
   );
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date(at('10:06:00')));
@@ -2123,5 +2127,73 @@ describe('댓글 영역 (FE-T111)', () => {
     await settle();
     const subscribed = FakeWebSocket.instances.filter((socket) => socket.commands().includes('SUBSCRIBE') && !socket.commands().includes('DISCONNECT'));
     expect(subscribed).toHaveLength(1);
+  });
+});
+
+// FE-T130: 종료된 방송의 다시보기 진입점(FE-D247 (2)~(4))
+describe('다시보기 링크', () => {
+  let recordingCalls: string[];
+  function onRecordings(resolver: (n: number, id: string) => Response) {
+    recordingCalls = [];
+    server.use(
+      http.get(RECORDINGS, ({ params }) => {
+        recordingCalls.push(String(params.id));
+        return resolver(recordingCalls.length, String(params.id));
+      }),
+    );
+  }
+  const link = () => screen.findByRole('link', { name: '다시보기 보러 가기' });
+  const check = () => screen.getByRole('button', { name: '다시 확인' });
+
+  it('처음부터 종료된 방송이면 자동으로 한 번 조회해 링크를 보인다', async () => {
+    onDetail(() => HttpResponse.json(body(5, ended)));
+    onRecordings(() => HttpResponse.json(recordingPage([recording(9, { broadcastId: 5 })])));
+    renderApp('/broadcasts/5');
+    expect(await link()).toHaveAttribute('href', '/recordings/9');
+    await advance(10 * 60_000);
+    expect(recordingCalls).toEqual(['5']);
+  });
+
+  it('종료 전에는 조회하지 않고, 보고 있는 동안 종료되면 자동으로 조회한다', async () => {
+    let over: Record<string, unknown> = live;
+    onDetail(() => HttpResponse.json(body(5, over)));
+    onRecordings(() => HttpResponse.json(recordingPage([recording(9, { broadcastId: 5 })])));
+    renderApp('/broadcasts/5');
+    await screen.findByText(T.status.LIVE);
+    await untilIdle();
+    expect(recordingCalls).toEqual([]);
+    over = ended;
+    await advance(DETAIL_POLL_MS);
+    expect(await link()).toBeInTheDocument();
+    expect(recordingCalls).toEqual(['5']);
+  });
+
+  it('아직 없으면 자동으로 되풀이하지 않고 다시 확인으로 조회한다', async () => {
+    onDetail(() => HttpResponse.json(body(5, ended)));
+    onRecordings((n) => HttpResponse.json(recordingPage(n === 1 ? [] : [recording(9, { broadcastId: 5 })])));
+    const { user } = renderApp('/broadcasts/5');
+    expect(await screen.findByText('아직 볼 수 있는 다시보기가 없습니다. 녹화를 처리하고 있거나 녹화되지 않은 방송일 수 있습니다.')).toBeInTheDocument();
+    await advance(10 * 60_000);
+    expect(recordingCalls).toHaveLength(1);
+    await user.click(check());
+    expect(await link()).toBeInTheDocument();
+    expect(recordingCalls).toHaveLength(2);
+  });
+
+  it.each([
+    ['서버 오류', () => problem(500, 'COMMON_INTERNAL_ERROR')],
+    ['방송 없음', () => problem(404, 'BROADCAST_NOT_FOUND')],
+  ])('조회가 실패해도 방송 정보·댓글·후원 내역은 그대로다: %s', async (_name, response) => {
+    onDetail(() => HttpResponse.json(body(5, ended)));
+    onRecordings(response);
+    server.use(http.get(COMMENTS, () => HttpResponse.json({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })));
+    renderApp('/broadcasts/5');
+    expect(await screen.findByText('다시보기를 확인하지 못했습니다.')).toBeInTheDocument();
+    expect(check()).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '방송 5' })).toBeInTheDocument();
+    expect(screen.getByText('설명 5')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '후원 내역' })).toBeInTheDocument();
+    expect(await screen.findByText(COMMENT_TEXT.empty)).toBeInTheDocument();
+    expect(screen.queryByText(T.notFound)).toBeNull();
   });
 });
