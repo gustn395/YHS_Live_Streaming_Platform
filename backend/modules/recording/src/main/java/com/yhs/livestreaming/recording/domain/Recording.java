@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 방송 하나의 녹화(docs/recording/CONTEXT.md). 스키마의 원본은 {@code V20261227_5}부터의
@@ -28,6 +29,9 @@ public class Recording extends BaseTimeEntity {
     /** 실패하거나 고착된 뒤 다시 할 때까지의 간격. 다 쓰면 다시 하지 않는다(RC-D059 (2)). */
     private static final List<Duration> RETRY_WAITS =
             List.of(Duration.ofMinutes(10), Duration.ofHours(1), Duration.ofHours(6));
+
+    /** 물리 정리는 위의 간격을 다 쓴 뒤에도 하루 한 번씩 계속한다(RC-D072). */
+    private static final Duration LAST_PURGE_WAIT = Duration.ofDays(1);
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -136,6 +140,31 @@ public class Recording extends BaseTimeEntity {
     /** 방송이 끝난 시각이자 만료의 기준(RC-D081). 이전 버전이 공개한 녹화는 채우기 전까지 비어 있다. */
     @Column(name = "broadcast_ended_at")
     private Instant broadcastEndedAt;
+
+    /** 소유자가 지웠거나 방송이 삭제된 시각(RC-D069·RC-D070). 되돌리지 않는다. */
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    /** 물리 정리에 이어서 실패한 횟수와 다시 할 시각(RC-D072). */
+    @Column(name = "local_purge_failure_count", nullable = false)
+    private int localPurgeFailureCount;
+
+    @Column(name = "local_purge_next_at")
+    private Instant localPurgeNextAt;
+
+    @Column(name = "object_purge_failure_count", nullable = false)
+    private int objectPurgeFailureCount;
+
+    @Column(name = "object_purge_next_at")
+    private Instant objectPurgeNextAt;
+
+    /** 로컬 파일을 모두 지운 시각. 늦은 파일이 나타나면 비운다. */
+    @Column(name = "local_purged_at")
+    private Instant localPurgedAt;
+
+    /** 객체까지 지운 것을 확인하고 하위 자료를 지운 시각(RC-D073). */
+    @Column(name = "purged_at")
+    private Instant purgedAt;
 
     protected Recording() {
     }
@@ -246,6 +275,7 @@ public class Recording extends BaseTimeEntity {
         if (stopConfigRemovedAt == null && ingestFinishedAt != null) {
             stopConfigRemovedAt = micros(now);
             settleIngestHold(now);
+            settleDeleted(now);
         }
     }
 
@@ -256,6 +286,7 @@ public class Recording extends BaseTimeEntity {
         }
         ingestFinishedAt = micros(now);
         sourceMissingMs = 0;
+        settleDeleted(now);
         return true;
     }
 
@@ -303,18 +334,18 @@ public class Recording extends BaseTimeEntity {
 
     /** 원본이 사라져 보류했는지. 영상을 검사해 유실로 판정한 것과 다르다. */
     public boolean isWaitingForSources() {
-        return status == RecordingStatus.WITHHELD && ingestHold == HoldReason.LOST;
+        return !isDeleted() && status == RecordingStatus.WITHHELD && ingestHold == HoldReason.LOST;
     }
 
     /**
      * 끝낸 뒤 결과에 영향을 주는 새 파일이나 바뀐 파일을 찾았을 때 수집을 다시 연다. 아직 쓰는 송출이 있을 수 있어 중지 설정도 다시
      * 관리한다. 후처리 중이면 그 작업의 소유권을 거두고, 이미 확정한 결과면 무효로 만든다.
-     * 공개한 녹화는 바꾸지 않는다. 원본을 지운 뒤에는 다시 병합할 수 없어, 공개를 내리면 영상을 되살릴 수 없다(RC-D054 (5)).
+     * 공개했거나 지운 녹화는 바꾸지 않는다. 원본을 지운 뒤에는 다시 병합할 수 없어, 공개를 내리면 영상을 되살릴 수 없다(RC-D054 (5)).
      *
      * @param inputChanged 병합 대상이 바뀌었는지. 그때만 실패 횟수를 새로 센다(RC-D059 (3))
      */
     public boolean reopenIngest(boolean inputChanged, Instant now) {
-        if (hasBeenPublished()) {
+        if (hasBeenPublished() || isDeleted()) {
             return false;
         }
         // 이미 열려 있어도 입력이 바뀐 것은 같다. 원본이 달라 돌려보낸 녹화({@link #awaitSources})가 그렇다
@@ -344,8 +375,8 @@ public class Recording extends BaseTimeEntity {
      * 주기 검사가 읽는 녹화({@code findOpen})에는 새 상태가 없어야 이전 버전의 Backend로 되돌려도 다른 녹화의 보호가 이어진다.
      */
     public boolean startProcessing(String token, Instant now) {
-        if (hasBeenPublished() || status != RecordingStatus.RECORDING && !isRetryDue(now) || ingestFinishedAt == null
-                || isStopRequested() && stopConfigRemovedAt == null) {
+        if (hasBeenPublished() || isDeleted() || isOpen()
+                || status != RecordingStatus.RECORDING && !isRetryDue(now)) {
             return false;
         }
         clearProcessing();
@@ -504,6 +535,109 @@ public class Recording extends BaseTimeEntity {
         return isSettled() || status == RecordingStatus.PROCESSING || isPublished();
     }
 
+    // ---- 삭제와 물리 정리(RC-D069~RC-D076) ----
+
+    /**
+     * 지운 것으로 표시한다. 수집이 끝난 녹화는 이전 버전의 Backend도 처리하거나 공개하지 않는 WITHHELD로 바꾸고, 끝나지 않았으면 끝날 때 바꾼다.
+     * 공개한 적이 없는 녹화에 공개 이력을 만들지 않고, 삭제를 보류 이유로 적지 않는다.
+     *
+     * @return 이미 지웠으면 false
+     */
+    public boolean delete(Instant now) {
+        if (isDeleted()) {
+            return false;
+        }
+        deletedAt = micros(now);
+        if (isPublished()) {
+            withdrawnAt = deletedAt;
+        }
+        settleDeleted(now);
+        return true;
+    }
+
+    private void settleDeleted(Instant now) {
+        if (!isDeleted() || isOpen() || status == RecordingStatus.WITHHELD || status == RecordingStatus.UNAVAILABLE) {
+            return;
+        }
+        if (status == RecordingStatus.RECORDING || status == RecordingStatus.PROCESSING) {
+            processToken = UUID.randomUUID().toString(); // 진행 중인 병합이 자기 결과가 저장됐다고 보지 않게 한다
+            processStartedAt = micros(now);
+        }
+        status = RecordingStatus.WITHHELD;
+        failedStage = null;
+        failedElapsedMs = null;
+        nextRetryAt = null;
+        resultInvalidatedAt = null;
+    }
+
+    /**
+     * 지운 녹화의 수집을 끝낸다. 병합하지 않으므로 경계를 증명하거나 없어진 원본을 기다리지 않는다. 송출이 끝난 것을 확인한 뒤에만 부른다.
+     *
+     * @return 지우지 않았거나 이미 끝났으면 false
+     */
+    public boolean finishDeletedIngest(Instant now) {
+        if (!isDeleted() || ingestFinishedAt != null) {
+            return false;
+        }
+        forceBoundary(Boundary.none());
+        return finishIngest(now);
+    }
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
+
+    /** 파일과 객체를 지워도 되는 상태인지. 지웠거나 만료됐는지는 부르는 쪽이 본다. */
+    public boolean isPurgeable() {
+        return purgedAt == null && !isOpen() && status != RecordingStatus.PROCESSING;
+    }
+
+    /** 로컬 파일을 모두 지웠음을 남긴다. */
+    public boolean markLocalPurged(Instant now) {
+        if (!isPurgeable() || localPurgedAt != null) {
+            return false;
+        }
+        localPurgedAt = micros(now);
+        localPurgeFailureCount = 0;
+        localPurgeNextAt = null;
+        return true;
+    }
+
+    /** 객체까지 없는 것을 확인했음을 남긴다. */
+    public boolean markPurged(Instant now) {
+        if (!isPurgeable() || localPurgedAt == null) {
+            return false;
+        }
+        purgedAt = micros(now);
+        objectPurgeFailureCount = 0;
+        objectPurgeNextAt = null;
+        return true;
+    }
+
+    /** 로컬 파일을 지우지 못했다. 끝까지 다시 한다(RC-D072). 객체의 정리는 늦추지 않는다. */
+    public void localPurgeFailed(Instant now) {
+        localPurgeNextAt = nextPurge(localPurgeFailureCount++, now);
+    }
+
+    /** 객체를 지우지 못했다. 끝까지 다시 한다(RC-D072). 로컬 파일의 정리는 늦추지 않는다. */
+    public void objectPurgeFailed(Instant now) {
+        objectPurgeNextAt = nextPurge(objectPurgeFailureCount++, now);
+    }
+
+    private static Instant nextPurge(int failures, Instant now) {
+        return micros(now.plus(failures < RETRY_WAITS.size() ? RETRY_WAITS.get(failures) : LAST_PURGE_WAIT));
+    }
+
+    /** 로컬 정리를 마친 뒤 늦은 파일이 나타나 처음부터 다시 한다. 아직 마치지 않았으면 그 정리가 함께 지우므로 false다. */
+    public boolean purgeAgain() {
+        if (localPurgedAt == null) {
+            return false;
+        }
+        localPurgedAt = null;
+        purgedAt = null;
+        return true;
+    }
+
     private void requireStop() {
         if (!isStopRequested()) {
             throw new IllegalStateException("stop is not requested");
@@ -633,5 +767,33 @@ public class Recording extends BaseTimeEntity {
     /** 공개한 녹화의 방송 종료 시각. 아직 채우지 않았으면 null이다. */
     public Instant getBroadcastEndedAt() {
         return broadcastEndedAt;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public int getLocalPurgeFailureCount() {
+        return localPurgeFailureCount;
+    }
+
+    public Instant getLocalPurgeNextAt() {
+        return localPurgeNextAt;
+    }
+
+    public int getObjectPurgeFailureCount() {
+        return objectPurgeFailureCount;
+    }
+
+    public Instant getObjectPurgeNextAt() {
+        return objectPurgeNextAt;
+    }
+
+    public Instant getLocalPurgedAt() {
+        return localPurgedAt;
+    }
+
+    public Instant getPurgedAt() {
+        return purgedAt;
     }
 }

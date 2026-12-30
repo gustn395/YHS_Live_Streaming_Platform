@@ -28,8 +28,11 @@ public interface UploadRepository {
     /** 장부에 {@code recordedBefore} 전부터 있고, 그 녹화가 다른 객체로 공개돼 있는지(RC-D064 (2)). */
     boolean isUnusedObject(String objectKey, Instant recordedBefore);
 
+    /** 장부에 있고, 그 녹화가 삭제·만료돼 물리 정리까지 마쳤는지(RC-D073 (3)). */
+    boolean isPurgedObject(String objectKey);
+
     void markObjectDeleted(String objectKey, Instant now);
 
-    /** 업로드 대기의 결과와, 객체를 가리키는 결과의 크기(RC-D055 (3)·RC-D062 (5)). */
+    /** 업로드 대기의 결과와, 객체를 가리키거나 지웠지만 객체가 남았을 수 있는 결과의 크기(RC-D055 (3)·RC-D062 (5)·RC-D071 (5)). */
     long sumStoredBytes();
 }

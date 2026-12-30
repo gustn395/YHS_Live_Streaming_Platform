@@ -4,6 +4,11 @@ import static com.yhs.livestreaming.recording.app.RecordingFixture.BOOT;
 import static com.yhs.livestreaming.recording.app.RecordingFixture.BROADCAST;
 import static com.yhs.livestreaming.recording.app.RecordingFixture.PATH;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.yhs.livestreaming.broadcast.app.api.BroadcastInfoQueryApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastOverview;
@@ -25,12 +30,15 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /** 방송과 녹화 폴더의 대사(RC-T003·RC-T024·RC-T026·RC-T061·RC-T069·RC-T074). */
 class RecordingReconcileServiceTest {
@@ -47,16 +55,24 @@ class RecordingReconcileServiceTest {
         /** 조회할 때마다 받은 (커서 시각, 상한). */
         private final List<Instant[]> queries = new ArrayList<>();
         private boolean fails;
+        /** 삭제된 방송은 어느 조회에도 나오지 않는다. */
+        private boolean gone;
 
         @Override
         public Optional<BroadcastOverview> findOverview(long broadcastId) {
-            return Optional.ofNullable(started.get(broadcastId))
+            if (fails) {
+                throw new IllegalStateException("조회 실패");
+            }
+            return Optional.ofNullable(gone ? null : started.get(broadcastId))
                     .map(row -> new BroadcastOverview(broadcastId, "t", row.startedAt(), row.endedAt()));
         }
 
         @Override
         public List<BroadcastOverview> findOverviews(Collection<Long> broadcastIds) {
-            throw new UnsupportedOperationException();
+            if (fails) {
+                throw new DataAccessResourceFailureException("test");
+            }
+            return broadcastIds.stream().map(this::findOverview).flatMap(Optional::stream).toList();
         }
 
         @Override
@@ -65,7 +81,7 @@ class RecordingReconcileServiceTest {
             if (fails) {
                 throw new DataAccessResourceFailureException("test");
             }
-            return started.values().stream().filter(row -> row.startedAt().isBefore(before)
+            return started.values().stream().filter(row -> !gone && row.startedAt().isBefore(before)
                             && (row.startedAt().isAfter(after)
                             || row.startedAt().equals(after) && row.broadcastId() > afterId))
                     .sorted(Comparator.comparing(StartedBroadcast::startedAt)
@@ -93,7 +109,48 @@ class RecordingReconcileServiceTest {
         }
     }
 
+    /** 조건은 실제 쿼리와 같다. 정리 대상과 보존 순서는 PurgeStorePersistenceTest가 본다. */
+    private final class FakePurges implements PurgeRepository {
+        @Override
+        public List<PurgeTarget> findLocalTargets(Instant now, Instant expiredBefore) {
+            return f.recordings.rows.values().stream().filter(row -> row.isPurgeable() && row.getLocalPurgedAt() == null
+                            && (row.isDeleted() || row.getBroadcastEndedAt() != null
+                            && !row.getBroadcastEndedAt().isAfter(expiredBefore)))
+                    .map(row -> new PurgeTarget(row.getId(), row.getStreamPathId())).toList();
+        }
+
+        @Override
+        public List<PurgeTarget> findObjectTargets(Instant now, Instant expiredBefore) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void adoptObject(String objectKey, long recordingId, Instant now) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Set<String> findRemainingObjects(long recordingId) {
+            return Set.of();
+        }
+
+        @Override
+        public void deleteDetails(long recordingId) {
+            f.recordings.segments.removeIf(segment -> segment.getRecordingId() == recordingId);
+        }
+
+        @Override
+        public List<Unpurged> findUnpurged(long afterId, int limit) {
+            return f.recordings.rows.values().stream()
+                    .filter(row -> row.getId() > afterId && !row.isDeleted() && row.getPurgedAt() == null).limit(limit)
+                    .map(row -> new Unpurged(row.getId(), row.getBroadcastId(), row.getBroadcastEndedAt())).toList();
+        }
+    }
+
     private final FakeMembers members = new FakeMembers();
+    private final UploadService uploads = mock(UploadService.class);
+    private PurgeStore purges;
+    private PurgeService purge;
 
     @BeforeEach
     void setUp() {
@@ -102,8 +159,19 @@ class RecordingReconcileServiceTest {
     }
 
     private void start() {
-        service = new RecordingReconcileService(info, f.new Broadcasts(),
-                new ReplayEligibility(info, members, f.clock), f.files, f.recordings, f.store, f.inspection, ledger,
+        ReplayEligibility eligibility = new ReplayEligibility(info, members, f.clock);
+        ReplayRepository replays = mock(ReplayRepository.class);
+        when(replays.fillBroadcastEndedAt(anyLong(), any())).thenAnswer(call -> {
+            ReflectionTestUtils.setField(f.recordings.rows.get(call.<Long>getArgument(0)), "broadcastEndedAt",
+                    call.getArgument(1));
+            return true;
+        });
+        purges = new PurgeStore(f.recordings, mock(UploadRepository.class), new FakePurges(), replays,
+                RecordingFixture.transactions(), f.clock);
+        purge = new PurgeService(purges, mock(UploadStore.class), f.recordings, f.files, mock(ReplayStorage.class),
+                f.clock::nanos);
+        service = new RecordingReconcileService(info, f.new Broadcasts(), eligibility, purges, uploads,
+                f.files, f.recordings, f.store, f.inspection, ledger,
                 new ExcessFiles(f.files, f.recordings, f.store), f.clock, f.clock::nanos);
     }
 
@@ -363,7 +431,7 @@ class RecordingReconcileServiceTest {
         assertThat(f.recording().getIngestFinishedAt()).isNotNull();
     }
 
-    /** 30일이 지나면 다시 처리하지 않는다. 남은 파일은 RC-BE-08이 맡는다. */
+    /** 30일이 지나면 다시 처리하지 않는다. 남은 파일은 물리 정리가 지운다. */
     @Test
     void expiredRecordingsAreNotReopened() {
         finished();
@@ -407,5 +475,147 @@ class RecordingReconcileServiceTest {
         service.stop();
         round();
         assertThat(info.queries).isEmpty();
+    }
+
+    // ---- 이벤트 없이 찾는 방송 삭제(RC-T086) ----
+
+    private void broadcastGone() {
+        f.broadcasts.clear();
+        info.gone = true;
+    }
+
+    @Test
+    void aBroadcastMissingTwiceInARowIsDeleted() {
+        finished();
+        broadcastGone();
+        round();
+        assertThat(f.recording().isDeleted()).as("한 번의 누락").isFalse();
+        round();
+        assertThat(f.recording().isDeleted()).isTrue();
+        verify(uploads).cancel(f.recording().getId());
+    }
+
+    @Test
+    void missesLessThanTenMinutesApartAreNotEnough() {
+        finished();
+        broadcastGone();
+        round();
+        f.clock.advance(Duration.ofMinutes(9));
+        service.tick();
+        assertThat(f.recording().isDeleted()).isFalse();
+        f.clock.advance(Duration.ofMinutes(1));
+        service.tick();
+        assertThat(f.recording().isDeleted()).isTrue();
+    }
+
+    @Test
+    void aFailedLookupIsNoEvidenceAndAnAppearanceStartsOver() {
+        finished();
+        info.fails = true;
+        for (int i = 0; i < 5; i++) {
+            round();
+        }
+        info.fails = false;
+        info.gone = true;
+        round();
+        assertThat(f.recording().isDeleted()).as("실패는 세지 않는다").isFalse();
+        info.gone = false;
+        round();
+        info.gone = true;
+        round();
+        assertThat(f.recording().isDeleted()).as("다시 확인되면 처음부터 센다").isFalse();
+        start();
+        round();
+        assertThat(f.recording().isDeleted()).as("재시작하면 처음부터 센다").isFalse();
+        round();
+        assertThat(f.recording().isDeleted()).isTrue();
+    }
+
+    // ---- 삭제·만료된 녹화의 늦은 파일(RC-T087) ----
+
+    /** 로컬 정리만 마쳤거나(Storage 장애) 전체 정리를 마친 뒤에 나타난 파일도 10분 대사가 찾아 지우게 한다. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aLateFileOfADeletedRecordingIsRemovedByTheNextRounds(boolean purged) {
+        finished();
+        purges.delete(f.recording().getId());
+        purge.purgeFiles();
+        assertThat(f.files.content).isEmpty();
+        assertThat(f.recording().getLocalPurgedAt()).isNotNull();
+        if (purged) {
+            assertThat(purges.finish(f.recording().getId())).isTrue();
+        }
+
+        String late = f.writeFile(BOOT.plusSeconds(30), 10);
+        round();
+        purge.purgeFiles();
+        assertThat(f.files.content).as("쓰는 중일 수 있다").containsKey(late);
+        f.clock.advance(Duration.ofSeconds(30));
+        purge.purgeFiles();
+
+        assertThat(f.files.content).isEmpty();
+        assertThat(f.recording().getLocalPurgedAt()).isNotNull();
+        assertThat(f.recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+        assertThat(f.recording().isOpen()).as("수집을 다시 열지 않는다").isFalse();
+    }
+
+    @Test
+    void anExpiredRecordingIsPurgedOnceItsEndTimeIsFilled() {
+        finished();
+        f.clock.advance(Duration.ofDays(31));
+        purge.purgeFiles();
+        assertThat(f.files.content).as("종료 시각을 모른다").isNotEmpty();
+        round();
+        assertThat(f.recording().getBroadcastEndedAt()).isEqualTo(BOOT.plusSeconds(60));
+        purge.purgeFiles();
+        assertThat(f.files.content).isEmpty();
+
+        String late = f.writeFile(BOOT.plusSeconds(30), 10);
+        round();
+        purge.purgeFiles();
+        f.clock.advance(Duration.ofSeconds(30));
+        purge.purgeFiles();
+        assertThat(f.files.content).doesNotContainKey(late);
+        assertThat(f.recording().isDeleted()).as("만료는 삭제가 아니다").isFalse();
+    }
+
+    // ---- 녹화 행이 없는 파일(RC-T089) ----
+
+    @Test
+    void filesOfAnExpiredBroadcastWithoutARecordingAreDeletedOnceQuiet() {
+        String file = f.writeFile(BOOT, 10);
+        f.clock.advance(Duration.ofDays(30).plusSeconds(60));
+        service.tick();
+        assertThat(f.files.content).containsKey(file);
+        round();
+        assertThat(f.files.content).isEmpty();
+        assertThat(f.recordings.rows).isEmpty();
+    }
+
+    @Test
+    void filesOfALiveOrUnknownBroadcastWithoutARecordingAreKept() {
+        end(BROADCAST, PATH, BOOT, null);
+        String live = f.writeFile(BOOT, 10);
+        String unknown = f.writeFile("9".repeat(32), BOOT, 10);
+        f.clock.advance(Duration.ofDays(40));
+        for (int i = 0; i < 4; i++) {
+            round();
+        }
+        assertThat(f.files.content).containsKeys(live, unknown);
+    }
+
+    @Test
+    void filesAreKeptWhileTheBroadcastLookupFails() {
+        String file = f.writeFile(BOOT, 10);
+        f.clock.advance(Duration.ofDays(40));
+        info.fails = true;
+        for (int i = 0; i < 4; i++) {
+            round();
+        }
+        assertThat(f.files.content).containsKey(file);
+        info.fails = false;
+        round();
+        round();
+        assertThat(f.files.content).isEmpty();
     }
 }

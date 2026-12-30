@@ -14,7 +14,7 @@ public record OwnerRecording(long recordingId, long broadcastId, Status status, 
 
     /** API 전용 상태. */
     public enum Status {
-        RECORDING, PROCESSING, PUBLISHED, EXPIRED, WITHHELD, UNAVAILABLE, FAILED
+        RECORDING, PROCESSING, PUBLISHED, EXPIRED, WITHHELD, UNAVAILABLE, FAILED, DELETED
     }
 
     public enum StopCode {

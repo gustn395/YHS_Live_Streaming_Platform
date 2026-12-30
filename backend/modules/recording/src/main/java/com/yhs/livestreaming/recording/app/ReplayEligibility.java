@@ -5,6 +5,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastOverview;
 import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.member.app.api.MemberQueryApi;
 import com.yhs.livestreaming.member.app.api.MemberSummary;
+import com.yhs.livestreaming.recording.domain.Recording;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -65,8 +66,17 @@ public class ReplayEligibility {
         return broadcasts.findOverview(broadcastId).filter(broadcast -> !isExpired(broadcast.endedAt())).isPresent();
     }
 
+    /** 파일과 객체를 지울 녹화인지: 삭제됐거나 만료됐다. 저장된 값만 본다. */
+    static boolean isRemovable(Recording recording, Instant now) {
+        return recording.isDeleted() || isExpired(recording.getBroadcastEndedAt(), now);
+    }
+
     /** @param endedAt 끝나지 않았으면 null */
     boolean isExpired(Instant endedAt) {
-        return endedAt != null && !clock.instant().isBefore(endedAt.plus(RETENTION));
+        return isExpired(endedAt, clock.instant());
+    }
+
+    private static boolean isExpired(Instant endedAt, Instant now) {
+        return endedAt != null && !now.isBefore(endedAt.plus(RETENTION));
     }
 }

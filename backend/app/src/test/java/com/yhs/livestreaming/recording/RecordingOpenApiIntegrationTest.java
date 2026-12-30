@@ -23,6 +23,7 @@ class RecordingOpenApiIntegrationTest {
     private static final String LIST = "$.paths['/api/v1/recordings'].get";
     private static final String BY_BROADCAST = "$.paths['/api/v1/broadcasts/{broadcastId}/recordings'].get";
     private static final String DETAIL = "$.paths['/api/v1/recordings/{recordingId}'].get";
+    private static final String DELETE = "$.paths['/api/v1/recordings/{recordingId}'].delete";
     private static final String PLAYBACK = "$.paths['/api/v1/recordings/{recordingId}/playback'].get";
     private static final String STATUS = "$.paths['/api/v1/broadcasts/{broadcastId}/recording/status'].get";
 
@@ -57,6 +58,19 @@ class RecordingOpenApiIntegrationTest {
         }
         docs.andExpect(jsonPath(STATUS + ".security[*].keys()", Matchers.contains(Matchers.contains(
                 OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME))));
+    }
+
+    /** 요구사항 하나에 둘 다 있어야 "쿠키 그리고 CSRF"다. */
+    @Test
+    void documentsTheDeletionWithBothRequirements() throws Exception {
+        docs().andExpect(jsonPath(DELETE + ".responses.keys()", Matchers.containsInAnyOrder("204", "400", "401", "403",
+                        "404", "409", "500", "503")))
+                .andExpect(jsonPath(DELETE + ".responses['204'].content").doesNotExist())
+                .andExpect(jsonPath(DELETE + ".responses['409'].description",
+                        Matchers.containsString("RECORDING_DELETE_NOT_ALLOWED")))
+                .andExpect(jsonPath(DELETE + ".security.length()").value(1))
+                .andExpect(jsonPath(DELETE + ".security[0].keys()", Matchers.containsInAnyOrder(
+                        OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME, OpenApiConfig.CSRF_HEADER_SCHEME)));
     }
 
     /** 명세의 enum은 type과 따로 검사하므로, 값이 없을 수 있으면 enum에도 JSON null이 있어야 한다. */

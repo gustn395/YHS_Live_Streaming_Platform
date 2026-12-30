@@ -217,7 +217,7 @@ final class RecordingFixture {
         return RecordingFile.fromName(PATH, NAME.format(start)).orElseThrow().startOrder();
     }
 
-    private static PlatformTransactionManager transactions() {
+    static PlatformTransactionManager transactions() {
         return new AbstractPlatformTransactionManager() {
             @Override
             protected Object doGetTransaction() {

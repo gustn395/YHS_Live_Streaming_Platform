@@ -24,6 +24,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** 주기 검사: 한도·디스크·코덱·경계·마감·정리(RC-D025·RC-D030~RC-D034). RC-T005·RC-T009~RC-T012의 규칙 몫이다. */
 class RecordingInspectionServiceTest {
@@ -1366,6 +1367,35 @@ class RecordingInspectionServiceTest {
 
         Instant stoppedAt = f.recordings.findByBroadcastId(101 + others).orElseThrow().getStopAppliedAt();
         assertThat(Duration.between(crossed, stoppedAt)).isLessThanOrEqualTo(Duration.ofSeconds(30));
+    }
+
+    // ---- 삭제된 녹화의 수집 종료(RC-T035) ----
+
+    /** 병합하지 않으므로 경계도, 사라진 원본도 기다리지 않는다. 송출이 끝난 것은 확인한다. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aDeletedRecordingEndsItsIngestWithoutItsFiles(boolean stopping) {
+        String file = live();
+        f.tick();
+        if (stopping) {
+            f.store.requestStop(f.recording().getId(), StopReason.SIZE_LIMIT, f.files.list(PATH),
+                    new RecordingStore.Usage(1, 1));
+            f.tick();
+        }
+        f.files.content.remove(file);
+        f.recording().delete(f.clock.instant());
+        f.broadcast(BroadcastState.ENDED);
+        f.tick();
+        assertThat(f.recording().isOpen()).as("아직 송출 중이다").isTrue();
+
+        f.media.paths.remove(PATH);
+        f.ticks(3);
+
+        assertThat(f.recording().isOpen()).isFalse();
+        assertThat(f.recording().getStatus()).as("확실한 파일이 없던 녹화는 그대로다")
+                .isEqualTo(stopping ? RecordingStatus.UNAVAILABLE : RecordingStatus.WITHHELD);
+        assertThat(f.media.stopped).isEmpty();
+        assertThat(f.recording().isPurgeable()).isTrue();
     }
 
     static Stream<Arguments> splitsAndLatencies() {

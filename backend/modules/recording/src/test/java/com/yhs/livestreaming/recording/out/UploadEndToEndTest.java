@@ -19,12 +19,15 @@ import com.yhs.livestreaming.recording.app.ObservedFile;
 import com.yhs.livestreaming.recording.app.PostprocessStore;
 import com.yhs.livestreaming.recording.app.ProcessJob;
 import com.yhs.livestreaming.recording.app.ProcessOutcome;
+import com.yhs.livestreaming.recording.app.PurgeService;
+import com.yhs.livestreaming.recording.app.PurgeStore;
 import com.yhs.livestreaming.recording.app.RecordingFiles;
 import com.yhs.livestreaming.recording.app.RecordingProperties;
 import com.yhs.livestreaming.recording.app.RecordingRepository;
 import com.yhs.livestreaming.recording.app.ReplayStorage;
 import com.yhs.livestreaming.recording.app.StorageProperties;
 import com.yhs.livestreaming.recording.app.RecordingStore;
+import com.yhs.livestreaming.recording.app.UploadException;
 import com.yhs.livestreaming.recording.app.UploadJob;
 import com.yhs.livestreaming.recording.app.UploadService;
 import com.yhs.livestreaming.recording.app.ReplayEligibility;
@@ -47,6 +50,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -62,6 +66,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -76,6 +82,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 
 /** 실제 PostgreSQL·SeaweedFS·파일로 업로드부터 정리까지 이어 본다(RC-T018·RC-T019·RC-T021·RC-T023·RC-T064). */
@@ -83,7 +90,8 @@ import software.amazon.awssdk.services.s3.S3Client;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({GlobalJpaConfig.class, RecordingRepositoryAdapter.class, PostprocessRepositoryAdapter.class,
-        UploadRepositoryAdapter.class, RecordingStore.class, PostprocessStore.class, UploadStore.class,
+        UploadRepositoryAdapter.class, PurgeRepositoryAdapter.class, ReplayRepositoryAdapter.class, RecordingStore.class, PostprocessStore.class,
+        UploadStore.class, PurgeStore.class,
         ReplayEligibility.class, UploadEndToEndTest.Config.class})
 @Testcontainers
 class UploadEndToEndTest {
@@ -146,6 +154,8 @@ class UploadEndToEndTest {
     @Autowired
     private UploadStore uploads;
     @Autowired
+    private PurgeStore purges;
+    @Autowired
     private FakeMembers members;
     @Autowired
     private RecordingRepository recordings;
@@ -158,6 +168,7 @@ class UploadEndToEndTest {
     private Runnable onCheckBeforeDelete = () -> { };
     /** 지우는 요청을 대신 처리한다. null을 돌려주면 실제로 지운다. */
     private Function<String, DeleteResult> onDelete = path -> null;
+    private boolean refusesDeletion;
     private Path original;
     private Path merged;
 
@@ -192,7 +203,8 @@ class UploadEndToEndTest {
     @AfterEach
     void clean() {
         jdbc.execute("DROP TRIGGER IF EXISTS refuse_publication ON recordings");
-        jdbc.execute("TRUNCATE recordings, recording_segments, recording_results, recording_timeline, recording_gaps "
+        jdbc.execute("TRUNCATE recordings, recording_segments, recording_results, recording_timeline, recording_gaps, "
+                + "recording_objects "
                 + "RESTART IDENTITY CASCADE");
         raw.listObjectsV2(b -> b.bucket(BUCKET)).contents()
                 .forEach(object -> raw.deleteObject(b -> b.bucket(BUCKET).key(object.key())));
@@ -224,6 +236,9 @@ class UploadEndToEndTest {
                 new Class<?>[] {ReplayStorage.class}, (proxy, method, arguments) -> {
                     assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                     requests.add(method.getName());
+                    if (method.getName().equals("delete") && refusesDeletion) {
+                        throw new UploadException(UploadException.Reason.TEMPORARY, "test");
+                    }
                     if (method.getName().equals("upload")) {
                         onUpload.run();
                     }
@@ -241,13 +256,15 @@ class UploadEndToEndTest {
         String secret = "0123456789abcdef0123456789abcdef";
         LocalRecordingFiles files = new LocalRecordingFiles(new RecordingProperties("a" + secret,
                 "b" + secret, "c" + secret, root, null, null, null, null, null, null, null, null));
-        return new UploadService(uploads, checked, (RecordingFiles) Proxy.newProxyInstance(
+        RecordingFiles checkedFiles = (RecordingFiles) Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[] {RecordingFiles.class}, (proxy, method, arguments) -> {
                     assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                     DeleteResult answer = method.getName().equals("delete") ? onDelete.apply((String) arguments[0])
                             : null;
                     return answer != null ? answer : method.invoke(files, arguments);
-                }));
+                });
+        return new UploadService(uploads, checked, checkedFiles,
+                new PurgeService(purges, uploads, recordings, checkedFiles, checked));
     }
 
     @Test
@@ -449,5 +466,116 @@ class UploadEndToEndTest {
         assertThat(uploads.findUncleaned()).containsExactly(job);
         assertThat(late).exists();
         assertThat(cleanedAt()).isNull();
+    }
+
+    // ---- 삭제와 만료의 물리 정리(RC-T036~RC-T038·RC-T084·RC-T088) ----
+
+    private int count(String table) {
+        return jdbc.queryForObject("SELECT count(*) FROM " + table, Integer.class);
+    }
+
+    private void retryNow() {
+        jdbc.update("UPDATE recordings SET object_purge_next_at = now() - interval '1 minute'");
+    }
+
+    @Test
+    void removesTheObjectAndTheDetailsOfADeletedRecording() {
+        service().tick();
+        purges.delete(recording().getId());
+        service().tick();
+
+        assertThat(objects()).isZero();
+        assertThat(recording().getPurgedAt()).isNotNull();
+        assertThat(count("recording_segments") + count("recording_results")).isZero();
+        assertThat(count("recording_objects")).isEqualTo(1);
+        assertThat(uploads.sumStoredBytes()).isZero();
+    }
+
+    @Test
+    void removesTheFilesOfARecordingDeletedBeforeItsUpload() {
+        purges.delete(recording().getId());
+        service().tick();
+        assertThat(merged).doesNotExist();
+        assertThat(original).doesNotExist();
+        assertThat(requests).doesNotContain("upload");
+        assertThat(recording().getPurgedAt()).isNotNull();
+    }
+
+    /** Storage 삭제가 실패하고 Backend가 다시 떠도 이어서 끝낸다. 삭제 표시는 그대로다. */
+    @Test
+    void continuesAfterAStorageFailureAndARestart() {
+        service().tick();
+        purges.delete(recording().getId());
+        refusesDeletion = true;
+        service().tick();
+        assertThat(objects()).isEqualTo(1);
+        assertThat(recording().getObjectPurgeFailureCount()).isEqualTo(1);
+        assertThat(recording().getLocalPurgedAt()).isNotNull();
+        assertThat(recording().isDeleted()).isTrue();
+        assertThat(count("recording_results")).as("다 지우기 전에는 하위 자료를 남긴다").isEqualTo(1);
+        assertThat(uploads.sumStoredBytes()).isEqualTo(MERGED.length);
+
+        refusesDeletion = false;
+        service().tick();
+        assertThat(objects()).as("정한 시각까지 기다린다").isEqualTo(1);
+        retryNow();
+        service().tick();
+        assertThat(objects()).isZero();
+        assertThat(recording().getPurgedAt()).isNotNull();
+    }
+
+    /** 응답을 잃은 업로드가 정리 뒤에 완성됐다. 장부로 찾아 지우고, 모르는 객체는 남긴다. */
+    @Test
+    void removesAnObjectThatAppearedAfterThePurgeButKeepsAnUnknownOne() {
+        service().tick();
+        String key = objectKey();
+        purges.delete(recording().getId());
+        service().tick();
+        String unknown = "recordings/" + "f".repeat(32) + "/00000000-0000-0000-0000-000000000000.mp4";
+        for (String name : List.of(key, unknown)) {
+            raw.putObject(b -> b.bucket(BUCKET).key(name), RequestBody.fromBytes(MERGED));
+        }
+        service().tick();
+        assertThat(objects()).isEqualTo(1);
+        assertThat(objectKey()).isEqualTo(unknown);
+    }
+
+    /** 되살린 뒤 반영에 실패한 사이 방송자가 탈퇴해 남은 객체도 만료되면 지운다(RC-T084). */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anExpiredObjectOfAWithdrawnOwnerIsRemoved(boolean recordedMissing) {
+        service().tick();
+        withdraw();
+        if (recordedMissing) {
+            jdbc.update("UPDATE recording_results SET object_missing_at = now()");
+        }
+        service().tick();
+        assertThat(objects()).as("만료 전").isEqualTo(1);
+
+        jdbc.update("UPDATE recordings SET broadcast_ended_at = now() - interval '30 days 1 minute'");
+        ENDED.put(10L, Instant.now().minus(Duration.ofDays(31)));
+        refusesDeletion = true;
+        service().tick();
+        assertThat(objects()).isEqualTo(1);
+        refusesDeletion = false;
+        retryNow();
+        service().tick();
+        assertThat(objects()).isZero();
+        assertThat(recording().getStatus()).as("만료는 삭제가 아니다").isEqualTo(RecordingStatus.PUBLISHED);
+    }
+
+    @Test
+    void anUploadCancelledByADeletionLeavesNothingBehind() {
+        UploadService service = service();
+        onUpload = () -> {
+            purges.delete(recording().getId());
+            service.cancel(recording().getId());
+        };
+        service.tick();
+        assertThat(objects()).isZero();
+        assertThat(raw.listMultipartUploads(b -> b.bucket(BUCKET)).uploads()).isEmpty();
+        service.tick();
+        assertThat(merged).doesNotExist();
+        assertThat(recording().getPurgedAt()).isNotNull();
     }
 }

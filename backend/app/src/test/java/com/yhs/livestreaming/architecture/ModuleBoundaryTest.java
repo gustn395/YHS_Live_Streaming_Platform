@@ -516,7 +516,8 @@ class ModuleBoundaryTest {
                 "BroadcastRepository", "BroadcastInfoRepository", "StreamSessionRepository", "ChatMessageRepository",
                 "CommentRepository", "DonationOrderRepository", "DonationRepository", "DonationOutboxRepository",
                 "PublicDonationRepository", "RecordingRepository", "PostprocessRepository",
-                "PublishObservationRepository", "UploadRepository", "ReconcileRepository", "ReplayRepository");
+                "PublishObservationRepository", "UploadRepository", "ReconcileRepository", "ReplayRepository",
+                "PurgeRepository");
         org.assertj.core.api.Assertions.assertThat(found).doesNotContain( // in이 정상적으로 쓰는 DB 밖 Port 포함
                 "RequestRateLimiter", "OAuthStateStore", "ChatBroadcastNoticePublisher", "LoginSessionStore",
                 "OtpChallengeStore", "ChatPresenceStore", "MediaSessionReader", "OtpMailSender");

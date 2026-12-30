@@ -19,6 +19,10 @@ public record UploadJob(long recordingId, long broadcastId, long ownerId, String
 
     /** 결과마다 하나로 정해진 객체 이름(RC-D052 (5)). 재처리하면 토큰이 달라져 이전 객체와 섞이지 않는다. */
     public String objectKey() {
+        return objectKeyOf(streamPathId, token);
+    }
+
+    static String objectKeyOf(String streamPathId, String token) {
         return KEY_PREFIX + streamPathId + "/" + token + ".mp4";
     }
 }

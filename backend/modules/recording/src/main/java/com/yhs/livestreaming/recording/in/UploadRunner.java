@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 업로드 실행(RC-D052 (1)). 후처리와 다른 전용 스레드 하나라 병합을 막지 않고, 미완료 업로드 정리가 진행 중인 업로드와 겹치지 않는다. 처리할
- * 것이 없으면 10초마다 확인만 한다. Storage 설정이 없으면 아무 일도 하지 않는다.
+ * 것이 없으면 10초마다 확인만 한다. 삭제·만료된 녹화의 물리 정리도 여기서 한다. Storage 설정이 없으면 로컬 파일만 지운다.
  */
 @Component
 public class UploadRunner {

@@ -5,6 +5,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastEndedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastInterruptedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastResumedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStartedEvent;
+import com.yhs.livestreaming.recording.app.RecordingDeletionService;
 import com.yhs.livestreaming.recording.app.RecordingInspectionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,10 +25,13 @@ public class RecordingBroadcastEventListener {
     private static final Logger log = LoggerFactory.getLogger(RecordingBroadcastEventListener.class);
 
     private final RecordingInspectionService service;
+    private final RecordingDeletionService deletions;
     private final RecordingInspectionRunner runner;
 
-    RecordingBroadcastEventListener(RecordingInspectionService service, RecordingInspectionRunner runner) {
+    RecordingBroadcastEventListener(RecordingInspectionService service, RecordingDeletionService deletions,
+                                    RecordingInspectionRunner runner) {
         this.service = service;
+        this.deletions = deletions;
         this.runner = runner;
     }
 
@@ -53,7 +57,10 @@ public class RecordingBroadcastEventListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onDeleted(BroadcastDeletedEvent event) {
-        isolate(event.broadcastId(), runner::wake);
+        isolate(event.broadcastId(), () -> {
+            deletions.request(event.broadcastId());
+            runner.wake();
+        });
     }
 
     private void watch(long broadcastId) {

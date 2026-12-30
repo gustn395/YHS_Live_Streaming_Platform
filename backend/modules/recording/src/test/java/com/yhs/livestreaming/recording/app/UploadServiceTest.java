@@ -62,6 +62,7 @@ class UploadServiceTest {
 
     private final UploadStore store = mock(UploadStore.class);
     private final FakeStorage storage = new FakeStorage();
+    private final PurgeService purge = mock(PurgeService.class);
     private final List<UploadJob> uploadable = new ArrayList<>();
     private final List<UploadJob> uncleaned = new ArrayList<>();
     private final List<UploadJob> publishedJobs = new ArrayList<>();
@@ -198,7 +199,7 @@ class UploadServiceTest {
         LocalRecordingFiles files = new LocalRecordingFiles(new RecordingProperties(RecordingPropertiesTest.HOOK,
                 RecordingPropertiesTest.STREAMING, RecordingPropertiesTest.API, root, null, null, null, null, null,
                 null, null, null));
-        service = new UploadService(store, storage, files, () -> now);
+        service = new UploadService(store, storage, files, purge, () -> now);
     }
 
     private void pass(Duration duration) {
@@ -273,7 +274,7 @@ class UploadServiceTest {
         service.tick();
         verify(store, never()).publish(eq(gone), anyString());
         verify(store).publish(eq(wanted), anyString());
-        assertThat(exists(gone.relativePath())).as("삭제·만료의 정리는 RC-BE-08").isTrue();
+        assertThat(exists(gone.relativePath())).as("지운 녹화의 파일은 물리 정리가 지운다").isTrue();
     }
 
     // ---- 로컬 결과 검증 ----
@@ -1085,5 +1086,95 @@ class UploadServiceTest {
 
         service.tick();
         assertThat(storage.calls.stream().filter("upload"::equals)).hasSize(1);
+    }
+
+    // ---- 물리 정리와 번갈아(RC-T092) ----
+
+    /** Storage를 쓸 수 없어도 로컬 파일은 지운다. */
+    @Test
+    void cleansLocalFilesWithoutConfigurationAndDuringAPause() throws Exception {
+        storage.configured = false;
+        service.tick();
+        verify(purge, times(1)).purgeFiles();
+        verify(purge, never()).purgeObjects();
+
+        storage.configured = true;
+        job(1);
+        storage.failures.put("upload", Reason.TEMPORARY);
+        service.tick();
+        org.mockito.Mockito.clearInvocations(purge);
+        pass(Duration.ofSeconds(10));
+        service.tick();
+        verify(purge, times(1)).purgeFiles();
+        verify(purge, never()).purgeObjects();
+    }
+
+    /** 어느 쪽이 밀려도 정리 한 차례와 업로드 하나가 번갈아 진행된다. */
+    @Test
+    void takesOnePurgeTurnBeforeEveryUpload() throws Exception {
+        List<String> order = new ArrayList<>();
+        for (long id = 1; id <= 3; id++) {
+            job(id);
+        }
+        org.mockito.Mockito.doAnswer(call -> order.add("files")).when(purge).purgeFiles();
+        org.mockito.Mockito.doAnswer(call -> order.add("objects")).when(purge).purgeObjects();
+        storage.duringUpload = () -> order.add("upload");
+
+        service.tick();
+
+        assertThat(order).containsExactly("files", "objects", "upload", "files", "objects", "upload", "files",
+                "objects", "upload", "files", "objects");
+    }
+
+    @Test
+    void aMisconfiguredStorageFoundByThePurgePausesTheUploadsToo() throws Exception {
+        UploadJob job = job(1);
+        org.mockito.Mockito.doThrow(new UploadException(Reason.MISCONFIGURED, "test")).when(purge).purgeObjects();
+        service.tick();
+        verify(store, never()).publish(eq(job), anyString());
+        pass(Duration.ofMinutes(29));
+        service.tick();
+        verify(purge, times(1)).purgeObjects();
+    }
+
+    /** 지운 녹화를 올리는 중이면 바로 멈추고 다음 녹화로 넘어간다. Storage 장애로 세지 않는다. */
+    @Test
+    void cancelsOnlyTheUploadOfTheDeletedRecording() throws Exception {
+        UploadJob deleted = job(1);
+        UploadJob other = job(2);
+        storage.duringUpload = () -> {
+            service.cancel(1);
+            uploadable.remove(deleted);
+        };
+        service.tick();
+        verify(store, never()).publish(eq(deleted), anyString());
+        verify(store, never()).fail(eq(deleted), anyLong());
+        verify(store).publish(eq(other), anyString());
+        assertThat(storage.objects).containsOnlyKeys(other.objectKey());
+    }
+
+    /** 객체 대사가 여러 객체를 되살려도 그 사이에 정리가 진행된다. */
+    @Test
+    void takesAPurgeTurnBeforeEveryRestore() throws Exception {
+        for (long id = 1; id <= 2; id++) {
+            UploadJob job = job(id);
+            publishedJobs.add(new UploadJob(id, id, 20, HEX, job.token(), job.relativePath(), job.sizeBytes(),
+                    job.sha256(), job.fileModifiedAt(), objectOf(CONTENT.getBytes(StandardCharsets.US_ASCII)).etag()));
+        }
+        uploadable.clear();
+        when(store.isRestorable(any())).thenReturn(true);
+        when(store.confirmRestored(any())).thenReturn(true);
+        service.tick();
+        assertThat(storage.objects).hasSize(2);
+        verify(purge, times(3)).purgeObjects();
+        verify(purge, times(3)).purgeFiles();
+    }
+
+    @Test
+    void stopsThePurgeTogether() {
+        service.stop();
+        verify(purge).stop();
+        service.tick();
+        verify(purge, never()).purgeFiles();
     }
 }

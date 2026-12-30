@@ -29,7 +29,7 @@
 | 유실·중단 복구 | 대사 작업 | [RC-D009](decisions.md#1-확정-결정), [RC-D010](decisions.md#1-확정-결정), [RC-D058](decisions.md#1-확정-결정)~[RC-D068](decisions.md#1-확정-결정) | RC-BE-06 |
 | 다시보기 목록·상세·재생 | 시청자 | [RC-D005](decisions.md#1-확정-결정), [RC-D008](decisions.md#1-확정-결정), [RC-D080](decisions.md#1-확정-결정), [RC-D082](decisions.md#1-확정-결정) | RC-BE-07, RC-FE-02 |
 | 처리 상태·이유 확인 | 방송자 | [RC-D006](decisions.md#1-확정-결정), [RC-D008](decisions.md#1-확정-결정), [RC-D083](decisions.md#1-확정-결정) | RC-BE-07, RC-FE-03 |
-| 다시보기 삭제, 방송 삭제 연계, 만료 | 방송자, 서버 작업 | [RC-D012](decisions.md#1-확정-결정), [RC-D013](decisions.md#1-확정-결정) | RC-BE-08, RC-FE-03 |
+| 다시보기 삭제, 방송 삭제 연계, 만료 | 방송자, 서버 작업 | [RC-D012](decisions.md#1-확정-결정), [RC-D013](decisions.md#1-확정-결정), [RC-D069](decisions.md#1-확정-결정)~[RC-D075](decisions.md#1-확정-결정) | RC-BE-08, RC-FE-03 |
 | Chat Replay | 시청자 | [RC-D016](decisions.md#1-확정-결정)~[RC-D019](decisions.md#1-확정-결정) | RC-BE-09(chat), RC-FE-04 |
 
 ## 4. 모듈 용어
@@ -62,3 +62,5 @@
 | 고착 작업 | 처리 중으로 남았지만 실행하는 주체가 없는 작업. 오래 걸리는 작업과 다르다([RC-D059](decisions.md#1-확정-결정)) |
 | 복구 불가 | 대사가 찾아봤지만 아직 복구하지 못한 상태. 확정이 아니라 다시 확인하므로 녹화 불가와 다르다([RC-D058](decisions.md#1-확정-결정)) |
 | 녹화 만료 | 방송 종료 시각부터 30일이 지나 볼 수 없게 되는 것. 물리 삭제와 다른 시점이다 |
+| 삭제된 녹화 | 소유자가 다시보기를 지웠거나 원본 방송의 삭제가 확인된 녹화. 파일이 남아 있어도 볼 수 없고 되돌릴 수 없다. 녹화가 다시 생기지 않게 행은 남긴다([RC-D069](decisions.md#1-확정-결정), [RC-D070](decisions.md#1-확정-결정), [RC-D073](decisions.md#1-확정-결정)) |
+| 물리 정리 | 삭제되거나 만료된 녹화의 로컬 파일과 객체를 실제로 지우는 것. 공개한 녹화의 로컬 파일만 지우는 "정리 권한"과 다르다([RC-D071](decisions.md#1-확정-결정)) |

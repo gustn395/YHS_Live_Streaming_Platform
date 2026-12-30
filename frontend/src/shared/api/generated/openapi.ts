@@ -856,7 +856,11 @@ export interface paths {
         get: operations["getRecording"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * 다시보기 삭제
+         * @description 방송자가 다시보기만 지운다. 방송·채팅·댓글은 그대로다. 방송이 끝났으면 처리 중이거나 보류·실패·만료된 녹화도 지울 수 있고 되돌릴 수 없다. 지운 즉시 조회와 새 재생 URL 발급을 막고 영상 파일은 나중에 지운다. 이미 발급한 URL은 파일이 지워지거나 만료될 때까지 쓸 수 있다.
+         */
+        delete: operations["deleteRecording"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1939,7 +1943,7 @@ export interface components {
              * @description RECORDING(녹화 파일을 모으는 중. 방송이 끝난 뒤에도 잠시 이 상태일 수 있다), PROCESSING(처리 중이거나 아직 공개 조회에 나오지 않음), PUBLISHED(공개), EXPIRED(만료), WITHHELD(공개 보류), UNAVAILABLE(볼 수 있는 녹화가 없음), FAILED(처리 실패. 자동으로 다시 처리하면 PROCESSING으로 바뀔 수 있다). 공개한 뒤 유실이 확인되면 PUBLISHED가 WITHHELD로 바뀔 수 있다
              * @enum {string}
              */
-            status: "RECORDING" | "PROCESSING" | "PUBLISHED" | "EXPIRED" | "WITHHELD" | "UNAVAILABLE" | "FAILED";
+            status: "RECORDING" | "PROCESSING" | "PUBLISHED" | "EXPIRED" | "WITHHELD" | "UNAVAILABLE" | "FAILED" | "DELETED";
             /**
              * @description 녹화를 멈췄거나 허용하지 않은 이유. 없으면 null
              * @enum {string|null}
@@ -5324,6 +5328,90 @@ export interface operations {
             };
             /** @description 방송·회원 조회 장애 등 서버 오류. code=COMMON_INTERNAL_ERROR */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    deleteRecording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 녹화 ID */
+                recordingId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 삭제함 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 범위를 넘는 녹화 ID. code=COMMON_BAD_REQUEST */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 공개 중인 다른 회원의 다시보기(code=AUTH_ACCESS_DENIED), CSRF 토큰 없음·불일치(code=AUTH_CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 없거나 이미 지운 녹화, 삭제된 방송, 볼 수 없는 다른 회원의 녹화. 이유는 구분하지 않는다. code=RECORDING_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 방송이 끝나지 않음. code=RECORDING_DELETE_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 서버 오류. code=COMMON_INTERNAL_ERROR */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

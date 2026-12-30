@@ -143,13 +143,14 @@ public class UploadStore {
     }
 
     /**
-     * 지워도 되는 객체인지. 새 업로드는 늘 새 토큰의 이름을 쓰므로, 참이었던 것이 다시 쓰이는 일은 없다.
+     * 지워도 되는 객체인지. 물리 정리를 마친 녹화에 늦게 생긴 객체는 기다리지 않는다(RC-D073 (3)). 새 업로드는 늘 새 토큰의 이름을 쓰므로, 참이었던 것이 다시 쓰이는 일은 없다.
      *
      * @param objectModifiedAt Storage가 알려 준 시각. 장부의 시각과 함께 본다
      */
     public boolean isUnusedObject(String objectKey, Instant objectModifiedAt) {
         Instant limit = clock.instant().minus(UNUSED_AGE);
-        return !objectModifiedAt.isAfter(limit) && uploads.isUnusedObject(objectKey, limit);
+        return uploads.isPurgedObject(objectKey)
+                || !objectModifiedAt.isAfter(limit) && uploads.isUnusedObject(objectKey, limit);
     }
 
     public void markObjectDeleted(String objectKey) {
@@ -167,16 +168,16 @@ public class UploadStore {
     }
 
     /**
-     * 다시 올린 객체를 반영한다. 올리는 동안 보류로 바뀌었어도 결과가 가리키는 객체라 둔다.
+     * 다시 올린 객체를 반영한다. 올리는 동안 보류로 바뀌었어도 결과가 가리키는 객체라 두지만, 지웠으면 두지 않는다.
      *
      * @return 다시 올린 객체를 두어도 되는지. 아니면 지운다
      */
     public boolean confirmRestored(UploadJob job) {
         return Boolean.TRUE.equals(transaction.execute(status -> {
-            recordings.lockById(job.recordingId()).orElseThrow();
+            Recording recording = recordings.lockById(job.recordingId()).orElseThrow();
             Optional<RecordingResult> result = uploads.findResult(job.recordingId())
                     .filter(found -> job.objectKey().equals(found.getObjectKey()));
-            boolean keep = result.isPresent() && isWanted(job);
+            boolean keep = !recording.isDeleted() && result.isPresent() && isWanted(job);
             if (keep) {
                 result.get().objectFound();
             }
@@ -201,6 +202,11 @@ public class UploadStore {
     public void markObjectsFound(Set<String> present) {
         transaction.executeWithoutResult(status -> uploads.findMissingObjects().stream()
                 .filter(result -> present.contains(result.getObjectKey())).forEach(RecordingResult::objectFound));
+    }
+
+    /** 녹화의 병합 결과 파일. */
+    public Optional<String> findLocalResult(long recordingId) {
+        return uploads.findResult(recordingId).map(RecordingResult::getRelativePath);
     }
 
     public long sumStoredBytes() {

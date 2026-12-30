@@ -13,6 +13,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastEndedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastInterruptedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastResumedEvent;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStartedEvent;
+import com.yhs.livestreaming.recording.app.RecordingDeletionService;
 import com.yhs.livestreaming.recording.app.RecordingInspectionService;
 import java.time.Instant;
 import java.util.UUID;
@@ -34,6 +35,7 @@ class RecordingBroadcastEventListenerTest {
     private static final Instant AT = Instant.parse("2026-12-27T09:00:00Z");
 
     private final RecordingInspectionService service = mock(RecordingInspectionService.class);
+    private final RecordingDeletionService deletions = mock(RecordingDeletionService.class);
     private final RecordingInspectionRunner runner = mock(RecordingInspectionRunner.class);
     private final TransactionTemplate transaction = new TransactionTemplate(new NoTransactionManager());
     private AnnotationConfigApplicationContext context;
@@ -48,7 +50,7 @@ class RecordingBroadcastEventListenerTest {
         context = new AnnotationConfigApplicationContext();
         context.register(Config.class);
         context.registerBean(RecordingBroadcastEventListener.class,
-                () -> new RecordingBroadcastEventListener(service, runner));
+                () -> new RecordingBroadcastEventListener(service, deletions, runner));
         context.refresh();
     }
 
@@ -79,6 +81,14 @@ class RecordingBroadcastEventListenerTest {
 
         verify(service, never()).watch(anyLong());
         verify(runner, times(3)).wake();
+    }
+
+    @Test
+    void onlyADeletionIsHandedOverForConfirmation() {
+        publish(new BroadcastEndedEvent(ID, 10, 20, ID, AT));
+        verify(deletions, never()).request(anyLong());
+        publish(new BroadcastDeletedEvent(ID, 10, 20, null, AT));
+        verify(deletions).request(10);
     }
 
     @Test

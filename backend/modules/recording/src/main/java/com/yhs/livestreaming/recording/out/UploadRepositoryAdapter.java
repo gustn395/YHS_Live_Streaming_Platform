@@ -68,12 +68,30 @@ public class UploadRepositoryAdapter implements UploadRepository {
     }
 
     @Override
+    public boolean isPurgedObject(String objectKey) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM recording_objects o JOIN recordings r ON r.id = o.recording_id
+                    WHERE o.object_key = ? AND r.purged_at IS NOT NULL
+                        AND o.object_key LIKE ? || r.stream_path_id || '/%')""", Boolean.class, objectKey,
+                UploadJob.KEY_PREFIX));
+    }
+
+    @Override
     public void markObjectDeleted(String objectKey, Instant now) {
         jdbc.update("UPDATE recording_objects SET deleted_at = ? WHERE object_key = ?", Timestamp.from(now), objectKey);
     }
 
+    /**
+     * 녹화당 결과가 하나이고 한 상태에만 있으므로, 대기에서 공개나 보류로 바뀌어도 두 번 세거나 빠지지 않는다. 공개를 내렸거나 지운 결과도 객체가
+     * 남아 있는 동안은 센다.
+     */
     @Override
     public long sumStoredBytes() {
-        return results.sumStoredBytes();
+        return jdbc.queryForObject("""
+                SELECT coalesce(sum(s.size_bytes), 0) FROM recordings r
+                JOIN recording_results s ON s.recording_id = r.id AND s.process_token = r.process_token
+                WHERE r.status = 'PROCESSED' OR s.object_key IS NOT NULL
+                    OR r.deleted_at IS NOT NULL AND EXISTS (SELECT 1 FROM recording_objects o
+                        WHERE o.recording_id = r.id AND o.deleted_at IS NULL)""", Long.class);
     }
 }

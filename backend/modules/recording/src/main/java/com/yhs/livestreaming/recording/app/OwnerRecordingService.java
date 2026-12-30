@@ -42,6 +42,11 @@ public class OwnerRecordingService {
         }
         Recording recording = recordings.findByBroadcastId(broadcastId)
                 .orElseThrow(RecordingErrorCode.NOT_FOUND::toException);
+        if (recording.isDeleted()) {
+            // 물리 정리의 진행은 보이지 않는다(RC-D075). 남아 있는 보류 이유와 만료 시각도 뜻이 없다
+            return new OwnerRecording(recording.getId(), broadcastId, Status.DELETED,
+                    codeOf(recording.getStopReason()), null, null);
+        }
         // 공개를 내린 녹화에도 종료 시각은 남아 있다
         Instant expiresAt = !recording.isPublished() || recording.getBroadcastEndedAt() == null ? null
                 : recording.getBroadcastEndedAt().plus(ReplayEligibility.RETENTION);

@@ -76,6 +76,34 @@ public interface ApiV1RecordingSpec {
     })
     RecordingDetailResponse getRecording(@Parameter(description = "녹화 ID") long recordingId);
 
+    @Operation(summary = "다시보기 삭제",
+            description = "방송자가 다시보기만 지운다. 방송·채팅·댓글은 그대로다. 방송이 끝났으면 처리 중이거나 보류·실패·만료된 녹화도 지울 수 있고 되돌릴 수 "
+                    + "없다. 지운 즉시 조회와 새 재생 URL 발급을 막고 영상 파일은 나중에 지운다. 이미 발급한 URL은 파일이 지워지거나 만료될 "
+                    + "때까지 쓸 수 있다.",
+            security = {@SecurityRequirement(name = OpenApiConfig.ACCESS_TOKEN_COOKIE_SCHEME),
+                    @SecurityRequirement(name = OpenApiConfig.CSRF_HEADER_SCHEME)})
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "삭제함"),
+            @ApiResponse(responseCode = "400", description = "범위를 넘는 녹화 ID. code=COMMON_BAD_REQUEST",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "401", description = "인증 없음·세션 만료. code=AUTH_UNAUTHENTICATED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "403", description = "공개 중인 다른 회원의 다시보기(code=AUTH_ACCESS_DENIED), CSRF 토큰 "
+                    + "없음·불일치(code=AUTH_CSRF_INVALID)",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "404", description = "없거나 이미 지운 녹화, 삭제된 방송, 볼 수 없는 다른 회원의 녹화. 이유는 구분하지 않는다. "
+                    + "code=RECORDING_NOT_FOUND",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "409", description = "방송이 끝나지 않음. code=RECORDING_DELETE_NOT_ALLOWED",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "500", description = "서버 오류. code=COMMON_INTERNAL_ERROR",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF))),
+            @ApiResponse(responseCode = "503", description = "로그인 세션 저장소 장애. code=AUTH_SESSION_STORE_UNAVAILABLE",
+                    content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(ref = PROBLEM_DETAIL_REF)))
+    })
+    void deleteRecording(@Parameter(description = "녹화 ID") long recordingId,
+                         @Parameter(hidden = true) AuthenticatedMember me);
+
     @Operation(summary = "재생 URL 발급",
             description = "영상을 재생할 서명 URL을 발급한다. 로그인하지 않아도 된다. 부를 때마다 볼 수 있는지와 파일이 있는지를 확인한다. URL은 최대 1시간 "
                     + "유효하고 다시보기 만료를 넘지 않는다. 방송이 삭제되거나 방송자가 탈퇴하면 새 URL은 발급하지 않지만, 이미 "
