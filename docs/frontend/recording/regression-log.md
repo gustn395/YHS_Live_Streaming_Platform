@@ -18,6 +18,8 @@ FE recording 모듈에서 실제로 실행한 테스트 결과만 적는다. 작
 | 리뷰 반영 뒤 E2E | `npx playwright test recording broadcast` | E2E-16~19·25 5건 통과. 앞선 시도 1회는 로컬 환경 스크립트가 만든 키 형식 문제로 Backend가 뜨지 않아 실행되지 않았다. Full은 반영 전 결과이며 다시 하지 않았다 |
 | 일시정지 판정 보완 | `npx vitest run src/features/recording/replayPlayback.test.ts` | 실패 직후 0.5초 안이라도 다시 재생한 뒤의 일시정지를 무시하는 결함을 새 테스트로 재현(1건 실패)하고 고쳤다. 43건 통과 |
 | Commit 전 최종 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` / `npx playwright test recording` | 145파일 3185건 통과 / 0 / 0 / 0 / E2E-25 통과. Vitest 첫 실행은 바꾸지 않은 `SignupForm.test.tsx` 1건이 5초 제한을 넘겨 실패했고(다른 작업의 Testcontainers가 함께 실행 중), 단독과 전체 재실행은 통과했다 |
+| CodeRabbit 리뷰 반영(6c25cc29 뒤 작업 트리) | `npx playwright test recording`, `--repeat-each 10` | E2E-25에 교체 직전 위치 기준의 되감김·건너뜀 검증과 404 뒤 영상 숨김을 더했다. CSS를 고치기 전에는 `hidden`인 영상이 보여 실패했다. 자체 리뷰에서 첫 재생이 6초보다 늦으면 거짓 실패하는 순서를 찾아, 재생이 진행된 뒤 두 번째 URL을 돌려주게 고쳤다. 재생 전 8초 지연과 첫 URL 3초 지연을 넣으면 고치기 전은 모두 실패, 고친 뒤는 모두 통과한다. 교체 위치를 1초 되감거나 2초 건너뛰게 바꾼 변이도 각각 실패한다. 최종 코드 10회 반복 통과 |
+| CodeRabbit 리뷰 반영 뒤 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` / `npx playwright test`(Full) | 145파일 3185건 통과 / 0 / 0 / 0 / 25건 통과(6.7분). #294를 병합하기 전 결과다 |
 
 로컬 실재생([FE-D251](decisions.md#1-확정-결정) (2)·(3)): SeaweedFS 4.59, H264+Opus 10분 시험 영상(약 191MB), 저장소에 없는 일회성 Playwright 스크립트. 서명 URL과 키는 기록하지 않았다.
 
