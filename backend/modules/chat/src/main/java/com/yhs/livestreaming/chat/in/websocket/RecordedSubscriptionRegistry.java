@@ -10,7 +10,7 @@ import org.springframework.messaging.simp.broker.DefaultSubscriptionRegistry;
  * Simple Broker의 구독 registry에 조회 캐시와 독립된 등록 기록을 더한다(CH-D066). 접속자 수 집계와 구독 등록 확인은 이 기록으로 판정한다.
  * 메시지를 보낼 대상은 그대로 Spring의 조회({@code findSubscriptions})가 정한다.
  *
- * <p>Spring 7.0.11의 구독 추가는 세션 registry에 넣은 뒤 그때 있는 조회 캐시 항목에 넣는 두 단계다. 그 사이에 같은 구독의 해제가 끝나면 해제된
+ * <p>Spring 7.0.12의 구독 추가는 세션 registry에 넣은 뒤 그때 있는 조회 캐시 항목에 넣는 두 단계다. 그 사이에 같은 구독의 해제가 끝나면 해제된
  * 구독이 캐시에 다시 들어가, 캐시를 거치는 조회는 등록되지 않은 구독을 등록된 것처럼 돌려준다. 그래서 (1) 한 세션의 추가·해제·전체 해제를 그
  * 세션 키 하나의 {@link ConcurrentHashMap#compute} 안에서 Spring 처리와 함께 실행해 기록과 실제 등록이 같은 순서로 바뀌게 하고, (2) 판정은
  * 캐시가 아니라 이 기록을 읽는다. (1) 때문에 같은 세션 안에서는 두 단계 사이에 해제가 끼지 못한다.

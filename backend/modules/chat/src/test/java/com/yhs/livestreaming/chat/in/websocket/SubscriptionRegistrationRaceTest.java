@@ -10,6 +10,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,7 +27,7 @@ import org.springframework.util.AntPathMatcher;
 /**
  * 구독 등록 판정의 원인과 수정(CH-U22 → CH-D066 (5), CH-T053 (1)). 대조 기준은 Spring 세션 registry의 원본이다(조회 캐시와 독립).
  *
- * <p>Spring 7.0.11의 구독 추가는 (1) 세션 registry에 {@code putIfAbsent} → (2) 그때 있는 조회 캐시 항목에 추가, 두 단계다. 그 사이에 같은
+ * <p>Spring 7.0.12의 구독 추가는 (1) 세션 registry에 {@code putIfAbsent} → (2) 그때 있는 조회 캐시 항목에 추가, 두 단계다. 그 사이에 같은
  * 구독의 해제가 끝나면 (2)가 해제된 구독을 캐시에 다시 넣고, 캐시를 거치는 조회는 등록되지 않은 구독을 돌려준다. 증명 범위는 테스트마다 다르다:
  * <ul>
  *   <li>패턴 경로: (2) 안의 {@code PathMatcher.match}에서 래치로 멈춰 결정적으로 재현한다. 채팅 Topic은 패턴이 아니므로 같은 두 단계 구조가
@@ -39,6 +40,11 @@ class SubscriptionRegistrationRaceTest {
 
     private static final String TOPIC = "/topic/chat/10";
     private static final String PATTERN = "/topic/chat/*";
+    /**
+     * 한 회차에 발행 스레드가 할 수 있는 조회 수. 등록 전부터 조회가 이어지고 잠금을 다퉈야 두 단계 사이가 벌어져 결함이 드러나므로, 등록·해제마다
+     * 한 번처럼 작게 줄이면 결함을 놓친다(regression-log 6.3절). 상한이 없으면 등록·해제가 잠금을 기다리며 오래 밀릴 수 있다.
+     */
+    private static final int LOOKUPS_PER_CYCLE = 30_000;
 
     private final ExecutorService threads = Executors.newCachedThreadPool();
 
@@ -98,9 +104,9 @@ class SubscriptionRegistrationRaceTest {
     }
 
     /**
-     * 같은 구독의 SUBSCRIBE와 UNSUBSCRIBE를 서로 다른 스레드에서 동시에 처리하는 동안 다른 스레드가 계속 조회한다(메시지 발행). 캐시 한도는
-     * 운영과 같은 0이다. 해제가 추가 뒤에 처리돼 최종적으로 등록이 없는 회차에서, 해제가 끝난 <b>뒤에</b> 시작한 판정이 "등록됨"이면 오류로
-     * 센다. 추가 직후의 판정(해제가 그보다 먼저 끝난 경우만)과 해제를 기다린 뒤의 판정을 모두 본다. 캐시를 거치는 조회도 같은 기준으로 센다.
+     * 같은 구독의 SUBSCRIBE와 UNSUBSCRIBE를 서로 다른 스레드에서 동시에 처리하는 동안 다른 스레드가 이어서 조회한다(메시지 발행, 회차마다
+     * {@link #LOOKUPS_PER_CYCLE}번까지). 캐시 한도는 운영과 같은 0이다. 해제가 추가 뒤에 처리돼 최종적으로 등록이 없는 회차에서, 해제가
+     * 끝난 <b>뒤에</b> 시작한 판정이 "등록됨"이면 오류로 센다. 추가 직후의 판정(해제가 그보다 먼저 끝난 경우만)과 해제를 기다린 뒤의 판정을 모두 본다. 캐시를 거치는 조회도 같은 기준으로 센다.
      */
     @Test
     void literalPath_judgementStartedAfterUnsubscribeCompletedNeverSeesTheSubscription() throws Exception {
@@ -108,10 +114,14 @@ class SubscriptionRegistrationRaceTest {
         registry.setCacheLimit(0);
         AtomicBoolean running = new AtomicBoolean(true);
         Message<byte[]> lookup = frame(StompCommand.MESSAGE, "server", "none", TOPIC);
+        Semaphore lookups = new Semaphore(0);
         Future<?> publisher = threads.submit(() -> {
+            lookups.acquire();
             while (running.get()) {
                 registry.findSubscriptions(lookup);
+                lookups.acquire();
             }
+            return null;
         });
         AtomicLong clock = new AtomicLong();
         AtomicInteger staleJudgements = new AtomicInteger();
@@ -123,6 +133,7 @@ class SubscriptionRegistrationRaceTest {
         try {
             for (; System.nanoTime() < deadline; cycles++) {
                 String id = "s-" + cycles;
+                lookups.release(LOOKUPS_PER_CYCLE - lookups.availablePermits()); // 등록 전부터 조회가 이어지게 먼저 채운다
                 long[] unsubscribedAt = new long[1];
                 Future<?> unsubscribing = threads.submit(() -> {
                     start.await(5, TimeUnit.SECONDS);
@@ -146,6 +157,7 @@ class SubscriptionRegistrationRaceTest {
             }
         } finally {
             running.set(false);
+            lookups.release(); // 기다리던 발행 스레드를 깨운다
             publisher.get(5, TimeUnit.SECONDS);
         }
 
