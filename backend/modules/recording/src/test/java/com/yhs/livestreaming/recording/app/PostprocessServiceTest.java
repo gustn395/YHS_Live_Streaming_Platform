@@ -11,10 +11,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
-import com.yhs.livestreaming.broadcast.app.api.BroadcastQueryApi;
-import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
-import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
 import com.yhs.livestreaming.recording.app.PostprocessException.Reason;
+import com.yhs.livestreaming.recording.app.PostprocessMedia.Leftovers;
+import com.yhs.livestreaming.recording.app.PostprocessMedia.UnprovenMerge;
 import com.yhs.livestreaming.recording.app.PostprocessRepository.Candidate;
 import com.yhs.livestreaming.recording.app.PostprocessStore.Settlement;
 import com.yhs.livestreaming.recording.domain.CloseEvidence;
@@ -38,6 +37,9 @@ import java.util.OptionalLong;
 import java.util.function.LongPredicate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.yhs.livestreaming.recording.domain.ScannedFile;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -53,7 +55,7 @@ class PostprocessServiceTest {
     private final PublishObservationStore observations = mock(PublishObservationStore.class);
     private final RecordingFiles files = mock(RecordingFiles.class);
     private final RecordingActivity activity = mock(RecordingActivity.class);
-    private final BroadcastQueryApi broadcasts = mock(BroadcastQueryApi.class);
+    private final ReplayEligibility eligibility = mock(ReplayEligibility.class);
     private final FakeMedia media = new FakeMedia();
     private final List<String> events = new ArrayList<>();
     private long now;
@@ -66,7 +68,17 @@ class PostprocessServiceTest {
         private Reason failMerge;
         private Reason failVerify;
         private Runnable duringMerge = () -> { };
+        private Runnable duringInspect = () -> { };
         private List<Long> offsets = List.of(0L, 10_000_000L);
+
+        private Leftovers leftovers = new Leftovers(List.of(), List.of(), false);
+        private int sweeps;
+
+        @Override
+        public Optional<Leftovers> findLeftovers() {
+            sweeps++;
+            return Optional.ofNullable(leftovers);
+        }
 
         @Override
         public boolean isReady() {
@@ -82,13 +94,14 @@ class PostprocessServiceTest {
                     events.add("inspect");
                     ready = failInspect != Reason.UNAVAILABLE;
                     fail(failInspect);
+                    duringInspect.run();
                     TrackScan track = new TrackScan(1, 0, 10_000_000, List.of(), List.of(), 0, 0);
                     return new FileScan(damage, List.of(new TrackFormat(MediaTrack.VIDEO, "h264", "")), track,
                             TrackScan.EMPTY);
                 }
 
                 @Override
-                public void merge(List<Long> segmentIds, LongPredicate mustStop) throws PostprocessException {
+                public void merge(List<Long> segmentIds, long expectedBytes, LongPredicate mustStop) throws PostprocessException {
                     events.add("merge " + segmentIds);
                     duringMerge.run();
                     budget.remaining();
@@ -135,10 +148,9 @@ class PostprocessServiceTest {
         RecordingProperties properties = new RecordingProperties("hook-secret-0123456789abcdefghijklm",
                 "streaming-secret-0123456789abcdefgh", "api-secret-0123456789abcdefghijklmno", null,
                 URI.create("http://127.0.0.1:1"), null, null, null, null, null, null, null);
-        service = new PostprocessService(store, observations, media, files, activity, broadcasts, properties,
+        service = new PostprocessService(store, observations, media, files, activity, eligibility, properties,
                 () -> now, millis -> { });
-        given(broadcasts.findStatus(anyLong())).willReturn(Optional.of(
-                new BroadcastStatusView(1, 2, BroadcastState.ENDED, null, HEX)));
+        given(eligibility.isPublishable(anyLong(), anyLong())).willReturn(true);
         given(files.usableBytes()).willReturn(OptionalLong.of(100 * GB));
         given(files.find(any())).willReturn(FileLookup.found(100, MODIFIED));
         given(store.confirm(any(), any())).willReturn(true);
@@ -148,7 +160,7 @@ class PostprocessServiceTest {
     private void candidates(long... ids) {
         List<Candidate> found = new ArrayList<>();
         for (long id : ids) {
-            found.add(new Candidate(id, id));
+            found.add(new Candidate(id, id, 20));
             given(store.inputBytes(id)).willReturn(GB);
             given(store.claim(id)).willReturn(Optional.of(new ProcessJob(id, id, HEX, "token-" + id,
                     List.of(segment(1, 0), segment(2, 10)), null, null)));
@@ -202,8 +214,8 @@ class PostprocessServiceTest {
     }
 
     @Test
-    void skipsDeletedBroadcasts() {
-        given(broadcasts.findStatus(1)).willReturn(Optional.empty());
+    void skipsBroadcastsThatCannotBePublishedAnyMore() {
+        given(eligibility.isPublishable(1, 20)).willReturn(false);
         service.tick();
         verify(store, never()).claim(1);
     }
@@ -238,7 +250,8 @@ class PostprocessServiceTest {
     void aFileThatDiffersFromTheDatabaseIsNotMerged() {
         given(files.find(any())).willReturn(FileLookup.found(101, MODIFIED));
         service.tick();
-        verify(store).fail(any(), eq(ProcessStage.INSPECT), anyLong());
+        verify(store).awaitSources(any());
+        verify(store, never()).fail(any(), any(), anyLong());
         assertThat(events).doesNotContain("merge [1, 2]");
     }
 
@@ -246,7 +259,7 @@ class PostprocessServiceTest {
     void aFileThatChangedWhileMergingDiscardsTheResult() {
         media.duringMerge = () -> given(files.find(any())).willReturn(FileLookup.found(101, MODIFIED));
         service.tick();
-        verify(store).fail(any(), eq(ProcessStage.VERIFY), anyLong());
+        verify(store).awaitSources(any());
         assertThat(events).doesNotContain("publish").endsWith("close");
     }
 
@@ -336,6 +349,155 @@ class PostprocessServiceTest {
         verify(store).fail(any(), eq(ProcessStage.CONFIRM), anyLong());
     }
 
+    // 고착, 재시도, 사라진 원본(RC-T017·RC-T070·RC-T071)
+
+    /** 후처리 스레드는 하나라 회차를 시작할 때 남은 처리 중 작업에는 주인이 없다. */
+    @Test
+    void recoversInterruptedJobsBeforeAnythingElse() {
+        media.ready = false;
+        service.tick();
+        verify(store).recoverInterrupted();
+    }
+
+    @Test
+    void aMissingSourceGoesBackToIngestInsteadOfFailing() {
+        given(files.find(any())).willReturn(FileLookup.missing());
+        service.tick();
+        verify(store).awaitSources(any());
+        verify(store, never()).fail(any(), any(), anyLong());
+    }
+
+    @Test
+    void anUnreadableFolderIsNotAFailureAndIsTriedLater() {
+        given(files.find(any())).willReturn(FileLookup.unreadable());
+        service.tick();
+        now = Duration.ofMinutes(9).toNanos();
+        service.tick();
+        verify(store, times(1)).release(any());
+        verify(store, never()).fail(any(), any(), anyLong());
+        verify(store, never()).awaitSources(any());
+
+        now = Duration.ofMinutes(10).toNanos();
+        given(files.find(any())).willReturn(FileLookup.found(100, MODIFIED));
+        service.tick();
+        assertThat(events).contains("publish");
+    }
+
+    /** 검사하는 동안 폴더가 사라지면 모든 파일이 손상으로 보인다. 그것을 유실로 확정하면 되돌아오지 않는다. */
+    @Test
+    void aFolderLostDuringInspectionIsNotJudgedAsALoss() {
+        media.damage = Damage.BROKEN;
+        media.duringInspect = () -> given(files.find(any())).willReturn(FileLookup.unreadable());
+        service.tick();
+        verify(store, never()).confirm(any(), any());
+        verify(store).release(any());
+    }
+
+    /** 재시도가 도는 동안 수집을 마친 녹화가 남은 재시도보다 먼저다. */
+    @Test
+    void readsTheQueueAgainAfterEachRecording() {
+        candidates(1, 2);
+        List<Candidate> before = store.findProcessable();
+        candidates(3);
+        List<Candidate> after = List.of(new Candidate(3, 3, 20), new Candidate(2, 2, 20));
+        given(store.findProcessable()).willReturn(before).willReturn(after);
+        service.tick();
+        assertThat(events.stream().filter(event -> event.startsWith("open")).toList())
+                .containsExactly("open 1", "open 3", "open 2");
+    }
+
+    // 공개 뒤 늦은 파일(RC-T073)
+
+    private void late() {
+        candidates();
+        LateFile late = new LateFile(7, 7, HEX, segment(3, 20));
+        given(store.findLateFiles()).willReturn(List.of(late)).willReturn(List.of());
+    }
+
+    private Optional<ScannedFile> judged() {
+        ArgumentCaptor<Optional<ScannedFile>> scan = ArgumentCaptor.captor();
+        verify(store).judgeLate(any(), scan.capture());
+        return scan.getValue();
+    }
+
+    @Test
+    void inspectsALateFileAndLetsTheStoreJudge() {
+        late();
+        service.tick();
+        assertThat(events).containsExactly("open 7", "inspect", "close");
+        assertThat(judged()).map(ScannedFile::segmentId).contains(3L);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Reason.class, names = {"FAILED", "TIMED_OUT"})
+    void aLateFileThatCannotBeInspectedProvesNothing(Reason reason) {
+        late();
+        media.failInspect = reason;
+        service.tick();
+        assertThat(judged()).isEmpty();
+    }
+
+    @Test
+    void aBrokenLateFileProvesNothing() {
+        late();
+        media.damage = Damage.BROKEN;
+        service.tick();
+        assertThat(judged()).isEmpty();
+    }
+
+    /** 파일을 읽지 못했거나 그 사이 바뀌었거나 멈췄으면 판정하지 않고 10분 뒤에 다시 본다. */
+    @Test
+    void aLateFileThatCannotBeReadIsJudgedLater() {
+        given(files.find(any())).willReturn(FileLookup.unreadable());
+        notJudgedUntilLater();
+        assertThat(events).isEmpty();
+        judgedAfterTheWait();
+    }
+
+    @Test
+    void aLateFileThatDiffersFromTheDatabaseIsJudgedLater() {
+        given(files.find(any())).willReturn(FileLookup.found(101, MODIFIED));
+        notJudgedUntilLater();
+        assertThat(events).isEmpty();
+        judgedAfterTheWait();
+    }
+
+    @Test
+    void aCancelledInspectionOfALateFileIsRepeatedLater() {
+        media.failInspect = Reason.CANCELLED;
+        notJudgedUntilLater();
+        assertThat(events).containsExactly("open 7", "inspect", "close");
+        judgedAfterTheWait();
+    }
+
+    private void notJudgedUntilLater() {
+        late();
+        service.tick();
+        verify(files).find(any());
+        late();
+        now += Duration.ofMinutes(10).toNanos() - 1;
+        service.tick();
+        verify(files).find(any());
+        verify(store, never()).judgeLate(any(), any());
+    }
+
+    private void judgedAfterTheWait() {
+        given(files.find(any())).willReturn(FileLookup.found(100, MODIFIED));
+        media.failInspect = null;
+        late();
+        now += 1;
+        service.tick();
+        assertThat(judged()).isPresent();
+    }
+
+    @Test
+    void lateFilesWaitForTheQueue() {
+        late();
+        candidates(1);
+        service.tick();
+        assertThat(events).startsWith("open 1").contains("open 7");
+    }
+
     // FFmpeg 환경(RC-D045 (4))
 
     @Test
@@ -393,6 +555,113 @@ class PostprocessServiceTest {
         given(activity.isIdle()).willReturn(true);
         service.tick();
         verify(store, times(1)).claim(1);
+    }
+
+    // 남은 FFmpeg와 쓰지 않는 결과(RC-T074·RC-T076)
+
+    private static UnprovenMerge unproven(Long expected, Long written) {
+        return new UnprovenMerge(HEX, "old", expected, written);
+    }
+
+    private void unproven(UnprovenMerge... merges) {
+        media.leftovers = new Leftovers(List.of(merges), List.of(), false);
+    }
+
+    @Test
+    void waitsAtMostTenMinutesForAMergeThatMayStillBeRunning() {
+        unproven(unproven(GB, 0L));
+        service.tick();
+        now = Duration.ofMinutes(10).toNanos() - 1;
+        service.tick();
+        verify(store, never()).claim(anyLong());
+
+        now = Duration.ofMinutes(10).toNanos();
+        service.tick();
+        assertThat(events).contains("publish");
+    }
+
+    @Test
+    void startsAsSoonAsTheOldMergeHasEnded() {
+        unproven(unproven(GB, 0L));
+        service.tick();
+        unproven();
+        now = Duration.ofSeconds(10).toNanos();
+        service.tick();
+        assertThat(events).contains("publish");
+    }
+
+    /** 10 + 1 + 이번 1.1 + 남은 것의 합. 10분이 지나도 채우지 못하면 시작하지 않는다. */
+    @Test
+    void addsUpEveryUnprovenMergeEvenAfterTheDelay() {
+        given(store.inputBytesOf(HEX)).willReturn(2 * GB);
+        unproven(unproven(4 * GB, GB), unproven(4 * GB, null), unproven(null, null));
+        long needed = 12_100_000_000L + 3 * GB + 4 * GB + 2_200_000_000L;
+        given(files.usableBytes()).willReturn(OptionalLong.of(needed - 1));
+        service.tick();
+        now = Duration.ofHours(1).toNanos();
+        service.tick();
+        verify(store, never()).claim(anyLong());
+
+        candidates(2);
+        given(files.usableBytes()).willReturn(OptionalLong.of(needed));
+        now = Duration.ofHours(2).toNanos();
+        service.tick();
+        verify(store).claim(2);
+    }
+
+    @Test
+    void stopsAMergeWhenTheRoomForTheOldOneIsGone() {
+        unproven(unproven(4 * GB, null));
+        service.tick();
+        now = Duration.ofMinutes(10).toNanos();
+        media.duringMerge = () -> given(files.usableBytes()).willReturn(OptionalLong.of(14 * GB));
+        service.tick();
+        verify(store).release(any());
+        assertThat(events).doesNotContain("verify");
+    }
+
+    /** 이번 실행이 끄지 못한 병합도 남은 병합이다. 다음 녹화를 고르기 전에 다시 찾는다(RC-D065 (4)). */
+    @Test
+    void countsAMergeThatThisRunCouldNotStopBeforeStartingTheNextRecording() {
+        candidates(1, 2);
+        media.failMerge = Reason.TIMED_OUT;
+        media.duringMerge = () -> unproven(unproven(4 * GB, null));
+        service.tick();
+        verify(store).fail(any(), eq(ProcessStage.MERGE), anyLong());
+        verify(store, never()).claim(2);
+    }
+
+    @Test
+    void doesNotStartWhenLeftoversCannotBeRead() {
+        media.leftovers = null;
+        service.tick();
+        verify(store, never()).claim(anyLong());
+    }
+
+    @Test
+    void looksForLeftoversEveryTenMinutesUnlessSomethingIsPending() {
+        service.tick();
+        service.tick();
+        assertThat(media.sweeps).isEqualTo(1);
+        now = Duration.ofMinutes(10).toNanos();
+        media.leftovers = new Leftovers(List.of(), List.of(), true);
+        service.tick();
+        service.tick();
+        assertThat(media.sweeps).isEqualTo(3);
+    }
+
+    @Test
+    void deletesOnlyResultsThatTheDatabaseDoesNotUse() {
+        String unused = "processed/" + HEX + "/unused.mp4";
+        String used = "processed/" + HEX + "/used.mp4";
+        String unclear = "processed/" + HEX + "/unclear.mp4";
+        media.leftovers = new Leftovers(List.of(), List.of(unclear, used, unused), false);
+        given(store.isUnusedResult(HEX, unused)).willReturn(true);
+        given(store.isUnusedResult(HEX, unclear)).willThrow(new DataAccessResourceFailureException("test"));
+        given(files.delete(any(), anyLong(), any())).willReturn(DeleteResult.DELETED);
+        service.tick();
+        verify(files).delete(unused, 100, MODIFIED);
+        verify(files, times(1)).delete(any(), anyLong(), any());
     }
 
     @Test

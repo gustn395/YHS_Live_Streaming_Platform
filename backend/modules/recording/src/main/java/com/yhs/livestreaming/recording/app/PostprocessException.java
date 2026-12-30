@@ -12,7 +12,11 @@ public class PostprocessException extends Exception {
         /** FFmpeg를 쓸 수 없다(RC-D045 (4)). 처리 실패로 세지 않는다. */
         UNAVAILABLE,
         /** Backend가 종료 중이다. 처리 실패로 세지 않는다. */
-        CANCELLED
+        CANCELLED,
+        /** 녹화 폴더를 읽지 못한다. 처리 실패로 세지 않는다(RC-D060 (3)). */
+        UNREADABLE,
+        /** 원본이 없거나 수집할 때와 다르다. 수집부터 다시 확인한다. */
+        SOURCES_CHANGED
     }
 
     private final Reason reason;

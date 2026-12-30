@@ -72,6 +72,10 @@ public class RecordingSegment extends BaseTimeEntity {
     @Column(name = "excess_deleted_at")
     private Instant excessDeletedAt;
 
+    /** 공개한 뒤 늦게 온 파일의 유실 판정을 마친 시각(RC-D062). 파일이 바뀌면 비운다. */
+    @Column(name = "late_checked_at")
+    private Instant lateCheckedAt;
+
     protected RecordingSegment() {
     }
 
@@ -100,6 +104,9 @@ public class RecordingSegment extends BaseTimeEntity {
         if (isClosed() && !(closeEvidence == CloseEvidence.INDIRECT && evidence == CloseEvidence.HOOK)) {
             return false;
         }
+        if (!matches(sizeBytes, modifiedAt)) {
+            lateCheckedAt = null;
+        }
         closedAt = micros(now);
         closeEvidence = evidence;
         this.sizeBytes = sizeBytes;
@@ -125,6 +132,7 @@ public class RecordingSegment extends BaseTimeEntity {
         durationSource = null;
         this.sizeBytes = null;
         this.modifiedAt = null;
+        lateCheckedAt = null;
         return true;
     }
 
@@ -140,6 +148,10 @@ public class RecordingSegment extends BaseTimeEntity {
         if (excessDeletedAt == null) {
             excessDeletedAt = micros(now);
         }
+    }
+
+    public void markLateChecked(Instant now) {
+        lateCheckedAt = micros(now);
     }
 
     /** 수정 시각에서 시작 시각을 뺀 길이(ms). 음수이거나 상한을 넘으면 null이다(RC-D033 (4)). */
@@ -210,6 +222,10 @@ public class RecordingSegment extends BaseTimeEntity {
 
     public Instant getModifiedAt() {
         return modifiedAt;
+    }
+
+    public Instant getLateCheckedAt() {
+        return lateCheckedAt;
     }
 
     public Instant getExcessDeletedAt() {

@@ -9,12 +9,14 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 /**
- * 방송 하나의 녹화(docs/recording/CONTEXT.md). 스키마의 원본은 {@code V20261227_5}와
- * {@code V20261229_1} 마이그레이션이다.
+ * 방송 하나의 녹화(docs/recording/CONTEXT.md). 스키마의 원본은 {@code V20261227_5}부터의
+ * recording 마이그레이션이다.
  *
  * <p>중지 의도(이유·요청 시각·경계)와 실제 결과(적용·설정 제거·수집 완료)를 따로 가진다(RC-D026 (2)). 확정된 중지와 경계는 되돌리지
  * 않는다. 바꾸는 쪽은 항상 이 행을 잠근 트랜잭션에서 부른다. 시각은 DB 정밀도(마이크로초)로 자른다.
@@ -22,6 +24,10 @@ import java.time.temporal.ChronoUnit;
 @Entity
 @Table(name = "recordings")
 public class Recording extends BaseTimeEntity {
+
+    /** 실패하거나 고착된 뒤 다시 할 때까지의 간격. 다 쓰면 다시 하지 않는다(RC-D059 (2)). */
+    private static final List<Duration> RETRY_WAITS =
+            List.of(Duration.ofMinutes(10), Duration.ofHours(1), Duration.ofHours(6));
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -94,13 +100,38 @@ public class Recording extends BaseTimeEntity {
     @Column(name = "failed_elapsed_ms")
     private Long failedElapsedMs;
 
-    /** 확정한 결과가 쓸 수 없게 된 시각. 비어 있지 않으면 RC-BE-06이 재처리를 정할 때까지 후처리하지 않는다. */
+    /** 확정한 결과가 쓸 수 없게 된 시각. 입력이 다시 마감돼 처리를 시작하거나 보류로 끝나면 비운다(RC-D060). */
     @Column(name = "result_invalidated_at")
     private Instant resultInvalidatedAt;
 
-    /** 공개한 시각이자 처리가 끝난 시각. */
+    /** 공개한 시각이자 처리가 끝난 시각. 공개를 내려도 남는다. */
     @Column(name = "published_at")
     private Instant publishedAt;
+
+    /** 실패와 고착을 합친 횟수. 입력이 바뀌면 새로 센다(RC-D059). */
+    @Column(name = "failure_count", nullable = false)
+    private int failureCount;
+
+    /** FAILED일 때만 뜻이 있다. */
+    @Column(name = "next_retry_at")
+    private Instant nextRetryAt;
+
+    /** 증명하지 못한 채 끝낸 경계인지. 그러면 중지 뒤에 등록된 파일을 초과로 보지 않고 남긴다(RC-D061). */
+    @Column(name = "boundary_forced", nullable = false)
+    private boolean boundaryForced;
+
+    /** 영상을 검사하지 않고 수집 단계에서 정한 보류 사유. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ingest_hold", length = 20)
+    private HoldReason ingestHold;
+
+    /** 폴더를 정상으로 읽고 원본이 없음을 이어서 확인한 시간의 합(RC-D066 (4)). */
+    @Column(name = "source_missing_ms", nullable = false)
+    private long sourceMissingMs;
+
+    /** 공개를 내린 시각(RC-D062). */
+    @Column(name = "withdrawn_at")
+    private Instant withdrawnAt;
 
     /** 방송이 끝난 시각이자 만료의 기준(RC-D081). 이전 버전이 공개한 녹화는 채우기 전까지 비어 있다. */
     @Column(name = "broadcast_ended_at")
@@ -164,6 +195,18 @@ public class Recording extends BaseTimeEntity {
         return true;
     }
 
+    /**
+     * 끝내 증명하지 못한 경계를 정한다(RC-D061, RC-D066 (1)). 중지 전에 등록된 파일까지만 넣고, 그 밖의 파일은 초과로 보지 않는다. 미확정이
+     * 아니면 아무것도 바꾸지 않고 false다.
+     */
+    public boolean forceBoundary(Boundary boundary) {
+        if (!resolveBoundary(boundary)) {
+            return false;
+        }
+        boundaryForced = true;
+        return true;
+    }
+
     private void applyBoundary(Boundary boundary) {
         if (!admitted && boundary.state() == BoundaryState.DETERMINED) {
             throw new IllegalArgumentException("a rejected recording has no included file");
@@ -175,14 +218,17 @@ public class Recording extends BaseTimeEntity {
         }
     }
 
-    /** 경계를 정했으면 중지 뒤에 처음 등록된 파일은 이름의 시각과 관계없이 초과다(RC-D036 (3)). */
+    /**
+     * 경계를 정했으면 중지 뒤에 처음 등록된 파일은 이름의 시각과 관계없이 초과다(RC-D036 (3)). 강제로 정한 경계면 초과라고 증명하지 못한
+     * 것이므로 모름이다.
+     */
     public Inclusion inclusionOf(RecordingSegment segment) {
         return switch (boundaryState) {
             case NOT_REQUESTED -> Inclusion.INCLUDED;
-            case NONE -> Inclusion.EXCESS;
+            case NONE -> boundaryForced ? Inclusion.UNKNOWN : Inclusion.EXCESS;
             case UNDETERMINED -> Inclusion.UNKNOWN;
             case DETERMINED -> !segment.isRegisteredAfterStop() && segment.getStartOrder() <= boundaryOrder
-                    ? Inclusion.INCLUDED : Inclusion.EXCESS;
+                    ? Inclusion.INCLUDED : boundaryForced ? Inclusion.UNKNOWN : Inclusion.EXCESS;
         };
     }
 
@@ -199,6 +245,7 @@ public class Recording extends BaseTimeEntity {
         requireStop();
         if (stopConfigRemovedAt == null && ingestFinishedAt != null) {
             stopConfigRemovedAt = micros(now);
+            settleIngestHold(now);
         }
     }
 
@@ -208,16 +255,74 @@ public class Recording extends BaseTimeEntity {
             return false;
         }
         ingestFinishedAt = micros(now);
+        sourceMissingMs = 0;
         return true;
+    }
+
+    /**
+     * 병합할 수 없는 채로 수집을 끝낸다. 상태는 중지 설정까지 정리한 뒤에 WITHHELD가 된다. 주기 검사 대상에 새 사유가 있으면 이전 버전의
+     * Backend가 목록을 읽지 못해 모든 녹화의 보호가 멈추기 때문이다.
+     *
+     * @param reason 확실한 파일이 없으면 BOUNDARY_UNKNOWN, 원본이 사라졌으면 LOST
+     * @param token  결과를 만든 작업이 없으므로 새로 정한 값
+     */
+    public boolean finishIngestHeld(HoldReason reason, String token, Instant now) {
+        boolean undetermined = boundaryState == BoundaryState.UNDETERMINED;
+        if (ingestFinishedAt != null || undetermined != (reason == HoldReason.BOUNDARY_UNKNOWN)) {
+            return false;
+        }
+        boundaryForced |= undetermined;
+        ingestFinishedAt = micros(now);
+        sourceMissingMs = 0;
+        ingestHold = reason;
+        processToken = token;
+        if (!isStopRequested()) {
+            settleIngestHold(now);
+        }
+        return true;
+    }
+
+    private void settleIngestHold(Instant now) {
+        if (ingestHold != null && status == RecordingStatus.RECORDING) {
+            status = RecordingStatus.WITHHELD;
+            holdReason = ingestHold;
+            processStartedAt = micros(now);
+            resultInvalidatedAt = null;
+        }
+    }
+
+    /** 원본이 없음을 이어서 확인한 시간을 더하고 합을 돌려준다. */
+    public long addSourceMissing(Duration confirmed) {
+        sourceMissingMs += confirmed.toMillis();
+        return sourceMissingMs;
+    }
+
+    public void sourcesFound() {
+        sourceMissingMs = 0;
+    }
+
+    /** 원본이 사라져 보류했는지. 영상을 검사해 유실로 판정한 것과 다르다. */
+    public boolean isWaitingForSources() {
+        return status == RecordingStatus.WITHHELD && ingestHold == HoldReason.LOST;
     }
 
     /**
      * 끝낸 뒤 결과에 영향을 주는 새 파일이나 바뀐 파일을 찾았을 때 수집을 다시 연다. 아직 쓰는 송출이 있을 수 있어 중지 설정도 다시
      * 관리한다. 후처리 중이면 그 작업의 소유권을 거두고, 이미 확정한 결과면 무효로 만든다.
      * 공개한 녹화는 바꾸지 않는다. 원본을 지운 뒤에는 다시 병합할 수 없어, 공개를 내리면 영상을 되살릴 수 없다(RC-D054 (5)).
+     *
+     * @param inputChanged 병합 대상이 바뀌었는지. 그때만 실패 횟수를 새로 센다(RC-D059 (3))
      */
-    public boolean reopenIngest(Instant now) {
-        if (ingestFinishedAt == null || isPublished()) {
+    public boolean reopenIngest(boolean inputChanged, Instant now) {
+        if (hasBeenPublished()) {
+            return false;
+        }
+        // 이미 열려 있어도 입력이 바뀐 것은 같다. 원본이 달라 돌려보낸 녹화({@link #awaitSources})가 그렇다
+        if (inputChanged) {
+            failureCount = 0;
+            nextRetryAt = null;
+        }
+        if (ingestFinishedAt == null) {
             return false;
         }
         ingestFinishedAt = null;
@@ -225,27 +330,37 @@ public class Recording extends BaseTimeEntity {
         if (isSettled()) {
             resultInvalidatedAt = micros(now);
         }
-        if (isSettled() || status == RecordingStatus.PROCESSING) {
+        if (isSettled() || status == RecordingStatus.PROCESSING || ingestHold != null) {
             clearProcessing();
         }
+        ingestHold = null;
         return true;
     }
 
     // ---- 후처리(RC-D043·RC-D045). 토큰이 다른 작업은 아무것도 바꾸지 못한다 ----
 
     /**
-     * 후처리를 시작한다. 중지 설정까지 정리된 녹화만 시작한다. 주기 검사가 읽는 녹화({@code findOpen})에는 새 상태가 없어야 이전
-     * 버전의 Backend로 되돌려도 다른 녹화의 보호가 이어진다.
+     * 후처리를 시작한다. 실패한 녹화는 재시도할 때가 됐을 때만이고, 공개한 적이 있으면 시작하지 않는다. 중지 설정까지 정리된 녹화만 시작한다.
+     * 주기 검사가 읽는 녹화({@code findOpen})에는 새 상태가 없어야 이전 버전의 Backend로 되돌려도 다른 녹화의 보호가 이어진다.
      */
     public boolean startProcessing(String token, Instant now) {
-        if (status != RecordingStatus.RECORDING || ingestFinishedAt == null || resultInvalidatedAt != null
+        if (hasBeenPublished() || status != RecordingStatus.RECORDING && !isRetryDue(now) || ingestFinishedAt == null
                 || isStopRequested() && stopConfigRemovedAt == null) {
             return false;
         }
+        clearProcessing();
+        resultInvalidatedAt = null;
+        ingestHold = null;
         status = RecordingStatus.PROCESSING;
         processToken = token;
         processStartedAt = micros(now);
         return true;
+    }
+
+    /** 이전 버전이 남긴 실패에는 횟수가 없다. 한 번도 다시 하지 않은 것이라 바로 한다. */
+    private boolean isRetryDue(Instant now) {
+        return status == RecordingStatus.FAILED
+                && (failureCount == 0 || nextRetryAt != null && !now.isBefore(nextRetryAt));
     }
 
     public boolean isProcessedBy(String token) {
@@ -264,12 +379,39 @@ public class Recording extends BaseTimeEntity {
         return true;
     }
 
-    public boolean failProcessing(String token, ProcessStage stage, long elapsedMs) {
-        if (!settle(token, RecordingStatus.FAILED)) {
+    public boolean failProcessing(String token, ProcessStage stage, long elapsedMs, Instant now) {
+        if (!isProcessedBy(token)) {
             return false;
         }
+        fail(stage, elapsedMs, now);
+        return true;
+    }
+
+    /** 주인이 없는 작업을 실패로 거둔다(RC-D059 (1)). 처리 중인 작업이 없음을 아는 쪽만 부른다. */
+    public boolean recoverInterrupted(String token, Instant now) {
+        return isProcessedBy(token) && failProcessing(token, ProcessStage.INTERRUPTED,
+                Math.max(0, Duration.between(processStartedAt, now).toMillis()), now);
+    }
+
+    private void fail(ProcessStage stage, long elapsedMs, Instant now) {
+        status = RecordingStatus.FAILED;
         failedStage = stage;
         failedElapsedMs = elapsedMs;
+        nextRetryAt = failureCount < RETRY_WAITS.size() ? micros(now.plus(RETRY_WAITS.get(failureCount))) : null;
+        failureCount++;
+    }
+
+    /**
+     * 처리하려는 원본이 없거나 달라 수집부터 다시 확인한다. 입력이 바뀐 것인지는 수집이 정하므로 실패 횟수는 그대로 둔다. 원본이 계속 없으면
+     * 수집이 24시간을 세어 보류한다(RC-D060 (2)).
+     */
+    public boolean awaitSources(String token) {
+        if (!isProcessedBy(token)) {
+            return false;
+        }
+        clearProcessing();
+        ingestFinishedAt = null;
+        stopConfigRemovedAt = null;
         return true;
     }
 
@@ -307,19 +449,35 @@ public class Recording extends BaseTimeEntity {
         return true;
     }
 
-    /** 다시 시도해도 올릴 수 없는 결과를 실패로 남긴다(RC-D053 (3)). */
-    public boolean failUpload(String token, long elapsedMs) {
+    /** 다시 시도해도 올릴 수 없는 결과를 실패로 남긴다(RC-D053 (3)). 재시도는 원본을 다시 병합한다. */
+    public boolean failUpload(String token, long elapsedMs, Instant now) {
         if (!isPublishable(token)) {
             return false;
         }
-        status = RecordingStatus.FAILED;
-        failedStage = ProcessStage.UPLOAD;
-        failedElapsedMs = elapsedMs;
+        fail(ProcessStage.UPLOAD, elapsedMs, now);
         return true;
     }
 
     public boolean isPublished() {
         return status == RecordingStatus.PUBLISHED;
+    }
+
+    /**
+     * 늦은 파일로 유실이 확인된 공개를 보류로 바꾼다(RC-D062). 원본을 이미 지웠으므로 다시 처리하지 않고, 결과와 객체는 그대로 가리킨다.
+     */
+    public boolean withdraw(String token, Instant now) {
+        if (!isPublished() || !processToken.equals(token)) {
+            return false;
+        }
+        status = RecordingStatus.WITHHELD;
+        holdReason = HoldReason.LOST;
+        withdrawnAt = micros(now);
+        return true;
+    }
+
+    /** 공개한 적이 있는지. 원본을 지웠을 수 있어 다시 병합하지 않는다. */
+    public boolean hasBeenPublished() {
+        return publishedAt != null;
     }
 
     private void clearProcessing() {
@@ -334,6 +492,11 @@ public class Recording extends BaseTimeEntity {
     private boolean isSettled() {
         return status == RecordingStatus.PROCESSED || status == RecordingStatus.WITHHELD
                 || status == RecordingStatus.FAILED;
+    }
+
+    /** 주기 검사가 맡은 녹화인지: 수집이 끝나지 않았거나 중지 설정이 남았다. 조건은 저장소의 {@code findOpen}과 같다. */
+    public boolean isOpen() {
+        return ingestFinishedAt == null || isStopRequested() && stopConfigRemovedAt == null;
     }
 
     /** 후처리를 시작했거나 끝냈는지. 그 뒤에 온 초과 파일은 결과를 바꾸지 않는다. */
@@ -441,6 +604,30 @@ public class Recording extends BaseTimeEntity {
 
     public Instant getPublishedAt() {
         return publishedAt;
+    }
+
+    public int getFailureCount() {
+        return failureCount;
+    }
+
+    public Instant getNextRetryAt() {
+        return nextRetryAt;
+    }
+
+    public boolean isBoundaryForced() {
+        return boundaryForced;
+    }
+
+    public HoldReason getIngestHold() {
+        return ingestHold;
+    }
+
+    public long getSourceMissingMs() {
+        return sourceMissingMs;
+    }
+
+    public Instant getWithdrawnAt() {
+        return withdrawnAt;
     }
 
     /** 공개한 녹화의 방송 종료 시각. 아직 채우지 않았으면 null이다. */

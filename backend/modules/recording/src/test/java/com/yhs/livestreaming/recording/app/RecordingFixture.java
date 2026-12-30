@@ -319,6 +319,8 @@ final class RecordingFixture {
         OptionalLong usable = OptionalLong.of(100_000_000_000L);
         boolean readable = true;
         final Set<String> unreadable = new HashSet<>();
+        /** 읽지 못하는 폴더의 경로 식별자. */
+        final Set<String> unreadableFolders = new HashSet<>();
         final Set<String> rejected = new HashSet<>();
         final List<String> deleted = new ArrayList<>();
         int listings;
@@ -341,7 +343,7 @@ final class RecordingFixture {
         @Override
         public FolderListing list(String streamPathId) {
             listings++;
-            if (!readable) {
+            if (!readable || unreadableFolders.contains(streamPathId)) {
                 return FolderListing.unreadable();
             }
             String directory = RecordingFile.directoryOf(streamPathId) + "/";
@@ -353,6 +355,13 @@ final class RecordingFixture {
                     .toList());
             onList.run();
             return listing;
+        }
+
+        @Override
+        public Optional<Set<String>> listFolders() {
+            return !readable ? Optional.empty() : Optional.of(content.keySet().stream()
+                    .filter(path -> path.startsWith("live/")).map(path -> path.split("/")[1])
+                    .collect(Collectors.toSet()));
         }
 
         @Override
@@ -511,6 +520,11 @@ final class RecordingFixture {
         @Override
         public Optional<Recording> findByBroadcastId(long broadcastId) {
             return rows.values().stream().filter(row -> row.getBroadcastId() == broadcastId).findFirst();
+        }
+
+        @Override
+        public Optional<Recording> findByStreamPathId(String streamPathId) {
+            return rows.values().stream().filter(row -> row.getStreamPathId().equals(streamPathId)).findFirst();
         }
 
         @Override

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import com.yhs.livestreaming.recording.app.StorageProperties;
+import com.yhs.livestreaming.recording.app.ListedObject;
 import com.yhs.livestreaming.recording.app.StoredObject;
 import com.yhs.livestreaming.recording.app.UploadException;
 import com.yhs.livestreaming.recording.app.UploadException.Reason;
@@ -13,7 +14,9 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -164,6 +167,20 @@ class S3ReplayStorageTest {
         assertThat(unfinished()).isZero();
         assertThat(exists(key)).isTrue();
         assertThat(storage.abortUnfinished()).isZero();
+    }
+
+    @Test
+    void listsOnlyReplayObjects() throws Exception {
+        StoredObject uploaded = upload(new ByteArrayInputStream(CONTENT));
+        raw.putObject(b -> b.bucket(BUCKET).key("other/" + UUID.randomUUID()), RequestBody.fromString("x"));
+
+        List<ListedObject> found = storage.list();
+
+        assertThat(found).allMatch(object -> object.key().startsWith("recordings/"));
+        assertThat(found).filteredOn(object -> object.key().equals(key)).singleElement().satisfies(object -> {
+            assertThat(object.object()).isEqualTo(uploaded);
+            assertThat(object.modifiedAt()).isBetween(Instant.now().minusSeconds(120), Instant.now().plusSeconds(120));
+        });
     }
 
     /** 같은 버킷에 다시보기가 아닌 것을 올리는 중이면 건드리지 않는다. */

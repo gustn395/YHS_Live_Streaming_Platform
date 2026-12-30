@@ -16,6 +16,9 @@ public interface RecordingFiles {
     /** 방송 하나의 폴더만 읽는다. 녹화 파일 형식이 아닌 것은 뺀다. */
     FolderListing list(String streamPathId);
 
+    /** 녹화 파일이 들어 있을 수 있는 방송 폴더의 경로 식별자. 끝까지 읽지 못했으면 비어 있다. */
+    Optional<Set<String>> listFolders();
+
     /**
      * 녹화 루트에 있는 모든 녹화 파일의 상대 경로. 폴더를 하나라도 끝까지 읽지 못했으면 비어 있다. 빈 목록은 파일이 정말 없다는 뜻이다.
      */

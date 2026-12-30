@@ -9,9 +9,12 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
 import com.yhs.livestreaming.broadcast.app.api.StartedBroadcast;
 import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
+import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.recording.app.Admission;
 import com.yhs.livestreaming.recording.app.FileLookup;
+import com.yhs.livestreaming.recording.app.FakeMembers;
 import com.yhs.livestreaming.recording.app.FolderListing;
+import com.yhs.livestreaming.recording.app.LateFile;
 import com.yhs.livestreaming.recording.app.ObservedFile;
 import com.yhs.livestreaming.recording.app.PostprocessStore;
 import com.yhs.livestreaming.recording.app.ProcessJob;
@@ -19,12 +22,16 @@ import com.yhs.livestreaming.recording.app.ProcessOutcome;
 import com.yhs.livestreaming.recording.app.RecordingRepository;
 import com.yhs.livestreaming.recording.app.RecordingStore;
 import com.yhs.livestreaming.recording.app.RecordingStore.Usage;
+import com.yhs.livestreaming.recording.app.ReplayEligibility;
 import com.yhs.livestreaming.recording.app.UploadJob;
 import com.yhs.livestreaming.recording.app.UploadStore;
 import com.yhs.livestreaming.recording.app.UploadStore.Publication;
 import com.yhs.livestreaming.recording.domain.CloseEvidence;
 import com.yhs.livestreaming.recording.domain.HoldReason;
+import com.yhs.livestreaming.recording.domain.FileScan;
 import com.yhs.livestreaming.recording.domain.Overrun;
+import com.yhs.livestreaming.recording.domain.ScannedFile;
+import com.yhs.livestreaming.recording.domain.TrackScan;
 import com.yhs.livestreaming.recording.domain.ProcessStage;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
@@ -34,6 +41,7 @@ import com.yhs.livestreaming.recording.domain.RecordingResult.ResultFile;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
 import com.yhs.livestreaming.recording.domain.RecordingStatus;
 import com.yhs.livestreaming.recording.domain.StopReason;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -50,10 +58,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -77,7 +88,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({GlobalJpaConfig.class, RecordingRepositoryAdapter.class, PostprocessRepositoryAdapter.class,
         UploadRepositoryAdapter.class, RecordingStore.class, PostprocessStore.class, UploadStore.class,
-        UploadStorePersistenceTest.Config.class})
+        ReplayEligibility.class, UploadStorePersistenceTest.Config.class})
 @Testcontainers
 class UploadStorePersistenceTest {
 
@@ -89,6 +100,11 @@ class UploadStorePersistenceTest {
         @Bean
         Clock clock() {
             return Clock.systemUTC();
+        }
+
+        @Bean
+        FakeMembers members() {
+            return new FakeMembers();
         }
 
         @Bean
@@ -130,6 +146,8 @@ class UploadStorePersistenceTest {
     @Autowired
     private UploadStore uploads;
     @Autowired
+    private FakeMembers members;
+    @Autowired
     private RecordingRepository recordings;
     @Autowired
     private JdbcTemplate jdbc;
@@ -140,6 +158,7 @@ class UploadStorePersistenceTest {
     void broadcastEndedJustNow() {
         ENDED.clear();
         ENDED.put(10L, Instant.now());
+        members.statuses.clear();
     }
 
     @AfterEach
@@ -223,8 +242,8 @@ class UploadStorePersistenceTest {
                 .isTrue();
 
         assertThat(uploads.findUploadable()).isEmpty();
-        assertThat(uploads.publish(new UploadJob(job.recordingId(), 10, HEX, job.token(), path, 190, "a".repeat(64),
-                MODIFIED, null), ETAG)).isNotEqualTo(Publication.PUBLISHED);
+        assertThat(uploads.publish(new UploadJob(job.recordingId(), 10, 20, HEX, job.token(), path, 190,
+                "a".repeat(64), MODIFIED, null), ETAG)).isNotEqualTo(Publication.PUBLISHED);
         assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
         assertThat(recording().getPublishedAt()).isNull();
         assertThat(uploads.sumStoredBytes()).isZero();
@@ -239,6 +258,23 @@ class UploadStorePersistenceTest {
 
         assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.PUBLISHED);
         assertThat(recording().getPublishedAt()).isEqualTo(first);
+    }
+
+    /** 올리는 동안 탈퇴했다. 정지는 막지 않는다(RC-D080 (1)). */
+    @Test
+    void doesNotPublishForAWithdrawnOwner() {
+        UploadJob job = processed();
+        assertThat(job.ownerId()).isEqualTo(20);
+        members.statuses.put(20L, MemberAccountStatus.WITHDRAWN);
+
+        assertThat(uploads.isWanted(job)).isFalse();
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.UNUSED);
+        assertThat(uploads.settle(job)).isEqualTo(Publication.UNUSED);
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PROCESSED);
+        assertThat(result().get("object_key")).isNull();
+
+        members.statuses.put(20L, MemberAccountStatus.DISABLED);
+        assertThat(uploads.publish(job, ETAG)).isEqualTo(Publication.PUBLISHED);
     }
 
     @Test
@@ -426,14 +462,15 @@ class UploadStorePersistenceTest {
     }
 
     private List<String> cleanable(UploadJob job) {
-        return uploads.findCleanable(job).stream().map(RecordingSegment::getRelativePath).toList();
+        return uploads.startCleaning(job).orElseThrow().stream().map(RecordingSegment::getRelativePath).toList();
     }
 
     @Test
     void nothingIsCleanableBeforeThePublication() {
         UploadJob job = processed();
         assertThat(uploads.findUncleaned()).isEmpty();
-        assertThat(uploads.findCleanable(job)).isEmpty();
+        assertThat(uploads.startCleaning(job)).isEmpty();
+        assertThat(result().get("local_cleaning_started_at")).isNull();
     }
 
     /** 공개한 뒤 파일이 바뀌어도 기록은 후처리가 본 값 그대로다. 새 값으로 바꾸면 정리가 바뀐 파일을 "기록과 같다"고 보고 지운다. */
@@ -492,11 +529,233 @@ class UploadStorePersistenceTest {
             assertThat(uncleaned.objectEtag()).isEqualTo(ETAG);
             assertThat(uncleaned.fileModifiedAt()).isEqualTo(MODIFIED);
         });
+        uploads.markCleaned(job);
+        assertThat(result().get("local_cleaned_at")).as("권한 없이는 끝낼 수 없다").isNull();
 
+        uploads.startCleaning(job);
         uploads.markCleaned(job);
 
         assertThat(uploads.findUncleaned()).isEmpty();
         assertThat(result().get("local_cleaned_at")).isNotNull();
+        assertThat(uploads.startCleaning(job)).as("끝난 정리는 다시 하지 않는다").isEmpty();
+    }
+
+    // ---- 정리 권한과 보류의 순서(RC-T085) ----
+
+    /** 보류가 먼저 커밋되면 기다리던 정리는 권한을 얻지 못한다. */
+    @Test
+    void cleaningCannotStartOnceTheWithholdingCommitted() throws Exception {
+        LateFile late = publishedWithALateFile();
+        UploadJob job = uploads.findUncleaned().get(0);
+
+        Optional<List<RecordingSegment>> started = commitFirst(
+                () -> assertThat(postprocess.judgeLate(late, Optional.of(scanned(late, 9)))).isTrue(),
+                () -> uploads.startCleaning(job));
+
+        assertThat(started).isEmpty();
+        assertThat(result().get("local_cleaning_started_at")).isNull();
+        assertThat(uploads.findUncleaned()).isEmpty();
+    }
+
+    /** 정리가 먼저 권한을 얻으면 보류는 그대로 반영되고, 정리는 같은 대상으로 끝까지 이어진다. */
+    @Test
+    void aWithholdingAfterTheCleaningStartedKeepsItsRightAndItsFiles() throws Exception {
+        LateFile late = publishedWithALateFile();
+        UploadJob job = uploads.findUncleaned().get(0);
+
+        boolean withheld = commitFirst(() -> assertThat(cleanable(job)).hasSize(2),
+                () -> postprocess.judgeLate(late, Optional.of(scanned(late, 9))));
+
+        assertThat(withheld).isTrue();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+        Object startedAt = result().get("local_cleaning_started_at");
+        assertThat(uploads.findUncleaned()).as("다시 기동해도 이어서 한다").containsExactly(job);
+        assertThat(cleanable(job)).containsExactly(file(1).relativePath(), file(2).relativePath());
+        assertThat(result().get("local_cleaning_started_at")).as("처음 시각을 둔다").isEqualTo(startedAt);
+        uploads.markCleaned(job);
+        assertThat(uploads.findUncleaned()).isEmpty();
+    }
+
+    /** 권한을 얻은 뒤의 늦은 파일, 바뀐 파일, 중지 요청은 대상 범위를 바꾸지 않는다. */
+    @Test
+    void theFilesToCleanStayTheSameAfterTheCleaningStarted() {
+        UploadJob job = processed();
+        uploads.publish(job, ETAG);
+        List<String> before = cleanable(job);
+        long id = recording().getId();
+
+        store.addFiles(id, List.of(file(3), file(0)));
+        close(file(3));
+        store.reopenIfChanged(id, file(2).relativePath(), FileLookup.found(180, MODIFIED), segment(2).getClosedAt());
+        store.requestStop(id, StopReason.DURATION_LIMIT, listing(file(1), file(4)), new Usage(1, 1));
+
+        assertThat(cleanable(job)).isEqualTo(before).containsExactly(file(1).relativePath(), file(2).relativePath());
+        assertThat(segment(0).isRegisteredAfterPublish()).as("앞선 시각의 파일도 늦은 파일이다").isTrue();
+        assertThat(segment(2).matches(100, MODIFIED)).isTrue();
+    }
+
+    /** 다른 작업의 결과로는 권한을 얻지 못한다. */
+    @Test
+    void anotherTokenCannotStartOrFinishTheCleaning() {
+        UploadJob job = processed();
+        uploads.publish(job, ETAG);
+        UploadJob other = new UploadJob(job.recordingId(), 10, 20, HEX, "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                job.relativePath(), 190, job.sha256(), MODIFIED, ETAG);
+        assertThat(uploads.startCleaning(other)).isEmpty();
+        uploads.startCleaning(job);
+        uploads.markCleaned(other);
+        assertThat(uploads.startCleaning(other)).isEmpty();
+        assertThat(uploads.findUncleaned()).hasSize(1);
+    }
+
+    // ---- 공개 뒤 늦은 파일(RC-T073) ----
+
+    private static ScannedFile scanned(LateFile late, double seconds) {
+        TrackScan track = new TrackScan(1, 0, Math.round(seconds * 1_000_000), List.of(), List.of(), 0, 0);
+        return new ScannedFile(late.segment().getId(), late.segment().getStartedAt(), MODIFIED, 100,
+                new FileScan(FileScan.Damage.NONE, List.of(), track, TrackScan.EMPTY));
+    }
+
+    private LateFile publishedWithALateFile() {
+        uploads.publish(processed(), ETAG);
+        store.register(BROADCAST, Admission.allowed(), List.of(file(3)));
+        assertThat(postprocess.findLateFiles()).as("아직 마감하지 않았다").isEmpty();
+        close(file(3));
+        return postprocess.findLateFiles().get(0);
+    }
+
+    @Test
+    void aConfirmedLossWithdrawsThePublicationAndKeepsTheResult() {
+        LateFile late = publishedWithALateFile();
+
+        assertThat(postprocess.judgeLate(late, Optional.of(scanned(late, 9)))).isTrue();
+
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+        assertThat(recording().getHoldReason()).isEqualTo(HoldReason.LOST);
+        assertThat(recording().getWithdrawnAt()).isNotNull();
+        assertThat(result().get("object_key")).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recording_gaps WHERE kind = 'PUBLISHING'", Long.class))
+                .isEqualTo(1);
+        assertThat(uploads.sumStoredBytes()).as("객체가 Storage를 계속 쓴다").isEqualTo(190);
+        assertThat(uploads.findUncleaned()).isEmpty();
+        assertThat(postprocess.findProcessable()).isEmpty();
+        assertThat(postprocess.findLateFiles()).isEmpty();
+    }
+
+    @Test
+    void aSmallOrUnconfirmedLossKeepsThePublicationAndIsJudgedOnce() {
+        LateFile late = publishedWithALateFile();
+        assertThat(postprocess.judgeLate(late, Optional.of(scanned(late, 2)))).isFalse();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
+        assertThat(postprocess.findLateFiles()).isEmpty();
+
+        store.reopenIfChanged(recording().getId(), file(3).relativePath(), FileLookup.found(200, MODIFIED),
+                segment(3).getClosedAt());
+        store.close(recording().getId(), file(3).relativePath(), CloseEvidence.INDIRECT, null,
+                FileLookup.found(200, MODIFIED));
+        assertThat(postprocess.findLateFiles()).as("바뀌면 다시 본다").hasSize(1);
+        assertThat(postprocess.judgeLate(late, Optional.of(scanned(late, 9)))).as("옛 파일의 판정").isFalse();
+        assertThat(postprocess.judgeLate(postprocess.findLateFiles().get(0), Optional.empty())).isFalse();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
+        assertThat(postprocess.findLateFiles()).isEmpty();
+    }
+
+    // ---- 객체 장부와 대사(RC-T066·RC-T075) ----
+
+    private static final Instant OLD = Instant.now().minus(Duration.ofDays(8));
+
+    /** 이전 작업이 올렸지만 쓰이지 않은 객체와, 다른 결과로 공개한 녹화. */
+    private String orphan() {
+        UploadJob before = processed();
+        uploads.recordObject(before);
+        store.register(BROADCAST, Admission.allowed(), List.of(file(3)));
+        close(file(3));
+        store.finishIngest(recording().getId(), listing(file(1), file(2), file(3)), Map.of());
+        UploadJob now = postprocess("a".repeat(64), 190);
+        uploads.recordObject(now);
+        uploads.publish(now, ETAG);
+        jdbc.update("UPDATE recording_objects SET created_at = ?", Timestamp.from(OLD));
+        assertThat(uploads.isUnusedObject(now.objectKey(), OLD)).as("쓰는 객체").isFalse();
+        return before.objectKey();
+    }
+
+    @Test
+    void anOldRecordedObjectOfARecordingPublishedWithAnotherIsUnused() {
+        String key = orphan();
+        assertThat(uploads.isUnusedObject(key, OLD)).isTrue();
+        assertThat(uploads.isUnusedObject(key, Instant.now().minus(Duration.ofDays(6)))).as("객체가 7일 미만").isFalse();
+
+        uploads.markObjectDeleted(key);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recording_objects WHERE deleted_at IS NOT NULL",
+                Long.class)).isEqualTo(1);
+    }
+
+    /** 조건을 하나씩 어긴다. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "DELETE FROM recording_objects",
+            "UPDATE recording_objects SET created_at = now() - interval '6 days'",
+            "UPDATE recordings SET status = 'WITHHELD', hold_reason = 'LOST', withdrawn_at = now()",
+            "UPDATE recording_results SET object_key = NULL, object_etag = NULL",
+            "UPDATE recording_results SET process_token = 'ffffffff-ffff-ffff-ffff-ffffffffffff'",
+            "UPDATE recordings SET stream_path_id = 'ffffffffffffffffffffffffffffffff'"})
+    void anObjectIsKeptWhenAnyConditionIsMissing(String change) {
+        String key = orphan();
+        jdbc.update(change);
+        assertThat(uploads.isUnusedObject(key, OLD)).isFalse();
+    }
+
+    @Test
+    void anObjectOfAWaitingResultIsKept() {
+        UploadJob job = processed();
+        uploads.recordObject(job);
+        jdbc.update("UPDATE recording_objects SET created_at = ?", Timestamp.from(OLD));
+        assertThat(uploads.isUnusedObject(job.objectKey(), OLD)).isFalse();
+    }
+
+    @Test
+    void recordingTheSameObjectAgainRestartsItsAge() {
+        UploadJob job = processed();
+        uploads.recordObject(job);
+        jdbc.update("UPDATE recording_objects SET created_at = ?, deleted_at = now()", Timestamp.from(OLD));
+        uploads.recordObject(job);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recording_objects WHERE deleted_at IS NULL "
+                + "AND created_at > now() - interval '1 minute'", Long.class)).isEqualTo(1);
+    }
+
+    @Test
+    void onlyAPublishedResultOfALiveBroadcastIsRestored() {
+        UploadJob job = processed();
+        assertThat(uploads.isRestorable(job)).as("공개 전").isFalse();
+        uploads.publish(job, ETAG);
+        UploadJob published = uploads.findPublished().get(0);
+        assertThat(published.objectKey()).isEqualTo(job.objectKey());
+        assertThat(uploads.isRestorable(published)).isTrue();
+
+        assertThat(uploads.markObjectMissing(published)).isTrue();
+        assertThat(uploads.markObjectMissing(published)).as("처음 한 번만 알린다").isFalse();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
+        assertThat(uploads.confirmRestored(published)).isTrue();
+        assertThat(result().get("object_missing_at")).isNull();
+
+        uploads.markObjectMissing(published);
+        uploads.markObjectsFound(Set.of("other"));
+        assertThat(result().get("object_missing_at")).isNotNull();
+        uploads.markObjectsFound(Set.of(published.objectKey()));
+        assertThat(result().get("object_missing_at")).isNull();
+
+        members.statuses.put(20L, MemberAccountStatus.WITHDRAWN);
+        assertThat(uploads.isRestorable(published)).as("탈퇴").isFalse();
+        uploads.markObjectMissing(published);
+        assertThat(uploads.confirmRestored(published)).as("올리는 동안 탈퇴").isFalse();
+        assertThat(result().get("object_missing_at")).as("객체를 지우므로 없다는 기록을 둔다").isNotNull();
+        members.statuses.clear();
+
+        ENDED.put(10L, Instant.now().minus(Duration.ofDays(31)));
+        assertThat(uploads.isRestorable(published)).as("만료").isFalse();
+        assertThat(uploads.confirmRestored(published)).isFalse();
+        ENDED.clear();
+        assertThat(uploads.isRestorable(published)).as("삭제").isFalse();
     }
 
     // ---- 전체 용량 ----
@@ -509,6 +768,7 @@ class UploadStorePersistenceTest {
 
         uploads.publish(job, ETAG);
         assertThat(uploads.sumStoredBytes()).isEqualTo(190);
+        uploads.startCleaning(job);
         uploads.markCleaned(job);
         assertThat(uploads.sumStoredBytes()).isEqualTo(190);
     }

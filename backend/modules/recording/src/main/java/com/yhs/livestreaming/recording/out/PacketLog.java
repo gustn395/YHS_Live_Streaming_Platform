@@ -115,7 +115,7 @@ class PacketLog {
             try {
                 Files.deleteIfExists(path);
             } catch (IOException ex) {
-                // 토큰이 든 임시 파일이라 다른 작업에 쓰이지 않는다. RC-BE-06이 회수한다
+                // 토큰이 든 임시 파일이라 다른 작업에 쓰이지 않는다. {@code LeftoverFiles}가 지운다
             }
         }
     }

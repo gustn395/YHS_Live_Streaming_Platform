@@ -26,7 +26,8 @@ import org.slf4j.LoggerFactory;
  * 자식과, 도는 동안 확인한 자손을 끝낸다.
  *
  * <p>자손은 0.1초마다 부모와 자식의 관계로 확인해 핸들로 기억한다. 이름이나 PID만으로 찾지 않아 다른 작업의 프로세스는 건드리지 않는다. 한계: 부모가
- * 끝나기 직전 0.1초 안에 만든 자손은 놓칠 수 있다. 우리가 실행하는 ffmpeg와 ffprobe는 자식을 만들지 않는다. Backend가 강제로 죽으면 자식이 남을 수 있다. 그 회수는 RC-BE-06이 맡는다.
+ * 끝나기 직전 0.1초 안에 만든 자손은 놓칠 수 있다. 우리가 실행하는 ffmpeg와 ffprobe는 자식을 만들지 않는다. Backend가 강제로 죽으면 자식이
+ * 남을 수 있다. 다음 실행은 그것을 끄지 않고 {@link ProcessProbe}로 종료만 확인한다.
  */
 class ProgramRunner {
 
@@ -45,6 +46,10 @@ class ProgramRunner {
     record Result(Ending ending, int exitCode, String errorTail) {
     }
 
+    interface StartListener {
+        void started(ProcessHandle process) throws IOException;
+    }
+
     /**
      * @param line 표준 출력 한 줄마다 읽기 스레드에서 부른다. 예외를 던지면 프로그램을 멈추고 그 예외를 던진다
      * @param stop 약 0.1초마다 부른다. true면 프로그램을 멈춘다
@@ -53,6 +58,12 @@ class ProgramRunner {
      */
     Result run(List<String> command, Path directory, Duration timeout, Consumer<String> line, BooleanSupplier stop)
             throws IOException, InterruptedException {
+        return run(command, directory, timeout, line, stop, process -> { });
+    }
+
+    /** @param onStart 시작한 직후에 부른다. 예외를 던지면 프로그램을 멈추고 그 예외를 던진다 */
+    Result run(List<String> command, Path directory, Duration timeout, Consumer<String> line, BooleanSupplier stop,
+               StartListener onStart) throws IOException, InterruptedException {
         long started = System.nanoTime();
         Process process = new ProcessBuilder(command).directory(directory.toFile()).start();
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -60,6 +71,7 @@ class ProgramRunner {
         Set<ProcessHandle> owned = new LinkedHashSet<>(List.of(process.toHandle()));
         try {
             process.getOutputStream().close();
+            onStart.started(process.toHandle());
             Thread output = reader("recording-program-out", process.getInputStream(), failure,
                     reader -> readLines(reader, line));
             Thread error = reader("recording-program-err", process.getErrorStream(), failure,

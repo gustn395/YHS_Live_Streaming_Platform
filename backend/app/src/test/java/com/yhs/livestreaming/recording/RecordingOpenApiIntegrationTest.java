@@ -68,7 +68,7 @@ class RecordingOpenApiIntegrationTest {
                         "DISK_LOW", "DISK_UNKNOWN", "UNSUPPORTED_CODEC", "STORAGE_LIMIT", null)))
                 .andExpect(jsonPath(properties + "holdReason.type", Matchers.contains("string", "null")))
                 .andExpect(jsonPath(properties + "holdReason.enum", Matchers.contains("LOST", "UNDETERMINED",
-                        "UNSUPPORTED_TRACKS", null)))
+                        "UNSUPPORTED_TRACKS", "BOUNDARY_UNKNOWN", null)))
                 .andExpect(jsonPath(properties + "status.enum", Matchers.not(Matchers.hasItem((Object) null))));
     }
 

@@ -332,12 +332,14 @@ class RecordingInspectionServiceTest {
         f.files.readable = true;
         f.completed(unknown, "5");
         end();
-        f.ticks(10);
-
+        f.ticks(4);
         assertThat(f.recording().getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
-        assertThat(f.files.deleted).isEmpty();
-        assertThat(f.recording().getIngestFinishedAt()).isNull();
         assertThat(f.media.stopped).contains(PATH);
+        f.ticks(6);
+
+        assertThat(f.recording().isBoundaryForced()).isTrue();
+        assertThat(f.files.content).containsKey(unknown);
+        assertThat(f.files.deleted).isEmpty();
     }
 
     @Test
@@ -424,9 +426,12 @@ class RecordingInspectionServiceTest {
         f.ticks(4);
         assertThat(f.media.stopped).as("확인하지 못해도 멈춘다").contains(PATH);
         f.files.readable = true;
+        f.tick();
+        assertUndetermined(file);
         end();
         f.ticks(12);
-        assertUndetermined(file);
+        assertThat(f.recording().isBoundaryForced()).as("끝나면 증명하지 못한 채 끝낸다").isTrue();
+        assertThat(f.files.deleted).isEmpty();
     }
 
     private void growAndTick(String file, long size) {
@@ -470,10 +475,13 @@ class RecordingInspectionServiceTest {
         growAndTick(third, 30);
         growAndTick(third, 40);
         f.completed(third, "30");
+        assertUndetermined(earlier[0], earlier[1], third);
         end();
         f.ticks(12);
 
-        assertUndetermined(earlier[0], earlier[1], third);
+        assertThat(f.recording().isBoundaryForced()).isTrue();
+        assertThat(f.files.content).containsKeys(earlier[0], earlier[1], third);
+        assertThat(f.files.deleted).isEmpty();
     }
 
     /** 이전 연결의 파일은 계속 커져도 제외하지 않는다. */

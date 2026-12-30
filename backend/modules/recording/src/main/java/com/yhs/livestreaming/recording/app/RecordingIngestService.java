@@ -105,7 +105,7 @@ public class RecordingIngestService {
     /** 공개한 녹화에 담긴 원본인지. 값이 고정됐고 파일은 이미 지웠을 수 있어 완료 Hook으로 할 일이 없다(RC-D054). */
     private boolean isKeptByPublication(BroadcastStatusView broadcast, RecordingSegment segment) {
         return !segment.isRegisteredAfterPublish()
-                && recordings.findByBroadcastId(broadcast.broadcastId()).filter(Recording::isPublished).isPresent();
+                && recordings.findByBroadcastId(broadcast.broadcastId()).filter(Recording::hasBeenPublished).isPresent();
     }
 
     private Optional<RecordingSegment> find(long broadcastId, RecordingFile file) {
@@ -124,18 +124,23 @@ public class RecordingIngestService {
         List<RecordingFile> found = new ArrayList<>(listing.files().stream()
                 .map(ObservedFile::file).filter(other -> !other.equals(file)).toList());
         found.add(file);
-        registerNew(broadcast, listing.readable(), found, media::sampleClock);
+        registerNew(broadcast, listing.readable(), found, media::sampleClock, null);
     }
 
-    /** 찾은 파일로 새 녹화를 만든다. sampleClock은 신규 제한 중일 때만 부른다. */
-    void registerNew(BroadcastStatusView broadcast, boolean folderRead, List<RecordingFile> found, Runnable sampleClock) {
+    /**
+     * 찾은 파일로 새 녹화를 만든다. sampleClock은 신규 제한 중일 때만 부른다.
+     *
+     * @param endedNanos 방송이 끝난 때(단조 시계). 끝나지 않았거나 모르면 null
+     */
+    void registerNew(BroadcastStatusView broadcast, boolean folderRead, List<RecordingFile> found, Runnable sampleClock,
+                     Long endedNanos) {
         store.register(broadcast, admissionOf(found.stream().map(RecordingFile::startedAt).toList(),
-                block -> folderRead && found.stream().allMatch(block::isCreatedAfter), sampleClock), found);
+                block -> folderRead && found.stream().allMatch(block::isCreatedAfter), sampleClock, endedNanos), found);
     }
 
     /** 폴더를 읽지 못해 송출 시작 시각만 아는 방송. 앞선 파일이 있는지 몰라 녹화 불가로 확정하지 않는다. */
     Admission admissionOfUnreadFolder(Instant availableAt, Runnable sampleClock) {
-        return admissionOf(List.of(availableAt), block -> false, sampleClock);
+        return admissionOf(List.of(availableAt), block -> false, sampleClock, null);
     }
 
     /**
@@ -148,8 +153,9 @@ public class RecordingIngestService {
      * @param createdAfter 찾은 파일이 모두 제한 뒤에 만들어졌음을 확인했는지
      */
     private Admission admissionOf(List<Instant> startedAt, Predicate<AdmissionBlock> createdAfter,
-                                  Runnable sampleClock) {
-        List<AdmissionBlock> blocks = admissionBlocks();
+                                  Runnable sampleClock, Long endedNanos) {
+        List<AdmissionBlock> blocks = admissionBlocks().stream()
+                .filter(block -> endedNanos == null || endedNanos - block.since() >= 0).toList();
         if (blocks.isEmpty()) {
             return Admission.allowed();
         }

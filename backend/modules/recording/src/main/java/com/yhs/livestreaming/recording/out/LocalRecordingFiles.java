@@ -93,7 +93,7 @@ public class LocalRecordingFiles implements RecordingFiles {
     }
 
     @Override
-    public Optional<Set<String>> listAll() {
+    public Optional<Set<String>> listFolders() {
         try {
             Optional<Path> real = realRoot();
             if (real.isEmpty()) {
@@ -110,20 +110,32 @@ public class LocalRecordingFiles implements RecordingFiles {
             try (DirectoryStream<Path> entries = Files.newDirectoryStream(live)) {
                 for (Path entry : entries) {
                     String name = entry.getFileName().toString();
-                    if (!RecordingFile.isStreamPathId(name)) {
-                        continue;
+                    if (RecordingFile.isStreamPathId(name)) {
+                        found.add(name);
                     }
-                    FolderListing listing = list(name);
-                    if (!listing.readable()) {
-                        return Optional.empty();
-                    }
-                    listing.files().forEach(observed -> found.add(observed.file().relativePath()));
                 }
             }
             return Optional.of(found);
         } catch (IOException | DirectoryIteratorException ex) {
             return Optional.empty();
         }
+    }
+
+    @Override
+    public Optional<Set<String>> listAll() {
+        Optional<Set<String>> folders = listFolders();
+        if (folders.isEmpty()) {
+            return Optional.empty();
+        }
+        Set<String> found = new HashSet<>();
+        for (String streamPathId : folders.get()) {
+            FolderListing listing = list(streamPathId);
+            if (!listing.readable()) {
+                return Optional.empty();
+            }
+            listing.files().forEach(observed -> found.add(observed.file().relativePath()));
+        }
+        return Optional.of(found);
     }
 
     /** 루트는 읽히는데 그 폴더만 없는지. */

@@ -11,8 +11,8 @@ import java.time.Instant;
  * @param fileModifiedAt 그때의 수정 시각. 해시와 함께 있거나 없다
  * @param objectEtag     공개한 객체의 ETag. 아직 공개하지 않았으면 null
  */
-public record UploadJob(long recordingId, long broadcastId, String streamPathId, String token, String relativePath,
-                        long sizeBytes, String sha256, Instant fileModifiedAt, String objectEtag) {
+public record UploadJob(long recordingId, long broadcastId, long ownerId, String streamPathId, String token,
+                        String relativePath, long sizeBytes, String sha256, Instant fileModifiedAt, String objectEtag) {
 
     /** 모든 다시보기 객체의 이름은 이것으로 시작한다. */
     public static final String KEY_PREFIX = "recordings/";

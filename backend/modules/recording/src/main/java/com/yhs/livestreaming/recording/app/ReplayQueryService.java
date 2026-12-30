@@ -82,7 +82,7 @@ public class ReplayQueryService {
 
     /** 종료 시각이 이보다 뒤인 방송만 아직 만료되지 않았다. */
     private Instant endedAfter() {
-        return clock.instant().minus(UploadStore.RETENTION);
+        return clock.instant().minus(ReplayEligibility.RETENTION);
     }
 
     private static ReplayPage toPage(Page<ReplayRow> found, PageArgs args, List<Replay> items) {

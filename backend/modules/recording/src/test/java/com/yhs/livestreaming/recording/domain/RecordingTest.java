@@ -145,7 +145,7 @@ class RecordingTest {
         recording.finishIngest(T0);
         recording.markStopConfigRemoved(T0);
 
-        recording.reopenIngest(T0);
+        recording.reopenIngest(true, T0);
         assertThat(recording.getStopConfigRemovedAt()).isNull();
         recording.markStopConfigRemoved(T0);
         assertThat(recording.getStopConfigRemovedAt()).isNull();
@@ -157,8 +157,8 @@ class RecordingTest {
         assertThat(recording.finishIngest(T0.plusSeconds(1))).isFalse();
         assertThat(recording.getIngestFinishedAt()).isEqualTo(T0_MICROS);
 
-        assertThat(recording.reopenIngest(T0)).isTrue();
+        assertThat(recording.reopenIngest(true, T0)).isTrue();
         assertThat(recording.getIngestFinishedAt()).isNull();
-        assertThat(recording.reopenIngest(T0)).isFalse();
+        assertThat(recording.reopenIngest(true, T0)).isFalse();
     }
 }

@@ -8,13 +8,18 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastState;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
 import com.yhs.livestreaming.broadcast.app.api.StartedBroadcast;
 import com.yhs.livestreaming.global.persistence.GlobalJpaConfig;
+import com.yhs.livestreaming.member.app.api.MemberAccountStatus;
 import com.yhs.livestreaming.recording.app.Admission;
+import com.yhs.livestreaming.recording.app.DeleteResult;
 import com.yhs.livestreaming.recording.app.FileLookup;
+import com.yhs.livestreaming.recording.app.FakeMembers;
 import com.yhs.livestreaming.recording.app.FolderListing;
+import com.yhs.livestreaming.recording.app.LateFile;
 import com.yhs.livestreaming.recording.app.ObservedFile;
 import com.yhs.livestreaming.recording.app.PostprocessStore;
 import com.yhs.livestreaming.recording.app.ProcessJob;
 import com.yhs.livestreaming.recording.app.ProcessOutcome;
+import com.yhs.livestreaming.recording.app.RecordingFiles;
 import com.yhs.livestreaming.recording.app.RecordingProperties;
 import com.yhs.livestreaming.recording.app.RecordingRepository;
 import com.yhs.livestreaming.recording.app.ReplayStorage;
@@ -22,8 +27,11 @@ import com.yhs.livestreaming.recording.app.StorageProperties;
 import com.yhs.livestreaming.recording.app.RecordingStore;
 import com.yhs.livestreaming.recording.app.UploadJob;
 import com.yhs.livestreaming.recording.app.UploadService;
+import com.yhs.livestreaming.recording.app.ReplayEligibility;
 import com.yhs.livestreaming.recording.app.UploadStore;
+import com.yhs.livestreaming.recording.domain.ScannedFile;
 import com.yhs.livestreaming.recording.domain.CloseEvidence;
+import com.yhs.livestreaming.recording.domain.FileScan;
 import com.yhs.livestreaming.recording.domain.Overrun;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
@@ -31,6 +39,7 @@ import com.yhs.livestreaming.recording.domain.RecordingResult;
 import com.yhs.livestreaming.recording.domain.RecordingResult.Measures;
 import com.yhs.livestreaming.recording.domain.RecordingResult.ResultFile;
 import com.yhs.livestreaming.recording.domain.RecordingStatus;
+import com.yhs.livestreaming.recording.domain.TrackScan;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -47,6 +56,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,7 +84,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({GlobalJpaConfig.class, RecordingRepositoryAdapter.class, PostprocessRepositoryAdapter.class,
         UploadRepositoryAdapter.class, RecordingStore.class, PostprocessStore.class, UploadStore.class,
-        UploadEndToEndTest.Config.class})
+        ReplayEligibility.class, UploadEndToEndTest.Config.class})
 @Testcontainers
 class UploadEndToEndTest {
 
@@ -86,6 +96,11 @@ class UploadEndToEndTest {
         @Bean
         Clock clock() {
             return Clock.systemUTC();
+        }
+
+        @Bean
+        FakeMembers members() {
+            return new FakeMembers();
         }
 
         @Bean
@@ -131,12 +146,18 @@ class UploadEndToEndTest {
     @Autowired
     private UploadStore uploads;
     @Autowired
+    private FakeMembers members;
+    @Autowired
     private RecordingRepository recordings;
     @Autowired
     private JdbcTemplate jdbc;
 
     private final List<String> requests = new ArrayList<>();
     private Runnable onUpload = () -> { };
+    /** 공개한 뒤의 객체 확인, 곧 로컬 파일을 지우기 직전에 한 번 부른다. */
+    private Runnable onCheckBeforeDelete = () -> { };
+    /** 지우는 요청을 대신 처리한다. null을 돌려주면 실제로 지운다. */
+    private Function<String, DeleteResult> onDelete = path -> null;
     private Path original;
     private Path merged;
 
@@ -149,6 +170,7 @@ class UploadEndToEndTest {
     @BeforeEach
     void processedRecording() throws Exception {
         ENDED.put(10L, Instant.now());
+        members.statuses.clear();
         RecordingFile file = RecordingFile.fromName(HEX, "2026-12-29_00-00-01-000000_Z.mp4").orElseThrow();
         original = write(file.relativePath(), "original".getBytes(StandardCharsets.US_ASCII));
         store.register(new BroadcastStatusView(10, 20, BroadcastState.ENDED, null, HEX), Admission.allowed(),
@@ -205,6 +227,11 @@ class UploadEndToEndTest {
                     if (method.getName().equals("upload")) {
                         onUpload.run();
                     }
+                    if (method.getName().equals("find") && recording().isPublished()) {
+                        Runnable once = onCheckBeforeDelete;
+                        onCheckBeforeDelete = () -> { };
+                        once.run();
+                    }
                     try {
                         return method.invoke(storage, arguments);
                     } catch (InvocationTargetException ex) {
@@ -212,8 +239,15 @@ class UploadEndToEndTest {
                     }
                 });
         String secret = "0123456789abcdef0123456789abcdef";
-        return new UploadService(uploads, checked, new LocalRecordingFiles(new RecordingProperties("a" + secret,
-                "b" + secret, "c" + secret, root, null, null, null, null, null, null, null, null)));
+        LocalRecordingFiles files = new LocalRecordingFiles(new RecordingProperties("a" + secret,
+                "b" + secret, "c" + secret, root, null, null, null, null, null, null, null, null));
+        return new UploadService(uploads, checked, (RecordingFiles) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[] {RecordingFiles.class}, (proxy, method, arguments) -> {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                    DeleteResult answer = method.getName().equals("delete") ? onDelete.apply((String) arguments[0])
+                            : null;
+                    return answer != null ? answer : method.invoke(files, arguments);
+                }));
     }
 
     @Test
@@ -267,5 +301,153 @@ class UploadEndToEndTest {
         assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PROCESSED);
         assertThat(objects()).isZero();
         assertThat(merged).exists();
+    }
+
+    /** 올리는 동안 방송자가 탈퇴했다. 공개하지 않고 방금 만든 객체만 지운다. */
+    @Test
+    void anOwnerWithdrawingDuringTheUploadIsNotPublished() {
+        onUpload = this::withdraw;
+        service().tick();
+        assertThat(requests).contains("upload");
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PROCESSED);
+        assertThat(objects()).isZero();
+        assertThat(merged).exists();
+        requests.clear();
+        service().tick();
+        assertThat(requests).as("다시 올리지 않는다").doesNotContain("upload");
+    }
+
+    /** 사라진 객체를 되살리는 동안 방송자가 탈퇴했다. 다시 올린 객체를 남기지 않고 그 뒤에도 되살리지 않는다. */
+    @Test
+    void anOwnerWithdrawingDuringTheRestorationLeavesNoObject() throws Exception {
+        service().tick();
+        String key = objectKey();
+        write(uploads.findPublished().get(0).relativePath(), MERGED);
+        raw.deleteObject(b -> b.bucket(BUCKET).key(key));
+        requests.clear();
+
+        onUpload = this::withdraw;
+        service().tick();
+        assertThat(requests).contains("upload");
+        assertThat(objects()).isZero();
+        requests.clear();
+        service().tick();
+        assertThat(requests).as("다시 올리지 않는다").doesNotContain("upload");
+        assertThat(objects()).isZero();
+    }
+
+    private void withdraw() {
+        members.statuses.put(20L, MemberAccountStatus.WITHDRAWN);
+    }
+
+    // ---- 로컬 정리와 보류의 경쟁(RC-T085) ----
+
+    private Path late;
+
+    /** 공개한 뒤 늦은 파일을 등록하고, 유실이 확인돼 공개를 보류로 바꾼다. */
+    private void withhold() {
+        RecordingFile file = RecordingFile.fromName(HEX, "2026-12-29_00-00-03-000000_Z.mp4").orElseThrow();
+        try {
+            late = write(file.relativePath(), "late".getBytes(StandardCharsets.US_ASCII));
+            store.addFiles(recording().getId(), List.of(file));
+            store.close(recording().getId(), file.relativePath(), CloseEvidence.INDIRECT, null,
+                    FileLookup.found(4, modifiedAt(late)));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+        LateFile found = postprocess.findLateFiles().get(0);
+        TrackScan track = new TrackScan(1, 0, 9_000_000, List.of(), List.of(), 0, 0);
+        assertThat(postprocess.judgeLate(found, Optional.of(new ScannedFile(found.segment().getId(),
+                found.segment().getStartedAt(), found.segment().getModifiedAt(), 4,
+                new FileScan(FileScan.Damage.NONE, List.of(), track, TrackScan.EMPTY))))).isTrue();
+    }
+
+    private Object cleanedAt() {
+        return jdbc.queryForMap("SELECT * FROM recording_results").get("local_cleaned_at");
+    }
+
+    /** 객체를 확인하는 동안 보류가 커밋됐다. 병합 결과와 원본을 모두 남기고, 다시 기동해도 지우지 않는다. */
+    @Test
+    void withholdingDuringTheObjectCheckKeepsEveryLocalFile() {
+        onCheckBeforeDelete = this::withhold;
+        service().tick();
+        assertThat(late).as("보류를 실제로 끼워 넣었다").exists();
+        service().tick();
+
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+        assertThat(merged).exists();
+        assertThat(original).exists();
+        assertThat(late).exists();
+        assertThat(cleanedAt()).isNull();
+        assertThat(objects()).isEqualTo(1);
+    }
+
+    /** 정리를 미룬 사이 보류가 먼저 커밋됐다. 다음 회차는 지우지 않는다. */
+    @Test
+    void withholdingBeforeTheObjectCheckKeepsEveryLocalFile() {
+        onCheckBeforeDelete = () -> {
+            throw new IllegalStateException("storage");
+        };
+        service().tick();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
+        assertThat(merged).exists();
+        withhold();
+
+        service().tick();
+
+        assertThat(merged).exists();
+        assertThat(original).exists();
+        assertThat(late).exists();
+        assertThat(cleanedAt()).isNull();
+    }
+
+    /**
+     * 정리가 먼저 권한을 얻고 병합 결과를 지운 뒤 보류됐고, 원본은 지우지 못한 채 종료됐다. 다시 기동하면 권한을 얻을 때의 대상만 이어서 지운다.
+     * 그 뒤에 온 늦은 파일은 남긴다.
+     */
+    @Test
+    void cleaningThatStartedFirstFinishesItsOwnFilesAfterTheWithholding() {
+        cleanPartlyThenWithhold();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+        assertThat(merged).doesNotExist();
+        assertThat(original).exists();
+        assertThat(cleanedAt()).isNull();
+
+        service().tick();
+
+        assertThat(original).doesNotExist();
+        assertThat(late).as("권한을 얻은 뒤에 온 파일").exists();
+        assertThat(cleanedAt()).isNotNull();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+        assertThat(objects()).as("보류한 객체도 남는다").isEqualTo(1);
+        assertThat(uploads.findUncleaned()).isEmpty();
+    }
+
+    private void cleanPartlyThenWithhold() {
+        onDelete = path -> {
+            if (!path.endsWith(original.getFileName().toString())) {
+                return null;
+            }
+            withhold();
+            onDelete = again -> null;
+            return DeleteResult.FAILED;
+        };
+        service().tick();
+    }
+
+    /** 권한을 얻은 뒤 보류됐는데 객체까지 사라졌다. 되살리지도, 남은 원본을 지우지도 않는다. */
+    @Test
+    void cleaningThatStartedFirstKeepsTheRestWhileTheObjectIsMissing() {
+        cleanPartlyThenWithhold();
+        String key = objectKey();
+        UploadJob job = uploads.findUncleaned().get(0);
+        raw.deleteObject(b -> b.bucket(BUCKET).key(key));
+
+        service().tick();
+        assertThat(original).exists();
+        assertThat(objects()).as("보류한 객체는 되살리지 않는다").isZero();
+        assertThat(uploads.findUncleaned()).containsExactly(job);
+        assertThat(late).exists();
+        assertThat(cleanedAt()).isNull();
     }
 }

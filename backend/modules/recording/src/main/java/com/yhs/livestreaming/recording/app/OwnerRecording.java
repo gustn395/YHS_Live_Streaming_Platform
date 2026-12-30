@@ -22,6 +22,6 @@ public record OwnerRecording(long recordingId, long broadcastId, Status status, 
     }
 
     public enum HoldCode {
-        LOST, UNDETERMINED, UNSUPPORTED_TRACKS
+        LOST, UNDETERMINED, UNSUPPORTED_TRACKS, BOUNDARY_UNKNOWN
     }
 }

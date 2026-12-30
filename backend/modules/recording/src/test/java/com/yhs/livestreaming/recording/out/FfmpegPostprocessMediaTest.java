@@ -114,6 +114,25 @@ class FfmpegPostprocessMediaTest {
         return new ProcessJob(1, 1, HEX, token, segments, null, null);
     }
 
+    /** 병합하는 동안에는 예상 크기와 프로세스가 기록돼 있어, 여기서 죽어도 다음 실행이 종료를 증명할 수 있다(RC-T076). */
+    @Test
+    void recordsTheMergeProcessWhileItRunsAndLeavesNothingBehind() throws Exception {
+        input("wide.mp4");
+        Path directory = root.resolve("processed/" + HEX);
+        try (Work work = media.open(job(), budget)) {
+            work.inspect(segments.get(0));
+            work.merge(ids(), 1_234, written -> false);
+            MergeRecord running = MergeRecord.read(directory, token).orElseThrow();
+            assertThat(running.expectedBytes()).isEqualTo(1_234);
+            assertThat(running.process()).satisfiesAnyOf(process -> assertThat(process).as("너무 빨리 끝났다").isNull(),
+                    process -> assertThat(process.command()).contains("ffmpeg"));
+        }
+        assertThat(media.findLeftovers().orElseThrow().unproven()).isEmpty();
+        try (Stream<Path> files = Files.list(directory)) {
+            assertThat(files).isEmpty();
+        }
+    }
+
     private FileScan inspectOne() throws Exception {
         try (Work work = media.open(job(), budget)) {
             return work.inspect(segments.get(segments.size() - 1));
@@ -148,7 +167,7 @@ class FfmpegPostprocessMediaTest {
                 assertThat(scan.tracks()).extracting(TrackFormat::kind)
                         .containsExactly(MediaTrack.AUDIO, MediaTrack.VIDEO);
             }
-            work.merge(ids(), written -> false);
+            work.merge(ids(), 1_000, written -> false);
             Merged merged = work.verify();
             assertThat(merged.offsets()).hasSize(2);
             assertThat(merged.offsets().get(0)).isCloseTo(0L, within(50_000L));
@@ -183,7 +202,7 @@ class FfmpegPostprocessMediaTest {
             assertThat(scan.damage()).isEqualTo(Damage.TAIL);
             assertThat(scan.video().endMicros()).isBetween(4_900_000L, 5_990_000L);
             work.inspect(segments.get(1));
-            work.merge(ids(), written -> false);
+            work.merge(ids(), 1_000, written -> false);
             assertThat(work.verify().offsets()).hasSize(2);
         }
     }
@@ -254,7 +273,7 @@ class FfmpegPostprocessMediaTest {
         try (Work work = media.open(job(), budget)) {
             work.inspect(segments.get(0));
             work.inspect(segments.get(1));
-            work.merge(ids(), written -> false);
+            work.merge(ids(), 1_000, written -> false);
             assertThat(work.verify().durationMs()).isCloseTo(12_000L, within(50L));
         }
     }
@@ -271,7 +290,7 @@ class FfmpegPostprocessMediaTest {
             try (Work work = media.open(job(), budget)) {
                 work.inspect(segments.get(0));
                 work.inspect(segments.get(1));
-                work.merge(ids(), written -> false);
+                work.merge(ids(), 1_000, written -> false);
                 Path part = root.resolve("processed/" + HEX + "/" + token + ".part");
                 assertThat(work.verify().offsets()).as("바꾸기 전").hasSize(2);
                 long[] frame = keyFrameAt(part, 8);
@@ -310,7 +329,7 @@ class FfmpegPostprocessMediaTest {
             work.inspect(segments.get(0));
             work.inspect(segments.get(1));
             assertThatThrownBy(() -> {
-                work.merge(ids(), written -> false);
+                work.merge(ids(), 1_000, written -> false);
                 work.verify();
             }).isInstanceOf(PostprocessException.class).extracting("reason").isEqualTo(Reason.FAILED);
         }
@@ -322,7 +341,7 @@ class FfmpegPostprocessMediaTest {
         input("wide.mp4");
         try (Work work = media.open(job(), budget)) {
             work.inspect(segments.get(0));
-            assertThatThrownBy(() -> work.merge(ids(), written -> true)).isInstanceOf(PostprocessException.class)
+            assertThatThrownBy(() -> work.merge(ids(), 1_000, written -> true)).isInstanceOf(PostprocessException.class)
                     .extracting("reason").isEqualTo(Reason.NO_SPACE);
         }
         assertThat(filesUnder("processed")).isEmpty();
