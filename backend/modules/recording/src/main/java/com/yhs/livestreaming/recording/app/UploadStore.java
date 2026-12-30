@@ -55,7 +55,10 @@ public class UploadStore {
 
     /** 삭제되거나 만료되지 않은 방송인지. 아니면 올리지 않는다. */
     public boolean isWanted(UploadJob job) {
-        Optional<BroadcastOverview> broadcast = broadcasts.findOverview(job.broadcastId());
+        return isWanted(broadcasts.findOverview(job.broadcastId()));
+    }
+
+    private boolean isWanted(Optional<BroadcastOverview> broadcast) {
         return broadcast.isPresent() && (broadcast.get().endedAt() == null
                 || clock.instant().isBefore(broadcast.get().endedAt().plus(RETENTION)));
     }
@@ -64,13 +67,16 @@ public class UploadStore {
     public Publication publish(UploadJob job, String objectEtag) {
         return transaction.execute(status -> {
             Recording recording = recordings.lockById(job.recordingId()).orElseThrow();
-            Publication now = judge(recording, job);
-            if (now == Publication.PENDING) {
-                uploads.findResult(job.recordingId()).orElseThrow().storedAs(job.objectKey(), objectEtag);
-                recording.publish(job.token(), clock.instant());
+            if (isPublishedBy(recording, job)) {
                 return Publication.PUBLISHED;
             }
-            return now;
+            Optional<BroadcastOverview> broadcast = broadcasts.findOverview(job.broadcastId());
+            if (!recording.isPublishable(job.token()) || !isWanted(broadcast)) {
+                return Publication.UNUSED;
+            }
+            uploads.findResult(job.recordingId()).orElseThrow().storedAs(job.objectKey(), objectEtag);
+            recording.publish(job.token(), broadcast.get().endedAt(), clock.instant());
+            return Publication.PUBLISHED;
         });
     }
 

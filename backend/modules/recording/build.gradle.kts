@@ -9,7 +9,9 @@ dependencies {
     implementation(project(":modules:global"))
     // broadcast 공개 계약(`broadcast.app.api`)만 쓴다: 방송 매핑·상태 조회와 방송 이벤트(RC-D015 (3)). 경계는 app ModuleBoundaryTest가 검사한다
     implementation(project(":modules:broadcast"))
-    // Hook 수신 컨트롤러를 API 문서에서 숨기는 어노테이션(@Hidden)
+    // member 공개 계약(`member.app.api`)만 쓴다: 방송자의 닉네임과 탈퇴 여부(MB-D029, RC-D080)
+    implementation(project(":modules:member"))
+    // 다시보기 API의 Spec과 Hook 수신 컨트롤러를 문서에서 숨기는 어노테이션(@Hidden)
     implementation(libs.springdoc.openapi.starter.webmvc.ui)
     // 다시보기 업로드(RC-D052). 요청을 한 번에 하나만 보내므로 JDK HTTP 클라이언트를 쓰고, 기본으로 딸려 오는 두 클라이언트는 뺀다
     implementation(libs.aws.sdk.s3) {
