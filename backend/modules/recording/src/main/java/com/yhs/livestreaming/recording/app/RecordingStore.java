@@ -307,6 +307,11 @@ public class RecordingStore {
         }));
     }
 
+    /** 지운 녹화의 수집을 끝낸다. 송출이 끝난 것을 확인한 뒤에만 부른다. 병합하지 않으므로 경계와 원본을 따지지 않는다. */
+    public void finishDeleted(long recordingId) {
+        locked(recordingId, recording -> recording.finishDeletedIngest(clock.instant()));
+    }
+
     /** 원본이 없어 보류한 녹화의 원본이 모두 돌아왔으면 수집부터 다시 한다(RC-D060 (2)). */
     public void reopenReturned(long recordingId, FolderListing listing) {
         locked(recordingId, recording -> {
@@ -348,9 +353,12 @@ public class RecordingStore {
         }
     }
 
-    /** 등록되지 않은 파일만 더한다. 이미 있는 구간은 바꾸지 않으므로 중복 Hook이 중지 전후 판정을 바꾸지 않는다. */
+    /**
+     * 등록되지 않은 파일만 더한다. 이미 있는 구간은 바꾸지 않으므로 중복 Hook이 중지 전후 판정을 바꾸지 않는다. 삭제되거나 만료된 녹화의 수집이
+     * 끝났으면 더하지 않는다. 다시 처리할 일이 없고, 물리 정리는 폴더를 직접 보고 지운다.
+     */
     private void addMissing(Recording recording, Collection<RecordingFile> files) {
-        if (files.isEmpty()) {
+        if (files.isEmpty() || ReplayEligibility.isRemovable(recording, clock.instant()) && !recording.isOpen()) {
             return;
         }
         Map<Long, String> known = recordings.findSegments(recording.getId()).stream()
@@ -373,6 +381,9 @@ public class RecordingStore {
 
     /** 후처리를 시작한 뒤에는 병합 대상만 결과를 바꾼다. 초과이거나 증명할 수 없는 파일은 넣지 않으므로 다시 열지 않는다. */
     private boolean reopenIngest(Recording recording, RecordingSegment segment) {
+        if (ReplayEligibility.isRemovable(recording, clock.instant())) {
+            return false;
+        }
         if (recording.isPostprocessed() && recording.inclusionOf(segment) != Inclusion.INCLUDED) {
             log.warn("후처리를 시작한 뒤 병합하지 않을 녹화 파일을 찾았다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
                     segment.getId());

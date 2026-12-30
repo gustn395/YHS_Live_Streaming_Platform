@@ -14,10 +14,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-/** 대사({@code V20261230_3})와 정리 권한({@code V20261230_4})을 새 DB와, 그 앞 버전까지 적용하고 데이터가 있는 DB에 적용한다. */
+/** 대사({@code V20261230_3}), 정리 권한({@code V20261230_4}), 삭제({@code V20261230_5})를 새 DB와, 그 앞 버전까지 적용하고 데이터가 있는 DB에 적용한다. */
 class RecordingReconcileMigrationTest {
 
-    private static final String VERSION = "20261230.4";
+    private static final String VERSION = "20261230.5";
 
     private static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
 
@@ -42,7 +42,7 @@ class RecordingReconcileMigrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"20261230.2", "20261230.3"})
+    @ValueSource(strings = {"20261230.2", "20261230.3", "20261230.4"})
     void aNewDatabaseAndAnUpgradedOneEndUpTheSame(String previous) {
         String suffix = previous.replace('.', '_');
         JdbcTemplate fresh = database("fresh_" + suffix);

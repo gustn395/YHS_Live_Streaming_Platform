@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,6 +28,9 @@ import org.springframework.stereotype.Service;
  *
  * <p>다시 시도할지는 여기서만 정한다. Storage 클라이언트는 요청을 되풀이하지 않는다. "업로드 중" 상태가 없으므로 어디서 죽어도 다음 기동이
  * 처음부터 다시 하고, 이미 올라간 객체는 확인해 재사용한다. 기다리는 시간은 메모리에만 있어 재시작하면 바로 다시 한다(RC-D053).
+ *
+ * <p>삭제·만료된 녹화의 물리 정리({@link PurgeService})도 이 스레드가 한다. 올리거나 되살리기 전마다 한 차례씩 해서 어느 쪽이 밀려도 다른 쪽이
+ * 멈추지 않는다. 로컬 파일은 Storage를 쓸 수 없는 동안에도 지운다.
  */
 @Service
 public class UploadService {
@@ -41,8 +45,11 @@ public class UploadService {
     private final UploadStore store;
     private final ReplayStorage storage;
     private final RecordingFiles files;
+    private final PurgeService purge;
     private final LongSupplier nanos;
     private volatile boolean stopping;
+    /** 이번 회차에 지워진 녹화. 지운 것은 이미 DB에 있으므로 다음 회차에는 필요 없다. */
+    private final Set<Long> cancelled = ConcurrentHashMap.newKeySet();
 
     /** 이때까지 아무 요청도 하지 않는다. 기다리지 않으면 null이다. */
     private Long pausedUntil;
@@ -59,20 +66,27 @@ public class UploadService {
     private final Set<Long> reportedMissing = new HashSet<>();
 
     @Autowired
-    public UploadService(UploadStore store, ReplayStorage storage, RecordingFiles files) {
-        this(store, storage, files, System::nanoTime);
+    public UploadService(UploadStore store, ReplayStorage storage, RecordingFiles files, PurgeService purge) {
+        this(store, storage, files, purge, System::nanoTime);
     }
 
-    UploadService(UploadStore store, ReplayStorage storage, RecordingFiles files, LongSupplier nanos) {
+    UploadService(UploadStore store, ReplayStorage storage, RecordingFiles files, PurgeService purge,
+                  LongSupplier nanos) {
         this.store = store;
         this.storage = storage;
         this.files = files;
+        this.purge = purge;
         this.nanos = nanos;
     }
 
     /** 남은 정리를 하고, 기다리는 결과를 모두 올린다. */
     public void tick() {
-        if (stopping || !storage.isConfigured() || pausedUntil != null && nanos.getAsLong() - pausedUntil < 0) {
+        if (stopping) {
+            return;
+        }
+        cancelled.clear();
+        purge.purgeFiles();
+        if (!storage.isConfigured() || pausedUntil != null && nanos.getAsLong() - pausedUntil < 0) {
             return;
         }
         pausedUntil = null;
@@ -117,9 +131,28 @@ public class UploadService {
         compareObjects();
     }
 
+    /** 지운 녹화를 올리는 중이면 끊는다. 삭제를 커밋한 뒤에 부른다. */
+    public void cancel(long recordingId) {
+        cancelled.add(recordingId);
+    }
+
     /** 보내던 조각을 끊고 새로 시작하지 않는다. */
     public void stop() {
         stopping = true;
+        purge.stop();
+    }
+
+    private boolean isCancelled(UploadJob job) {
+        return stopping || cancelled.contains(job.recordingId());
+    }
+
+    /** 종료가 아니라 그 녹화를 지워서 끊은 것이면 다음 일을 계속한다. */
+    private boolean isDeletedMeanwhile(UploadJob job, UploadException ex) {
+        if (stopping || ex.getReason() != Reason.CANCELLED || !cancelled.contains(job.recordingId())) {
+            return false;
+        }
+        log.info("지운 녹화의 업로드를 멈췄다: recordingId={}", job.recordingId());
+        return true;
     }
 
     private void succeeded() {
@@ -155,6 +188,10 @@ public class UploadService {
     private void uploadAll() throws UploadException {
         Set<Long> tried = new HashSet<>();
         while (!stopping) {
+            if (!tried.isEmpty()) {
+                purge.purgeFiles(); // 첫 차례는 회차를 시작할 때 했다
+            }
+            purge.purgeObjects();
             Optional<UploadJob> next = store.findUploadable().stream()
                     .filter(job -> !tried.contains(job.recordingId()))
                     .min(Comparator.comparing(job -> failedAt.getOrDefault(job.recordingId(), Long.MIN_VALUE)));
@@ -170,6 +207,9 @@ public class UploadService {
                 }
                 failedAt.remove(job.recordingId());
             } catch (UploadException | RuntimeException ex) {
+                if (ex instanceof UploadException failure && isDeletedMeanwhile(job, failure)) {
+                    continue;
+                }
                 failedAt.put(job.recordingId(), nanos.getAsLong());
                 throw ex;
             }
@@ -197,7 +237,8 @@ public class UploadService {
                 store.recordObject(job);
             }
             expected = existing.isPresent() ? digest(job, content)
-                    : storage.upload(job.objectKey(), content, job.sizeBytes(), job.sha256(), () -> stopping);
+                    : storage.upload(job.objectKey(), content, job.sizeBytes(), job.sha256(),
+                            () -> isCancelled(job));
         } catch (IOException ex) {
             throw new UploadException(Reason.UNREADABLE, "로컬 결과를 읽지 못했다", ex);
         } catch (UploadException ex) {
@@ -222,7 +263,7 @@ public class UploadService {
         for (int read = content.readNBytes(buffer, 0, buffer.length); read > 0;
                 read = content.readNBytes(buffer, 0, buffer.length)) {
             digest.add(buffer, read);
-            if (stopping) {
+            if (isCancelled(job)) {
                 throw new UploadException(Reason.CANCELLED, "취소됐다");
             }
         }
@@ -341,9 +382,22 @@ public class UploadService {
     }
 
     private void checkMissing(UploadJob job) throws UploadException {
-        if (storage.find(job.objectKey()).isEmpty() && store.isRestorable(job)) {
+        if (storage.find(job.objectKey()).isEmpty()) {
+            restoreIfAllowed(job);
+        }
+    }
+
+    /** 되살리는 데 몇 분이 걸릴 수 있어 먼저 물리 정리를 한 차례 한다. @return 되살려도 되는 녹화인지 */
+    private boolean restoreIfAllowed(UploadJob job) throws UploadException {
+        if (!store.isRestorable(job)) {
+            return false;
+        }
+        purge.purgeFiles();
+        purge.purgeObjects();
+        if (store.isRestorable(job)) {
             restore(job);
         }
+        return true;
     }
 
     /** @return 지웠으면 true */
@@ -373,12 +427,16 @@ public class UploadService {
         StoredObject created;
         try (InputStream content = files.open(job.relativePath())) {
             store.recordObject(job);
-            created = storage.upload(job.objectKey(), content, job.sizeBytes(), job.sha256(), () -> stopping);
+            created = storage.upload(job.objectKey(), content, job.sizeBytes(), job.sha256(),
+                    () -> isCancelled(job));
         } catch (IOException ex) {
             throw new UploadException(Reason.TEMPORARY, "로컬 결과를 읽지 못했다", ex);
         } catch (UploadException ex) {
             if (ex.getReason() == Reason.CHANGED) {
                 lost(job);
+                return;
+            }
+            if (isDeletedMeanwhile(job, ex)) {
                 return;
             }
             throw ex;
@@ -447,9 +505,7 @@ public class UploadService {
         if (!stored.equals(Optional.of(object))) {
             storage.checkAccess(); // 버킷이 없어도 객체가 없다고 답한다. 설정 오류면 전체를 멈춘다
             if (stored.isEmpty()) {
-                if (store.isRestorable(job)) {
-                    restore(job);
-                } else if (reportedMissing.add(job.recordingId())) {
+                if (!restoreIfAllowed(job) && reportedMissing.add(job.recordingId())) {
                     log.warn("객체가 없고 되살릴 수 없는 녹화라 로컬 파일을 지우지 않는다: recordingId={}", job.recordingId());
                 }
             } else if (reportedMissing.add(job.recordingId())) {

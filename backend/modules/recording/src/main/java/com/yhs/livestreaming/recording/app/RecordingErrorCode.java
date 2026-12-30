@@ -4,10 +4,13 @@ import com.yhs.livestreaming.global.error.BusinessException;
 import com.yhs.livestreaming.global.error.ErrorCode;
 import org.springframework.http.HttpStatus;
 
-/** recording 모듈 오류 코드(G-D003, RC-D080·RC-D082). detail은 사용자에게 보여 줄 기본 문구다. */
+/** recording 모듈 오류 코드(G-D003, RC-D069·RC-D080·RC-D082). detail은 사용자에게 보여 줄 기본 문구다. */
 public enum RecordingErrorCode implements ErrorCode {
     /** 없음·공개 전·삭제·만료·방송자 탈퇴를 구분하지 않는다. */
     NOT_FOUND(HttpStatus.NOT_FOUND, "RECORDING_NOT_FOUND", "다시보기를 찾을 수 없습니다."),
+    /** 방송이 끝나기 전에는 지울 수 없다. */
+    DELETE_NOT_ALLOWED(HttpStatus.CONFLICT, "RECORDING_DELETE_NOT_ALLOWED",
+            "방송이 끝난 뒤에 다시보기를 삭제할 수 있습니다."),
     /** Storage에 객체가 없는 것이 확인됐다. */
     FILE_NOT_FOUND(HttpStatus.NOT_FOUND, "RECORDING_FILE_NOT_FOUND", "다시보기 영상 파일을 찾을 수 없습니다."),
     /** 객체가 있는지 확인하지 못했다. 원인은 드러내지 않는다. */

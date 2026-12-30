@@ -664,7 +664,9 @@ public class RecordingInspectionService {
 
     private void finish(Recording target, MediaCalls calls) {
         long id = target.getId();
-        if (target.getIngestFinishedAt() == null) {
+        if (target.isDeleted()) {
+            store.finishDeleted(id); // 병합하지 않으므로 경계와 원본을 기다리지 않는다
+        } else if (target.getIngestFinishedAt() == null) {
             Map<String, Instant> closings = recordings.findSegments(id).stream().filter(RecordingSegment::isClosed)
                     .collect(Collectors.toMap(RecordingSegment::getRelativePath, RecordingSegment::getClosedAt));
             FolderListing listing = files.list(target.getStreamPathId());
@@ -681,8 +683,7 @@ public class RecordingInspectionService {
         Recording recording = reload(target);
         if (recording.getIngestFinishedAt() == null || !recording.isStopRequested()
                 || recording.getStopConfigRemovedAt() != null
-                || recordings.findSegments(id).stream().anyMatch(segment -> ExcessFiles.isUndeleted(recording, segment)
-                        && files.find(segment.getRelativePath()).status() != FileLookup.Status.MISSING)) {
+                || !recording.isDeleted() && hasExcessFile(recording)) { // 지운 녹화는 물리 정리가 모두 지운다
             return;
         }
         if (calls.findPath(recording.getStreamPathId()).state() != MediaPath.State.IDLE) {
@@ -696,6 +697,12 @@ public class RecordingInspectionService {
             // 있었거나 모르면 제거로 기록하지 않아 다음 회차가 다시 멈추거나 확인한다
             store.markStopConfigRemoved(id);
         }
+    }
+
+    private boolean hasExcessFile(Recording recording) {
+        return recordings.findSegments(recording.getId()).stream()
+                .anyMatch(segment -> ExcessFiles.isUndeleted(recording, segment)
+                        && files.find(segment.getRelativePath()).status() != FileLookup.Status.MISSING);
     }
 
     /**

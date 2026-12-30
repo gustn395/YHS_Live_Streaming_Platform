@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.recording.in;
 
+import com.yhs.livestreaming.recording.app.RecordingDeletionService;
 import com.yhs.livestreaming.recording.app.RecordingInspectionService;
 import jakarta.annotation.PreDestroy;
 import java.time.Duration;
@@ -35,8 +36,14 @@ public class RecordingInspectionRunner {
     private ThreadPoolTaskScheduler executor;
 
     @Autowired
-    RecordingInspectionRunner(RecordingInspectionService service) {
-        this(service::tick, service::inspect, Duration.ofSeconds(10));
+    RecordingInspectionRunner(RecordingInspectionService service, RecordingDeletionService deletions) {
+        this(() -> {
+            deletions.processRequested(); // 지운 녹화의 수집을 이어지는 검사가 바로 끝낼 수 있게 먼저 한다
+            service.tick();
+        }, () -> {
+            deletions.processRequested();
+            service.inspect();
+        }, Duration.ofSeconds(10));
     }
 
     RecordingInspectionRunner(Runnable tick, Runnable inspect, Duration interval) {

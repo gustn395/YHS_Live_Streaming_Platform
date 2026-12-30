@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.yhs.livestreaming.recording.app.BroadcastEndBackfillService;
+import com.yhs.livestreaming.recording.app.RecordingDeletionService;
 import com.zaxxer.hikari.HikariDataSource;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -78,6 +79,8 @@ class ReplayApiIntegrationTest {
     private jakarta.persistence.EntityManagerFactory entityManagerFactory;
     @Autowired
     private BroadcastEndBackfillService backfill;
+    @Autowired
+    private RecordingDeletionService deletions;
 
     private ReplayFixtures data;
     private long owner;
@@ -446,5 +449,84 @@ class ReplayApiIntegrationTest {
         assertProblem(read("/recordings/99999999999999999999"), 400, "COMMON_BAD_REQUEST");
         assertProblem(read("/recordings/99999999999999999999/playback"), 400, "COMMON_BAD_REQUEST");
         assertProblem(read("/broadcasts/99999999999999999999/recordings"), 400, "COMMON_BAD_REQUEST");
+    }
+
+    // ---- 단독 삭제(RC-T034, RC-D069) ----
+
+    private ResultActions delete(long recordingId, long memberId) throws Exception {
+        return mockMvc.perform(request(HttpMethod.DELETE, "/api/v1/recordings/" + recordingId)
+                .with(TestAuthentications.member(memberId)).with(RealCsrf.token(RealCsrf.issue(mockMvc))));
+    }
+
+    @Test
+    void theOwnerDeletesOnlyTheReplay() throws Exception {
+        long id = replay(owner, "지울 방송", NOW);
+        jdbc.update("INSERT INTO chat_messages (broadcast_id, sender_id, client_message_id, message_type, content, created_at) "
+                + "VALUES (?, ?, gen_random_uuid(), 'TEXT', '채팅', now())", broadcastOf(id), owner);
+        jdbc.update("INSERT INTO comments (broadcast_id, author_id, content, version, created_at, updated_at) "
+                + "VALUES (?, ?, '댓글', 0, now(), now())", broadcastOf(id), owner);
+        delete(id, owner).andExpect(status().isNoContent()).andExpect(content().string(""));
+
+        assertProblem(read("/recordings/" + id), 404, "RECORDING_NOT_FOUND");
+        assertProblem(read("/recordings/" + id + "/playback"), 404, "RECORDING_NOT_FOUND");
+        assertThat(titles(read("/recordings"))).isEmpty();
+        assertThat(titles(read("/broadcasts/" + broadcastOf(id) + "/recordings"))).as("방송은 그대로다").isEmpty();
+        assertThat(jdbc.queryForList("SELECT content FROM chat_messages UNION ALL SELECT content FROM comments "
+                + "WHERE deleted_at IS NULL", String.class)).containsExactlyInAnyOrder("채팅", "댓글");
+        assertProblem(delete(id, owner), 404, "RECORDING_NOT_FOUND");
+        mockMvc.perform(get("/api/v1/broadcasts/" + broadcastOf(id) + "/recording/status")
+                        .with(TestAuthentications.member(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DELETED"))
+                .andExpect(jsonPath("$.holdReason").doesNotExist()).andExpect(jsonPath("$.expiresAt").doesNotExist());
+    }
+
+    @Test
+    void expiredAndUnpublishedReplaysCanBeDeleted() throws Exception {
+        delete(replay(owner, "만료", NOW.minus(RETENTION)), owner).andExpect(status().isNoContent());
+        for (String status : List.of("PROCESSING", "PROCESSED")) {
+            long id = data.recording(data.broadcast(owner, status, NOW), owner, ReplayFixtures.processed(status));
+            delete(id, owner).andExpect(status().isNoContent());
+        }
+        long open = data.recording(data.broadcast(owner, "수집 중", NOW), owner, "");
+        delete(open, owner).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void deletionIsRefusedWithoutRevealingHiddenReplays() throws Exception {
+        long id = replay(owner, "보통", NOW);
+        long hidden = data.recording(data.broadcast(owner, "처리 중", NOW), owner, ReplayFixtures.processed("PROCESSED"));
+        long other = data.member("다른 회원", "ACTIVE");
+        mockMvc.perform(request(HttpMethod.DELETE, "/api/v1/recordings/" + id)
+                        .with(RealCsrf.token(RealCsrf.issue(mockMvc))))
+                .andExpect(status().isUnauthorized());
+        assertProblem(delete(id, other), 403, "AUTH_ACCESS_DENIED");
+        assertThat(withoutInstance(assertProblem(delete(hidden, other), 404, "RECORDING_NOT_FOUND")))
+                .isEqualTo(withoutInstance(assertProblem(delete(Long.MAX_VALUE, other), 404, "RECORDING_NOT_FOUND")));
+        mockMvc.perform(request(HttpMethod.DELETE, "/api/v1/recordings/" + id)
+                .with(TestAuthentications.member(owner))).andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recordings WHERE deleted_at IS NOT NULL", Integer.class))
+                .isZero();
+    }
+
+    @Test
+    void aReplayOfARunningBroadcastCannotBeDeleted() throws Exception {
+        long broadcast = data.broadcast(owner, "방송 중", NOW);
+        long id = data.recording(broadcast, owner, "");
+        jdbc.update("UPDATE broadcasts SET status = 'LIVE', ended_at = NULL WHERE id = ?", broadcast);
+        assertProblem(delete(id, owner), 409, "RECORDING_DELETE_NOT_ALLOWED");
+    }
+
+    /** 방송 삭제 신호는 실제 Broadcast 계약으로 확인한 뒤에만 녹화 삭제가 된다. */
+    @Test
+    void aBroadcastDeletionDeletesOnlyItsOwnReplay() throws Exception { // RC-T086
+        long gone = replay(owner, "삭제한 방송", NOW);
+        long kept = replay(owner, "남은 방송", NOW);
+        data.deleteBroadcast(broadcastOf(gone));
+        deletions.request(broadcastOf(gone));
+        deletions.request(broadcastOf(kept));
+        deletions.processRequested();
+        assertThat(jdbc.queryForList("SELECT id FROM recordings WHERE deleted_at IS NOT NULL", Long.class))
+                .containsExactly(gone);
+        assertThat(titles(read("/recordings"))).containsExactly("남은 방송");
     }
 }

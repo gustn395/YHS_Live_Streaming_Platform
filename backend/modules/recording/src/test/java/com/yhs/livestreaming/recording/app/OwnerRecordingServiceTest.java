@@ -134,6 +134,28 @@ class OwnerRecordingServiceTest {
         assertThat(read(recording)).isEqualTo(new OwnerRecording(1, 10, Status.FAILED, null, null, null));
     }
 
+    /** 물리 정리가 어디까지 됐는지는 보이지 않는다(RC-D075). */
+    @Test
+    void aDeletedRecordingShowsOnlyThatItWasDeleted() {
+        Recording expired = published(NOW.minus(RETENTION));
+        expired.delete(NOW);
+        OwnerRecording deleted = new OwnerRecording(1, 10, Status.DELETED, null, null, null);
+        assertThat(read(expired)).isEqualTo(deleted);
+        expired.localPurgeFailed(NOW);
+        assertThat(read(expired)).isEqualTo(deleted);
+        expired.markLocalPurged(NOW);
+        expired.markPurged(NOW);
+        assertThat(read(expired)).isEqualTo(deleted);
+
+        Recording withheld = processing();
+        withheld.withhold("t", HoldReason.LOST);
+        withheld.delete(NOW);
+        assertThat(read(withheld)).isEqualTo(deleted);
+        Recording open = recording();
+        open.delete(NOW);
+        assertThat(read(open)).isEqualTo(deleted);
+    }
+
     @Test
     void refusesOthersBeforeReadingTheRecording() {
         BusinessException other = catchThrowableOfType(BusinessException.class, () -> service.get(10, 21));
