@@ -53,7 +53,7 @@ FE streaming 모듈(streaming Backend 계약을 쓰는 화면)의 설계·현재
 | `PcStudio.tsx` | 화면 방송 화면 | PC 전용 |
 | `StudioParts.tsx`·`useLeaveGuard.ts` | 미리보기, 마이크 조작, 시작·다시 연결·송출 중단·방송 종료, 각 확인과 이탈 확인, 재연결 남은 시간 | 함께 씀 |
 | `Studio.tsx`·`broadcastEnding.ts` | 방송 종료 요청(`/stop`) 상태. 캡처·연결에 의존하지 않고, 스튜디오가 이 상태를 보고 정리한다 | 함께 씀 |
-| `studioText.ts` | 문구. 녹화 불가 안내는 `recordingNotice`가 실제 송출 코덱과 브라우저 지원 여부로 하나만 고른다([FE-D245](decisions.md#1-확정-결정)) | 함께 씀 |
+| `studioText.ts` | 문구. 녹화 불가 안내는 `recordingNotice`가 실제 송출 코덱과 브라우저 지원 여부로 하나만 고른다([FE-D245](decisions.md#1-확정-결정)). 그 안내가 없으면 두 스튜디오가 자동 녹화·공개 안내 `recordingPolicy`를 경고 밖에 보인다([FE-D252](decisions.md#1-확정-결정)) | 함께 씀 |
 
 - 진입 확인: 소유자는 방송 상세 `ownerId`와 로그인 회원 ID를 비교하고, READY·INTERRUPTED는 들어올 때만 확인한다([FE-D129](decisions.md#1-확정-결정)). LIVE면 안내와 상태 조회만 하고 INTERRUPTED가 확인되면 들어온다. 최종 판정은 Backend다.
 - 화면 소리에는 브라우저의 음성 통화용 처리(에코 제거·잡음 억제·자동 음량)를 끈다. 켜 두면 음악·게임 소리가 줄어든다. 마이크에는 기본값을 쓴다.

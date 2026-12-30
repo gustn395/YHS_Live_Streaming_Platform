@@ -1210,11 +1210,15 @@ describe.each(['화면 방송', '카메라 방송'] as const)('녹화 불가 안
   const AFTER = '지금 송출하는 영상은 녹화할 수 없는 형식입니다. 실시간 방송은 계속됩니다.';
   const support = (...mimeTypes: string[]) => vi.stubGlobal('RTCRtpSender', { getCapabilities: () => ({ codecs: mimeTypes.map((mimeType) => ({ mimeType, clockRate: 90_000 })) }) });
   const sending = (mimeType: string) => act(() => (publishMock.mock.calls.at(-1)?.[0] as PublishOptions).onVideoCodec(mimeType));
-  /** 경고 영역에 보이는 녹화 관련 문구 전부. 긍정적인 안내가 생겨도 여기서 드러난다. */
-  const notices = () => screen.queryAllByText(/녹화/).map((element) => {
-    expect(element.closest('[role="alert"]')).not.toBeNull();
-    return element.textContent;
-  });
+  const POLICY = '방송은 자동으로 녹화되며, 녹화본은 처리 완료 후 누구나 볼 수 있는 다시보기로 공개됩니다. 상황에 따라 녹화되지 않거나 일부만 녹화될 수 있습니다.';
+  /** 경고 영역에 보이는 녹화 불가 문구 전부. 자동 녹화·공개 안내(FE-D252)는 녹화 불가 문구가 없을 때만 경고 밖에 보인다. */
+  const notices = () => {
+    const texts = screen.queryAllByText(/녹화/);
+    const warnings = texts.filter((element) => element.closest('[role="alert"]') !== null).map((element) => element.textContent);
+    const others = texts.filter((element) => element.closest('[role="alert"]') === null).map((element) => element.textContent);
+    expect(others).toEqual(warnings.length === 0 ? [POLICY] : []);
+    return warnings;
+  };
   let wake: ReturnType<typeof installFakeWakeLock>;
   beforeEach(() => {
     wake = installFakeWakeLock();
@@ -1244,6 +1248,13 @@ describe.each(['화면 방송', '카메라 방송'] as const)('녹화 불가 안
     expect(notices()).toEqual([BEFORE]);
     await user.click(button(T.start));
     await waitFor(() => expect(publishMock).toHaveBeenCalled());
+  });
+
+  it('카메라·화면을 고르기 전에도 자동 녹화와 공개를 안내한다', async () => {
+    support('video/H264');
+    const { user } = await ready();
+    if (mode === '카메라 방송') await user.click(screen.getByRole('radio', { name: T.modeCamera }));
+    expect(notices()).toEqual([]);
   });
 
   it('지원 여부를 모르면 알리지 않는다', async () => {

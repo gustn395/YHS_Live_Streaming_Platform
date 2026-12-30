@@ -594,7 +594,7 @@ describe('진입 링크 (FE-T085)', () => {
     expect(await screen.findByText('방송 1')).toBeInTheDocument();
   });
 
-  it('로그인 뒤 홈과 앱 Header에 방송 보기 링크가 있다', async () => {
+  it('로그인 뒤 홈과 앱 Header에 방송 보기·다시보기 링크가 있다', async () => {
     server.use(http.get(ME, () => HttpResponse.json({ memberId: 7, accountType: 'LOCAL', username: 'u', email: 'u@example.com', emailVerified: true, nickname: '닉', role: 'USER', accountStatus: 'ACTIVE' })));
     const fake = createFakeBroadcastChannelClass();
     const adapter = createMemberAuthAdapter({ client: apiClient, locks: createFakeLocks() as unknown as LockManager, Channel: fake.Channel });
@@ -604,6 +604,11 @@ describe('진입 링크 (FE-T085)', () => {
     expect(links).toHaveLength(2);
     links.forEach((link) => expect(link).toHaveAttribute('href', '/broadcasts'));
     expect(within(screen.getByRole('banner')).getByRole('link', { name: LAYOUT_TEXT.broadcastsLink })).toBeInTheDocument();
+    // 다시보기 링크도 두 곳에 있다(FE-D247 (1))
+    const recordings = screen.getAllByRole('link', { name: '다시보기' });
+    expect(recordings).toHaveLength(2);
+    recordings.forEach((link) => expect(link).toHaveAttribute('href', '/recordings'));
+    expect(within(screen.getByRole('banner')).getByRole('link', { name: '다시보기' })).toBeInTheDocument();
   });
 
   it('인증 초기화가 끝나지 않아도 공통 Header 없이 목록을 보인다', async () => {

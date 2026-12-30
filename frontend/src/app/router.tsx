@@ -15,6 +15,8 @@ import { OtpPage } from './pages/OtpPage';
 import { PasswordChangePage } from './pages/PasswordChangePage';
 import { PasswordResetPage } from './pages/PasswordResetPage';
 import { PasswordResetRequestPage } from './pages/PasswordResetRequestPage';
+import { RecordingDetailPage } from './pages/RecordingDetailPage';
+import { RecordingListPage } from './pages/RecordingListPage';
 import { RouteError } from './pages/RouteError';
 import { SignupCompletePage } from './pages/SignupCompletePage';
 import { SignupPage } from './pages/SignupPage';
@@ -47,6 +49,9 @@ export const appRoutes: RouteObject[] = [
           { path: 'broadcasts', element: <BroadcastListPage /> },
           // 공개 방송 상세(FE-D101). 목록과 같이 인증 초기화를 기다리지 않는다
           { path: 'broadcasts/:id', element: <BroadcastDetailPage /> },
+          // 공개 다시보기(FE-D247). 방송 목록·상세와 같이 인증 초기화를 기다리지 않는다
+          { path: 'recordings', element: <RecordingListPage /> },
+          { path: 'recordings/:id', element: <RecordingDetailPage /> },
           { path: 'forbidden', element: <Forbidden /> },
         ],
       },

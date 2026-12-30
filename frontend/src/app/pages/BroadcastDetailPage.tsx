@@ -10,6 +10,7 @@ import { CommentSection } from '../../features/comment/CommentSection';
 import { DonationEntryLink } from '../../features/donation/DonationEntryLink';
 import { DonationSection } from '../../features/donation/DonationSection';
 import { MemberProfileProvider } from '../../features/profile/MemberProfileProvider';
+import { ReplayLink } from '../../features/recording/ReplayLink';
 import { ViewerCount } from '../../features/streaming/ViewerCount';
 import { WatchPlayer } from '../../features/streaming/WatchPlayer';
 import formStyles from '../../shared/ui/AuthForm.module.css';
@@ -89,6 +90,8 @@ function DetailSection({ id }: { id: number }) {
             />
           )}
           <WatchPlayer client={apiClient} broadcastId={id} status={view.broadcast.status} checking={checking} onConnectionLost={checkStatus} />
+          {/* 다시보기는 진입점만 둔다. 종료된 방송에서만 조회하고 실패는 그 영역 안에 남는다(FE-D247) */}
+          {view.broadcast.status === 'ENDED' && <ReplayLink client={apiClient} broadcastId={id} />}
           {/* 시청자 수는 상세 갱신과 따로 조회한다. stale이어도 마지막 상태가 LIVE·INTERRUPTED면 계속한다(FE-D134 (4)) */}
           <ViewerCount client={apiClient} broadcastId={id} status={view.broadcast.status} />
           <DonationEntryLink broadcastId={id} ownerId={view.broadcast.ownerId} status={view.broadcast.status} />
