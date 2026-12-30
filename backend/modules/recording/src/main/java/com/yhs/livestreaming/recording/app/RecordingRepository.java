@@ -20,6 +20,9 @@ public interface RecordingRepository {
 
     Optional<Recording> findById(long id);
 
+    /** 녹화 폴더 이름으로 찾는다. */
+    Optional<Recording> findByStreamPathId(String streamPathId);
+
     Optional<Recording> lockByBroadcastId(long broadcastId);
 
     Optional<Recording> lockById(long id);

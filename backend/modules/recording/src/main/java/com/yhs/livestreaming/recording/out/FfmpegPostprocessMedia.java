@@ -37,6 +37,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongPredicate;
@@ -48,7 +49,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * FFmpeg로 하는 검사·병합·검증(RC-D021·RC-D043). 결과는 {@code processed/<경로 식별자>/<토큰>.mp4}이고, 만드는 동안의 파일도 모두 토큰이 들어 있어
- * 다른 작업의 것과 섞이지 않는다. 강제로 죽어 남은 파일의 회수는 RC-BE-06이 맡는다.
+ * 다른 작업의 것과 섞이지 않는다. 강제로 죽어 남은 파일은 {@link LeftoverFiles}가 정리한다.
  *
  * <p>프로그램의 작업 폴더를 녹화 루트로 두고, 형식을 확인한 상대 경로만 인자로 준다. 네트워크 등 다른 입력 방식은 막는다.
  */
@@ -56,7 +57,7 @@ import org.springframework.stereotype.Component;
 public class FfmpegPostprocessMedia implements PostprocessMedia {
 
     private static final Logger log = LoggerFactory.getLogger(FfmpegPostprocessMedia.class);
-    private static final String DIRECTORY = "processed";
+    static final String DIRECTORY = "processed";
     private static final long DECODE_MICROS = 3_000_000;
     private static final long WATCH_NANOS = 1_000_000_000L;
     private static final List<String> INPUT = List.of("-protocol_whitelist", "file", "-f", "mp4");
@@ -65,6 +66,8 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
     private final FfmpegEnvironment environment;
     private final Path configuredRoot;
     private final ProgramRunner runner = new ProgramRunner();
+    private final ProcessProbe probe = new ProcessProbe();
+    private final LeftoverFiles leftovers;
 
     @Autowired
     FfmpegPostprocessMedia(FfmpegProperties programs, FfmpegEnvironment environment, RecordingProperties properties) {
@@ -79,6 +82,7 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
         this.programs = programs;
         this.environment = environment;
         this.configuredRoot = root;
+        this.leftovers = root == null ? null : new LeftoverFiles(root, probe, System::nanoTime);
     }
 
     @Override
@@ -99,6 +103,11 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
         } catch (IOException ex) {
             throw failed("작업 폴더를 준비하지 못했다", ex);
         }
+    }
+
+    @Override
+    public Optional<Leftovers> findLeftovers() {
+        return leftovers == null ? Optional.empty() : leftovers.sweep();
     }
 
     @Override
@@ -168,6 +177,7 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
         private final PacketLog packets;
         private final Map<Long, FileScan> scans = new HashMap<>();
         private List<Long> merged = List.of();
+        private ProcessHandle merging;
 
         FfmpegWork(ProcessJob job, Budget budget, Path root, Path directory) throws IOException {
             this.job = job;
@@ -294,7 +304,7 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
         }
 
         @Override
-        public void merge(List<Long> segmentIds, LongPredicate mustStop) throws PostprocessException {
+        public void merge(List<Long> segmentIds, long expectedBytes, LongPredicate mustStop) throws PostprocessException {
             merged = List.copyOf(segmentIds);
             Map<Long, String> paths = pathsById();
             boolean audio = scans.get(merged.get(0)).tracks().stream()
@@ -315,6 +325,7 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
                 if (noSpace[0]) {
                     throw new PostprocessException(Reason.NO_SPACE, "공간이 부족해 병합을 시작하지 않았다");
                 }
+                MergeRecord.write(directory, job.token(), expectedBytes, null);
                 Files.writeString(list, merged.stream().map(id -> "file '" + paths.get(id) + "'\n")
                         .collect(Collectors.joining()), StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
                 result = run(command, line -> { }, () -> {
@@ -324,6 +335,9 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
                     watched[0] = System.nanoTime();
                     noSpace[0] = mustStop.test(sizeOf(part));
                     return noSpace[0];
+                }, process -> {
+                    merging = process;
+                    MergeRecord.write(directory, job.token(), expectedBytes, probe.identify(process).orElse(null));
                 });
             } catch (IOException ex) {
                 throw failed("병합을 준비하지 못했다", ex);
@@ -475,10 +489,15 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
 
         private Result run(List<String> command, Consumer<String> line, BooleanSupplier stop)
                 throws PostprocessException {
+            return run(command, line, stop, process -> { });
+        }
+
+        private Result run(List<String> command, Consumer<String> line, BooleanSupplier stop,
+                           ProgramRunner.StartListener onStart) throws PostprocessException {
             Result result;
             try {
                 result = runner.run(command, root, budget.remaining(), line,
-                        () -> budget.isCancelled() || stop.getAsBoolean());
+                        () -> budget.isCancelled() || stop.getAsBoolean(), onStart);
             } catch (IOException ex) {
                 requireUsable();
                 throw failed("FFmpeg를 실행하지 못했다", ex);
@@ -508,12 +527,19 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
         @Override
         public void close() {
             packets.delete();
-            for (Path path : List.of(list, part)) {
+            if (merging != null && merging.isAlive()) {
+                log.error("병합 프로세스가 끝나지 않아 임시 파일과 기록을 남긴다: recordingId={}", job.recordingId());
+                return;
+            }
+            // 기록은 맨 뒤에 지운다. 앞의 파일이 남으면 다음 정리가 기록으로 종료를 증명한다
+            for (Path path : List.of(list, part, directory.resolve(job.token() + MergeRecord.WRITING_SUFFIX),
+                    MergeRecord.pathOf(directory, job.token()))) {
                 try {
                     Files.deleteIfExists(path);
                 } catch (IOException ex) {
                     log.warn("후처리 임시 파일을 지우지 못했다: recordingId={}, type={}", job.recordingId(),
                             ex.getClass().getName());
+                    return;
                 }
             }
         }

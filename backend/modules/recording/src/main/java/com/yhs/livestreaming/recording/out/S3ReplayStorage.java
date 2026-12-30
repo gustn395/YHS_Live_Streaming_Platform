@@ -1,5 +1,6 @@
 package com.yhs.livestreaming.recording.out;
 
+import com.yhs.livestreaming.recording.app.ListedObject;
 import com.yhs.livestreaming.recording.app.ReplayStorage;
 import com.yhs.livestreaming.recording.app.StorageProperties;
 import com.yhs.livestreaming.recording.app.StoredObject;
@@ -46,6 +47,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CompletedPart;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListMultipartUploadsResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.MultipartUpload;
 
 /**
@@ -240,6 +242,24 @@ public class S3ReplayStorage implements ReplayStorage {
     @Override
     public void delete(String key) throws UploadException {
         call("객체 삭제", () -> s3.deleteObject(b -> b.bucket(bucket).key(key)));
+    }
+
+    @Override
+    public List<ListedObject> list() throws UploadException {
+        List<ListedObject> found = new ArrayList<>();
+        String token = null;
+        do {
+            String after = token;
+            ListObjectsV2Response page = call("객체 목록 조회", () -> s3.listObjectsV2(b -> b.bucket(bucket)
+                    .prefix(UploadJob.KEY_PREFIX).continuationToken(after)));
+            page.contents().forEach(object -> found.add(new ListedObject(object.key(),
+                    new StoredObject(object.size(), unquoted(object.eTag())), object.lastModified())));
+            token = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+            if (Boolean.TRUE.equals(page.isTruncated()) && token == null) {
+                throw new UploadException(Reason.TEMPORARY, "객체 목록이 끝나지 않았는데 다음 위치가 없다");
+            }
+        } while (token != null);
+        return found;
     }
 
     @Override

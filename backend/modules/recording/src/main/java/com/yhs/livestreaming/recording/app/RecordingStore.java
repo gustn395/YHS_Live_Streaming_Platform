@@ -4,6 +4,7 @@ import com.yhs.livestreaming.broadcast.app.api.BroadcastStatusView;
 import com.yhs.livestreaming.recording.domain.Boundary;
 import com.yhs.livestreaming.recording.domain.BoundaryState;
 import com.yhs.livestreaming.recording.domain.CloseEvidence;
+import com.yhs.livestreaming.recording.domain.HoldReason;
 import com.yhs.livestreaming.recording.domain.Inclusion;
 import com.yhs.livestreaming.recording.domain.Recording;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
@@ -16,6 +17,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -33,6 +36,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class RecordingStore {
 
     private static final Logger log = LoggerFactory.getLogger(RecordingStore.class);
+
+    /** 등록한 파일이 없는 것을 이만큼 확인하면 기다리지 않는다. */
+    private static final Duration SOURCE_MISSING_LIMIT = Duration.ofHours(24);
 
     /** 누적 녹화 시간과 원본 크기. */
     public record Usage(long durationMs, long bytes) {
@@ -125,9 +131,82 @@ public class RecordingStore {
                 return;
             }
             addMissing(recording, filesOf(listing));
+            resolveIfProven(recording, recordings.findSegments(recordingId));
+        });
+    }
+
+    private static void resolveIfProven(Recording recording, List<RecordingSegment> segments) {
+        if (segments.stream().noneMatch(RecordingSegment::isRegisteredAfterStop)) {
+            recording.resolveBoundary(lastOf(segments));
+        }
+    }
+
+    /**
+     * 방송과 송출이 끝난 뒤에도 미확정인 경계를 끝낸다(RC-D061). 증명할 수 있으면 그대로 확정하고, 없으면 중지 전에 등록된 파일까지만 넣는다. 그런
+     * 파일이 없으면 허용한 녹화는 보류하고, 허용하지 않은 녹화는 담을 영상이 없는 것으로 정한다(RC-D066 (1)). 파일은 지우지 않는다.
+     *
+     * @param listing {@link #resolveBoundary}와 같은 조건에서 읽은 폴더
+     */
+    public void settleBoundary(long recordingId, FolderListing listing) {
+        if (!listing.readable()) {
+            return;
+        }
+        locked(recordingId, recording -> {
+            if (recording.getBoundaryState() != BoundaryState.UNDETERMINED || recording.getIngestFinishedAt() != null) {
+                return;
+            }
+            addMissing(recording, filesOf(listing));
             List<RecordingSegment> segments = recordings.findSegments(recordingId);
-            if (segments.stream().noneMatch(RecordingSegment::isRegisteredAfterStop)) {
-                recording.resolveBoundary(lastOf(segments));
+            if (recording.getStopReason() != StopReason.UNSUPPORTED_CODEC) {
+                resolveIfProven(recording, segments);
+            }
+            List<RecordingSegment> certain = segments.stream().filter(segment -> !segment.isRegisteredAfterStop())
+                    .toList();
+            boolean settled = !recording.isAdmitted() ? recording.forceBoundary(Boundary.none())
+                    : !certain.isEmpty() ? recording.forceBoundary(lastOf(certain))
+                    : isSettled(segments, listing) && recording.finishIngestHeld(HoldReason.BOUNDARY_UNKNOWN,
+                            UUID.randomUUID().toString(), clock.instant());
+            if (settled) {
+                log.warn("녹화 경계를 증명하지 못한 채 끝낸다. 증명할 수 없는 파일은 남긴다: broadcastId={}, boundary={}, files={}, certain={}",
+                        recording.getBroadcastId(), recording.getBoundaryState(), segments.size(), certain.size());
+            }
+        });
+    }
+
+    /** 폴더에 있는 파일이 모두 마감할 때 그대로인지. 없는 파일은 보지 않는다. */
+    private static boolean isSettled(List<RecordingSegment> segments, FolderListing listing) {
+        Map<String, ObservedFile> present = byPath(listing);
+        return segments.stream().map(segment -> Optional.ofNullable(present.get(segment.getRelativePath()))
+                .map(file -> segment.matches(file.sizeBytes(), file.modifiedAt())).orElse(true)).allMatch(same -> same);
+    }
+
+    private static Map<String, ObservedFile> byPath(FolderListing listing) {
+        return listing.files().stream()
+                .collect(Collectors.toMap(observed -> observed.file().relativePath(), Function.identity()));
+    }
+
+    /**
+     * 등록한 파일이 폴더에 없는 시간을 더한다(RC-D060 (2)). 24시간이 되면 병합할 파일이 없어진 녹화는 유실로 보류하고, 병합하지 않을 파일만
+     * 없어졌으면 수집을 끝낸다. 남은 파일은 지우지 않는다.
+     *
+     * @param confirmed 폴더를 정상으로 읽고 없음을 이어서 확인한 시간
+     */
+    public void addSourceMissing(long recordingId, FolderListing listing, Duration confirmed) {
+        locked(recordingId, recording -> {
+            Set<String> present = byPath(listing).keySet();
+            List<RecordingSegment> segments = recordings.findSegments(recordingId);
+            List<RecordingSegment> missing = segments.stream().filter(segment -> segment.getExcessDeletedAt() == null
+                    && !present.contains(segment.getRelativePath())).toList();
+            if (!listing.readable() || recording.getIngestFinishedAt() != null || missing.isEmpty()
+                    || recording.addSourceMissing(confirmed) < SOURCE_MISSING_LIMIT.toMillis()
+                    || !isSettled(segments, listing)) {
+                return;
+            }
+            boolean lost = missing.stream().anyMatch(segment -> recording.inclusionOf(segment) == Inclusion.INCLUDED);
+            if (lost ? recording.finishIngestHeld(HoldReason.LOST, UUID.randomUUID().toString(), clock.instant())
+                    : recording.finishIngest(clock.instant())) {
+                log.warn("등록한 녹화 파일이 24시간 동안 없어 기다리지 않는다: broadcastId={}, missing={}, withheld={}",
+                        recording.getBroadcastId(), missing.size(), lost);
             }
         });
     }
@@ -201,8 +280,7 @@ public class RecordingStore {
                 return true;
             }
             addMissing(recording, filesOf(listing));
-            Map<String, ObservedFile> present = listing.files().stream()
-                    .collect(Collectors.toMap(observed -> observed.file().relativePath(), Function.identity()));
+            Map<String, ObservedFile> present = byPath(listing);
             boolean ready = true;
             boolean complete = true;
             List<RecordingSegment> segments = recordings.findSegments(recordingId);
@@ -219,11 +297,27 @@ public class RecordingStore {
                     ready &= segment.matches(observed.sizeBytes(), observed.modifiedAt());
                 }
             }
+            if (complete) {
+                recording.sourcesFound();
+            }
             if (ready && complete && recording.finishIngest(clock.instant())) {
                 logFinished(recording, segments);
             }
             return complete;
         }));
+    }
+
+    /** 원본이 없어 보류한 녹화의 원본이 모두 돌아왔으면 수집부터 다시 한다(RC-D060 (2)). */
+    public void reopenReturned(long recordingId, FolderListing listing) {
+        locked(recordingId, recording -> {
+            Set<String> present = byPath(listing).keySet();
+            if (listing.readable() && recording.isWaitingForSources() && recordings.findSegments(recordingId).stream()
+                    .filter(segment -> recording.inclusionOf(segment) == Inclusion.INCLUDED)
+                    .allMatch(segment -> present.contains(segment.getRelativePath()))) {
+                recording.reopenIngest(true, clock.instant());
+                log.info("없던 녹화 파일이 돌아와 다시 확인한다: broadcastId={}", recording.getBroadcastId());
+            }
+        });
     }
 
     /** 중지를 요청한 뒤 더 녹화된 시간과 용량을 함께 남긴다(RC-D031 (5)). */
@@ -241,7 +335,7 @@ public class RecordingStore {
      * (RC-D054 (2)).
      */
     private static boolean isFrozen(Recording recording, RecordingSegment segment) {
-        return recording.isPublished() && !segment.isRegisteredAfterPublish();
+        return recording.hasBeenPublished() && !segment.isRegisteredAfterPublish();
     }
 
     private void reopen(Recording recording, RecordingSegment segment, long size, Instant modifiedAt, Instant closedAt) {
@@ -266,7 +360,7 @@ public class RecordingStore {
             if (path == null) {
                 RecordingSegment added = recordings.save(
                         RecordingSegment.open(recording.getId(), file, recording.isStopRequested(),
-                                recording.isPublished()));
+                                recording.hasBeenPublished()));
                 if (reopenIngest(recording, added)) {
                     log.warn("수집을 끝낸 뒤 새 녹화 파일을 찾았다: broadcastId={}", recording.getBroadcastId());
                 }
@@ -277,19 +371,19 @@ public class RecordingStore {
         }
     }
 
-    /** 후처리를 시작한 뒤의 초과 파일은 병합 대상이 아니라 결과를 바꾸지 않는다. 그 파일의 정리는 RC-BE-06이 맡는다. */
+    /** 후처리를 시작한 뒤에는 병합 대상만 결과를 바꾼다. 초과이거나 증명할 수 없는 파일은 넣지 않으므로 다시 열지 않는다. */
     private boolean reopenIngest(Recording recording, RecordingSegment segment) {
-        if (recording.isPostprocessed() && recording.inclusionOf(segment) == Inclusion.EXCESS) {
-            log.warn("후처리를 시작한 뒤 초과 녹화 파일을 찾았다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
+        if (recording.isPostprocessed() && recording.inclusionOf(segment) != Inclusion.INCLUDED) {
+            log.warn("후처리를 시작한 뒤 병합하지 않을 녹화 파일을 찾았다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
                     segment.getId());
             return false;
         }
-        if (recording.isPublished()) {
+        if (recording.hasBeenPublished()) {
             log.warn("공개한 뒤 늦은 녹화 파일을 찾아 남겨 둔다: broadcastId={}, segmentId={}", recording.getBroadcastId(),
                     segment.getId());
             return false;
         }
-        return recording.reopenIngest(clock.instant());
+        return recording.reopenIngest(recording.inclusionOf(segment) == Inclusion.INCLUDED, clock.instant());
     }
 
     private static Boundary lastOf(List<RecordingSegment> segments) {

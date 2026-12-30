@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.yhs.livestreaming.recording.app.StorageProperties;
+import com.yhs.livestreaming.recording.app.ListedObject;
+import com.yhs.livestreaming.recording.app.StoredObject;
 import com.yhs.livestreaming.recording.app.UploadException;
 import com.yhs.livestreaming.recording.app.UploadException.Reason;
 import com.yhs.livestreaming.recording.out.S3ReplayStorage.Timeouts;
@@ -231,6 +233,21 @@ class S3ReplayStorageRequestTest {
 
         assertThat(failure.getReason()).isEqualTo(Reason.CANCELLED);
         assertThat(requests).anyMatch(request -> request.startsWith("DELETE"));
+    }
+
+    /** 한 번에 1,000개까지만 온다. 뒤쪽을 빠뜨리면 있는 객체를 없다고 본다. */
+    @Test
+    void readsEveryPageOfTheObjectList() throws Exception {
+        String item = "<Contents><Key>recordings/%s</Key><LastModified>2026-12-01T00:00:00.000Z</LastModified>"
+                + "<ETag>&quot;e-1&quot;</ETag><Size>7</Size></Contents>";
+        handler = exchange -> respond(exchange, 200, "<ListBucketResult>"
+                + (exchange.getRequestURI().getQuery().contains("continuation-token=next")
+                        ? "<IsTruncated>false</IsTruncated>" + item.formatted("b")
+                        : "<IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken>"
+                                + item.formatted("a")) + "</ListBucketResult>");
+
+        assertThat(storage().list()).extracting(ListedObject::key).containsExactly("recordings/a", "recordings/b");
+        assertThat(storage().list().get(0).object()).isEqualTo(new StoredObject(7, "e-1"));
     }
 
     @Test

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -44,6 +45,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.InOrder;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -62,6 +64,7 @@ class UploadServiceTest {
     private final FakeStorage storage = new FakeStorage();
     private final List<UploadJob> uploadable = new ArrayList<>();
     private final List<UploadJob> uncleaned = new ArrayList<>();
+    private final List<UploadJob> publishedJobs = new ArrayList<>();
     private long now;
     private UploadService service;
 
@@ -72,7 +75,10 @@ class UploadServiceTest {
         private final Map<String, Reason> failures = new HashMap<>();
         /** 확인할 때마다 일시 장애가 나는 객체. */
         private final Set<String> unreachable = new HashSet<>();
+        /** 올리는 동안 로컬 결과를 읽지 못하는 객체. */
+        private final Set<String> unreadable = new HashSet<>();
         private boolean configured = true;
+        private int lists;
         private Runnable duringUpload = () -> { };
         /** 완성한 뒤 응답을 잃는지. */
         private boolean losesCompletion;
@@ -111,6 +117,9 @@ class UploadServiceTest {
                 throws UploadException {
             called("upload");
             duringUpload.run();
+            if (unreadable.contains(key)) {
+                throw new UploadException(Reason.UNREADABLE, "test");
+            }
             if (cancelled.getAsBoolean()) {
                 throw new UploadException(Reason.CANCELLED, "test");
             }
@@ -135,6 +144,17 @@ class UploadServiceTest {
         public void delete(String key) throws UploadException {
             called("delete");
             objects.remove(key);
+        }
+
+        /** 하루 한 번뿐이라 요청 순서를 보는 테스트가 헷갈리지 않게 {@code calls}에는 적지 않는다. */
+        @Override
+        public List<ListedObject> list() throws UploadException {
+            lists++;
+            if (failures.containsKey("list")) {
+                throw new UploadException(failures.get("list"), "test");
+            }
+            return objects.entrySet().stream().map(e -> new ListedObject(e.getKey(), e.getValue(), Instant.EPOCH))
+                    .toList();
         }
 
         @Override
@@ -162,8 +182,9 @@ class UploadServiceTest {
     void setUp() {
         when(store.findUploadable()).thenAnswer(call -> List.copyOf(uploadable));
         when(store.findUncleaned()).thenAnswer(call -> List.copyOf(uncleaned));
+        when(store.findPublished()).thenAnswer(call -> List.copyOf(publishedJobs));
         when(store.isWanted(any())).thenReturn(true);
-        when(store.findCleanable(any())).thenReturn(List.of());
+        when(store.startCleaning(any())).thenReturn(Optional.of(List.of()));
         when(store.publish(any(), anyString())).thenAnswer(call -> {
             uploadable.remove(call.<UploadJob>getArgument(0));
             return Publication.PUBLISHED;
@@ -198,7 +219,7 @@ class UploadServiceTest {
         String token = UUID.randomUUID().toString();
         String relative = "processed/" + HEX + "/" + token + ".mp4";
         Path path = write(relative, CONTENT);
-        UploadJob job = new UploadJob(id, id, HEX, token, relative, CONTENT.length(),
+        UploadJob job = new UploadJob(id, id, 20, HEX, token, relative, CONTENT.length(),
                 sha256(CONTENT.getBytes(StandardCharsets.US_ASCII)), modifiedAt(path), null);
         uploadable.add(job);
         return job;
@@ -223,7 +244,7 @@ class UploadServiceTest {
     void uploadsVerifiesPublishesAndThenCleans() throws Exception {
         UploadJob job = job(1);
         RecordingSegment original = segment(1);
-        when(store.findCleanable(any())).thenReturn(List.of(original));
+        when(store.startCleaning(any())).thenReturn(Optional.of(List.of(original)));
 
         service.tick();
 
@@ -296,7 +317,7 @@ class UploadServiceTest {
     void aResultWithoutAHashIsRefusedOnceAndKept() throws Exception {
         UploadJob made = job(1);
         uploadable.clear();
-        UploadJob old = new UploadJob(1, 1, HEX, made.token(), made.relativePath(), made.sizeBytes(), null, null, null);
+        UploadJob old = new UploadJob(1, 1, 20, HEX, made.token(), made.relativePath(), made.sizeBytes(), null, null, null);
         uploadable.add(old);
 
         service.tick();
@@ -532,7 +553,7 @@ class UploadServiceTest {
     private UploadJob published(UploadJob job) {
         StoredObject object = objectOf(CONTENT.getBytes(StandardCharsets.US_ASCII));
         storage.objects.put(job.objectKey(), object);
-        return new UploadJob(job.recordingId(), job.broadcastId(), job.streamPathId(), job.token(), job.relativePath(),
+        return new UploadJob(job.recordingId(), job.broadcastId(), job.ownerId(), job.streamPathId(), job.token(), job.relativePath(),
                 job.sizeBytes(), job.sha256(), job.fileModifiedAt(), object.etag());
     }
 
@@ -544,7 +565,7 @@ class UploadServiceTest {
         uncleaned.add(job);
         RecordingSegment first = segment(1);
         RecordingSegment second = segment(2);
-        when(store.findCleanable(job)).thenReturn(List.of(first, second));
+        when(store.startCleaning(job)).thenReturn(Optional.of(List.of(first, second)));
         Files.delete(root.resolve(job.relativePath()));
         Files.delete(root.resolve(first.getRelativePath()));
 
@@ -552,6 +573,69 @@ class UploadServiceTest {
 
         assertThat(exists(second.getRelativePath())).isFalse();
         verify(store).markCleaned(job);
+    }
+
+    /** 앞 녹화를 처리하는 사이 보류됐다. 한 번 읽은 목록만 믿고 지우지 않는다. */
+    @Test
+    void deletesNothingWithoutTheRightToClean() throws Exception {
+        UploadJob withheld = published(job(1));
+        UploadJob fine = published(job(2));
+        uploadable.clear();
+        uncleaned.addAll(List.of(withheld, fine));
+        when(store.startCleaning(withheld)).thenReturn(Optional.empty());
+
+        service.tick();
+
+        assertThat(exists(withheld.relativePath())).isTrue();
+        verify(store, never()).markCleaned(withheld);
+        assertThat(exists(fine.relativePath())).isFalse();
+    }
+
+    /** 권한을 저장했는지 모르면 지우지 않고 나중에 DB를 다시 본다. */
+    @Test
+    void deletesNothingWhenTheRightToCleanIsUncertain() throws Exception {
+        UploadJob job = published(job(1));
+        uploadable.clear();
+        uncleaned.add(job);
+        when(store.startCleaning(job)).thenThrow(new DataAccessResourceFailureException("commit"))
+                .thenReturn(Optional.of(List.of()));
+
+        service.tick();
+        assertThat(exists(job.relativePath())).isTrue();
+
+        pass(Duration.ofMinutes(10));
+        service.tick();
+        assertThat(exists(job.relativePath())).isFalse();
+        verify(store).markCleaned(job);
+    }
+
+    /** 객체를 확인하지 못했거나 다르면 권한부터 얻지 않는다. 그래야 그 사이의 보류가 파일을 지킨다. */
+    @Test
+    void asksForTheRightOnlyAfterTheObjectIsConfirmed() throws Exception {
+        UploadJob job = published(job(1));
+        uploadable.clear();
+        uncleaned.add(job);
+        storage.objects.put(job.objectKey(), new StoredObject(job.sizeBytes(), "other-1"));
+        service.tick();
+        verify(store, never()).startCleaning(any());
+    }
+
+    /** 정리 권한을 얻은 뒤 보류됐는데 객체가 없다. 되살리지 않는 녹화라 파일을 남기고 한 번만 알린다(RC-D068 (6)). */
+    @Test
+    void warnsOnceWhenTheObjectOfAnUnrestorableRecordingIsMissing(CapturedOutput output) throws Exception {
+        UploadJob job = published(job(1));
+        uploadable.clear();
+        uncleaned.add(job);
+        storage.objects.remove(job.objectKey());
+        when(store.isRestorable(job)).thenReturn(false);
+
+        service.tick();
+        pass(Duration.ofMinutes(10));
+        service.tick();
+
+        assertThat(exists(job.relativePath())).isTrue();
+        verify(store, never()).startCleaning(any());
+        assertThat(output.getAll().split("객체가 없고 되살릴 수 없는 녹화라", -1)).hasSize(2);
     }
 
     /** 후처리 검증 뒤에 바뀐 원본은 지우지 않는다(④ 요청 회귀 테스트). */
@@ -562,7 +646,7 @@ class UploadServiceTest {
         uncleaned.add(job);
         RecordingSegment changed = segment(1);
         RecordingSegment same = segment(2);
-        when(store.findCleanable(job)).thenReturn(List.of(changed, same));
+        when(store.startCleaning(job)).thenReturn(Optional.of(List.of(changed, same)));
         write(changed.getRelativePath(), "original 1 and more");
 
         service.tick();
@@ -573,19 +657,217 @@ class UploadServiceTest {
     }
 
     @Test
-    void keepsLocalFilesWhenTheObjectIsMissingOrDifferent() throws Exception {
+    void keepsLocalFilesWhenTheObjectIsDifferent() throws Exception {
         UploadJob job = published(job(1));
         uploadable.clear();
         uncleaned.add(job);
-        storage.objects.clear();
-        service.tick();
-        assertThat(exists(job.relativePath())).isTrue();
-
         storage.objects.put(job.objectKey(), new StoredObject(job.sizeBytes(), "other-1"));
-        pass(Duration.ofMinutes(10));
         service.tick();
+        assertThat(storage.calls).doesNotContain("upload", "delete");
         assertThat(exists(job.relativePath())).isTrue();
         verify(store, never()).markCleaned(any());
+    }
+
+    // ---- 사라진 공개 객체(RC-T075) ----
+
+    private UploadJob lost() throws IOException {
+        UploadJob job = published(job(1));
+        uploadable.clear();
+        storage.objects.clear();
+        publishedJobs.add(job);
+        when(store.isRestorable(job)).thenReturn(true);
+        when(store.confirmRestored(job)).thenReturn(true);
+        return job;
+    }
+
+    @Test
+    void restoresALostObjectFromTheLocalResultUnderTheSameName() throws Exception {
+        UploadJob job = lost();
+        service.tick();
+        assertThat(storage.objects).containsOnlyKeys(job.objectKey());
+        assertThat(storage.objects.get(job.objectKey()).etag()).isEqualTo(job.objectEtag());
+        InOrder order = inOrder(store);
+        order.verify(store).recordObject(job);
+        order.verify(store).confirmRestored(job);
+    }
+
+    /** 정리하기 전에 다시 볼 때도 같은 방법으로 되살리고, 되살린 뒤에야 지운다. */
+    @Test
+    void restoresBeforeCleaning() throws Exception {
+        UploadJob job = lost();
+        publishedJobs.clear();
+        uncleaned.add(job);
+        service.tick();
+        assertThat(storage.objects).containsKey(job.objectKey());
+        assertThat(exists(job.relativePath())).isTrue();
+        pass(Duration.ofMinutes(10));
+        service.tick();
+        assertThat(exists(job.relativePath())).isFalse();
+    }
+
+    @Test
+    void doesNotRestoreWhatMustNotBePublic() throws Exception {
+        UploadJob job = lost();
+        when(store.isRestorable(job)).thenReturn(false);
+        service.tick();
+        assertThat(storage.objects).isEmpty();
+        verify(store, never()).markObjectMissing(any());
+    }
+
+    /** 올리는 동안 삭제·만료됐으면 이번에 만든 객체를 지운다. */
+    @Test
+    void removesTheRestoredObjectWhenItIsNoLongerAllowed() throws Exception {
+        UploadJob job = lost();
+        when(store.confirmRestored(job)).thenReturn(false);
+        service.tick();
+        assertThat(storage.objects).isEmpty();
+    }
+
+    @Test
+    void keepsTheRestoredObjectWhenTheDatabaseCannotAnswer() throws Exception {
+        UploadJob job = lost();
+        when(store.confirmRestored(job)).thenThrow(new DataAccessResourceFailureException("test"));
+        service.tick();
+        assertThat(storage.objects).hasSize(1);
+    }
+
+    @Test
+    void recordsALossThatCannotBeRestored() throws Exception {
+        UploadJob gone = lost();
+        Files.delete(root.resolve(gone.relativePath()));
+        service.tick();
+        verify(store).markObjectMissing(gone);
+        assertThat(storage.objects).isEmpty();
+    }
+
+    @Test
+    void aChangedLocalResultIsNotUsedToRestore() throws Exception {
+        UploadJob job = lost();
+        write(job.relativePath(), "MERGED VIDEO");
+        service.tick();
+        verify(store).markObjectMissing(job);
+        assertThat(storage.objects).isEmpty();
+    }
+
+    @Test
+    void anObjectThatIsThereClearsTheRecordedLoss() throws Exception {
+        UploadJob job = lost();
+        storage.objects.put(job.objectKey(), new StoredObject(job.sizeBytes(), job.objectEtag()));
+        service.tick();
+        verify(store).markObjectsFound(Set.of(job.objectKey()));
+        assertThat(storage.calls).doesNotContain("upload");
+    }
+
+    // ---- 쓰지 않는 객체(RC-T066) ----
+
+    private String orphan() {
+        String key = "recordings/" + HEX + "/" + UUID.randomUUID() + ".mp4";
+        storage.objects.put(key, new StoredObject(5, "etag-1"));
+        when(store.isUnusedObject(key, Instant.EPOCH)).thenReturn(true);
+        return key;
+    }
+
+    @Test
+    void deletesAnObjectThatIsCertainlyUnusedOnceADay() throws Exception {
+        String key = orphan();
+        String unknown = "recordings/" + HEX + "/" + UUID.randomUUID() + ".mp4";
+        storage.objects.put(unknown, new StoredObject(5, "etag-1"));
+        service.tick();
+        assertThat(storage.objects).containsOnlyKeys(unknown);
+        verify(store).markObjectDeleted(key);
+
+        pass(Duration.ofHours(23));
+        service.tick();
+        assertThat(storage.lists).isEqualTo(1);
+        pass(Duration.ofHours(1));
+        service.tick();
+        assertThat(storage.lists).isEqualTo(2);
+    }
+
+    /** 목록을 읽은 뒤 삭제 직전에 다시 본다. */
+    @Test
+    void keepsAnObjectWhoseStateChangedBeforeTheDeletion() throws Exception {
+        String key = orphan();
+        when(store.isUnusedObject(key, Instant.EPOCH)).thenReturn(true, false);
+        service.tick();
+        assertThat(storage.objects).containsKey(key);
+        assertThat(storage.calls).doesNotContain("delete");
+    }
+
+    /** 대사가 실패해도 업로드를 막지 않는다. */
+    @ParameterizedTest
+    @EnumSource(value = Reason.class, names = {"TEMPORARY", "MISCONFIGURED"})
+    void aFailedComparisonDoesNotStopUploads(Reason reason) throws Exception {
+        storage.failures.put("list", reason);
+        service.tick();
+        UploadJob job = job(1);
+        service.tick();
+        verify(store).publish(eq(job), anyString());
+        assertThat(storage.lists).isEqualTo(1);
+        pass(Duration.ofMinutes(30));
+        service.tick();
+        assertThat(storage.lists).isEqualTo(2);
+    }
+
+    /** 업로드가 계속 실패해도 대사는 하루 한 번 한다. 업로드를 다시 할 때마다 하지는 않는다. */
+    @ParameterizedTest
+    @EnumSource(value = Reason.class, names = {"TEMPORARY", "UNREADABLE"})
+    void anUploadThatKeepsFailingDoesNotStopTheComparison(Reason reason) throws Exception {
+        job(1);
+        storage.failures.put("upload", reason);
+        String key = orphan();
+        service.tick();
+        assertThat(storage.objects).doesNotContainKey(key);
+        for (int minute = 0; minute < 60; minute++) {
+            pass(Duration.ofMinutes(1));
+            service.tick();
+        }
+        assertThat(storage.lists).isEqualTo(1);
+    }
+
+    @Test
+    void anInternalErrorWhileUploadingDoesNotStopTheComparison(CapturedOutput output) {
+        when(store.findUploadable()).thenThrow(new DataAccessResourceFailureException("test"));
+        service.tick();
+        assertThat(storage.lists).isEqualTo(1);
+        assertThat(output).contains("업로드를 1분 뒤에 다시 한다").contains("DataAccessResourceFailureException");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Reason.class, names = {"MISCONFIGURED", "CANCELLED"})
+    void anUploadFailureThatStopsEverythingStopsTheComparisonToo(Reason reason) throws Exception {
+        job(1);
+        storage.failures.put("upload", reason);
+        service.tick();
+        assertThat(storage.lists).isZero();
+    }
+
+    /** 대사까지 실패해도 다시 하는 시각과 알리는 이유는 업로드의 실패가 정한다. */
+    @ParameterizedTest
+    @EnumSource(value = Reason.class, names = {"TEMPORARY", "MISCONFIGURED", "CANCELLED"})
+    void aFailedComparisonDoesNotHideTheUploadFailure(Reason comparison, CapturedOutput output) throws Exception {
+        UploadJob job = job(1);
+        storage.failures.put("upload", Reason.UNREADABLE);
+        storage.failures.put("list", comparison);
+        service.tick();
+        assertThat(storage.lists).isEqualTo(1);
+        assertThat(output).contains("업로드를 1분 뒤에 다시 한다: reason=UNREADABLE").contains("객체 대사 실패")
+                .doesNotContain("Storage 설정을 확인해야 한다");
+
+        storage.failures.remove("upload");
+        pass(Duration.ofMinutes(1));
+        service.tick();
+        verify(store).publish(eq(job), anyString());
+        assertThat(storage.lists).as("실패한 대사는 30분 뒤에 다시 한다").isEqualTo(1);
+    }
+
+    /** 응답을 잃어도 장부에는 남도록 올리기 전에 적는다. */
+    @Test
+    void recordsTheObjectBeforeUploading() throws Exception {
+        UploadJob job = job(1);
+        storage.duringUpload = () -> verify(store).recordObject(job);
+        service.tick();
+        assertThat(storage.calls).contains("upload");
     }
 
     /** HEAD의 404만으로는 객체가 없는지 버킷이 없는지 모른다. */
@@ -593,7 +875,7 @@ class UploadServiceTest {
     void aMissingBucketFoundWhileCleaningIsAMisconfiguration() throws Exception {
         UploadJob job = job(1);
         uploadable.clear();
-        uncleaned.add(new UploadJob(1, 1, HEX, job.token(), job.relativePath(), job.sizeBytes(), job.sha256(),
+        uncleaned.add(new UploadJob(1, 1, 20, HEX, job.token(), job.relativePath(), job.sizeBytes(), job.sha256(),
                 job.fileModifiedAt(), "etag-1"));
         storage.failures.put("check", Reason.MISCONFIGURED);
 
@@ -631,7 +913,7 @@ class UploadServiceTest {
         when(folder.getRelativePath()).thenReturn(segment(1).getRelativePath() + ".d");
         when(folder.getSizeBytes()).thenReturn(1L);
         when(folder.getModifiedAt()).thenReturn(Instant.EPOCH);
-        when(store.findCleanable(job)).thenReturn(List.of(folder));
+        when(store.startCleaning(job)).thenReturn(Optional.of(List.of(folder)));
 
         service.tick();
         int asked = storage.calls.size();
@@ -671,23 +953,51 @@ class UploadServiceTest {
         assertThat(exists(unreachable.relativePath())).isFalse();
     }
 
-    /** 일시 장애로 미룬 뒤에 객체가 없다고 확인되면 그때 알린다. 되풀이하지는 않는다. */
+    /** 사라진 객체를 되살릴 파일을 읽지 못하면 그 녹화만 미룬다. */
     @Test
-    void reportsAMissingObjectOnceEvenAfterATemporaryFailure(CapturedOutput output) throws Exception {
+    void aLocalResultThatCannotBeReadWhileRestoringBlocksNothingElse() throws Exception {
+        UploadJob lost = published(job(1));
+        UploadJob fine = published(job(2));
+        storage.objects.remove(lost.objectKey());
+        storage.unreadable.add(lost.objectKey());
+        when(store.isRestorable(lost)).thenReturn(true);
+        uploadable.clear();
+        uncleaned.addAll(List.of(lost, fine));
+        UploadJob waiting = job(3);
+
+        service.tick();
+
+        verify(store).markCleaned(fine);
+        verify(store).publish(eq(waiting), anyString());
+        assertThat(exists(lost.relativePath())).isTrue();
+
+        uncleaned.remove(fine);
+        storage.calls.clear();
+        pass(Duration.ofMinutes(10).minusNanos(1));
+        service.tick();
+        assertThat(storage.calls).as("10분 동안 다시 요청하지 않는다").isEmpty();
+        pass(Duration.ofNanos(1));
+        service.tick();
+        assertThat(storage.calls).contains("upload");
+    }
+
+    /** 일시 장애로 미룬 뒤에 객체가 다르다고 확인되면 그때 알린다. 되풀이하지는 않는다. */
+    @Test
+    void reportsADifferentObjectOnceEvenAfterATemporaryFailure(CapturedOutput output) throws Exception {
         UploadJob job = published(job(1));
         uploadable.clear();
         uncleaned.add(job);
         storage.unreachable.add(job.objectKey());
         service.tick();
         storage.unreachable.clear();
-        storage.objects.clear();
+        storage.objects.put(job.objectKey(), new StoredObject(job.sizeBytes(), "other-1"));
 
         for (int i = 0; i < 2; i++) {
             pass(Duration.ofMinutes(10));
             service.tick();
         }
 
-        assertThat(output.getAll().split("공개한 객체가 없거나 다르다", -1)).hasSize(2);
+        assertThat(output.getAll().split("공개한 객체가 다르다", -1)).hasSize(2);
     }
 
     @Test
@@ -736,7 +1046,7 @@ class UploadServiceTest {
         uploadable.clear();
         uncleaned.addAll(List.of(first, second));
         job(3);
-        when(store.findCleanable(first)).thenAnswer(call -> {
+        when(store.startCleaning(first)).thenAnswer(call -> {
             service.stop();
             throw new IllegalStateException("db");
         });

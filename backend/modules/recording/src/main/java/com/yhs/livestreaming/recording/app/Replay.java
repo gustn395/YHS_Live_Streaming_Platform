@@ -14,6 +14,6 @@ public record Replay(ReplayRow row, String title, Instant startedAt, String owne
     }
 
     public Instant expiresAt() {
-        return row.broadcastEndedAt().plus(UploadStore.RETENTION);
+        return row.broadcastEndedAt().plus(ReplayEligibility.RETENTION);
     }
 }

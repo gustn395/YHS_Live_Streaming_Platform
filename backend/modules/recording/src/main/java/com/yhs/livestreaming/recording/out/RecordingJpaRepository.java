@@ -17,6 +17,8 @@ interface RecordingJpaRepository extends JpaRepository<Recording, Long> {
 
     Optional<Recording> findByBroadcastId(long broadcastId);
 
+    Optional<Recording> findByStreamPathId(String streamPathId);
+
     @Query("select r.broadcastId from Recording r where r.broadcastId in :broadcastIds")
     Set<Long> findRecordedBroadcastIds(@Param("broadcastIds") Collection<Long> broadcastIds);
 

@@ -204,10 +204,12 @@ class RecordingIngestServiceTest {
         f.media.dated = true;
         f.media.paths.clear();
         f.broadcast(BroadcastState.ENDED);
-        f.ticks(10);
-        assertThat(f.recording().getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
-        assertThat(f.files.content).containsKey(file);
+        f.ticks(3);
         assertThat(f.media.stopped).as("중지를 유지한다").contains(PATH);
+        f.ticks(9);
+        assertThat(f.recording().isBoundaryForced()).as("증명하지 못한 채 끝낸다(RC-D061 (4))").isTrue();
+        assertThat(f.recording().getStatus()).isEqualTo(RecordingStatus.UNAVAILABLE);
+        assertThat(f.files.content).containsKey(file);
     }
 
     private void assertUndetermined(String file) {
@@ -467,6 +469,7 @@ class RecordingIngestServiceTest {
         String file = f.writeFile(BOOT, 10);
         f.created(file);
         ReflectionTestUtils.setField(f.recording(), "status", RecordingStatus.PUBLISHED);
+        ReflectionTestUtils.setField(f.recording(), "publishedAt", BOOT);
         f.files.content.remove(file);
 
         assertThat(f.completed(file, "10")).isEqualTo(HookResult.HANDLED);
@@ -478,6 +481,7 @@ class RecordingIngestServiceTest {
     void aLateFileAfterPublicationStillNeedsItsCompletion() {
         f.created(f.writeFile(BOOT, 10));
         ReflectionTestUtils.setField(f.recording(), "status", RecordingStatus.PUBLISHED);
+        ReflectionTestUtils.setField(f.recording(), "publishedAt", BOOT);
         String late = f.writeFile(BOOT.plusSeconds(60), 10);
         f.created(late);
         f.files.content.remove(late);

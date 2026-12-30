@@ -109,6 +109,14 @@ class OwnerRecordingServiceTest {
                 .containsExactly(Status.WITHHELD, HoldCode.valueOf(reason.name()));
     }
 
+    /** 공개를 내린 녹화에는 방송 종료 시각이 남아 있지만, 만료 시각은 공개 중이거나 만료된 녹화에만 있다. */
+    @Test
+    void aWithdrawnPublicationHasNoExpiry() {
+        Recording recording = published(NOW);
+        recording.withdraw("t", NOW);
+        assertThat(read(recording)).isEqualTo(new OwnerRecording(1, 10, Status.WITHHELD, null, HoldCode.LOST, null));
+    }
+
     @ParameterizedTest
     @EnumSource(StopReason.class)
     void showsTheReasonForStopping(StopReason reason) {
@@ -122,7 +130,7 @@ class OwnerRecordingServiceTest {
     @Test
     void showsOnlyThatTheProcessingFailed() {
         Recording recording = processing();
-        recording.failProcessing("t", ProcessStage.MERGE, 5);
+        recording.failProcessing("t", ProcessStage.MERGE, 5, NOW);
         assertThat(read(recording)).isEqualTo(new OwnerRecording(1, 10, Status.FAILED, null, null, null));
     }
 

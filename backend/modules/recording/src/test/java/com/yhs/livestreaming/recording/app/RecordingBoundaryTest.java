@@ -50,6 +50,14 @@ class RecordingBoundaryTest {
         return f.recording().inclusionOf(segment);
     }
 
+    /** 끝난 방송은 증명하지 못한 채 경계를 정한다. 확정이 아니므로 파일을 초과로 보지 않고 남긴다(RC-D061). */
+    private void assertForcedButPreserved(String... files) {
+        assertThat(f.recording().isBoundaryForced()).isTrue();
+        assertThat(f.recording().getIngestFinishedAt()).isNotNull();
+        assertThat(f.files.deleted).isEmpty();
+        assertThat(f.files.content).containsKeys(files);
+    }
+
     private void assertPreserved(String... files) {
         assertThat(f.recording().getBoundaryState()).isEqualTo(BoundaryState.UNDETERMINED);
         assertThat(f.recording().getStatus()).isEqualTo(RecordingStatus.RECORDING);
@@ -151,7 +159,7 @@ class RecordingBoundaryTest {
         end();
         f.ticks(12);
 
-        assertPreserved(next[0]);
+        assertForcedButPreserved(next[0]);
     }
 
     /** Hook이 끝내 오지 않아도 확정하기 전의 폴더 조회가 찾는다. */
@@ -422,6 +430,6 @@ class RecordingBoundaryTest {
         end();
         f.ticks(12);
 
-        assertPreserved(first, missed);
+        assertForcedButPreserved(first, missed);
     }
 }

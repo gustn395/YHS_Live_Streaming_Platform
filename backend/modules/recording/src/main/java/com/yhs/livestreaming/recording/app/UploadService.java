@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -48,10 +49,13 @@ public class UploadService {
     private Duration nextWait = FIRST_WAIT;
     private boolean misconfigured;
     private Long nextSweep;
+    private Long nextComparison;
+    /** 마지막으로 알린, 쓰는 곳을 모르는 객체의 수. */
+    private long reportedUnknown;
     /** 마지막으로 실패한 때. 하나가 계속 실패해도 다른 녹화를 먼저 올린다. */
     private final Map<Long, Long> failedAt = new HashMap<>();
     private final Map<Long, Long> cleanAfter = new HashMap<>();
-    /** 공개한 객체가 없거나 다르다고 이미 알린 녹화. */
+    /** 공개한 객체가 다르다고 이미 알린 녹화. */
     private final Set<Long> reportedMissing = new HashSet<>();
 
     @Autowired
@@ -84,7 +88,7 @@ public class UploadService {
                 }
             }
             cleanAll();
-            uploadAll();
+            uploadThenCompare();
             if (!stopping) {
                 succeeded();
             }
@@ -93,6 +97,24 @@ public class UploadService {
         } catch (RuntimeException ex) {
             pause(Reason.TEMPORARY, "DB 등 내부 오류: " + ex.getClass().getName());
         }
+    }
+
+    /**
+     * 업로드가 실패해도 대사는 때가 됐으면 한다. 대사는 스스로 실패를 처리하고 던지지 않으므로 기다리는 시간은 업로드의 실패가 정한다. 설정 오류와
+     * 종료는 모두 멈춘다.
+     */
+    private void uploadThenCompare() throws UploadException {
+        try {
+            uploadAll();
+        } catch (UploadException | RuntimeException ex) {
+            boolean stopsAll = ex instanceof UploadException failure
+                    && (failure.getReason() == Reason.MISCONFIGURED || failure.getReason() == Reason.CANCELLED);
+            if (!stopsAll) {
+                compareObjects();
+            }
+            throw ex;
+        }
+        compareObjects();
     }
 
     /** 보내던 조각을 끊고 새로 시작하지 않는다. */
@@ -171,6 +193,9 @@ public class UploadService {
         Optional<StoredObject> existing = storage.find(job.objectKey());
         StoredObject expected;
         try (InputStream content = files.open(job.relativePath())) {
+            if (existing.isEmpty()) {
+                store.recordObject(job);
+            }
             expected = existing.isPresent() ? digest(job, content)
                     : storage.upload(job.objectKey(), content, job.sizeBytes(), job.sha256(), () -> stopping);
         } catch (IOException ex) {
@@ -226,7 +251,7 @@ public class UploadService {
             }
             case PENDING -> throw new UploadException(Reason.TEMPORARY, "공개를 저장하지 못했다. 올린 객체는 다시 쓴다");
             case UNUSED -> {
-                log.info("올리는 동안 결과가 무효가 됐거나 방송이 삭제·만료됐다: recordingId={}, created={}", job.recordingId(),
+                log.info("올리는 동안 결과가 무효가 됐거나 공개할 자격을 잃었다: recordingId={}, created={}", job.recordingId(),
                         created);
                 if (created) {
                     storage.delete(job.objectKey());
@@ -237,12 +262,144 @@ public class UploadService {
 
     private void fail(UploadJob job, long started, String why) {
         if (store.fail(job, elapsedMs(started))) {
-            log.error("올릴 수 없는 결과를 실패로 남긴다(재처리는 RC-BE-06): recordingId={}, {}", job.recordingId(), why);
+            log.error("올릴 수 없는 결과를 실패로 남긴다(정해진 간격으로 다시 처리한다): recordingId={}, {}", job.recordingId(), why);
         }
     }
 
     private long elapsedMs(long started) {
         return (nanos.getAsLong() - started) / 1_000_000;
+    }
+
+    // ---- 객체 대사(RC-D064) ----
+
+    /** 하루 한 번 객체 목록을 DB와 견준다. 실패해도 업로드를 막지 않고 나중에 다시 한다. */
+    private void compareObjects() {
+        if (stopping || nextComparison != null && nanos.getAsLong() - nextComparison < 0) {
+            return;
+        }
+        nextComparison = nanos.getAsLong() + LONGEST_WAIT.toNanos();
+        try {
+            // 목록보다 먼저 읽는다. 업로드도 이 스레드가 하므로 그 사이 공개되는 것은 없다
+            List<UploadJob> published = store.findPublished();
+            Map<String, ListedObject> listed = new HashMap<>();
+            storage.list().forEach(object -> listed.put(object.key(), object));
+            store.markObjectsFound(Set.copyOf(listed.keySet()));
+            boolean done = true;
+            for (UploadJob job : published) {
+                if (stopping) {
+                    return;
+                }
+                if (listed.remove(job.objectKey()) == null) {
+                    done &= attempt("사라진 객체 확인", () -> checkMissing(job));
+                }
+            }
+            long[] unknown = {0, 0};
+            for (ListedObject object : listed.values()) {
+                if (stopping) {
+                    return;
+                }
+                done &= attempt("쓰지 않는 객체 확인", () -> {
+                    if (!deleteIfUnused(object)) {
+                        unknown[0]++;
+                        unknown[1] += object.object().sizeBytes();
+                    }
+                });
+            }
+            if (unknown[0] > 0 && unknown[0] != reportedUnknown) {
+                log.warn("공개한 결과가 가리키지 않지만 지울 수 있는지 확인하지 못한 객체가 있다(지우지 않는다): count={}, bytes={}",
+                        unknown[0], unknown[1]);
+            }
+            reportedUnknown = unknown[0];
+            if (done) {
+                nextComparison = nanos.getAsLong() + SWEEP_INTERVAL.toNanos();
+            }
+        } catch (UploadException | RuntimeException ex) {
+            compareFailed("객체 대사", ex);
+        }
+    }
+
+    private interface Check {
+        void run() throws UploadException;
+    }
+
+    /** 객체 하나의 실패가 나머지를 막지 않게 한다. */
+    private boolean attempt(String name, Check check) {
+        try {
+            check.run();
+            return true;
+        } catch (UploadException | RuntimeException ex) {
+            compareFailed(name, ex);
+            return false;
+        }
+    }
+
+    private void compareFailed(String name, Exception ex) {
+        if (!stopping) {
+            log.warn("{} 실패({}분 뒤에 다시 한다): {}", name, LONGEST_WAIT.toMinutes(),
+                    ex instanceof UploadException ? ex.getMessage() : ex.getClass().getName());
+        }
+    }
+
+    private void checkMissing(UploadJob job) throws UploadException {
+        if (storage.find(job.objectKey()).isEmpty() && store.isRestorable(job)) {
+            restore(job);
+        }
+    }
+
+    /** @return 지웠으면 true */
+    private boolean deleteIfUnused(ListedObject object) throws UploadException {
+        String key = object.key();
+        if (!store.isUnusedObject(key, object.modifiedAt())
+                || !storage.find(key).equals(Optional.of(object.object()))
+                || !store.isUnusedObject(key, object.modifiedAt())) {
+            return false;
+        }
+        storage.delete(key);
+        store.markObjectDeleted(key);
+        log.info("쓰지 않는 객체를 지웠다: key={}, bytes={}", key, object.object().sizeBytes());
+        return true;
+    }
+
+    /** 없는 것을 확인했고 되살려도 되는 공개 객체를 로컬 결과로 다시 올린다. 할 수 없으면 기록하고 공개는 그대로 둔다. */
+    private void restore(UploadJob job) throws UploadException {
+        FileLookup local = files.find(job.relativePath());
+        if (local.status() == FileLookup.Status.UNREADABLE) {
+            throw new UploadException(Reason.TEMPORARY, "녹화 폴더를 읽지 못했다");
+        }
+        if (!local.isFound() || local.sizeBytes() != job.sizeBytes() || job.sha256() == null) {
+            lost(job);
+            return;
+        }
+        StoredObject created;
+        try (InputStream content = files.open(job.relativePath())) {
+            store.recordObject(job);
+            created = storage.upload(job.objectKey(), content, job.sizeBytes(), job.sha256(), () -> stopping);
+        } catch (IOException ex) {
+            throw new UploadException(Reason.TEMPORARY, "로컬 결과를 읽지 못했다", ex);
+        } catch (UploadException ex) {
+            if (ex.getReason() == Reason.CHANGED) {
+                lost(job);
+                return;
+            }
+            throw ex;
+        }
+        if (!storage.find(job.objectKey()).equals(Optional.of(created)) || !created.etag().equals(job.objectEtag())) {
+            log.error("다시 올린 객체가 공개할 때와 다르다(지우지 않는다): recordingId={}", job.recordingId());
+            return;
+        }
+        // 여기서 예외가 나면 객체를 남긴다. 다음 대사가 있는 것으로 보고 기록을 고친다
+        if (store.confirmRestored(job)) {
+            log.warn("사라진 공개 객체를 로컬 결과로 다시 올렸다: recordingId={}", job.recordingId());
+        } else {
+            log.info("다시 올리는 동안 공개할 자격을 잃어 객체를 지운다: recordingId={}", job.recordingId());
+            storage.delete(job.objectKey());
+        }
+    }
+
+    private void lost(UploadJob job) {
+        if (store.markObjectMissing(job)) {
+            log.error("공개한 객체가 없고 되살릴 로컬 결과도 없다. 공개 상태는 유지한다: recordingId={}", job.recordingId());
+        }
     }
 
     // ---- 로컬 정리(RC-D054) ----
@@ -259,12 +416,15 @@ public class UploadService {
         }
     }
 
-    /** Storage의 일시 장애나 DB 오류는 그 녹화의 정리만 미루고 다른 녹화는 계속한다. 설정 오류처럼 그 밖의 이유는 위로 넘긴다. */
+    /**
+     * Storage의 일시 장애, 되살릴 로컬 결과의 읽기 실패, DB 오류는 그 녹화의 정리만 미루고 다른 녹화는 계속한다. 설정 오류처럼 그 밖의 이유는
+     * 위로 넘긴다.
+     */
     private void clean(UploadJob job, StoredObject object) throws UploadException {
         try {
             deleteLocal(job, object);
         } catch (UploadException ex) {
-            if (ex.getReason() != Reason.TEMPORARY) {
+            if (ex.getReason() != Reason.TEMPORARY && ex.getReason() != Reason.UNREADABLE) {
                 throw ex;
             }
             cleaningFailed(job, ex.getMessage());
@@ -278,18 +438,33 @@ public class UploadService {
         postponeCleaning(job);
     }
 
-    /** 객체가 있는지 한 번 더 본 뒤에 지운다. 이미 없는 파일은 지운 것으로, 바뀐 파일은 남길 것으로 보고 끝낸다. */
+    /**
+     * 객체가 있는지 한 번 더 보고, 지울 권한을 DB에서 얻은 뒤에 지운다(RC-D068). 권한을 얻지 못하면 아무것도 지우지 않는다. 이미
+     * 없는 파일은 지운 것으로, 바뀐 파일은 남길 것으로 보고 끝낸다.
+     */
     private void deleteLocal(UploadJob job, StoredObject object) throws UploadException {
-        if (!storage.find(job.objectKey()).equals(Optional.of(object))) {
+        Optional<StoredObject> stored = storage.find(job.objectKey());
+        if (!stored.equals(Optional.of(object))) {
             storage.checkAccess(); // 버킷이 없어도 객체가 없다고 답한다. 설정 오류면 전체를 멈춘다
-            if (reportedMissing.add(job.recordingId())) {
-                log.error("공개한 객체가 없거나 다르다. 로컬 파일을 지우지 않는다: recordingId={}", job.recordingId());
+            if (stored.isEmpty()) {
+                if (store.isRestorable(job)) {
+                    restore(job);
+                } else if (reportedMissing.add(job.recordingId())) {
+                    log.warn("객체가 없고 되살릴 수 없는 녹화라 로컬 파일을 지우지 않는다: recordingId={}", job.recordingId());
+                }
+            } else if (reportedMissing.add(job.recordingId())) {
+                log.error("공개한 객체가 다르다. 로컬 파일을 지우지 않는다: recordingId={}", job.recordingId());
             }
             postponeCleaning(job);
             return;
         }
+        Optional<List<RecordingSegment>> originals = store.startCleaning(job);
+        if (originals.isEmpty()) {
+            log.info("정리할 권한을 얻지 못해 로컬 파일을 남긴다(공개가 보류로 바뀌었거나 이미 정리했다): recordingId={}", job.recordingId());
+            return;
+        }
         boolean done = delete(job, job.relativePath(), job.sizeBytes(), job.fileModifiedAt());
-        for (RecordingSegment segment : store.findCleanable(job)) {
+        for (RecordingSegment segment : originals.get()) {
             done &= delete(job, segment.getRelativePath(), segment.getSizeBytes(), segment.getModifiedAt());
         }
         if (done) {

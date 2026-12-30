@@ -54,7 +54,7 @@ class RecordingProcessingTest {
 
         assertThat(recording.completeProcessing("old")).isFalse();
         assertThat(recording.withhold("old", HoldReason.LOST)).isFalse();
-        assertThat(recording.failProcessing("old", ProcessStage.MERGE, 1)).isFalse();
+        assertThat(recording.failProcessing("old", ProcessStage.MERGE, 1, T0)).isFalse();
         assertThat(recording.releaseProcessing("old")).isFalse();
         assertThat(recording.isProcessedBy("new")).isTrue();
     }
@@ -64,7 +64,7 @@ class RecordingProcessingTest {
         Recording recording = finished();
         recording.startProcessing("a", T0);
 
-        assertThat(recording.reopenIngest(T0)).isTrue();
+        assertThat(recording.reopenIngest(true, T0)).isTrue();
 
         assertThat(recording.getStatus()).isEqualTo(RecordingStatus.RECORDING);
         assertThat(recording.completeProcessing("a")).isFalse();
@@ -75,22 +75,23 @@ class RecordingProcessingTest {
 
     @ParameterizedTest
     @EnumSource(value = RecordingStatus.class, names = {"PROCESSED", "WITHHELD", "FAILED"})
-    void reopeningAfterAResultInvalidatesItAndLeavesReprocessingToReconciliation(RecordingStatus settled) {
+    void reopeningAfterAResultInvalidatesItUntilTheInputIsClosedAgain(RecordingStatus settled) {
         Recording recording = finished();
         recording.startProcessing("a", T0);
         switch (settled) {
             case PROCESSED -> recording.completeProcessing("a");
             case WITHHELD -> recording.withhold("a", HoldReason.UNDETERMINED);
-            default -> recording.failProcessing("a", ProcessStage.VERIFY, 10);
+            default -> recording.failProcessing("a", ProcessStage.VERIFY, 10, T0);
         }
         assertThat(recording.getStatus()).isEqualTo(settled);
 
-        recording.reopenIngest(T0.plusSeconds(1));
+        recording.reopenIngest(true, T0.plusSeconds(1));
 
         assertThat(recording.getStatus()).isEqualTo(RecordingStatus.RECORDING);
         assertThat(recording.getResultInvalidatedAt()).isEqualTo(T0.plusSeconds(1));
         assertThat(recording.getHoldReason()).isNull();
-        recording.finishIngest(T0.plusSeconds(2));
         assertThat(recording.startProcessing("b", T0)).isFalse();
+        recording.finishIngest(T0.plusSeconds(2));
+        assertThat(recording.startProcessing("b", T0)).isTrue();
     }
 }

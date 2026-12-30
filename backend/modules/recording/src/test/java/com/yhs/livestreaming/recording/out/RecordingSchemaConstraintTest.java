@@ -124,6 +124,48 @@ class RecordingSchemaConstraintTest {
         assertThatThrownBy(() -> recording(1, changes)).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    private static final String SETTLED = "process_token='t';process_started_at=now();ingest_finished_at=now();";
+
+    /** RC-BE-06이 더한 상태(RC-T070·RC-T072·RC-T073). */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            STOP + "boundary_state='UNDETERMINED';boundary_forced=true;ingest_finished_at=now();"
+                    + "ingest_hold='BOUNDARY_UNKNOWN'",
+            STOP + SETTLED + "boundary_state='UNDETERMINED';boundary_forced=true;ingest_hold='BOUNDARY_UNKNOWN';"
+                    + "status='WITHHELD';hold_reason='BOUNDARY_UNKNOWN';stop_config_removed_at=now()",
+            SETTLED + "status='WITHHELD';hold_reason='LOST';ingest_hold='LOST'",
+            SETTLED + "status='FAILED';failed_stage='INTERRUPTED';failed_elapsed_ms=0;failure_count=1;"
+                    + "next_retry_at=now()",
+            SETTLED + "status='WITHHELD';hold_reason='LOST';published_at=now();withdrawn_at=now()"})
+    void acceptsRecoveryStates(String changes) {
+        assertThatCode(() -> recording(1, changes)).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            STOP + "boundary_state='UNDETERMINED';ingest_finished_at=now();ingest_hold='LOST'",
+            "ingest_hold='OTHER'",
+            "failure_count=-1",
+            "source_missing_ms=-1",
+            "boundary_forced=true",
+            SETTLED + "status='WITHHELD';hold_reason='LOST';published_at=now()",
+            SETTLED + "status='PUBLISHED'",
+            "withdrawn_at=now()"})
+    void rejectsContradictoryRecoveryStates(String changes) {
+        assertThatThrownBy(() -> recording(1, changes)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    /** 이전 버전은 새 열을 모른다. 되돌린 뒤 그 버전이 상태를 바꿔도 제약에 걸리지 않아야 한다. */
+    @Test
+    void thePreviousVersionCanReopenAFailureThatWasWaitingForARetry() {
+        recording(1, SETTLED + "status='FAILED';failed_stage='MERGE';failed_elapsed_ms=0;failure_count=2;"
+                + "next_retry_at=now()");
+
+        assertThatCode(() -> jdbc.update("UPDATE recordings SET status = 'RECORDING', failed_stage = NULL, "
+                + "failed_elapsed_ms = NULL, process_token = NULL, process_started_at = NULL, "
+                + "ingest_finished_at = NULL, result_invalidated_at = now()")).doesNotThrowAnyException();
+    }
+
     @Test
     void allowsOneRecordingPerBroadcast() {
         recording(1, "");

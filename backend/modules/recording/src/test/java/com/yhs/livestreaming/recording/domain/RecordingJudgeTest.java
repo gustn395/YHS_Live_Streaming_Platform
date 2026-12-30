@@ -580,6 +580,14 @@ class RecordingJudgeTest {
 
     // 트랙 구성
 
+    /** 경계를 강제로 정하면 미지원 코덱 연결이 쓴 파일이 섞일 수 있다(RC-D066 (3)). */
+    @Test
+    void videoThatIsNotH264IsNotPublished() {
+        file(0, 100, new FileScan(Damage.NONE, List.of(AUDIO, new TrackFormat(MediaTrack.VIDEO, "hevc", "")),
+                track(0, 100), track(0, 100)));
+        assertThat(hold()).isEqualTo(HoldReason.UNSUPPORTED_TRACKS);
+    }
+
     @Test
     void mixedTracksCannotBeMergedEvenIfTheAudioLossIsShort() {
         file(0, 100);

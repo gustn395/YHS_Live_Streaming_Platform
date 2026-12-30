@@ -42,8 +42,9 @@ public class OwnerRecordingService {
         }
         Recording recording = recordings.findByBroadcastId(broadcastId)
                 .orElseThrow(RecordingErrorCode.NOT_FOUND::toException);
-        Instant expiresAt = recording.getBroadcastEndedAt() == null ? null
-                : recording.getBroadcastEndedAt().plus(UploadStore.RETENTION);
+        // 공개를 내린 녹화에도 종료 시각은 남아 있다
+        Instant expiresAt = !recording.isPublished() || recording.getBroadcastEndedAt() == null ? null
+                : recording.getBroadcastEndedAt().plus(ReplayEligibility.RETENTION);
         return new OwnerRecording(recording.getId(), broadcastId, statusOf(recording, expiresAt),
                 codeOf(recording.getStopReason()), codeOf(recording.getHoldReason()), expiresAt);
     }
@@ -83,6 +84,7 @@ public class OwnerRecordingService {
             case LOST -> HoldCode.LOST;
             case UNDETERMINED -> HoldCode.UNDETERMINED;
             case UNSUPPORTED_TRACKS -> HoldCode.UNSUPPORTED_TRACKS;
+            case BOUNDARY_UNKNOWN -> HoldCode.BOUNDARY_UNKNOWN;
         };
     }
 }
