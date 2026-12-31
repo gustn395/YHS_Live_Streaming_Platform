@@ -3,12 +3,17 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { createReadyBroadcast } from './support/broadcasts';
-import { applyBroadcastState, insertPublishedRecording } from './support/dbFixture';
+import { applyBroadcastState, insertPublishedRecording, insertReplayChats } from './support/dbFixture';
 import { logInToApp } from './support/session';
 
 const STORAGE = 'https://replay.e2e.test';
 const VIDEO_SECONDS = 40;
 const SEEK_TO = 10;
+/** 영상 20초에서 40초 동안 송출이 끊겼다. */
+const TIMELINE = [
+  { videoStartMs: 0, videoEndMs: 20_000, startedAfterMs: 0 },
+  { videoStartMs: 20_000, videoEndMs: 40_000, startedAfterMs: 60_000 },
+];
 /** 위치 비교의 허용 오차(초). 브라우저가 currentTime을 갱신하는 간격과 탐색의 반올림을 덮는다. */
 const POSITION_TOLERANCE = 0.5;
 
@@ -66,21 +71,45 @@ const playback = (page: Page): Promise<Playback> =>
     return { currentTime, source: currentSrc === '' ? '' : new URL(currentSrc).pathname, paused, playbackRate, readyState, at: performance.now() };
   });
 
-/** E2E-25 다시보기(FE-T130, FE-D251). 목록·상세·방송별 조회는 실제 Backend와 DB Fixture다. 실제 Storage 재생은 로컬에서 따로 확인한다. */
-test('E2E-25 비로그인으로 목록과 종료된 방송에서 다시보기를 열어 재생하고, URL이 바뀌어도 이어서 본다', async ({ page: owner, browser }) => {
-  test.setTimeout(60_000);
+const chatLines = (page: Page) => page.getByRole('log', { name: '채팅 메시지' }).getByRole('listitem');
+const memberIdOf = (page: Page) => page.evaluate(async () => ((await (await fetch('/api/v1/members/me')).json()) as { memberId: number }).memberId);
+
+/** E2E-25 다시보기(FE-T130, FE-D251)와 그 채팅(FE-T132, FE-D257). 목록·상세·방송별 조회는 실제 Backend와 DB Fixture다. 실제 Storage 재생은 로컬에서 따로 확인한다. */
+test('E2E-25 비로그인으로 목록과 종료된 방송에서 다시보기를 열어 채팅과 함께 재생하고, URL이 바뀌어도 이어서 본다', async ({ page: owner, browser }) => {
+  test.setTimeout(90_000);
   const file = await readFile(fileURLToPath(new URL('./support/replay.mp4', import.meta.url)));
   const title = `E2E-RC-${randomBytes(4).toString('hex')}`;
   await logInToApp(owner);
-  const ownerId = await owner.evaluate(async () => ((await (await fetch('/api/v1/members/me')).json()) as { memberId: number }).memberId);
+  const ownerId = await memberIdOf(owner);
   const broadcastId = await createReadyBroadcast(owner, title);
   await applyBroadcastState({ broadcastId, ownerId, state: 'ENDED' });
-  await insertPublishedRecording({ broadcastId, ownerId, durationMs: VIDEO_SECONDS * 1000, sizeBytes: file.length });
+  await insertPublishedRecording({ broadcastId, ownerId, durationMs: VIDEO_SECONDS * 1000, sizeBytes: file.length, timeline: TIMELINE });
+  const donorContext = await browser.newContext();
+  try {
+    const donor = await donorContext.newPage();
+    await logInToApp(donor);
+    await insertReplayChats({
+      broadcastId,
+      messages: [
+        { senderId: ownerId, afterMs: -5_000, content: '시작 전' },
+        { senderId: ownerId, afterMs: 2_000, content: '탐색 앞' },
+        { senderId: ownerId, afterMs: 10_300, content: '탐색 뒤' },
+        { senderId: ownerId, afterMs: 45_000, content: '끊긴 동안' },
+        { senderId: await memberIdOf(donor), afterMs: 62_000, content: '응원', amount: 5_000 },
+      ],
+    });
+  } finally {
+    await donorContext.close();
+  }
 
   const viewer = await browser.newContext();
   try {
     const { issued, beforeSwap } = await stubStorage(viewer, file);
     const page = await viewer.newPage();
+    let chatRequests = 0;
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === `/api/v1/broadcasts/${broadcastId}/chats`) chatRequests += 1;
+    });
 
     await test.step('첫 화면 → 목록 → 상세로 가고 자동으로 재생하지 않는다', async () => {
       await page.goto('/');
@@ -90,7 +119,10 @@ test('E2E-25 비로그인으로 목록과 종료된 방송에서 다시보기를
       await expect(page.getByRole('heading', { name: title })).toBeVisible();
       await expect.poll(async () => (await playback(page)).readyState).toBeGreaterThan(0);
       expect((await playback(page)).paused).toBe(true);
+      // 방송 시작 전에 저장된 채팅은 0초에 있다
+      await expect(chatLines(page)).toHaveText([/시작 전0:00$/]);
     });
+    const loadedBy = chatRequests;
 
     await test.step('탐색하고 1.5배로 재생하다가 URL이 바뀌어도 위치·배속·재생이 이어진다', async () => {
       await page.getByLabel('재생 속도').selectOption('1.5');
@@ -117,6 +149,19 @@ test('E2E-25 비로그인으로 목록과 종료된 방송에서 다시보기를
       expect(after.currentTime).toBeLessThanOrEqual(before.currentTime + ((after.at - before.at) / 1000) * before.playbackRate + POSITION_TOLERANCE);
       await expect.poll(async () => (await playback(page)).currentTime).toBeGreaterThan(after.currentTime + 1);
       expect(issued()).toBe(2);
+    });
+
+    await test.step('교체해도 채팅이 비거나 겹치지 않고, 끊긴 동안의 채팅은 다음 구간 시작에 나온다', async () => {
+      await expect(chatLines(page)).toHaveText([/탐색 뒤0:10$/, /끊긴 동안0:20$/, /^후원 .+ 5,000원 응원 0:22$/], { timeout: 20_000 });
+      expect((await playback(page)).currentTime).toBeGreaterThanOrEqual(22);
+      await player(page).evaluate((element) => {
+        const video = element as HTMLVideoElement;
+        video.pause();
+        video.currentTime = 1;
+      });
+      await expect(chatLines(page)).toHaveCount(0);
+      // 모두 받아 둔 범위라 교체와 탐색 뒤에도 다시 조회하지 않았다
+      expect(chatRequests).toBe(loadedBy);
     });
 
     await test.step('종료된 방송 상세에서 같은 다시보기로 간다', async () => {

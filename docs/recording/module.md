@@ -21,7 +21,7 @@
 | broadcast | `BroadcastInfoQueryApi`로 제목·시작·종료 시각의 단건·일괄 조회와 시작한 방송 조회([BC-D080](../broadcast/decisions.md#1-확정-결정)~[BC-D082](../broadcast/decisions.md#1-확정-결정)). 복구 대상 판정과 회차 관리는 Recording이 한다 | 계약 구현(RC-BE-02, PR #278). 업로드와 공개 전환이 삭제·만료 확인에 쓴다(RC-BE-05). 제목과 시각의 단건·일괄 조회는 다시보기 조회도 쓴다(RC-BE-07). 시작한 방송 조회는 대사가 쓴다(RC-BE-06) |
 | member | `MemberQueryApi`로 방송자의 닉네임과 탈퇴 여부를 확인([MB-D029](../member/decisions.md#1-확정-결정), [RC-D080](decisions.md#1-확정-결정)) | 사용 중(RC-BE-07). 후처리·업로드·객체 복구의 공개 자격에도 쓴다(RC-BE-06) |
 | streaming | Java 계약은 쓰지 않는다. MediaMTX 설정과 녹화 Hook은 기존 송출 설정과 맞추고([RC-D015](decisions.md#1-확정-결정)), 경로별 녹화 중지가 송출·시청·인증·신호 Hook 설정에 영향을 주지 않게 한다([RC-D025](decisions.md#1-확정-결정) (6)). 녹화 Hook은 전용 비밀을, Control API는 기존 비밀을 쓴다([RC-D028](decisions.md#1-확정-결정)). 송출 연결과 트랙은 Control API로 직접 확인한다([RC-D032](decisions.md#1-확정-결정)) | 구현됨(RC-BE-03, 2장) |
-| chat | 직접 쓰지 않는다. React가 시각 기준 채팅 조회와 타임라인을 조합한다([CH-D079](../chat/decisions.md#1-확정-결정)) | 시각 기준 조회 `from` 있음(RC-BE-09, [CH-D080](../chat/decisions.md#1-확정-결정)). 화면 조합은 없음(RC-FE-04) |
+| chat | 직접 쓰지 않는다. React가 시각 기준 채팅 조회와 타임라인을 조합한다([CH-D079](../chat/decisions.md#1-확정-결정)) | 시각 기준 조회 `from` 있음(RC-BE-09, [CH-D080](../chat/decisions.md#1-확정-결정)). 화면 조합은 [FE recording module 2.2절](../frontend/recording/module.md#2-as-is)(RC-FE-04) |
 
 ### 1.3 처리 흐름
 

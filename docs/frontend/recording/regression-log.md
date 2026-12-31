@@ -4,6 +4,31 @@ FE recording 모듈에서 실제로 실행한 테스트 결과만 적는다. 작
 
 ## 1. 실행 기록
 
+### 2026-12-31 RC-FE-04(Issue #298) CodeRabbit 지적 2건 반영(FE-T132) — 기준 5966ce14 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run src/features/chat/chatReplay.test.ts src/features/recording/replayTimeline.test.ts` | 7건 실패를 확인한 뒤 수정. 서버 시각이 역전된 채 뒤쪽을 내려놓으면 보이던 채팅이 사라짐, 방송 시작 전에 저장된 채팅이 0초 조회에서 빠짐, 자리가 거의 없을 때 겹치는 채팅을 1건씩 요청(끝까지 250회) |
+| 변이 검사 | 이번에 더한 조건 7개를 하나씩 되돌림 | 6개가 실패한다. 남은 1개는 받은 채팅을 messageId로 정렬하는 줄이며, 없어도 시나리오 결과가 같다 |
+| Commit 전 최종 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` | 148파일 3312건 통과 / 0 / 0 / 0 |
+| E2E-25 | `npx playwright test recording --repeat-each 3`(로컬, 실제 Backend) | 3회 통과. 방송 시작 5초 전에 저장된 채팅이 처음 조회에 들어와 0:00에 보인다. 그 뒤에는 주석과 문서만 고쳤다 |
+
+- 미실행: E2E Full(바뀐 화면이 다시보기뿐이라 E2E-25만 실행). RC-BE-08이 병합된 main과 합친 상태의 로컬 실행(CI가 확인).
+
+### 2026-12-30 RC-FE-04(Issue #298) 영상 위치에 맞춘 Chat Replay(FE-T132) — 브랜치 `feature/298-frontend-chat-replay`, 기준 0e270549 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run <대상 파일>` | 타임라인 변환과 상세 응답, 재생 위치 알림 8건, 시각 기준 조회 1건, 채팅 제어기 45건, 화면과 조합, E2E Fixture 11건이 구현이 없어 실패한 뒤 통과 |
+| 변이 검사 | 제어기 2개(`chatReplay`·`replayPlayback`)의 조건을 하나씩 바꿈 | 처음에는 20개 중 5개를 놓쳤다. 1개는 중복 코드라 지우고 4개는 테스트를 더했다. 리뷰 반영 뒤 22개 중 21개가 실패한다. 남은 1개는 0.25초 허용 오차를 0으로 바꾼 것이며 시나리오 결과가 같다 |
+| 리뷰 반영 RED | 위와 같음 | 자체 리뷰에서 찾은 결함 3건의 테스트 4건이 실패한 뒤 통과: `seeking` 없이 옮긴 탐색이 URL 교체 때 사라짐(2건), 방송 없음 뒤의 탐색이 이전 채팅을 비우지 않음, 대기가 끝나면 다시 시도 버튼이 바뀌어 포커스를 잃음 |
+| Commit 전 최종 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` | 148파일 3308건 통과 / 0 / 0 / 0. 직전 전체 실행에서는 바꾸지 않은 `SignupForm.test.tsx` 1건이 5초 제한을 넘겨 실패했다. 단독 3회(약 1.7초)와 전체 재실행은 통과했다. 이전에도 기록된 간헐 실패이며 원인은 확정하지 못했다 |
+| E2E-25 반복 | `npx playwright test recording --repeat-each 4`와 화면 캡처용 임시 사본 4회 | 8건 통과. 리뷰 반영을 끝내기 전 빌드다. 1280px과 320px에서 가로로 넘치지 않는다 |
+| E2E Full | `npx playwright test`(로컬, 실제 Backend. 조건은 RC-FE-02 표와 같음. Redis는 IP 제한 키가 없는 번호를 썼다) | 최종 코드로 **25건 모두 통과** |
+
+- E2E-25가 확인한 것: 첫 구간과 끊긴 동안의 채팅, 다음 구간의 후원이 각각 0:10·0:20·0:22에 나온다. 재생 중 URL이 바뀌어도 채팅이 비거나 겹치지 않고, 사용자가 탐색하면 비워지며, 받아 둔 범위를 다시 조회하지 않는다.
+- 미실행: R2와 실기기의 영상·채팅 동기화(RC-FE-05), Firefox·Safari. `seeking` 없이 옮긴 탐색은 가짜 영상으로만 재현했다.
+
 ### 2026-12-30 RC-FE-02(Issue #295) 다시보기 목록·상세·플레이어(FE-T130), 자동 녹화·공개 안내(FE-T129 (5)) — 브랜치 `feature/295-frontend-recording-replay`, 기준 abb2004 + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

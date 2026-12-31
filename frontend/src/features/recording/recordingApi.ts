@@ -4,9 +4,13 @@ import type { ApiSchema } from '../../shared/api/contract';
 import { withSignal } from '../../shared/api/requestOptions';
 import { instantText, isPositiveId, parsePageEnvelope } from '../../shared/api/responseGuards';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
+import { parseTimeline, type TimelineSection } from './replayTimeline';
 
 /** 공개된 다시보기(RecordingResponse, RC-D080~RC-D082). 시각은 ISO-8601 문자열 그대로 둔다. */
 export type Recording = ApiSchema<'RecordingResponse'>;
+
+/** 다시보기 상세. timeline이 null이면 채팅을 영상에 맞출 수 없다. 영상은 그대로 재생한다. */
+export type RecordingDetail = Recording & { timeline: TimelineSection[] | null };
 
 /** 다시보기 목록 한 페이지. page는 API 기준 0부터다. 조회 뒤 빠진 항목이 있어 items가 비어도 뒤 페이지가 있을 수 있다. */
 export type RecordingPage = Omit<ApiSchema<'RecordingPageResponse'>, 'items'> & { items: Recording[] };
@@ -71,12 +75,12 @@ export function fetchBroadcastRecordings(client: ApiClient, broadcastId: number,
   });
 }
 
-/** 다시보기 상세(RC-D082). 타임라인은 Chat Replay(RC-FE-04)가 쓸 때 읽는다. */
-export function fetchRecording(client: ApiClient, id: number, signal?: AbortSignal): Promise<Recording> {
+/** 다시보기 상세(RC-D083). 타임라인만 쓸 수 없는 응답은 거부하지 않는다. */
+export function fetchRecording(client: ApiClient, id: number, signal?: AbortSignal): Promise<RecordingDetail> {
   return client.request({ method: 'get', path: `/v1/recordings/${id}`, authScope: 'none', ...withSignal(signal) }, (data, status) => {
     const recording = parseRecording(data);
     if (status !== 200 || recording.id !== id) throw new Error('다시보기 상세 응답 불일치');
-    return recording;
+    return { ...recording, timeline: parseTimeline((data as Record<string, unknown>).timeline) };
   });
 }
 

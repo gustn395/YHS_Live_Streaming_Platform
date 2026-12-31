@@ -32,6 +32,11 @@ function open(path: string) {
   return { router, user: userEvent.setup({ advanceTimers: vi.advanceTimersByTime }) };
 }
 const video = () => screen.findByLabelText<HTMLVideoElement>('다시보기 영상');
+/** jsdom의 영상에 재생 위치를 넣고 알린다. */
+function play(element: HTMLVideoElement, seconds: number, type = 'timeupdate') {
+  Object.defineProperties(element, { readyState: { value: 4, configurable: true }, currentTime: { value: seconds, configurable: true, writable: true } });
+  fireEvent(element, new Event(type));
+}
 const button = (name: string) => screen.getByRole('button', { name });
 
 beforeEach(() => {
@@ -116,6 +121,82 @@ describe('다시보기 상세', () => {
     const element = await video();
     await waitFor(() => expect(element).toHaveAttribute('src'));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  // FE-T132: 화면이 영상과 채팅을 잇는다(FE-D253 (4)). 서로의 실패는 옮지 않는다.
+  describe('Chat Replay', () => {
+    const chats = [
+      [1, '2026-12-30T01:00:03Z'],
+      [2, '2026-12-30T01:00:40Z'],
+      [3, '2026-12-30T01:01:05Z'],
+    ].map(([messageId, createdAt]) => ({ messageId, broadcastId: 101, senderId: 3, senderNickname: '시청자', messageType: 'TEXT', content: `채팅 ${messageId}`, donationAmount: null, createdAt }));
+    const timeline = [
+      { videoStartMs: 0, videoEndMs: 20_000, startedAt: '2026-12-30T01:00:02Z' },
+      { videoStartMs: 20_000, videoEndMs: 3_665_000, startedAt: '2026-12-30T01:01:00Z' },
+    ];
+    const detail = (over: Record<string, unknown> = {}) => server.use(http.get('*/api/v1/recordings/1', () => HttpResponse.json({ ...recording(1), timeline, ...over })));
+    const messages = () => screen.queryAllByRole('listitem').map((li) => li.textContent);
+
+    it('재생하면 그 위치의 채팅이 나오고, 탐색하면 비운다', async () => {
+      detail();
+      onPlayback(() => signed());
+      server.use(http.get('*/api/v1/broadcasts/101/chats', () => HttpResponse.json({ items: chats, nextCursor: null, hasNext: false })));
+      open('/recordings/1');
+      const element = await video();
+      await waitFor(() => expect(element).toHaveAttribute('src', SIGNED));
+      await screen.findByText('재생하면 채팅이 나타납니다.');
+      play(element, 0, 'loadeddata');
+      play(element, 1);
+      expect(messages()).toEqual(['시청자채팅 10:01']);
+      play(element, 20);
+      expect(messages()).toEqual(['시청자채팅 10:01', '시청자채팅 20:20']);
+      play(element, 25, 'seeking');
+      expect(messages()).toEqual(['시청자채팅 30:25']);
+    });
+
+    it('방송 시작 전에 저장된 채팅도 처음 조회에 넣어 0초에 보인다', async () => {
+      detail();
+      onPlayback(() => signed());
+      const early = { ...chats[0], messageId: 1, content: '시작 전', createdAt: '2026-12-30T00:59:00Z' };
+      const all = [early, ...chats.map((chat) => ({ ...chat, messageId: Number(chat.messageId) + 1 }))];
+      server.use(
+        http.get('*/api/v1/broadcasts/101/chats', ({ request }) => {
+          const { searchParams } = new URL(request.url);
+          const from = searchParams.get('from');
+          const items = from === null ? all.filter((chat) => chat.messageId > Number(searchParams.get('after'))) : all.filter((chat) => String(chat.createdAt) >= from);
+          return HttpResponse.json({ items, nextCursor: null, hasNext: false });
+        }),
+      );
+      open('/recordings/1');
+      expect(await screen.findByText('시작 전')).toBeInTheDocument();
+      expect(messages()).toEqual(['시청자시작 전0:00']);
+    });
+
+    it('타임라인만 쓸 수 없으면 영상은 그대로 재생하고 채팅은 조회하지 않고 안내한다', async () => {
+      detail({ timeline: [{ videoStartMs: 0 }] });
+      onPlayback(() => signed());
+      let calls = 0;
+      server.use(http.get('*/api/v1/broadcasts/101/chats', () => ((calls += 1), HttpResponse.json({ items: [], nextCursor: null, hasNext: false }))));
+      open('/recordings/1');
+      const element = await video();
+      await waitFor(() => expect(element).toHaveAttribute('src', SIGNED));
+      expect(screen.getByText('채팅을 영상에 맞출 수 없어 보여 드리지 못합니다.')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(calls).toBe(0);
+    });
+
+    it('채팅 조회가 실패해도 영상의 주소와 상태는 그대로다', async () => {
+      detail();
+      onPlayback(() => signed());
+      server.use(http.get('*/api/v1/broadcasts/101/chats', () => problem(400, 'COMMON_INVALID_INPUT')));
+      open('/recordings/1');
+      const element = await video();
+      expect(await screen.findByRole('button', { name: '채팅 다시 시도' })).toBeInTheDocument();
+      await waitFor(() => expect(element).toHaveAttribute('src', SIGNED));
+      play(element, 5);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(playbackCalls).toHaveLength(1);
+    });
   });
 
   it('서명 URL을 저장소·콘솔에 남기지 않는다', async () => {

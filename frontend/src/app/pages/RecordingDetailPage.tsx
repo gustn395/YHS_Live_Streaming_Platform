@@ -1,11 +1,15 @@
+import { useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
-import { isRecordingMissing } from '../../features/recording/recordingApi';
+import { ChatReplayPanel, type ChatReplayHandle } from '../../features/chat/ChatReplayPanel';
+import { isRecordingMissing, type RecordingDetail } from '../../features/recording/recordingApi';
 import { RecordingInfo } from '../../features/recording/RecordingInfo';
-import { listPathFromState, readRecordingId } from '../../features/recording/recordingPaths';
+import { formatDuration, listPathFromState, readRecordingId } from '../../features/recording/recordingPaths';
 import { recordingDetailQuery } from '../../features/recording/recordingQueries';
 import { RECORDING_TEXT } from '../../features/recording/recordingText';
 import { ReplayPlayer } from '../../features/recording/ReplayPlayer';
+import { createReplayTimeline } from '../../features/recording/replayTimeline';
+import { parseIsoInstant } from '../../shared/time/isoInstant';
 import formStyles from '../../shared/ui/AuthForm.module.css';
 import { RetryableError } from '../../shared/ui/RetryableError';
 import { apiClient } from '../apiClient';
@@ -41,13 +45,23 @@ function DetailSection({ id }: { id: number }) {
       </>
     );
   }
+  return <Replay recording={data} />;
+}
+
+/** 영상과 채팅을 잇는다. 두 기능은 서로 모르고, 이 화면이 재생 위치와 시각 변환을 채팅에 넘긴다(FE-D253 (4)). */
+function Replay({ recording }: { recording: RecordingDetail }) {
+  const chatRef = useRef<ChatReplayHandle>(null);
+  const { timeline } = recording;
+  const startedAt = parseIsoInstant(recording.startedAt, 'startedAt');
+  const axis = useMemo(() => (timeline === null ? null : createReplayTimeline(timeline)), [timeline]);
   return (
     <article>
       <div className={styles.header}>
-        <h1>{data.title}</h1>
+        <h1>{recording.title}</h1>
       </div>
-      <ReplayPlayer client={apiClient} recording={data} />
-      <RecordingInfo recording={data} />
+      <ReplayPlayer client={apiClient} recording={recording} onPlayhead={(playhead) => chatRef.current?.follow(playhead)} />
+      <RecordingInfo recording={recording} />
+      <ChatReplayPanel ref={chatRef} client={apiClient} broadcastId={recording.broadcastId} broadcastStartedAt={startedAt} axis={axis} formatPosition={formatDuration} />
     </article>
   );
 }

@@ -57,6 +57,19 @@ export const CHAT_TEXT = {
   deleteAgain: '로그인 상태를 갱신했습니다. 삭제를 다시 눌러 주세요.',
 } as const;
 
+/** 다시보기의 채팅 문구(FE-D253, FE-D256). */
+export const CHAT_REPLAY_TEXT = {
+  title: '다시보기 채팅',
+  emptyLater: '재생하면 채팅이 나타납니다.',
+  emptyRest: '이 위치 뒤에는 채팅이 없습니다.',
+  emptyNone: '영상과 함께 볼 채팅이 없습니다.',
+  failed: '채팅을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+  gone: '방송을 찾을 수 없어 채팅을 볼 수 없습니다.',
+  unsynced: '채팅을 영상에 맞출 수 없어 보여 드리지 못합니다.',
+  retry: '채팅 다시 시도',
+  mayBeExpired: (days: number) => `채팅은 ${days}일 동안 보관합니다. 오래된 채팅은 보이지 않을 수 있습니다.`,
+} as const;
+
 /** 개인 오류 code별 안내(CH-D022·CH-D027, FE-D157 (3)). 없는 code는 sendFailed를 쓴다. */
 export const SEND_ERROR_TEXT: Readonly<Record<string, string>> = {
   COMMON_INVALID_INPUT: '보낼 수 없는 내용입니다. 내용을 확인해 주세요.',

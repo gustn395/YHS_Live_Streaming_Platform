@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { waitUntil } from '../../shared/time/deadline';
 import { parseIsoInstant } from '../../shared/time/isoInstant';
@@ -6,7 +6,7 @@ import formStyles from '../../shared/ui/AuthForm.module.css';
 import { fetchPlaybackUrl, type Recording } from './recordingApi';
 import styles from './Recording.module.css';
 import { RECORDING_TEXT, REPLAY_TEXT } from './recordingText';
-import { startReplay, type Replay, type ReplayState } from './replayPlayback';
+import { startReplay, type Playhead, type Replay, type ReplayState } from './replayPlayback';
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
@@ -14,13 +14,14 @@ const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
  * 다시보기 영상(FE-D248 (3)). 브라우저 기본 컨트롤에 배속 선택을 더한다. 재생 URL의 발급·교체·복구는 replayPlayback이 맡고
  * 이 컴포넌트는 상태만 보인다. 영상마다 새로 마운트한다(호출하는 쪽의 key).
  */
-export function ReplayPlayer({ client, recording }: { client: ApiClient; recording: Recording }) {
+export function ReplayPlayer({ client, recording, onPlayhead }: { client: ApiClient; recording: Recording; onPlayhead: (playhead: Playhead) => void }) {
   const { id, expiresAt } = recording;
   const videoRef = useRef<HTMLVideoElement>(null);
   const replayRef = useRef<Replay | null>(null);
   const rateId = useId();
   const [state, setState] = useState<ReplayState>({ kind: 'loading' });
   const [rate, setRate] = useState(1);
+  const notifyPlayhead = useEffectEvent(onPlayhead);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -30,6 +31,7 @@ export function ReplayPlayer({ client, recording }: { client: ApiClient; recordi
       issueUrl: (signal) => fetchPlaybackUrl(client, id, signal),
       recordingExpiresAt: parseIsoInstant(expiresAt, 'expiresAt'),
       onState: setState,
+      onPlayhead: (playhead) => notifyPlayhead(playhead),
     });
     replayRef.current = replay;
     return () => replay.dispose();
