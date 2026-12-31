@@ -9,7 +9,7 @@ FE recording 모듈 화면의 역할·유스케이스다. 액터와 공통 용�
 
 ## 2. 유스케이스
 
-다시보기 화면 세부는 [FE-D247](decisions.md#1-확정-결정)~[FE-D250](decisions.md#1-확정-결정)이고, Chat Replay 세부는 [FE-D253](decisions.md#1-확정-결정)~[FE-D256](decisions.md#1-확정-결정)이다. 소유자 관리의 세부는 RC-FE-03에서 정한다([RC-U14](../../recording/decisions.md#2-미결)).
+다시보기 화면 세부는 [FE-D247](decisions.md#1-확정-결정)~[FE-D250](decisions.md#1-확정-결정)이고, Chat Replay 세부는 [FE-D253](decisions.md#1-확정-결정)~[FE-D256](decisions.md#1-확정-결정)이다. 소유자 관리는 [FE-D258](decisions.md#1-확정-결정)~[FE-D262](decisions.md#1-확정-결정)이다.
 
 | 유스케이스 | 원문 | 작업 |
 | --- | --- | --- |

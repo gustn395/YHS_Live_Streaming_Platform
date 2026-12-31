@@ -21,6 +21,9 @@ export interface PlaybackUrl {
   expiresAt: number;
 }
 
+/** 방송자가 보는 녹화 상태(RC-D083 (2), RC-D075). 응답에 새 필드가 생겨도 여기 적은 것만 읽는다. */
+export type RecordingStatus = ApiSchema<'RecordingStatusResponse'>;
+
 const MAX_PAGE_SIZE = 100;
 
 function parseRecording(data: unknown): Recording {
@@ -89,9 +92,70 @@ export function fetchPlaybackUrl(client: ApiClient, id: number, signal?: AbortSi
   return client.request({ method: 'get', path: `/v1/recordings/${id}/playback`, authScope: 'none', ...withSignal(signal) }, parsePlaybackUrl);
 }
 
+const hasProblem = (error: unknown, status: number, code: string): boolean =>
+  isApiError(error) && error.failure.kind === 'http' && error.failure.status === status && error.failure.problem?.code === code;
+
 /** Backend가 볼 수 없음을 알리는 코드. */
-const MISSING_CODES: readonly unknown[] = ['RECORDING_NOT_FOUND', 'RECORDING_FILE_NOT_FOUND'];
+const MISSING_CODES = ['RECORDING_NOT_FOUND', 'RECORDING_FILE_NOT_FOUND'];
 
 /** 볼 수 없음이 확정된 404인지. 없음·비공개·만료를 구분하지 않는다(RC-D008 (7)). 이 코드가 없는 404는 Backend의 판정이 아니라서 일반 실패로 본다. */
-export const isRecordingMissing = (error: unknown): boolean =>
-  isApiError(error) && error.failure.kind === 'http' && error.failure.status === 404 && MISSING_CODES.includes(error.failure.problem?.code);
+export const isRecordingMissing = (error: unknown): boolean => MISSING_CODES.some((code) => hasProblem(error, 404, code));
+
+type Values<K extends keyof RecordingStatus> = Readonly<Record<NonNullable<RecordingStatus[K]> & string, true>>;
+const STATUSES: Values<'status'> = {
+  RECORDING: true,
+  PROCESSING: true,
+  PUBLISHED: true,
+  EXPIRED: true,
+  WITHHELD: true,
+  UNAVAILABLE: true,
+  FAILED: true,
+  DELETED: true,
+};
+const STOP_REASONS: Values<'stopReason'> = {
+  DURATION_LIMIT: true,
+  SIZE_LIMIT: true,
+  DISK_LOW: true,
+  DISK_UNKNOWN: true,
+  UNSUPPORTED_CODEC: true,
+  STORAGE_LIMIT: true,
+};
+const HOLD_REASONS: Values<'holdReason'> = { LOST: true, UNDETERMINED: true, UNSUPPORTED_TRACKS: true, BOUNDARY_UNKNOWN: true };
+
+const isOneOf = <T extends string>(values: Readonly<Record<T, true>>, value: unknown): value is T => typeof value === 'string' && Object.hasOwn(values, value);
+
+function parseStatus(data: unknown, httpStatus: number, expectedBroadcastId: number): RecordingStatus {
+  if (httpStatus !== 200 || typeof data !== 'object' || data === null) throw new Error('녹화 상태 응답 형식 오류');
+  const { recordingId, broadcastId, status, stopReason, holdReason, expiresAt } = data as Record<string, unknown>;
+  if (!isPositiveId(recordingId) || broadcastId !== expectedBroadcastId) throw new Error('녹화 상태 ID 오류');
+  if (!isOneOf(STATUSES, status)) throw new Error('녹화 상태 값 오류');
+  if (stopReason !== null && !isOneOf(STOP_REASONS, stopReason)) throw new Error('녹화 중지 이유 값 오류');
+  if (holdReason !== null && !isOneOf(HOLD_REASONS, holdReason)) throw new Error('공개 보류 이유 값 오류');
+  return {
+    recordingId,
+    broadcastId: expectedBroadcastId,
+    status,
+    stopReason,
+    holdReason,
+    expiresAt: expiresAt === null ? null : instantText(expiresAt, 'expiresAt'),
+  };
+}
+
+/** 방송자의 녹화 상태. 녹화 없음이 확정된 404(RECORDING_NOT_FOUND)만 null이고, 그 밖의 404는 실패다(FE-D260 (4)). */
+export async function fetchRecordingStatus(client: ApiClient, broadcastId: number, signal?: AbortSignal): Promise<RecordingStatus | null> {
+  try {
+    return await client.request({ method: 'get', path: `/v1/broadcasts/${broadcastId}/recording/status`, authScope: 'session', ...withSignal(signal) }, (data, status) =>
+      parseStatus(data, status, broadcastId),
+    );
+  } catch (error) {
+    if (hasProblem(error, 404, 'RECORDING_NOT_FOUND')) return null;
+    throw error;
+  }
+}
+
+/** 다시보기 삭제(RC-D069). 되돌릴 수 없다. 공통 Client는 인증을 갱신해도 상태 변경 요청을 다시 보내지 않는다(FE-D047). */
+export function deleteRecording(client: ApiClient, id: number): Promise<void> {
+  return client.request({ method: 'delete', path: `/v1/recordings/${id}`, authScope: 'session' }, (_data, status) => {
+    if (status !== 204) throw new Error('다시보기 삭제 응답 상태 오류');
+  });
+}
