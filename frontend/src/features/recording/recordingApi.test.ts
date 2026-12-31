@@ -1,9 +1,19 @@
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../../shared/api/apiClient';
+import { ApiError, type ApiFailure } from '../../shared/api/apiError';
 import { server } from '../../test/msw/server';
-import { problem, recording, recordingPage } from '../../test/recordingFixtures';
-import { fetchBroadcastRecordings, fetchPlaybackUrl, fetchRecording, fetchRecordings, isRecordingMissing } from './recordingApi';
+import { ownerStatus, problem, recording, recordingPage } from '../../test/recordingFixtures';
+import { classifyDeleteFailure } from './deleteOutcome';
+import {
+  deleteRecording,
+  fetchBroadcastRecordings,
+  fetchPlaybackUrl,
+  fetchRecording,
+  fetchRecordings,
+  fetchRecordingStatus,
+  isRecordingMissing,
+} from './recordingApi';
 
 // FE-T130: 다시보기 API 계약(RC-D080~RC-D083). 응답 형식이 어긋나면 공통 Client가 invalid-response로 바꾼다.
 const item = (over: Record<string, unknown> = {}) => recording(5, { broadcastId: 10, ...over });
@@ -78,4 +88,113 @@ describe('다시보기 API', () => {
     expect(isRecordingMissing(await fetchPlaybackUrl(client, 5).catch((error: unknown) => error))).toBe(false);
   });
 
+});
+
+// FE-T131: 방송자의 녹화 상태와 삭제(RC-D069·RC-D075·RC-D083). 인증 확인은 성공하는 것으로 두고 공통 Client의 실제 복구 경로를 지난다.
+describe('방송자 API', () => {
+  const recoverSession = vi.fn(async () => 'usable' as const);
+  const session = createApiClient();
+  session.attachAuthBridge({ currentEpoch: () => 1, sessionSignal: () => new AbortController().signal, recoverSession });
+  const STATUS = '*/api/v1/broadcasts/5/recording/status';
+  const DELETE = '*/api/v1/recordings/9';
+
+  beforeEach(() => {
+    document.cookie = 'XSRF-TOKEN=test-token; path=/';
+    recoverSession.mockClear();
+  });
+
+  it('상태를 읽는다', async () => {
+    server.use(http.get(STATUS, () => HttpResponse.json(ownerStatus({ stopReason: 'DURATION_LIMIT' }))));
+    await expect(fetchRecordingStatus(session, 5)).resolves.toEqual(ownerStatus({ stopReason: 'DURATION_LIMIT' }));
+  });
+
+  it('녹화 없음은 404 RECORDING_NOT_FOUND일 때만 null이다', async () => {
+    server.use(http.get(STATUS, () => problem(404, 'RECORDING_NOT_FOUND')));
+    await expect(fetchRecordingStatus(session, 5)).resolves.toBeNull();
+  });
+
+  it.each([
+    ['방송 없음', () => problem(404, 'BROADCAST_NOT_FOUND')],
+    ['코드가 다른 404', () => problem(404, 'COMMON_NOT_FOUND')],
+    ['코드가 없는 404', () => new HttpResponse('<html></html>', { status: 404, headers: { 'Content-Type': 'text/html' } })],
+    ['서버 오류', () => problem(500, 'COMMON_INTERNAL_ERROR')],
+  ])('그 밖의 실패는 녹화 없음으로 보지 않는다: %s', async (_name, response) => {
+    server.use(http.get(STATUS, response));
+    await expect(fetchRecordingStatus(session, 5)).rejects.toMatchObject({ failure: { kind: 'http' } });
+  });
+
+  it.each([
+    ['모르는 상태', { status: 'UPLOADING' }],
+    ['모르는 중지 이유', { stopReason: 'FFMPEG' }],
+    ['모르는 보류 이유', { status: 'WITHHELD', holdReason: 'PATH' }],
+    ['만료 시각 형식 오류', { expiresAt: '내일' }],
+    ['녹화 ID 없음', { recordingId: undefined }],
+    ['다른 방송', { broadcastId: 6 }],
+  ])('상태 계약 위반을 거부한다: %s', async (_name, over) => {
+    server.use(http.get(STATUS, () => HttpResponse.json(ownerStatus(over))));
+    await expect(fetchRecordingStatus(session, 5)).rejects.toMatchObject({ failure: { kind: 'invalid-response' } });
+  });
+
+  it('삭제는 CSRF 토큰과 함께 보내고 204만 성공으로 본다', async () => {
+    let token: string | null = null;
+    server.use(
+      http.delete(DELETE, ({ request }) => {
+        token = request.headers.get('X-XSRF-TOKEN');
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    await expect(deleteRecording(session, 9)).resolves.toBeUndefined();
+    expect(token).toBe('test-token');
+    server.use(http.delete(DELETE, () => HttpResponse.json({}, { status: 200 })));
+    await expect(deleteRecording(session, 9)).rejects.toMatchObject({ failure: { kind: 'invalid-response' } });
+  });
+
+  it('인증이 갱신돼도 삭제를 자동으로 다시 보내지 않는다. 상태 조회는 한 번 다시 보낸다', async () => {
+    let deletes = 0;
+    let reads = 0;
+    server.use(
+      http.delete(DELETE, () => {
+        deletes += 1;
+        return deletes === 1 ? problem(401, 'AUTH_UNAUTHENTICATED') : new HttpResponse(null, { status: 204 });
+      }),
+      http.get(STATUS, () => {
+        reads += 1;
+        return reads === 1 ? problem(401, 'AUTH_UNAUTHENTICATED') : HttpResponse.json(ownerStatus());
+      }),
+    );
+    const error: unknown = await deleteRecording(session, 9).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ failure: { kind: 'session-renewed' } });
+    expect(classifyDeleteFailure(error)).toBe('renewed');
+    expect(recoverSession).toHaveBeenCalledTimes(1);
+    expect(deletes).toBe(1);
+    await fetchRecordingStatus(session, 5);
+    expect(reads).toBe(2);
+  });
+
+  const status = (code: number, problemCode?: string): ApiFailure => ({ kind: 'http', status: code, problem: problemCode === undefined ? null : { code: problemCode, fieldErrors: [] } });
+  it.each<[string, ApiFailure, boolean, string]>([
+    ['방송이 끝나지 않음', status(409, 'RECORDING_DELETE_NOT_ALLOWED'), false, 'notAllowed'],
+    ['권한 없음', status(403, 'AUTH_ACCESS_DENIED'), false, 'forbidden'],
+    ['인증 없음', status(401, 'AUTH_UNAUTHENTICATED'), false, 'unauthenticated'],
+    ['CSRF 거부', status(403, 'AUTH_CSRF_INVALID'), false, 'notDeleted'],
+    ['세션 저장소 장애', status(503, 'AUTH_SESSION_STORE_UNAVAILABLE'), false, 'notDeleted'],
+    ['계약에 없는 400', status(400, 'COMMON_BAD_REQUEST'), false, 'unknown'],
+    ['보내기 전 실패', { kind: 'network' }, true, 'notDeleted'],
+    ['쿠키 차단', { kind: 'csrf-unavailable' }, true, 'cookieBlocked'],
+    ['취소', { kind: 'canceled' }, false, 'canceled'],
+    // 상태 코드만 같고 계약에 없는 응답은 삭제되지 않았다고 볼 수 없다
+    ['코드가 없는 503', status(503), false, 'unknown'],
+    ['코드가 다른 503', status(503, 'RECORDING_STORAGE_UNAVAILABLE'), false, 'unknown'],
+    ['코드가 없는 401', status(401), false, 'unknown'],
+    ['코드가 없는 403', status(403), false, 'unknown'],
+    ['코드가 없는 409', status(409), false, 'unknown'],
+    ['이미 없는 녹화', status(404, 'RECORDING_NOT_FOUND'), false, 'unknown'],
+    ['코드가 없는 404', status(404), false, 'unknown'],
+    ['서버 오류', status(500, 'COMMON_INTERNAL_ERROR'), false, 'unknown'],
+    ['시간 초과', { kind: 'timeout' }, false, 'unknown'],
+    ['연결 끊김', { kind: 'network' }, false, 'unknown'],
+    ['성공 응답 형식 오류', { kind: 'invalid-response', status: 200 }, false, 'unknown'],
+  ])('삭제 실패를 나눈다: %s', (_name, failure, beforeSend, expected) => {
+    expect(classifyDeleteFailure(new ApiError(failure, { beforeSend }))).toBe(expected);
+  });
 });
