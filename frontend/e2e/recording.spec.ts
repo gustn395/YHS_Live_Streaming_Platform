@@ -181,6 +181,37 @@ test('E2E-25 비로그인으로 목록과 종료된 방송에서 다시보기를
       await expect(player(page)).toBeAttached();
       await expect(player(page)).toBeHidden();
     });
+
+    // 이 녹화를 쓰는 검증은 모두 이 앞에 둔다. 삭제하면 되돌릴 수 없다(FE-D263 (2))
+    await test.step('방송자는 방송 상세에서 상태를 확인하고 다시보기를 삭제한다', async () => {
+      await owner.goto(`/broadcasts/${broadcastId}`);
+      const area = owner.getByRole('region', { name: '다시보기' });
+      await expect(area.getByText('공개됨', { exact: true })).toBeVisible();
+      await expect(area.getByRole('link', { name: '다시보기 보러 가기' })).toBeVisible();
+      await area.getByRole('button', { name: '다시보기 삭제' }).click();
+      await area.getByRole('button', { name: '삭제', exact: true }).click();
+      await expect(area.getByText('삭제된 다시보기입니다.')).toBeVisible();
+      await expect(area.getByRole('link', { name: '다시보기 보러 가기' })).toHaveCount(0);
+      // 화면이 아니라 서버의 상태인지 다시 읽어 확인한다
+      await owner.reload();
+      await expect(area.getByText('삭제된 다시보기입니다.')).toBeVisible();
+      await expect(area.getByRole('button', { name: '다시보기 삭제' })).toHaveCount(0);
+    });
+
+    await test.step('삭제된 다시보기는 상세와 종료된 방송에서 볼 수 없다', async () => {
+      const address = new URL(page.url()).pathname;
+      await page.goto(`/broadcasts/${broadcastId}`);
+      await expect(page.getByText('아직 볼 수 있는 다시보기가 없습니다.', { exact: false })).toBeVisible();
+      await expect(page.getByRole('button', { name: '다시보기 삭제' })).toHaveCount(0);
+      await page.goto(address);
+      await expect(page.getByRole('alert')).toHaveText('볼 수 없는 다시보기입니다.');
+      // 불러오는 동안의 빈 화면으로 통과하지 않게 목록 응답을 받은 뒤에 본다
+      const listed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/recordings');
+      await page.goto('/recordings');
+      expect(JSON.stringify(await (await listed).json())).not.toContain(title);
+      await expect(page.getByText('다시보기 목록을 불러오는 중입니다.')).toHaveCount(0);
+      await expect(page.getByRole('link', { name: title })).toHaveCount(0);
+    });
   } finally {
     await viewer.close();
   }

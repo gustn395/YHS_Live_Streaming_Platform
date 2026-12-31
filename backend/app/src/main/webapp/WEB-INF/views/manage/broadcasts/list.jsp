@@ -30,6 +30,8 @@
             <c:if test="${item.status eq 'READY'}"><a href="/app/broadcasts/<c:out value='${item.id}'/>/studio">방송하기</a></c:if>
             <%-- BC-D076: 재연결 대기 방송은 스튜디오에서 다시 연결한다 --%>
             <c:if test="${item.status eq 'INTERRUPTED'}"><a href="/app/broadcasts/<c:out value='${item.id}'/>/studio">다시 연결</a></c:if>
+            <%-- BC-D086: 진입 링크만 둔다. 녹화 상태와 삭제는 방송 상세(React)가 맡는다 --%>
+            <c:if test="${item.status eq 'ENDED'}"><a href="/broadcasts/<c:out value='${item.id}'/>">녹화 관리</a></c:if>
           </td>
         </tr>
       </c:forEach>

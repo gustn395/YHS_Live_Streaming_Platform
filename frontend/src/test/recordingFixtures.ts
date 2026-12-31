@@ -19,3 +19,14 @@ export const recordingPage = (items: unknown[], page = 0, totalElements = items.
 
 export const problem = (status: number, code: string, headers: Record<string, string> = {}) =>
   HttpResponse.json({ status, code }, { status, headers: { 'Content-Type': 'application/problem+json', ...headers } });
+
+/** 방송자가 보는 녹화 상태 본문(RecordingStatusResponse). */
+export const ownerStatus = (over: Record<string, unknown> = {}) => ({
+  recordingId: 9,
+  broadcastId: 5,
+  status: 'PUBLISHED',
+  stopReason: null,
+  holdReason: null,
+  expiresAt: '2099-01-29T02:01:05Z',
+  ...over,
+});

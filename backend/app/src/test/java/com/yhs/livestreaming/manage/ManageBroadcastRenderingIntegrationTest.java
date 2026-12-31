@@ -311,6 +311,20 @@ class ManageBroadcastRenderingIntegrationTest {
     }
 
     @Test
+    void listShowsRecordingManagementLinkOnlyForEndedBroadcasts() throws Exception { // BC-D086
+        insertBroadcast(owner, "준비 방송", "READY", "2026-12-04 15:30:00+00");
+        insertBroadcast(owner, "라이브 방송", "LIVE", "2026-12-04 15:31:00+00");
+        insertBroadcast(owner, "중단 방송", "INTERRUPTED", "2026-12-04 15:32:00+00");
+        long ended = insertBroadcast(owner, "종료 방송", "ENDED", "2026-12-04 15:33:00+00");
+
+        String body = send(get("/manage/broadcasts").header("Cookie", accessCookie)).body();
+
+        assertThat(body).contains("준비 방송", "라이브 방송", "중단 방송", "종료 방송")
+                .containsOnlyOnce("<a href=\"/broadcasts/" + ended + "\">녹화 관리</a>")
+                .containsOnlyOnce("녹화 관리");
+    }
+
+    @Test
     void listPagesByTwentyAndNormalizesInvalidPages() throws Exception {
         for (int i = 0; i < 21; i++) {
             insertBroadcast(owner, String.format("방송-%02d", i), "READY",

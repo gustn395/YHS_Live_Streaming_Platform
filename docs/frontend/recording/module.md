@@ -28,6 +28,18 @@ Backend 계약은 바꾸지 않는다. 상세 응답의 타임라인과 채팅�
 | 조회와 보관 | 배속을 반영한 미리 읽기, 표시 전·후 상한의 서로 다른 동작, 종료 판단 | [FE-D255](decisions.md#1-확정-결정) |
 | 실패와 안내 | 자동 2번 뒤 버튼, 대기 중 탐색은 마지막 위치만 유지, 만료 가능성 안내 | [FE-D256](decisions.md#1-확정-결정) |
 
+### 1.3 방송자 녹화 관리 (RC-FE-03)
+
+Backend의 녹화 API는 바꾸지 않는다. JSP 내 방송 목록의 진입 링크는 broadcast가 소유한다([BC-D086](../../broadcast/decisions.md#1-확정-결정)).
+
+| 구성 | 설계 | 근거 |
+| --- | --- | --- |
+| 위치와 권한 | 종료된 방송 상세의 다시보기 영역. 소유자로 확인된 때만 요청·표시 | [FE-D258](decisions.md#1-확정-결정) |
+| 상태와 이유 | 최종 상태, 중지 이유, 보류 이유, 만료일을 구분해 표시 | [FE-D259](decisions.md#1-확정-결정) |
+| 조회와 갱신 | 진입 때 한 번, 수동 갱신은 상태와 공개 링크를 함께. 상태가 공개가 아니면 링크 숨김 | [FE-D260](decisions.md#1-확정-결정) |
+| 삭제 | 그 자리 확인, 자동 재전송 없음, 결과 불명이면 상태 재조회, 늦은 응답 차단 | [FE-D261](decisions.md#1-확정-결정) |
+| 회원 변경 | 이전 회원의 상태·요청·캐시 정리 | [FE-D262](decisions.md#1-확정-결정) |
+
 ## 2. As-Is
 
 ### 2.1 다시보기 목록·상세·재생 (RC-FE-02, FE-W42, Issue #295)
@@ -40,7 +52,7 @@ Backend 계약은 바꾸지 않는다. 상세 응답의 타임라인과 채팅�
 | `recordingQueries.ts` | 목록·방송별·상세의 Query Key. 재생 URL은 Query 캐시에 두지 않는다 |
 | `replayPlayback.ts` | 재생 URL의 발급·교체·실패 복구. React와 분리된 `startReplay({ video, issueUrl, recordingExpiresAt, onState, onPlayhead })` |
 | `ReplayPlayer.tsx` | `<video>`(기본 컨트롤, 자동 재생 없음)와 배속 선택, 제어기 상태의 안내, 다시 시도 버튼 |
-| `ReplayList.tsx`, `RecordingInfo.tsx`, `ReplayLink.tsx` | 목록 항목, 공통 정보 표시, 종료된 방송 상세의 진입점 |
+| `ReplayList.tsx`, `RecordingInfo.tsx`, `ReplayLink.tsx` | 목록 항목, 공통 정보 표시, 종료된 방송 상세의 진입점(방송자의 관리 영역은 2.3절) |
 | `recordingPaths.ts`, `recordingText.ts` | 주소의 page·ID 판정과 목록 복귀, 길이 표시, 문구 |
 
 - 발급은 `job` 하나가 맡는다. 타이머, 탭 복귀, 만료 뒤 재생·탐색, 재생 오류, 다시 시도가 모두 같은 입구를 지나고 `Retry-After`도 한 곳에서 지킨다. 이미 보낸 선제 갱신이
@@ -86,14 +98,37 @@ Backend 계약은 바꾸지 않는다. 상세 응답의 타임라인과 채팅�
 - 볼 수 없게 된 다시보기에서도 채팅 영역은 남는다. 채팅 조회는 공개 API이고 영상의 공개 자격과 따로 판단한다.
 - 채팅의 안내는 `role="status"`로만 알려 영상의 오류 안내(`alert`)와 섞이지 않는다.
 
+### 2.3 방송자 녹화 관리 (RC-FE-03, FE-W44, Issue #301)
+
+1.3절의 설계를 모두 구현했다. JSP 진입 링크는 [broadcast module](../../broadcast/module.md)에 있다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `recordingApi.ts` | 방송자의 상태 조회와 삭제(둘 다 `session` 범위), 응답 검사 |
+| `deleteOutcome.ts` | 삭제 실패의 분류(`classifyDeleteFailure`) |
+| `recordingQueries.ts` | 방송·인증 세대·회원으로 나눈 상태와 삭제의 Key, 삭제 Mutation, 삭제 확정 뒤의 캐시 정리, 이전 삭제 기록의 정리(`forgetDeletions`) |
+| `useOwnerRecording.ts` | 상태 조회, 다시 확인, 삭제, 결과 판정 |
+| `OwnerRecordingPanel.tsx`, `ReplayAnchor.tsx` | 상태·이유·만료일·공개 링크와 삭제 확인의 표시 |
+| `ReplayLink.tsx` | 공개 링크를 조회하고, 로그인한 회원이 방송자면 관리 영역을 보인다. 회원이나 인증 세대가 바뀌면 관리 영역을 새로 만든다 |
+
+- 삭제의 진행과 결과는 화면이 아니라 Mutation 캐시에 둔다. 삭제하는 동안 나갔다 돌아온 화면도 삭제 중임을 보이고 두 번째 삭제를 막으며, 결과를 모르는 삭제를 안내한다.
+- 상태를 조회하는 동안에는 삭제할 수 없다. 삭제하는 동안에 하는 조회는 돌아온 화면의 첫 조회뿐이다. 결과를 모르면 남아 있는 조회를 끊고 다시 조회하므로 판정에는 언제나 삭제 요청이 끝난 뒤에 시작한 조회를 쓴다.
+- 공통 API Client는 인증을 갱신한 뒤 `get`만 다시 보낸다([FE-D047](../decisions.md#1-확정-결정)). 삭제의 401은 갱신에 성공해도 다시 보내지 않고 안내한다.
+- 삭제하지 않았다고 보는 응답은 401 `AUTH_UNAUTHENTICATED`, 403 `AUTH_ACCESS_DENIED`·`AUTH_CSRF_INVALID`, 409 `RECORDING_DELETE_NOT_ALLOWED`, 503 `AUTH_SESSION_STORE_UNAVAILABLE`과 보내기 전의 실패뿐이다. 코드가 없거나 다른 응답은 결과를 모르는 것으로 본다.
+- 결과를 모르는 삭제의 안내는 삭제나 녹화 없음이 확인될 때까지 남는다. 화면을 떠난 뒤에는 Mutation 캐시의 기본 보존 시간(5분)까지만 남는다. 다시 보낸 삭제가 거부돼도 먼저 보낸 요청의 결과는 여전히 모르므로 두 안내를 함께 보인다. 권한 없음과 인증 없음 뒤에는 상태를 다시 확인해야 삭제할 수 있다.
+- 삭제가 확인되면(204 또는 상태 조회의 `DELETED`) 방송별 조회를 먼저 취소하고 빈 결과를 넣은 뒤 목록과 그 상세를 비운다. 취소한 조회의 응답은 캐시에 쓰이지 않는다. 화면을 떠난 뒤 끝난 삭제도 같은 정리를 한다.
+- 삭제됨은 되돌아가지 않으므로 그 뒤의 상태 조회가 실패해도 그대로 보인다. 다른 상태는 조회에 실패하면 지우고, 공개 조회 결과를 따른다. 그 조회도 실패했으면 이전 링크를 보이지 않는다.
+- 상태 캐시는 관리 영역이 사라지면 바로 지운다(`gcTime` 0). 회원이 바뀌면 진행 중인 조회는 취소되고, 삭제의 응답은 공통 Client가 취소로 바꾼다([FE-D011](../decisions.md#1-확정-결정)). 서버의 삭제가 취소됐다는 뜻은 아니다. 삭제 기록은 인증 세대와 회원으로 나누므로 다른 회원에게 보이지 않고, 종료된 방송 상세에 들어오거나 회원이 바뀔 때 지운다.
+
 ## 3. 공개 API
 
 - 없다. 다른 feature가 쓰지 않고 `app/pages`가 내부 파일을 직접 조합한다.
 
 ## 4. 다른 모듈 의존
 
+- auth의 공개 진입점에서 로그인한 회원(`useAuth`, `principalMemberId`)을 읽어 방송자인지 판단한다.
 - broadcast의 공개 진입점에서 방송 시각 표시 형식(`BROADCAST_TIME_FORMAT`)만 쓴다. broadcast는 recording에 의존하지 않는다([FE-D247](decisions.md#1-확정-결정) (4)).
-- Backend [recording module.md](../../recording/module.md) 1.4절의 공개 조회와 재생 URL API.
+- Backend [recording module.md](../../recording/module.md) 1.4절의 공개 조회, 재생 URL, 방송자의 상태와 삭제 API.
 
 ## 5. 데이터 모델
 

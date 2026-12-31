@@ -153,7 +153,7 @@
 
 ### recording
 
-확정 규칙이고 구현 중이다. 녹화 수집, 방송당 한도, 디스크 보호, 병합, 업로드와 공개 전환, 전체 용량 제한, 다시보기 조회와 재생 URL, 대사와 재시도까지 있고 삭제·만료의 물리 정리는 아직 없다. 작업별 상태는 [recording PROGRESS](recording/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](recording/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([RC-D001](recording/decisions.md#1-확정-결정)). 아래에 없는 수치와 세부 정책은 [미결](recording/decisions.md#2-미결)이다.
+확정 규칙이고 구현 중이다. 녹화 수집, 방송당 한도, 디스크 보호, 병합, 업로드와 공개 전환, 전체 용량 제한, 다시보기 조회와 재생 URL, 대사와 재시도, 삭제와 만료까지 있다. 삭제는 DB에 확정하는 논리 삭제이고 그때부터 공개를 막는다. 로컬 파일과 Storage 객체는 삭제나 만료 뒤에 서버 작업이 비동기로 물리 정리한다([RC-D069](recording/decisions.md#1-확정-결정), [RC-D071](recording/decisions.md#1-확정-결정)). 작업별 상태는 [recording PROGRESS](recording/PROGRESS.md#1-작업-상태)를 따른다. 기획안 원문([source-plan.md](recording/source-plan.md))은 현재 규칙이 아니고 아래 결정이 우선한다([RC-D001](recording/decisions.md#1-확정-결정)). 아래에 없는 수치와 세부 정책은 [미결](recording/decisions.md#2-미결)이다.
 
 - 모든 방송을 자동 녹화하고 처리와 검증이 끝나면 자동 공개한다. 방송 하나에 녹화(다시보기)는 최대 하나이고 DB 차원에서도 중복 생성을 막는다. 재연결 구간은 같은 녹화에 이어진다([RC-D003](recording/decisions.md#1-확정-결정)).
 - 전체 용량이나 로컬 디스크가 위험하면 신규 녹화를 제한하고 라이브와 기존 다시보기는 유지한다([RC-D014](recording/decisions.md#1-확정-결정)). 진행 중 녹화는 라이브를 유지한 채 녹화만 멈추고 그때까지의 영상을 "일부 녹화"로 공개한다. 중지의 기준은 DB이고, 중지 뒤에 생긴 파일은 쓰지 않는다([RC-D025](recording/decisions.md#1-확정-결정), [RC-D034](recording/decisions.md#1-확정-결정)).

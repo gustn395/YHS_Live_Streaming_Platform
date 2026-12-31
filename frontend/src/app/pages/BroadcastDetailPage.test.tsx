@@ -23,7 +23,7 @@ import { createFakeLocks } from '../../test/fakeLocks';
 import { chatMessage } from '../../test/chatHarness';
 import { FakeWebSocket, stompFrame } from '../../test/fakeStompSocket';
 import { server } from '../../test/msw/server';
-import { problem, recording, recordingPage } from '../../test/recordingFixtures';
+import { ownerStatus, problem, recording, recordingPage } from '../../test/recordingFixtures';
 import { apiClient } from '../apiClient';
 import { AppProviders } from '../AppProviders';
 import { appRoutes } from '../router';
@@ -2195,5 +2195,46 @@ describe('다시보기 링크', () => {
     expect(screen.getByRole('region', { name: '후원 내역' })).toBeInTheDocument();
     expect(await screen.findByText(COMMENT_TEXT.empty)).toBeInTheDocument();
     expect(screen.queryByText(T.notFound)).toBeNull();
+  });
+
+  // FE-T131. 세부 동작은 ReplayLink.test.tsx가 본다
+  it.each([
+    ['방송자', 105, 1],
+    ['다른 회원', 7, 0],
+  ])('녹화 상태는 방송자의 화면만 조회하고, 실패해도 방송 상세는 그대로다: %s', async (_name, memberId, expected) => {
+    let statusCalls = 0;
+    onDetail(() => HttpResponse.json(body(5, ended)));
+    onRecordings(() => HttpResponse.json(recordingPage([recording(9, { broadcastId: 5 })])));
+    server.use(
+      http.get('*/api/v1/broadcasts/5/recording/status', () => {
+        statusCalls += 1;
+        return problem(500, 'COMMON_INTERNAL_ERROR');
+      }),
+      http.get(ME, () => HttpResponse.json({ memberId, email: 'e@e.test', nickname: '회원', role: 'USER' })),
+    );
+    renderApp('/broadcasts/5', { initialize: async () => ({ authenticated: true, principal: { memberId, role: 'USER' } }) });
+    expect(await link()).toBeInTheDocument();
+    await settle();
+    expect(statusCalls).toBe(expected);
+    expect(screen.queryAllByText('녹화 상태를 확인하지 못했습니다.')).toHaveLength(expected);
+    expect(screen.getByText('설명 5')).toBeInTheDocument();
+    expect(recordingCalls).toEqual(['5']);
+  });
+
+  it('방송이 끝나기 전에는 방송자에게도 녹화 상태를 조회하지 않는다', async () => {
+    let statusCalls = 0;
+    onDetail(() => HttpResponse.json(body(5, live)));
+    server.use(
+      http.get('*/api/v1/broadcasts/5/recording/status', () => {
+        statusCalls += 1;
+        return HttpResponse.json(ownerStatus());
+      }),
+      http.get(ME, () => HttpResponse.json({ memberId: 105, email: 'e@e.test', nickname: '회원', role: 'USER' })),
+    );
+    renderApp('/broadcasts/5', { initialize: async () => ({ authenticated: true, principal: { memberId: 105, role: 'USER' } }) });
+    await screen.findByText(T.status.LIVE);
+    await settle();
+    expect(statusCalls).toBe(0);
+    expect(screen.queryByRole('region', { name: '다시보기' })).toBeNull();
   });
 });

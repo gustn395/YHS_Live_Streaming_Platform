@@ -131,7 +131,7 @@ BC-FE-01(#73, 브랜치 `feature/73-broadcast-public-list-fe`, 기준 main 623a3
 - 서버 상태 캐시(`src/shared/query/queryClient.ts`, [RF-D023](../refactoring/decisions.md#1-확정-결정) (3), RF-06 #226): `createQueryClient()`가 기본값을 정한다. 자동 재시도·창 포커스·네트워크 복구
   재조회 없음, 받아 둔 결과가 있을 때 구독 시작의 재조회 없음(`refetchOnMount: false`, 방송 목록·후원·다시보기 화면은 화면 옵션으로 켬), Query·Mutation 모두 `networkMode: 'always'`(오프라인에서 보류했다가 복구 뒤 실행하지 않음, FE-D007), `staleTime` 0(받은 즉시 재조회 대상. 언제 다시 조회할지는 각 Hook이 정함), `gcTime` 5분.
   `AppProviders`가 앱 수명 동안 하나를 만들어 `QueryClientProvider` → `AuthProvider` → `RouterProvider` 순서로 감싼다(테스트는 `queryClient` prop으로 따로 준다).
-  Query 실행은 기존 API Client·Parser를 그대로 부르고, 인증·CSRF 처리는 바꾸지 않는다. 쓰는 화면은 broadcast 목록·상세·스튜디오, comment 목록·쓰기, donation, recording 목록·상세·방송 상세의 다시보기 링크다
+  Query 실행은 기존 API Client·Parser를 그대로 부르고, 인증·CSRF 처리는 바꾸지 않는다. 쓰는 화면은 broadcast 목록·상세·스튜디오, comment 목록·쓰기, donation, recording 목록·상세·방송 상세의 다시보기 링크와 방송자의 녹화 상태다
   ([broadcast module 1.1](broadcast/module.md#11-서버-상태-캐시-rf-06), [comment module 1.5](comment/module.md#15-서버-상태-캐시-rf-06)).
 - 로그인·OTP 폼 공용(FE-04 S6 리뷰 반영): `src/shared/api/formFailure.ts`(`classifyFormFailure`: 취소·CSRF 403·CSRF 쿠키 실패·전송(network·timeout·형식 오류)·
   429(`Retry-After`)·503·그 밖의 HTTP(403 포함, 권한 없음 화면으로 보내지 않음)), `src/shared/ui/formFeedback.ts`(`useBanner`: 보일 때마다 key를 올려 다시 알림,

@@ -4,6 +4,24 @@ FE recording 모듈에서 실제로 실행한 테스트 결과만 적는다. 작
 
 ## 1. 실행 기록
 
+### 2026-12-31 RC-FE-03(Issue #301) 방송자용 녹화 상태와 다시보기 삭제(FE-T131) — 브랜치 `feature/301-frontend-recording-owner`, 기준 be684b9a + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run <대상 파일>` | 상태 조회·삭제·실패 분류 함수와 방송자 화면이 없어 새 테스트 88건 실패를 확인한 뒤 구현 |
+| 테스트 도우미 수정 | `npx vitest run src/features/recording/ReplayLink.test.tsx` | 구현 뒤 40건이 실패했다. TanStack Query가 구독자에게 `setTimeout(0)`으로 알리는데 테스트가 그 전에 화면을 확인했다. 제품 코드는 고치지 않고, 화면의 확인 중 표시와 비활성 버튼이 풀릴 때까지 기다리게 했다. 5회 반복 통과 |
+| 변이 검사 | 구현 15곳(조회 취소, 캐시 정리, 이중 실행 잠금, 인증 세대, 오류 코드 확인 등)을 하나씩 바꿈 | 처음에 2곳(이중 실행 잠금, 캐시 키의 세대)을 놓쳐 테스트를 보강했다. 이후 15곳 모두 실패한다 |
+| 구현 뒤 전체 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` | 149파일 3404건 통과(main 3312건에 92건 추가) / 0 / 0 / 0 |
+| E2E Full | `npx playwright test`(로컬, 실제 Backend. 조건은 RC-FE-04 표와 같음) | **25건 모두 통과**(6.6분). E2E-25는 재생과 Chat Replay 검증 뒤에 방송자의 상태 확인, 삭제, 새로고침 뒤의 `DELETED`, 비로그인 사용자의 목록·상세·방송 상세를 확인한다 |
+| 자체 리뷰 반영 RED | `npx vitest run src/features/recording/ReplayLink.test.tsx` | 5건 실패를 확인한 뒤 수정. 삭제하는 동안 나갔다 돌아온 화면 3건(상태가 비어 버림, 두 번째 삭제를 막지 못함, 삭제 전에 시작한 조회로 판정함), 공개가 아닌 상태에서 링크 조회 실패를 알리지 않음, 삭제 버튼이 확인을 접지 않음 |
+| 반영 뒤 변이 검사 | 구현 21곳을 하나씩 바꿈 | 21곳 모두 실패한다. 자동 반복 조회를 넣은 경우는 가짜 시계로 10분을 흘려 잡는다 |
+| 반영 뒤 전체 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` | 149파일 3408건 통과(main 3312건에 96건 추가) / 0 / 0 / 0 |
+| 반영 뒤 E2E Full | `npx playwright test`(로컬, 실제 Backend) | **25건 모두 통과**(6.3분). 목록에서 사라졌는지는 목록 응답을 받은 뒤에 확인한다 |
+| Commit 전 App build | `./gradlew :app:build`(clean 없음) | 성공(21분 52초). app 1787건 통과, 실패·오류 0, 건너뜀 0(결과 XML 167개). JSP 녹화 관리 링크 포함 |
+
+- 삭제의 401 뒤 자동 재전송이 없음은 실제 공통 API Client와 MSW로 확인했다. 결과 불명과 늦은 응답의 순서는 가짜 Client로 재현했다.
+- 미실행: R2 객체의 실제 정리, 실기기와 Firefox·Safari, 좁은 화면의 육안 확인.
+
 ### 2026-12-31 RC-FE-04(Issue #298) CodeRabbit 지적 2건 반영(FE-T132) — 기준 5966ce14 + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

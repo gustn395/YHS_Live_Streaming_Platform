@@ -187,6 +187,7 @@
 | 2026-12-27 16:15~16:18 (#276, CodeRabbit 대응) | `:modules:broadcast:test --tests '*MigrationTimeoutTest'` (상한 없음 RED → 추가 뒤 GREEN), 임시 변이 3종(확인 뒤 복원) | RED: 2건 중 1 실패(상한이 없어 60초 안전장치에 걸림). GREEN: 2건 통과. 변이는 모두 실패: `SET LOCAL`→`SET`, Flyway `group=true`는 같은 세션(PID 같음)의 다음 마이그레이션에 3s·10s가 남음. `lock_timeout` 제거는 55P03 대신 57014 | BC-T085. 57014로 `statement_timeout`도 Flyway 안에서 동작함을 확인 |
 | 2026-12-27 16:21~16:23 (#276, S6 반영 뒤 최종 파일) | `:modules:broadcast:test --rerun` → `:app:test --tests '*ModuleBoundaryTest' --rerun` | 성공(exit 0). broadcast 297건(BC-T085 2건 포함), 경계 28건 통과 | 변이 복원과 리뷰 반영 뒤 재실행 |
 | 2026-12-27 16:23~16:43 (#276, 2차 Commit 직전) | `./gradlew :app:build`(clean 없음) | 성공(exit 0, 19m 38s). app 1693건 통과, 실패·오류 0, 건너뜀 0(결과 XML 160개) | 대기 상한을 더한 마이그레이션으로 기동 |
+| 2026-12-31 (#301, ④ 뒤) | (Recording RC-FE-03) `./gradlew :app:test --tests '*ManageBroadcastRenderingIntegrationTest'` (RED → GREEN) | 19건 중 1 실패(의도, ENDED의 녹화 관리 링크 없음) → 19건 통과. main be684b9a와 합친 뒤 `--rerun` 19건 통과 | BC-T048, BC-D086 |
 
 ## 2. 공개 목록 성능 측정 (BC-T042, BC-D034)
 
