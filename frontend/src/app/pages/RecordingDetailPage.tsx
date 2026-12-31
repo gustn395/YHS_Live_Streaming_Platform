@@ -53,7 +53,7 @@ function Replay({ recording }: { recording: RecordingDetail }) {
   const chatRef = useRef<ChatReplayHandle>(null);
   const { timeline } = recording;
   const startedAt = parseIsoInstant(recording.startedAt, 'startedAt');
-  const axis = useMemo(() => (timeline === null ? null : createReplayTimeline(timeline, startedAt)), [timeline, startedAt]);
+  const axis = useMemo(() => (timeline === null ? null : createReplayTimeline(timeline)), [timeline]);
   return (
     <article>
       <div className={styles.header}>

@@ -576,7 +576,7 @@ export async function insertPublishedRecording(
   return { objectKey: `recordings/${streamPathId}/${token}.mp4` };
 }
 
-/** 그 테스트가 끝낸 방송(ENDED)에 방송 시작부터 afterMs 뒤에 쓴 채팅을 넣는다. 배열 순서가 messageId 순서다. amount가 있으면 후원이다. */
+/** 그 테스트가 끝낸 방송(ENDED)에 방송 시작부터 afterMs 뒤(음수면 시작 전)에 쓴 채팅을 넣는다. 배열 순서가 messageId 순서다. amount가 있으면 후원이다. */
 export async function insertReplayChats(
   target: { broadcastId: number; messages: readonly { senderId: number; afterMs: number; content: string; amount?: number }[] },
   run: DockerRunner = runDocker,
@@ -585,7 +585,7 @@ export async function insertReplayChats(
   if (target.messages.length === 0) throw new Error('Fixture 입력 오류: 채팅이 없습니다');
   for (const { senderId, afterMs, content, amount } of target.messages) {
     assertSafeId('회원 ID', senderId);
-    assertSafeId('시각', afterMs);
+    if (!Number.isSafeInteger(afterMs)) throw new Error('Fixture 입력 오류: 시각은 안전 정수여야 합니다');
     if (amount !== undefined) assertSafeId('후원 금액', amount);
     if (content === '') throw new Error('Fixture 입력 오류: 채팅 내용이 없습니다');
   }

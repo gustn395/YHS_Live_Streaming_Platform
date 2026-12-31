@@ -17,7 +17,7 @@ const axis: ChatReplayAxis = {
     if (t < 600 * SEC + GAP) return 600 * SEC;
     return t < 1_200 * SEC + GAP ? t - GAP : null;
   },
-  instantFrom: (position) => T0 + (position <= 0 ? -10 * SEC : position <= 600 * SEC ? position : position + GAP),
+  instantFrom: (position) => T0 + (position <= 600 * SEC ? position : position + GAP),
 };
 
 interface Request {
@@ -107,11 +107,11 @@ afterEach(() => {
 });
 
 describe('표시 시점과 순서', () => {
-  it('첫 송출 이전부터 조회하고 그 위치에 도달한 채팅만 보인다', async () => {
+  it('0초에서는 시각을 정하지 않고 처음부터 조회하고 그 위치에 도달한 채팅만 보인다', async () => {
     history = [message(1, -5), message(2, 3), message(3, 10)];
     start();
     await flush();
-    expect(requests.map((r) => r.query)).toEqual([{ from: new Date(T0 - 10 * SEC).toISOString(), size: 100 }]);
+    expect(requests.map((r) => r.query)).toEqual([{ after: 0, size: 100 }]);
     expect(ids()).toEqual([1]);
     await move(2.999);
     expect(ids()).toEqual([1]);
@@ -121,6 +121,19 @@ describe('표시 시점과 순서', () => {
     await move(10);
     expect(ids()).toEqual([1, 2, 3]);
     expect(requests).toHaveLength(1);
+  });
+
+  it('방송 시작 기록보다 먼저 저장된 메시지도 0초에 보이고, 0초로 다시 탐색해도 같다', async () => {
+    // 방송 시작 전에 저장된 후원(CH-D073 (4))과 시각이 뒤로 간 메시지. 0초에 놓이는 시각에는 하한이 없다
+    history = [message(1, -3_600, { messageType: 'DONATION', donationAmount: 5_000 }), message(2, 0), message(3, -30), ...Array.from({ length: 900 }, (_, i) => message(4 + i, 1 + i / 2))];
+    start();
+    await flush();
+    expect(ids()).toEqual([1, 2, 3]);
+    await seek(400);
+    requests = [];
+    await seek(0);
+    expect(requests[0]!.query).toEqual({ after: 0, size: 100 });
+    expect(ids()).toEqual([1, 2, 3]);
   });
 
   it('무송출 구간의 채팅은 다음 구간 시작에 messageId 순서로 모이고 경계에서 빠지거나 겹치지 않는다', async () => {
@@ -238,10 +251,10 @@ describe('미리 읽기', () => {
     history = fill(1_000, (i) => i);
     start();
     await flush();
-    expect(requests.map((r) => r.query.after)).toEqual([undefined]);
+    expect(requests.map((r) => r.query.after)).toEqual([0]);
     await move(39);
     // 100번째(99초)까지 받았고 39초 + 60초가 그 위치에 닿았다
-    expect(requests.map((r) => r.query.after)).toEqual([undefined, 100]);
+    expect(requests.map((r) => r.query.after)).toEqual([0, 100]);
     await move(50);
     expect(requests).toHaveLength(2);
   });
@@ -400,6 +413,65 @@ describe('뒤로 탐색해 뒤쪽을 내려놓을 때', () => {
     late.resolve();
     await flush();
     expect(await playOn()).toEqual(range(1, 1_400));
+  });
+
+  describe('서버 시각이 뒤로 가 뒤쪽에 지금 보이는 채팅이 있으면', () => {
+    /** 0.1초마다 count건 뒤에, 시각이 0초로 돌아간 extra건. 20초까지 재생해 모두 받는다. */
+    async function playTo20(count: number, extra: number) {
+      history = [...fill(count, (i) => i / 10), ...Array.from({ length: extra }, (_, i) => message(count + 1 + i, 0))];
+      start();
+      for (let position = 0; position <= 20; position += 5) await move(position, 2);
+      expect(ids()).toHaveLength(201 + extra);
+      requests = [];
+    }
+    /** 끝까지 재생하며 매번 겹치지 않는지 보고, 본 채팅을 messageId 순서로 돌려준다. */
+    async function playToEnd(seconds: number) {
+      const seen = new Set(ids());
+      for (let position = 0; position <= seconds; position += 1) {
+        await move(position, 2);
+        expect(new Set(ids()).size).toBe(ids().length);
+        expect(ids().length).toBeLessThanOrEqual(500);
+        for (const id of ids()) seen.add(id);
+      }
+      return [...seen].sort((a, b) => a - b);
+    }
+    const afters = () => requests.map((r) => r.query.after);
+
+    it('보이는 채팅은 두고 표시 전 채팅만 내려놓으며, 다시 읽어도 겹치거나 빠지지 않는다', async () => {
+      await playTo20(1_150, 3);
+      await seek(0, 2);
+      expect(ids()).toEqual([1, 1_151, 1_152, 1_153]);
+      expect(requests).toEqual([]);
+      expect(await playToEnd(116)).toEqual(range(1, 1_153));
+      expect(afters()[0]).toBe(1_001);
+    });
+
+    it('이미 있는 채팅만 담긴 페이지를 받아도 커서가 나아가 끝까지 읽고 멈춘다', async () => {
+      await playTo20(1_050, 250);
+      await seek(0, 2);
+      expect(ids()).toEqual([1, ...range(1_051, 1_300)]);
+      expect(await playToEnd(106)).toEqual(range(1, 1_300));
+      const cursors = afters().map(Number);
+      expect(cursors[0]).toBe(1_001);
+      expect(cursors).toEqual([...new Set(cursors)].sort((a, b) => a - b));
+      expect(cursors.some((cursor) => cursor > 1_050)).toBe(true);
+    });
+
+    it('자리가 거의 없을 때 이미 있는 채팅이 이어져도 몇 건씩 잘게 되풀이해 요청하지 않는다', async () => {
+      await playTo20(1_100, 250);
+      await seek(0, 2);
+      expect(await playToEnd(111)).toEqual(range(1, 1_350));
+      expect(requests.length).toBeLessThanOrEqual(8);
+    });
+
+    it('다시 읽은 뒤 또 뒤로 탐색해도 상한을 지키고 빠뜨리지 않는다', async () => {
+      await playTo20(1_150, 200);
+      await seek(0, 2);
+      for (let position = 0; position <= 20; position += 5) await move(position, 2);
+      await seek(0, 2);
+      expect(ids()).toEqual([1, ...range(1_151, 1_350)]);
+      expect(await playToEnd(116)).toEqual(range(1, 1_350));
+    });
   });
 });
 

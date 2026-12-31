@@ -11,7 +11,7 @@ const sections = [
   { videoStartMs: 0, videoEndMs: 20_000, startedAt: at(5) },
   { videoStartMs: 20_000, videoEndMs: 40_000, startedAt: at(60) },
 ];
-const timeline = createReplayTimeline(sections, at(0));
+const timeline = createReplayTimeline(sections);
 
 describe('실제 시각 → 영상 위치', () => {
   it.each([
@@ -34,7 +34,7 @@ describe('실제 시각 → 영상 위치', () => {
   });
 
   it('이어진 두 파일의 시각이 조금 겹쳐도 위치 하나로 정해지고 뒤로 가지 않는다', () => {
-    const overlapped = createReplayTimeline([sections[0]!, { videoStartMs: 20_000, videoEndMs: 40_000, startedAt: at(25) - 300 }], at(0));
+    const overlapped = createReplayTimeline([sections[0]!, { videoStartMs: 20_000, videoEndMs: 40_000, startedAt: at(25) - 300 }]);
     expect(overlapped.positionOf(at(25) - 1)).toBe(19_999);
     expect(overlapped.positionOf(at(25))).toBe(20_300);
     expect(overlapped.instantFrom(20_000)).toBe(at(25));
@@ -43,7 +43,6 @@ describe('실제 시각 → 영상 위치', () => {
 
 describe('영상 위치 → 조회를 시작할 실제 시각', () => {
   it.each([
-    ['0초는 방송 시작부터', 0, at(0)],
     ['구간 안은 그 시각', 7_000, at(12)],
     ['구간 시작점은 끊긴 때부터', 20_000, at(25)],
     ['구간 시작 바로 뒤는 끊긴 동안을 빼고', 20_001, at(60) + 1],
@@ -53,14 +52,9 @@ describe('영상 위치 → 조회를 시작할 실제 시각', () => {
   });
 
   it('첫 구간이 0초보다 조금 뒤에 시작해도 앞의 채팅을 포함한다', () => {
-    const late = createReplayTimeline([{ videoStartMs: 23, videoEndMs: 20_000, startedAt: at(5) }], at(0));
+    const late = createReplayTimeline([{ videoStartMs: 23, videoEndMs: 20_000, startedAt: at(5) }]);
     expect(late.positionOf(at(1))).toBe(0);
-    expect(late.instantFrom(0)).toBe(at(0));
     expect(late.instantFrom(23)).toBe(at(5));
-  });
-
-  it('녹화가 방송 시작 기록보다 먼저 시작했으면 녹화 시작부터다', () => {
-    expect(createReplayTimeline(sections, at(10)).instantFrom(0)).toBe(at(5));
   });
 });
 

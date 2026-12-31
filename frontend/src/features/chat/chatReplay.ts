@@ -8,7 +8,7 @@ import type { ChatHistoryPage, ChatHistoryQuery, ChatMessage } from './chatApi';
 export interface ChatReplayAxis {
   /** 그때 쓴 채팅을 보일 위치. 뒤따르는 영상이 없으면 null이다. */
   positionOf: (instant: number) => number | null;
-  /** 그 위치에 놓이는 가장 이른 실제 시각. */
+  /** 그 위치에 놓이는 가장 이른 실제 시각. 0초에는 하한이 없어 조회에 쓰지 않는다. */
   instantFrom: (positionMs: number) => number;
   /** 마지막 영상 구간이 끝난 실제 시각. */
   endAt: number;
@@ -75,7 +75,7 @@ interface Loaded {
   whole: boolean;
   /** messageId 순서. */
   entries: Entry[];
-  /** 다음 조회의 after. 여기까지는 entries에 넣었거나 보일 위치가 없는 메시지다. */
+  /** 다음 조회의 after. 여기까지는 entries에 넣었거나 보일 위치가 없는 메시지다. 내려놓은 뒤에는 이보다 뒤의 채팅도 entries에 있을 수 있다. */
   cursor: number;
   /** 이 위치 앞까지 읽었다. */
   coveredTo: number;
@@ -113,7 +113,7 @@ export function startChatReplay({ axis, fetchPage, onChange, random = Math.rando
   let rate = 1;
   let loaded: Loaded | null = null;
   let job: Job | null = null;
-  /** 표시 전 채팅이 상한에 닿았다. 한 페이지만큼 자리가 날 때까지 읽지 않아 조금씩 되풀이해 요청하지 않는다. */
+  /** 표시 전 채팅이 상한에 닿았거나 이미 있는 채팅만 받았다. 한 페이지만큼 자리가 날 때까지 읽지 않아 조금씩 되풀이해 요청하지 않는다. */
   let full = false;
   /** 재시도 대기(자동 간격 또는 Retry-After)와 연속 탐색 대기가 끝나는 시각. */
   let notBefore = 0;
@@ -147,11 +147,12 @@ export function startChatReplay({ axis, fetchPage, onChange, random = Math.rando
       loaded.from = Math.max(loaded.from, removed.at(-1)!.positionMs + 1);
     }
     if (pendingCount() <= PENDING_LIMIT) return;
-    // 뒤로 탐색하면 표시했던 채팅이 표시 전으로 돌아가 상한을 넘을 수 있다. 뒤쪽을 내려놓고 그 자리부터 다시 읽는다
+    // 뒤로 탐색하면 표시했던 채팅이 표시 전으로 돌아가 상한을 넘을 수 있다. 뒤쪽을 내려놓고 그 자리부터 다시 읽는다.
+    // 서버 시각이 뒤로 갔으면 뒤쪽에도 이미 도달한 채팅이 있다. 보이던 것이 사라지지 않게 남긴다
     let pending = 0;
     const cut = loaded.entries.findIndex((entry) => entry.positionMs > position && (pending += 1) === PENDING_LIMIT);
-    loaded.entries.length = cut + 1;
     loaded.cursor = loaded.entries[cut]!.id;
+    loaded.entries = loaded.entries.filter((entry, index) => index <= cut || entry.positionMs <= position);
     loaded.coveredTo = loaded.entries.reduce((max, entry) => Math.max(max, entry.positionMs), loaded.from);
     loaded.done = false;
     if (job?.sent === true) cancelJob();
@@ -196,7 +197,9 @@ export function startChatReplay({ axis, fetchPage, onChange, random = Math.rando
     job = mine;
     const target = floor;
     const size = Math.min(PAGE_SIZE, PENDING_LIMIT - pendingCount());
-    const query: ChatHistoryQuery = loaded === null ? { from: new Date(axis.instantFrom(target)).toISOString(), size } : { after: loaded.cursor, size };
+    // 0초에는 방송 시작 전에 저장된 메시지도 놓이므로 시각을 정하지 않고 처음(after=0, CH-D040 (1))부터 읽는다
+    const after = loaded?.cursor ?? (target <= 0 ? 0 : null);
+    const query: ChatHistoryQuery = after === null ? { from: new Date(axis.instantFrom(target)).toISOString(), size } : { after, size };
     fetchPage(query, abort.signal)
       .then((page) => {
         if (job !== mine) return;
@@ -220,18 +223,24 @@ export function startChatReplay({ axis, fetchPage, onChange, random = Math.rando
   function receive({ items, hasNext, nextCursor }: ChatHistoryPage, target: number) {
     const next: Loaded = loaded ?? { from: target, whole: target <= 0, entries: [], cursor: 0, coveredTo: target, done: false };
     if (hasNext && (nextCursor === null || nextCursor <= next.cursor)) throw new Error('채팅 기록의 커서가 나아가지 않음');
+    const kept = new Set(next.entries.map(({ id }) => id));
     let past = false;
     for (const message of items) {
       if (message.messageId <= next.cursor) continue;
       const instant = parseIsoInstant(message.createdAt, 'createdAt');
       const positionMs = axis.positionOf(instant);
-      if (positionMs !== null) next.entries.push({ id: message.messageId, message, positionMs });
+      if (positionMs !== null) {
+        if (!kept.has(message.messageId)) next.entries.push({ id: message.messageId, message, positionMs });
+      }
       // 종료 뒤의 메시지는 보이지 않는다. 10초 안이면 그 뒤에 시각이 뒤로 간 유효한 메시지가 있을 수 있어 계속 읽는다
       else if (instant > axis.endAt + END_SLACK_MS) past = true;
       next.coveredTo = Math.max(next.coveredTo, positionMs ?? lastPosition);
     }
     next.cursor = nextCursor ?? items.at(-1)?.messageId ?? next.cursor;
     next.done = !hasNext || past;
+    // 이미 있는 채팅뿐이면 자리가 줄지 않는다. 남은 자리만큼씩 잘게 되풀이하지 않고 한 페이지만큼 자리가 난 뒤에 잇는다
+    if (items.length > 0 && items.every(({ messageId }) => kept.has(messageId))) full = true;
+    next.entries.sort((a, b) => a.id - b.id);
     loaded = next;
     trim();
   }

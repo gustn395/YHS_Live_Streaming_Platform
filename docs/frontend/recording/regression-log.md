@@ -4,6 +4,17 @@ FE recording 모듈에서 실제로 실행한 테스트 결과만 적는다. 작
 
 ## 1. 실행 기록
 
+### 2026-12-31 RC-FE-04(Issue #298) CodeRabbit 지적 2건 반영(FE-T132) — 기준 5966ce14 + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run src/features/chat/chatReplay.test.ts src/features/recording/replayTimeline.test.ts` | 7건 실패를 확인한 뒤 수정. 서버 시각이 역전된 채 뒤쪽을 내려놓으면 보이던 채팅이 사라짐, 방송 시작 전에 저장된 채팅이 0초 조회에서 빠짐, 자리가 거의 없을 때 겹치는 채팅을 1건씩 요청(끝까지 250회) |
+| 변이 검사 | 이번에 더한 조건 7개를 하나씩 되돌림 | 6개가 실패한다. 남은 1개는 받은 채팅을 messageId로 정렬하는 줄이며, 없어도 시나리오 결과가 같다 |
+| Commit 전 최종 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` | 148파일 3312건 통과 / 0 / 0 / 0 |
+| E2E-25 | `npx playwright test recording --repeat-each 3`(로컬, 실제 Backend) | 3회 통과. 방송 시작 5초 전에 저장된 채팅이 처음 조회에 들어와 0:00에 보인다. 그 뒤에는 주석과 문서만 고쳤다 |
+
+- 미실행: E2E Full(바뀐 화면이 다시보기뿐이라 E2E-25만 실행). RC-BE-08이 병합된 main과 합친 상태의 로컬 실행(CI가 확인).
+
 ### 2026-12-30 RC-FE-04(Issue #298) 영상 위치에 맞춘 Chat Replay(FE-T132) — 브랜치 `feature/298-frontend-chat-replay`, 기준 0e270549 + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

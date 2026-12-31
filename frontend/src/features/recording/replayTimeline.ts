@@ -12,7 +12,7 @@ export interface TimelineSection {
 export interface ReplayTimeline {
   /** 그때 쓴 채팅을 보일 영상 위치. 첫 송출 이전은 0, 무송출 구간은 다음 구간의 시작, 뒤따르는 영상이 없으면 null이다(RC-D018). */
   positionOf: (instant: number) => number | null;
-  /** 그 위치에 놓이는 가장 이른 실제 시각. 구간 시작점이면 앞 구간이 끝난 때다. */
+  /** 그 위치에 놓이는 가장 이른 실제 시각. 구간 시작점이면 앞 구간이 끝난 때다. 0초에는 첫 송출 이전이 모두 놓여 하한이 없으므로 첫 구간의 시작을 준다. */
   instantFrom: (positionMs: number) => number;
   /** 마지막 구간이 끝난 실제 시각. */
   endAt: number;
@@ -45,7 +45,7 @@ export function parseTimeline(value: unknown): TimelineSection[] | null {
 const endOf = ({ videoStartMs, videoEndMs, startedAt }: TimelineSection) => startedAt + videoEndMs - videoStartMs;
 
 /** sections는 하나 이상이다(parseTimeline). */
-export function createReplayTimeline(sections: readonly TimelineSection[], broadcastStartedAt: number): ReplayTimeline {
+export function createReplayTimeline(sections: readonly TimelineSection[]): ReplayTimeline {
   const first = sections[0]!;
   const last = sections.at(-1)!;
   return {
@@ -56,7 +56,6 @@ export function createReplayTimeline(sections: readonly TimelineSection[], broad
       return section === undefined ? null : section.videoStartMs + Math.max(0, instant - section.startedAt);
     },
     instantFrom(positionMs) {
-      if (positionMs <= 0) return Math.min(broadcastStartedAt, first.startedAt);
       const index = sections.findIndex((section) => positionMs < section.videoEndMs);
       if (index === -1) return endOf(last);
       const section = sections[index]!;

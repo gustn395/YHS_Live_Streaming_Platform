@@ -91,6 +91,7 @@ test('E2E-25 비로그인으로 목록과 종료된 방송에서 다시보기를
     await insertReplayChats({
       broadcastId,
       messages: [
+        { senderId: ownerId, afterMs: -5_000, content: '시작 전' },
         { senderId: ownerId, afterMs: 2_000, content: '탐색 앞' },
         { senderId: ownerId, afterMs: 10_300, content: '탐색 뒤' },
         { senderId: ownerId, afterMs: 45_000, content: '끊긴 동안' },
@@ -118,8 +119,8 @@ test('E2E-25 비로그인으로 목록과 종료된 방송에서 다시보기를
       await expect(page.getByRole('heading', { name: title })).toBeVisible();
       await expect.poll(async () => (await playback(page)).readyState).toBeGreaterThan(0);
       expect((await playback(page)).paused).toBe(true);
-      await expect(page.getByText('재생하면 채팅이 나타납니다.')).toBeVisible();
-      await expect(chatLines(page)).toHaveCount(0);
+      // 방송 시작 전에 저장된 채팅은 0초에 있다
+      await expect(chatLines(page)).toHaveText([/시작 전0:00$/]);
     });
     const loadedBy = chatRequests;
 

@@ -418,7 +418,7 @@ describe('insertPublishedRecording', () => {
 // E2E-25 다시보기의 채팅(FE-D257). 방송 시작부터의 시각을 정해 넣는다.
 describe('insertReplayChats', () => {
   const messages = [
-    { senderId: 7, afterMs: 2_000, content: '시작' },
+    { senderId: 7, afterMs: -5_000, content: '시작 전' },
     { senderId: 8, afterMs: 62_000, content: '응원', amount: 5_000 },
   ];
 
@@ -435,7 +435,7 @@ describe('insertReplayChats', () => {
   it.each([
     ['방송 ID', { broadcastId: 0 }],
     ['회원 ID', { messages: [{ ...messages[0]!, senderId: 0 }] }],
-    ['시각', { messages: [{ ...messages[0]!, afterMs: -1 }] }],
+    ['시각', { messages: [{ ...messages[0]!, afterMs: 1.5 }] }],
     ['금액', { messages: [{ ...messages[1]!, amount: 0 }] }],
     ['내용', { messages: [{ ...messages[0]!, content: '' }] }],
     ['메시지 없음', { messages: [] }],

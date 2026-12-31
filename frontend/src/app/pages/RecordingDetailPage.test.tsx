@@ -154,6 +154,24 @@ describe('다시보기 상세', () => {
       expect(messages()).toEqual(['시청자채팅 30:25']);
     });
 
+    it('방송 시작 전에 저장된 채팅도 처음 조회에 넣어 0초에 보인다', async () => {
+      detail();
+      onPlayback(() => signed());
+      const early = { ...chats[0], messageId: 1, content: '시작 전', createdAt: '2026-12-30T00:59:00Z' };
+      const all = [early, ...chats.map((chat) => ({ ...chat, messageId: Number(chat.messageId) + 1 }))];
+      server.use(
+        http.get('*/api/v1/broadcasts/101/chats', ({ request }) => {
+          const { searchParams } = new URL(request.url);
+          const from = searchParams.get('from');
+          const items = from === null ? all.filter((chat) => chat.messageId > Number(searchParams.get('after'))) : all.filter((chat) => String(chat.createdAt) >= from);
+          return HttpResponse.json({ items, nextCursor: null, hasNext: false });
+        }),
+      );
+      open('/recordings/1');
+      expect(await screen.findByText('시작 전')).toBeInTheDocument();
+      expect(messages()).toEqual(['시청자시작 전0:00']);
+    });
+
     it('타임라인만 쓸 수 없으면 영상은 그대로 재생하고 채팅은 조회하지 않고 안내한다', async () => {
       detail({ timeline: [{ videoStartMs: 0 }] });
       onPlayback(() => signed());
