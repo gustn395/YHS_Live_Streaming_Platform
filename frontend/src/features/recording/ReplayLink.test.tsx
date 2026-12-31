@@ -59,12 +59,18 @@ const none = () => recordingPage([]);
 const auth = (state: unknown) => ({ state }) as unknown as AuthContextValue;
 const member = (memberId = OWNER, epoch = 1) => auth({ status: 'authenticated', epoch, principal: { memberId, role: 'USER' } });
 const guest = (epoch = 2) => auth({ status: 'unauthenticated', epoch, reason: 'signedOut' });
-const ui = (value: AuthContextValue) => (
+/** 보고 있는 방송. */
+interface Place {
+  broadcastId: number;
+  ownerId: number;
+}
+const HOME: Place = { broadcastId: 5, ownerId: OWNER };
+const ui = (value: AuthContextValue, place = HOME) => (
   <StrictMode>
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>
         <AuthContext value={value}>
-          <ReplayLink client={client} broadcastId={5} ownerId={OWNER} />
+          <ReplayLink client={client} {...place} />
         </AuthContext>
       </QueryClientProvider>
     </MemoryRouter>
@@ -72,7 +78,7 @@ const ui = (value: AuthContextValue) => (
 );
 function mount(value = member()) {
   const view = render(ui(value));
-  return { ...view, user: userEvent.setup(vi.isFakeTimers() ? { advanceTimers: vi.advanceTimersByTime } : {}), as: (next: AuthContextValue) => view.rerender(ui(next)) };
+  return { ...view, user: userEvent.setup(vi.isFakeTimers() ? { advanceTimers: vi.advanceTimersByTime } : {}), as: (next: AuthContextValue, place = HOME) => view.rerender(ui(next, place)) };
 }
 /** 두 첫 조회까지 끝낸 화면. */
 async function open(status: unknown = ownerStatus(), links: unknown = published()) {
@@ -521,6 +527,117 @@ describe('삭제하는 동안 나갔다 돌아온 화면 (FE-D261)', () => {
     await last(linkCalls()).resolve(published());
     await after.resolve(ownerStatus());
     expect(within(area()).getByText(UNFINISHED)).toBeInTheDocument();
+  });
+});
+
+describe('삭제하는 동안 다른 방송으로 이동 (FE-D261·FE-D262)', () => {
+  const MINE: Place = { broadcastId: 6, ownerId: OWNER };
+  const THEIRS: Place = { broadcastId: 7, ownerId: 4 };
+  const DELETING = '다시보기를 삭제하고 있습니다.';
+  const places: [string, Place][] = [
+    ['본인', MINE],
+    ['타인', THEIRS],
+  ];
+  const deletions = () => queryClient.getMutationCache().getAll();
+  /** 방송 5의 삭제를 보낸 화면. */
+  async function deleting() {
+    const view = await open();
+    await confirmDelete(view.user);
+    return view;
+  }
+  /** 방송 5의 삭제 결과를 모르는 화면. */
+  async function unknown() {
+    const view = await deleting();
+    await last(deletes()).reject(failed({ kind: 'timeout' }));
+    await last(statusCalls()).resolve(ownerStatus());
+    expect(within(area()).getByText(UNFINISHED)).toBeInTheDocument();
+    return view;
+  }
+  /** 본인의 방송 6에서 상태까지 받는다. */
+  async function visitMine(as: (next: AuthContextValue, place?: Place) => void) {
+    as(member(), MINE);
+    await last(of('/v1/broadcasts/6/recordings')).resolve(none());
+    await last(of('/v1/broadcasts/6/recording/status')).resolve(ownerStatus({ recordingId: 16, broadcastId: 6, status: 'FAILED', expiresAt: null }));
+    expect(await within(area()).findByText('녹화를 처리하지 못했습니다.')).toBeInTheDocument();
+  }
+
+  it.each(places)('%s 방송에 다녀와도 삭제 중임을 보이고 두 번째 삭제를 막는다', async (_name, place) => {
+    const { as } = await deleting();
+    as(member(), place);
+    as(member());
+    await last(statusCalls()).resolve(ownerStatus());
+    expect(await within(area()).findByText('공개됨')).toBeInTheDocument();
+    expect(within(area()).getByText(DELETING)).toBeInTheDocument();
+    expect(button('다시보기 삭제')).toBeNull();
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it.each(places)('%s 방송에 다녀와도 결과를 모르는 삭제의 안내를 남긴다', async (_name, place) => {
+    const { as } = await unknown();
+    as(member(), place);
+    as(member());
+    await last(statusCalls()).resolve(ownerStatus());
+    expect(await within(area()).findByText('공개됨')).toBeInTheDocument();
+    expect(within(area()).getByText(UNFINISHED)).toBeInTheDocument();
+  });
+
+  it('거부된 삭제의 안내는 다른 방송에 다녀오면 지운다', async () => {
+    const { as } = await deleting();
+    await last(deletes()).reject(http(403, 'AUTH_ACCESS_DENIED'));
+    expect(button('다시보기 삭제')).toBeNull();
+    as(member(), MINE);
+    as(member());
+    await last(statusCalls()).resolve(ownerStatus());
+    expect(await screen.findByRole('button', { name: '다시보기 삭제' })).toBeInTheDocument();
+  });
+
+  it('진행 중인 삭제는 다른 방송의 표시와 삭제에 영향을 주지 않는다', async () => {
+    const { user, as } = await deleting();
+    await visitMine(as);
+    expect(within(area()).queryByText(DELETING)).toBeNull();
+    await confirmDelete(user);
+    expect(of('/v1/recordings/16', 'delete')).toHaveLength(1);
+    // 방송 5의 결과를 몰라도 방송 6의 상태를 다시 조회하지 않는다
+    const before = calls.length;
+    await last(deletes()).reject(failed({ kind: 'timeout' }));
+    expect(calls).toHaveLength(before);
+    await last(of('/v1/recordings/16', 'delete')).resolve();
+    expect(within(area()).getByText(DELETED)).toBeInTheDocument();
+  });
+
+  it('결과를 모르는 삭제는 다른 방송에 보이지 않고, 그 방송의 다시 확인으로 지워지지 않는다', async () => {
+    const { user, as } = await unknown();
+    await visitMine(as);
+    expect(within(area()).queryByText(UNFINISHED)).toBeNull();
+    expect(button('다시보기 삭제')).toBeInTheDocument();
+    await recheck(user);
+    as(member());
+    await last(statusCalls()).resolve(ownerStatus());
+    expect(await within(area()).findByText(UNFINISHED)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['로그아웃', guest()],
+    ['다른 회원', member(4, 2)],
+    ['같은 회원의 새 로그인', member(OWNER, 2)],
+  ])('다른 방송을 보다가 인증이 바뀌면(%s) 진행 중이거나 결과를 모르는 기록을 모두 지운다', async (_name, next) => {
+    const { user, as } = await unknown();
+    await visitMine(as);
+    await confirmDelete(user);
+    as(member(), THEIRS);
+    expect(deletions()).toHaveLength(2);
+    as(next, THEIRS);
+    expect(deletions()).toEqual([]);
+  });
+
+  it('결과를 모르는 기록은 그 방송을 떠나고 5분까지만 남는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { as } = await unknown();
+    as(member(), THEIRS);
+    await act(() => vi.advanceTimersByTimeAsync(4 * 60_000 + 50_000));
+    expect(deletions()).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(deletions()).toEqual([]);
   });
 });
 

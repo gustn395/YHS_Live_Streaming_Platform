@@ -7,6 +7,7 @@ import { applyBroadcastState, insertPublishedRecording, insertReplayChats } from
 import { logInToApp } from './support/session';
 
 const STORAGE = 'https://replay.e2e.test';
+const PLAYBACK_API = '**/api/v1/recordings/*/playback';
 const VIDEO_SECONDS = 40;
 const SEEK_TO = 10;
 /** 영상 20초에서 40초 동안 송출이 끊겼다. */
@@ -25,7 +26,7 @@ const POSITION_TOLERANCE = 0.5;
 async function stubStorage(context: BrowserContext, file: Buffer): Promise<{ issued: () => number; beforeSwap: () => Playback }> {
   let issued = 0;
   let before: Playback | null = null;
-  await context.route('**/api/v1/recordings/*/playback', async (route) => {
+  await context.route(PLAYBACK_API, async (route) => {
     issued += 1;
     if (issued === 2) {
       const page = route.request().frame().page();
@@ -173,7 +174,7 @@ test('E2E-25 비로그인으로 목록과 종료된 방송에서 다시보기를
     });
 
     await test.step('볼 수 없게 된 다시보기는 영상을 숨기고 안내한다', async () => {
-      await page.route('**/api/v1/recordings/*/playback', (route) =>
+      await page.route(PLAYBACK_API, (route) =>
         route.fulfill({ status: 404, contentType: 'application/problem+json', body: JSON.stringify({ status: 404, code: 'RECORDING_NOT_FOUND' }) }),
       );
       await page.reload();
@@ -203,8 +204,15 @@ test('E2E-25 비로그인으로 목록과 종료된 방송에서 다시보기를
       await page.goto(`/broadcasts/${broadcastId}`);
       await expect(page.getByText('아직 볼 수 있는 다시보기가 없습니다.', { exact: false })).toBeVisible();
       await expect(page.getByRole('button', { name: '다시보기 삭제' })).toHaveCount(0);
+      // 앞 단계의 재생 404 대역이 같은 안내를 띄우지 않게 풀고, 실제 상세 API가 볼 수 없음을 알리는지 본다
+      await page.unroute(PLAYBACK_API);
+      const detail = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1${address}`);
       await page.goto(address);
+      const missing = await detail;
+      expect(missing.status()).toBe(404);
+      expect(await missing.json()).toMatchObject({ code: 'RECORDING_NOT_FOUND' });
       await expect(page.getByRole('alert')).toHaveText('볼 수 없는 다시보기입니다.');
+      await expect(player(page)).toHaveCount(0);
       // 불러오는 동안의 빈 화면으로 통과하지 않게 목록 응답을 받은 뒤에 본다
       const listed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/recordings');
       await page.goto('/recordings');

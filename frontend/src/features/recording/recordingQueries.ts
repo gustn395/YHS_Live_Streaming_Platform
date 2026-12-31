@@ -1,4 +1,4 @@
-import { hashKey, mutationOptions, queryOptions, type QueryClient } from '@tanstack/react-query';
+import { mutationOptions, queryOptions, type QueryClient } from '@tanstack/react-query';
 import type { ApiClient } from '../../shared/api/apiClient';
 import { classifyDeleteFailure } from './deleteOutcome';
 import {
@@ -22,10 +22,13 @@ const recordingKeys = {
   /** 방송자에게만 보이는 상태라 인증 세대와 회원까지 나눈다(FE-D262). */
   status: (broadcastId: number, owner: RecordingOwner) => ['recording', 'status', broadcastId, owner.epoch, owner.memberId] as const,
   deletions: ['recording', 'delete'] as const,
-  deletion: (broadcastId: number, owner: RecordingOwner) => ['recording', 'delete', broadcastId, owner.epoch, owner.memberId] as const,
+  /** 한 회원이 한 인증 세대에 보낸 삭제 전부. 기록을 정리하는 기준이다. */
+  deletionsBy: (member: RecordingOwner) => ['recording', 'delete', member.epoch, member.memberId] as const,
+  /** 한 방송의 삭제. 표시와 중복 방지의 기준이다. */
+  deletion: (broadcastId: number, owner: RecordingOwner) => ['recording', 'delete', owner.epoch, owner.memberId, broadcastId] as const,
 };
 
-/** 상태를 보는 방송자. 로그인할 때마다 인증 세대가 바뀐다. */
+/** 상태를 보거나 삭제를 보낸 회원. 로그인할 때마다 인증 세대가 바뀐다. */
 export interface RecordingOwner {
   epoch: number;
   memberId: number;
@@ -107,14 +110,20 @@ export const deleteRecordingMutation = (client: ApiClient, broadcastId: number, 
     },
   });
 
-/** 더 알릴 필요가 없는 삭제 기록을 지운다. 이 방송자의 진행 중이거나 결과를 모르는 삭제만 남긴다. owner가 null이면 모두 지운다(FE-D262 (1)). */
-export function forgetDeletions(queryClient: QueryClient, broadcastId: number, owner: RecordingOwner | null) {
+/**
+ * 더 알릴 필요가 없는 삭제 기록을 지운다. 지금 회원과 인증 세대의 진행 중이거나 결과를 모르는 삭제는 어느 방송의 것이든 남긴다.
+ * 다른 방송을 보는 동안에도 끝나지 않았기 때문이다. member는 보고 있는 방송의 방송자가 아닐 수 있고, null이면 모두 지운다(FE-D262 (1)).
+ */
+export function forgetDeletions(queryClient: QueryClient, member: RecordingOwner | null) {
   const cache = queryClient.getMutationCache();
-  const kept = owner === null ? null : hashKey(recordingKeys.deletion(broadcastId, owner));
+  const kept =
+    member === null
+      ? []
+      : cache.findAll({
+          mutationKey: recordingKeys.deletionsBy(member),
+          predicate: ({ state }) => state.status === 'pending' || (state.status === 'error' && classifyDeleteFailure(state.error) === 'unknown'),
+        });
   for (const mutation of cache.findAll({ mutationKey: recordingKeys.deletions })) {
-    const { mutationKey } = mutation.options;
-    const { status, error } = mutation.state;
-    const mine = mutationKey !== undefined && hashKey(mutationKey) === kept;
-    if (!mine || (status !== 'pending' && !(status === 'error' && classifyDeleteFailure(error) === 'unknown'))) cache.remove(mutation);
+    if (!kept.includes(mutation)) cache.remove(mutation);
   }
 }

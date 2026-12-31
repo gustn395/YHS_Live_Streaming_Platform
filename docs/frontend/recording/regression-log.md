@@ -4,6 +4,17 @@ FE recording 모듈에서 실제로 실행한 테스트 결과만 적는다. 작
 
 ## 1. 실행 기록
 
+### 2026-12-31 RC-FE-03(Issue #301) CodeRabbit 지적 2건 반영(FE-T131) — 기준 69865ad + 작업 트리(커밋 전)
+
+| 단계 | 명령 | 결과 |
+| --- | --- | --- |
+| RED | `npx vitest run src/features/recording/ReplayLink.test.tsx` | 새 테스트 10건 중 9건 실패를 확인한 뒤 수정. 방송 A를 삭제하는 중이거나 결과를 모를 때 본인·타인의 다른 방송에 다녀오면 기록이 사라짐. 방송 간 표시·삭제 격리 1건은 수정 전에도 통과한다 |
+| 변이 검사 | 정리 기준, 방송 식별, 보관 시간, 인증 변경 때의 정리 등 8곳을 하나씩 바꿈 | 8곳 모두 실패한다. 이 중 방송을 옮길 때 거부 기록을 지우는 조건은 자체 리뷰에서 테스트가 없음을 찾아 1건을 더했다 |
+| 전체 | `npx vitest run` / `npx tsc -b --noEmit` / `npx eslint .` / `npm run build` | 149파일 3419건 통과 / 0 / 0 / 0. 앞선 실행에서는 `SignupForm.test.tsx` 1건이 5초 시간 초과로 실패했다. 같은 PC에서 다른 작업의 부하 시험이 돌던 때이며, 단독 3회(약 1.5초)와 부하 시험이 끝난 뒤의 전체 실행은 통과했다 |
+| E2E-25 | `npx playwright test recording --repeat-each 3`(로컬, 실제 Backend) | 3회 통과. 재생 API의 404 대역을 풀고, 삭제된 녹화의 실제 상세 API가 404 `RECORDING_NOT_FOUND`를 주는 것과 화면의 안내를 확인한다 |
+
+- 미실행: E2E Full(바뀐 화면이 종료된 방송의 다시보기 영역뿐이라 E2E-25만 실행), `:app:build`(Backend 변경 없음).
+
 ### 2026-12-31 RC-FE-03(Issue #301) 방송자용 녹화 상태와 다시보기 삭제(FE-T131) — 브랜치 `feature/301-frontend-recording-owner`, 기준 be684b9a + 작업 트리(커밋 전)
 
 | 단계 | 명령 | 결과 |

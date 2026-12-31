@@ -52,7 +52,7 @@ export function useOwnerRecording(client: ApiClient, broadcastId: number, owner:
       if (canDelete && queryClient.isMutating({ mutationKey, exact: true }) === 0) mutate(recording.recordingId);
     },
     check: () => {
-      forgetDeletions(queryClient, broadcastId, owner);
+      forgetDeletions(queryClient, owner);
       void query.refetch();
     },
   };

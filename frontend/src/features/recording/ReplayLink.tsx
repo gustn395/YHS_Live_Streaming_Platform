@@ -19,11 +19,12 @@ export function ReplayLink({ client, broadcastId, ownerId }: { client: ApiClient
   const { data, isError, isFetching, refetch } = links;
   const recording = data?.items[0];
   const text = isFetching ? REPLAY_LINK_TEXT.loading : isError ? REPLAY_LINK_TEXT.error : REPLAY_LINK_TEXT.empty;
-  const isOwner = state.status === 'authenticated' && principalMemberId(state.principal) === ownerId;
+  const memberId = state.status === 'authenticated' ? principalMemberId(state.principal) : null;
+  const isOwner = memberId === ownerId;
   const { epoch } = state;
   const queryClient = useQueryClient();
-  // 들어올 때와 회원·인증 세대가 바뀔 때 이전 삭제 기록을 지운다(FE-D262)
-  useEffect(() => forgetDeletions(queryClient, broadcastId, isOwner ? { epoch, memberId: ownerId } : null), [queryClient, broadcastId, isOwner, epoch, ownerId]);
+  // 들어올 때와 회원·인증 세대가 바뀔 때 이전 삭제 기록을 지운다(FE-D262). 방송자가 아닌 방송에서도 이 회원의 끝나지 않은 삭제는 남긴다
+  useEffect(() => forgetDeletions(queryClient, memberId === null ? null : { epoch, memberId }), [queryClient, broadcastId, epoch, memberId]);
   return (
     <section aria-labelledby={headingId}>
       <h2 id={headingId}>{REPLAY_LINK_TEXT.heading}</h2>
