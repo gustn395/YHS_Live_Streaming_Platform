@@ -74,6 +74,10 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 | ST-T060 | 실측 환경 신뢰 경계·환경 분리 | Spring은 `127.0.0.1` 바인딩에서 Caddy·MediaMTX Hook 요청을 받고, LAN 기기에서 Spring 포트로 직접 연결되지 않는다. member 신뢰 대역은 루프백만이다. 실행·종료가 기존 Docker 구성(`yhs-streaming`·`yhs-streaming-device`)과 병렬 작업 환경의 컨테이너·네트워크·포트에 영향을 주지 않는다 | 5.4(선결) | ST-D056 | MB-W23(member, #140) |
 | ST-T061 | 연결 ID 정규화 공통 판정 | 발행 인가·발행 신호·시작·종료·대사가 같은 판정을 쓴다. 8-4-4-4-12 hex(대소문자 무관)만 받고 소문자 표기로 정규화한다. null·빈 값·공백 포함·중괄호·하이픈 없음·짧은 구획·앞자리 0이 붙은 긴 구획·hex 아닌 문자는 거부한다. 합치기 전 세 함수와 허용·거부 조건과 결과가 같다 | - | RF-02 F14 | RF-W02(refactoring, #217) |
 | ST-T062 | 연결 식별자 조회 인덱스 | 마이그레이션 뒤 `ix_stream_sessions_connection_id`가 `stream_sessions`의 `connection_id` 단일 열 일반 B-tree(UNIQUE 아님, 유효)이고, `connection_id`를 앞 열로 쓰는 인덱스는 이것 하나다. 대표 분포(CLOSED 2만·ACTIVE 200·CONNECTING 20·PREPARING 50)·ANALYZE 뒤 Repository가 만든 `findByConnectionId` SQL을 한 연결에서 반복 실행했을 때, 실제로 선택된 계획(`pg_prepared_statements`의 generic·custom 횟수로 판정)이 이 인덱스를 쓰고 `stream_sessions` Seq Scan이 없다(있는 연결·없는 연결). 인덱스 강제 설정·계획 전체 고정 없음. 세션 조회 결과·상태 동작은 기존 ST-T 그대로([ST-D058](decisions.md#1-확정-결정), 근거 [RF-D028](../refactoring/decisions.md#1-확정-결정) (2)) | - | RF-07 F49 | RF-W07(refactoring, #229) |
+| ST-T063 | 세션 조회의 연결 반환 | 실제 PostgreSQL·HikariCP, 다른 DB 작업이 없는 격리된 환경. 기존 트랜잭션이 없는 `NEVER` 범위에서 직접 선언한 조회 6개가 각각 끝나면 풀의 active가 0이고, 이어지는 트랜잭션이 연결을 기다리지 않고(pending 0) 끝난다. 쓰기 트랜잭션 안의 조회는 그 트랜잭션에 참여하고, 조회한 엔티티의 변경이 커밋 때 저장된다 | - | ST-D059 | ST-W20 |
+| ST-T064 | 신호 동시 처리와 연결 풀 | 실제 PostgreSQL, 풀 10개(기본값). 시작·끊김 신호를 9건, 10건, 50건씩 동시에 보내면 모두 204이고 세션·방송 상태가 기존 전이 규칙대로다. 50건을 처리하는 동안 다른 모듈의 DB 요청도 성공한다. 연결을 잠시 기다리는 것(pending이 생겼다가 처리 완료와 함께 줄어듦)은 정상이다. 연결 획득 시간 초과가 나거나, active가 풀 크기에 머문 채 완료 건수가 늘지 않으면 고갈로 보고 실패다. 모두 끝나면 active와 pending이 0이다. active·pending 최댓값을 기록한다 | - | ST-D059 | ST-W20 |
+| ST-T065 | 시작·재연결·송출 인증의 연결 점유 | 세션을 조회한 뒤 다음 단계(MediaMTX 조회, 방송 조회)로 갈 때 그 요청이 쥔 DB 연결이 없다. 결과와 오류 응답은 기존과 같다. 9건·10건·50건 부하는 반복하지 않는다 | - | ST-D059, ST-D033 | ST-W20 |
+| ST-T066 | 대사의 연결 점유 | 다른 DB 작업이 없는 격리된 환경에서, 대사가 MediaMTX 응답을 기다리는 동안 풀의 active가 0이다. 보정·차단 결과는 기존과 같다 | - | ST-D059, ST-D039 | ST-W20 |
 
 ## 2. 집계
 
@@ -81,7 +85,7 @@ FE 화면·실기기 합격 기준의 원본은 [FE streaming test-spec](../fron
 
 | 구분 | 수 |
 | --- | --- |
-| ST-T 전체 | 62 (BE 합격 기준 58, FE 추적 4). ST-T061은 Refactoring RF-W02(Issue #217), ST-T062는 RF-W07(Issue #229)에서 추가 |
+| ST-T 전체 | 66 (BE 합격 기준 62, FE 추적 4). ST-T061은 Refactoring RF-W02(Issue #217), ST-T062는 RF-W07(Issue #229), ST-T063~ST-T066은 ST-W20(Issue #305)에서 추가 |
 | 원문 기능 요구사항 S-01~S-12 | 12/12 추적 |
 | 원문 테스트 명세 STR-01~STR-20 | 20/20 추적 |
 | 넘겨받은 BRD-08~BRD-15·POC-10 | 9/9 추적 |
