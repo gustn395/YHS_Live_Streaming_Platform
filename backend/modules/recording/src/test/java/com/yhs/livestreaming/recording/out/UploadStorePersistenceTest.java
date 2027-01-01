@@ -64,6 +64,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -658,6 +659,28 @@ class UploadStorePersistenceTest {
         assertThat(postprocess.judgeLate(postprocess.findLateFiles().get(0), Optional.empty())).isFalse();
         assertThat(recording().getStatus()).isEqualTo(RecordingStatus.PUBLISHED);
         assertThat(postprocess.findLateFiles()).isEmpty();
+    }
+
+    /** 이미 기록한 유실에 짧은 손상이 이어지면 더한 값으로 공개를 내릴지 정한다(RC-D089 (4)). */
+    @ParameterizedTest
+    @CsvSource({"200, false", "201, true"})
+    void shortDamageAfterARecordedLossDecidesThePublication(long damagedMs, boolean withdrawn) {
+        LateFile late = publishedWithALateFile();
+        Instant start = late.segment().getStartedAt();
+        jdbc.update("INSERT INTO recording_gaps (recording_id, track, kind, started_at, ended_at) "
+                + "VALUES (?, 'VIDEO', 'PUBLISHING', ?, ?)", late.recordingId(), Timestamp.from(start.minusMillis(4_800)),
+                Timestamp.from(start));
+        TrackScan video = new TrackScan(1, 0, damagedMs * 1_000, List.of(), List.of(), 0, 0);
+        ScannedFile scan = new ScannedFile(late.segment().getId(), start, MODIFIED, 100, new FileScan(
+                FileScan.Damage.NONE, List.of(), video, TrackScan.EMPTY,
+                List.of(new TrackScan.Interval(0, damagedMs * 1_000)), List.of()));
+
+        assertThat(postprocess.judgeLate(late, Optional.of(scan))).isEqualTo(withdrawn);
+
+        assertThat(recording().getStatus()).isEqualTo(withdrawn ? RecordingStatus.WITHHELD : RecordingStatus.PUBLISHED);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recording_gaps", Long.class)).isEqualTo(2);
+        assertThat(postprocess.judgeLate(late, Optional.of(scan))).as("다시 판정하지 않는다").isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recording_gaps", Long.class)).isEqualTo(2);
     }
 
     // ---- 객체 장부와 대사(RC-T066·RC-T075) ----

@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /** 공백과 보류 판정(RC-T015·RC-T057). 시각은 방송 기준 시각에서 센 초다. */
 class RecordingJudgeTest {
@@ -768,6 +769,29 @@ class RecordingJudgeTest {
         files.clear();
         damaged(0, 100.4, track(0, 100), track(0, 100.4), List.of(), List.of());
         assertThat(hold()).as("손상이 없으면 지금처럼 세지 않는다").isNull();
+    }
+
+    /**
+     * 음성 패킷이 드문드문 깨지면 3시간에 손상이 수만 개가 된다. 고치기 전의 방식은 이 입력에 90초 넘게 걸렸다. 느린 CI에서도 걸리지 않게 상한을
+     * 넉넉히 둔다.
+     */
+    @Test
+    @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void tensOfThousandsOfDamagedRangesAreJudgedInTime() {
+        int count = 50_000;
+        List<Interval> damage = new ArrayList<>();
+        List<Interval> losses = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            damage.add(new Interval(i * 200_000L, i * 200_000L + 20_000));
+            losses.add(new Interval(i * 200_000L + 100_000, i * 200_000L + 120_000));
+        }
+        double length = count * 0.2;
+        damaged(0, length, track(0, length), new TrackScan(1, 0, micros(length), List.of(), losses, 0, 0), List.of(),
+                damage);
+        Judgement judgement = judge();
+        assertThat(judgement.hold()).isEqualTo(HoldReason.LOST);
+        assertThat(judgement.gaps()).hasSize(count);
+        assertThat(judgement.shortAudioLossMs()).isEqualTo(count * 40L);
     }
 
     /** 허용 시간 안이라도 보여 줄 영상이 없다(RC-D089 (7)). */

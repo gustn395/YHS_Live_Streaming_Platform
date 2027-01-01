@@ -38,6 +38,12 @@ public record FileScan(Damage damage, List<TrackFormat> tracks, TrackScan video,
         return track == MediaTrack.VIDEO ? videoDamage : audioDamage;
     }
 
+    /** 손상에 닿은 영상 간격은 정지 화면이라고 볼 수 없다(RC-D047 (2)). */
+    boolean touchesVideoDamage(Interval interval) {
+        return videoDamage.stream()
+                .anyMatch(damage -> damage.start() <= interval.end() && interval.start() <= damage.end());
+    }
+
     /** 영상이 있지만 처음부터 끝까지 손상됐는지. 이런 파일은 병합에서 뺀다(RC-D089 (3)). */
     public boolean isVideoLost() {
         return !video.isEmpty() && videoDamage.size() == 1 && videoDamage.get(0).start() <= video.firstMicros()

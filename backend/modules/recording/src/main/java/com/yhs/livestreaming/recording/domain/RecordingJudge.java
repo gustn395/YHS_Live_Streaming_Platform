@@ -144,17 +144,18 @@ public final class RecordingJudge {
             covered.add(new Interval(countedUntil, end));
         }
         covered.sort((a, b) -> Long.compare(a.start(), b.start()));
-        List<Piece> pieces = new ArrayList<>();
+        List<Interval> holes = new ArrayList<>();
         long at = start;
         for (Interval range : covered) {
             if (range.start() > at) {
-                pieces.addAll(classify(track, at, range.start(), damaged));
+                holes.add(new Interval(at, range.start()));
             }
             at = Math.max(at, range.end());
         }
         if (end > at) {
-            pieces.addAll(classify(track, at, end, damaged));
+            holes.add(new Interval(at, end));
         }
+        List<Piece> pieces = classify(track, holes, damaged);
         // 마지막 파일 뒤의 무송출은 송출이 끝난 뒤의 시간이다. 그 앞의 무송출은 재판정의 근거로 남긴다(RC-D042 (4))
         while (!pieces.isEmpty() && pieces.get(pieces.size() - 1).kind() == GapKind.NOT_PUBLISHING
                 && pieces.get(pieces.size() - 1).start() >= lastEnd) {
@@ -165,10 +166,7 @@ public final class RecordingJudge {
 
     /** 그 파일에서 결과에 넣지 않는 손상 시간. 영상이 모두 손상된 파일은 정상 음성도 함께 빠진다(RC-D089 (3)). */
     private List<Interval> damageOf(ScannedFile file, MediaTrack track, List<Interval> filled) {
-        List<Interval> damage = new ArrayList<>();
-        for (Interval range : file.scan().damageOf(track)) {
-            damage.add(new Interval(file.start() + range.start(), file.start() + range.end()));
-        }
+        List<Interval> damage = new ArrayList<>(file.damageOf(track));
         if (track == MediaTrack.AUDIO && file.scan().isVideoLost() && !file.scan().audio().isEmpty()) {
             damage.addAll(filled);
         }
@@ -235,8 +233,7 @@ public final class RecordingJudge {
         TrackScan audio = file.scan().audio();
         boolean still = audio.isEmpty() ? !anyAudio : isContinuous(file, audio, interval);
         boolean cut = file.scan().damage() != Damage.NONE && interval.end() == file.scan().endMicros()
-                || file.scan().videoDamage().stream()
-                        .anyMatch(damage -> damage.start() <= interval.end() && interval.start() <= damage.end());
+                || file.scan().touchesVideoDamage(interval);
         return interval.length() > (still && !cut ? STILL_SCREEN : TrackScanner.SHORT);
     }
 
@@ -251,13 +248,12 @@ public final class RecordingJudge {
         return Boolean.TRUE.equals(published.audioOf(file));
     }
 
-    /** 손상, 파일이 있는 시간, 없는 시간을 나눠 판정한다. */
-    private List<Piece> classify(MediaTrack track, long start, long end, List<Interval> damaged) {
+    /** 손상, 파일이 있는 시간, 없는 시간을 나눠 판정한다. 손상이 수만 개일 수 있어 빈 시간을 한꺼번에 나눈다. */
+    private List<Piece> classify(MediaTrack track, List<Interval> holes, List<Interval> damaged) {
         List<Piece> pieces = new ArrayList<>();
-        List<Interval> whole = List.of(new Interval(start, end));
-        List<Interval> others = LateLoss.subtract(whole, damaged);
+        List<Interval> others = LateLoss.subtract(holes, damaged);
         others.forEach(range -> pieces.addAll(classify(track, range.start(), range.end())));
-        LateLoss.subtract(whole, others)
+        LateLoss.subtract(holes, others)
                 .forEach(range -> pieces.add(new Piece(GapKind.PUBLISHING, range.start(), range.end(), true)));
         pieces.sort((a, b) -> Long.compare(a.start(), b.start()));
         return pieces;
