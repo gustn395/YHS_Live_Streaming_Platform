@@ -120,6 +120,7 @@ stateDiagram-v2
 ## 2. As-Is
 
 2026-12-13 저장소 기준(ST-W10~ST-W15, ST-W17 반영, ST-W16 통합 검증 반영, ST-W18 실기기 HTTPS 실행 환경은 1.7과 테스트 항목).
+2027-01-01 ST-W20(Issue #305)에서 송출 세션 조회의 트랜잭션을 반영했다.
 
 - 빌드: [modules/streaming/build.gradle.kts](../../backend/modules/streaming/build.gradle.kts) — `:modules:global`(JPA·BaseTimeEntity·Clock·인증 주체·오류·OpenAPI), `:modules:broadcast`(공개 계약 `broadcast.app.api`만), springdoc(API 문서 주석, ST-W09), 테스트용
   Testcontainers PostgreSQL·Flyway(broadcast와 같은 묶음).
@@ -132,6 +133,7 @@ stateDiagram-v2
   - `app/StreamSessionRepository`(포트: `save`·`saveAndFlush`·`findById`·`findValidByBroadcastId`·`findByBroadcastId`(끝난 세션 포함 목록, 최근 순, 인덱스 없음)·`findByCredentialHash`·`findByConnectionId`(목록, 유일 제약·인덱스 없음)·`findConnectedAfter`·`findExpiredPreparingAfter`(대사용, ID 순서로 시작 위치 다음부터 준 개수까지)) ← `out/StreamSessionRepositoryAdapter`·`StreamSessionJpaRepository`.
     Adapter의 `saveAndFlush`가 예상된 경쟁(낙관적 잠금 실패, `ux_stream_sessions_valid_broadcast` 위반)을 판정해 포트 예외 `app/StreamSessionConflictException`으로
     던지고, 그 밖의 제약 위반(자격증명 해시 중복 등)은 Spring `DataIntegrityViolationException` 그대로 올린다. Hibernate 예외·제약 이름은 out 계층에만 있다.
+    `StreamSessionJpaRepository`에 직접 선언한 조회 6개는 읽기 전용 트랜잭션이라, 서비스의 `NEVER` 범위에서 불러도 조회가 끝나면 DB 연결을 반환한다. 이미 열린 트랜잭션에는 참여한다([ST-D059](decisions.md#1-확정-결정)).
   - `app/StreamSessionService.open(sessionId, broadcastId, publisherId, credentialHash, credentialExpiresAt[, SessionReplacement])` → `StreamSessionOpenResult`
     (CREATED·IN_USE·CONFLICT). 호출자 트랜잭션 밖에서만(`NEVER`), `TransactionOperations`로 자기 트랜잭션. 기존 유효 세션이 PREPARING이면 만료 여부에 따라
     FAILED·CLOSED로 닫고, 대체 대상(`SessionReplacement(sessionId, status, connectionId, reconnect)`, CONNECTING·ACTIVE만)이 주어지고 트랜잭션 안에서 다시 읽은 세션이 같은
@@ -178,7 +180,7 @@ stateDiagram-v2
     ④에서 유효 세션(STOPPING 아님)이고 방송이 열려 있으면 `checkPublishAllowance(방송, 송출자)`를 조회해 `MEMBER_INACTIVE`일 때만 `kick`하고(종료 시도 상한에 포함),
     `STOPPED`일 때만 `PublishSignalService.onUnavailable`(세션을 다시 읽어 CONNECTING은 FAILED, 그 밖은 CLOSED, 그 뒤 `interrupt`)을 부르고 INFO 로그 `회원 비활성 송출 차단`(식별자 없음)을 남긴다.
     조회 예외는 장애로 세고(기존 세션 조회 장애처럼 연속 3번이면 그 주기의 ④ 전체가 멈추고 다음 주기에 그다음 연결부터 이어 간다), `RETRYABLE`은 장애, `FAILED`는 상태를 바꾸지 않고 둘 다 다음 주기에 다시 한다. 끊김 처리의 `interrupt`가 경쟁으로 실패하면 ③이 다음 주기에 다시 중단한다. 조회와 kick은 트랜잭션 밖이다.
-    연결 식별자 조회는 새 트랜잭션에서 한다(`NEVER`도 동기화는 켜서 자기 트랜잭션이 없는 조회들이 한 주기 동안 영속성 컨텍스트 하나를 쓰고, 그대로 읽으면 앞에서 읽은 낡은 엔티티가 나온다).
+    연결 식별자로 다시 읽을 때는 새 트랜잭션(새 영속성 컨텍스트)에서 지금 DB 값을 읽는다. MediaMTX 응답을 기다리는 동안 DB 연결을 쥐지 않는다([ST-D059](decisions.md#1-확정-결정)).
     중복 연결은 필드에 기억했다가, 송출 목록을 읽은 주기마다(④가 상한·장애로 멈춰도) 다른 단계처럼 100건·이어 가기·연속 장애 3번으로 다시 조회하고,
     풀린 것을 확인한 연결만 지운다(조회 실패한 연결은 남김). 모두 풀리면 복구를 기록한다.
   - 거부된 송출: `PublishSignalService`가 세션 FAILED 커밋과 `interrupt`(HANDLED) 뒤 kick을 한 번 부른다. 결과·예외는 Hook 응답을 바꾸지 않고, 대사가 부른 경우에만 장애(RETRYABLE·예외)를 ②의 연속 장애로 센다.
@@ -241,9 +243,9 @@ stateDiagram-v2
     `findPublishingConnections()`는 `GET /v3/webrtc/sessions/list`의 모든 페이지(100건씩)를 읽어 `state=publish`·연결 성립 항목의 ID만 돌려주고, 한 페이지라도 읽지 못하면 비어 있는 `Optional`이다. 목록 순회는 시청자 수 집계와 공유하며 `pageCount`가 없거나 음수면 응답 이상이고, 1,000페이지(`MAX_PAGES`, [ST-D048](decisions.md#1-확정-결정))를 넘으면 더 읽지 않고 비어 있다(ST-W15). 형식이 잘못된 Content-Type(`InvalidMediaTypeException`)은 JSON이 아닌 응답으로 보고, 단건 조회에서는 5xx가 아니면 UNKNOWN이다. 로그에는 가장 구체적인 원인 클래스 이름과 HTTP 상태 코드만 남긴다(예외 메시지·응답 본문·식별자 없음).
   - `out/MediaMtxProperties`(`streaming.mediamtx.api-base-url`·`connect-timeout`·`read-timeout`, 기본값과 기동 실패 조건은 ST-D016). 기동 중 MediaMTX를 부르지 않는다.
   - broadcast의 `ObjectProvider` 조회·구현체 누락 WARN은 그대로이고, 이제 운영 앱에서는 구현체가 있어 기동 LIVE 대사가 실행된다([broadcast module.md 2장](../broadcast/module.md#2-as-is)).
-- 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionServiceIntegrationTest`·
+- 테스트: 모듈 `StreamSessionTest`·`StreamSessionSchemaConstraintTest`·`StreamSessionRepositoryAdapterTest`·`StreamSessionConnectionReleaseTest`(조회 뒤 연결 반환, ST-T063·ST-T065·ST-T066)·`StreamSessionServiceIntegrationTest`·
   `StreamActivityLookupTest`·`MediaMtxSessionClientTest`(JDK HttpServer 스텁)·`MediaMtxPropertiesTest`·`PublishCredentialsTest`·`PublishPropertiesTest`·
-  `PublishAuthorizationServiceTest`·`PublishAuthorizationIntegrationTest`·`StreamStartServiceTest`·`StreamPlaybackServiceTest`·`PublishSignalServiceTest`·`StreamStopServiceTest`·`StreamStopConcurrencyIntegrationTest`·`MediaMtxAuthBodyTest`·`ViewerCountCacheTest`·`ViewerCountServiceTest`·`ViewerCountPropertiesTest`·`StreamReconciliationServiceTest`·`StreamReconciliationRunnerTest`·`RepeatedFailureLogTest`, app `StreamReconciliationCycleIntegrationTest`(주기 대사, 실제 PostgreSQL + MediaMTX 스텁)·`StreamingReconciliationIntegrationTest`(실제 구현체로 기동 LIVE 대사, 스텁은 Control API Basic 비밀이 없으면 401)·
+  `PublishAuthorizationServiceTest`·`PublishAuthorizationIntegrationTest`·`StreamStartServiceTest`·`StreamPlaybackServiceTest`·`PublishSignalServiceTest`·`StreamStopServiceTest`·`StreamStopConcurrencyIntegrationTest`·`MediaMtxAuthBodyTest`·`ViewerCountCacheTest`·`ViewerCountServiceTest`·`ViewerCountPropertiesTest`·`StreamReconciliationServiceTest`·`StreamReconciliationRunnerTest`·`RepeatedFailureLogTest`, app `PublishSignalPoolIntegrationTest`(동시 신호와 연결 풀, ST-T064)·`StreamReconciliationCycleIntegrationTest`(주기 대사, 실제 PostgreSQL + MediaMTX 스텁)·`StreamingReconciliationIntegrationTest`(실제 구현체로 기동 LIVE 대사, 스텁은 Control API Basic 비밀이 없으면 401)·
   `StreamingStartApiIntegrationTest`·`StreamingPlaybackApiIntegrationTest`·`StreamingStopApiIntegrationTest`·`MediaMtxAuthEndpointIntegrationTest`·`MediaMtxSignalEndpointIntegrationTest`·`StreamingViewerCountApiIntegrationTest`(MediaMTX 스텁)·`StreamingOpenApiIntegrationTest`·`StreamingApiContractIntegrationTest`(공개 API 6개 응답 계약과 OpenAPI 문서 양방향 대조, ST-W16)·`StreamingCompositeRaceIntegrationTest`(진입점 사이 복합 경쟁, MediaMTX 스텁, ST-W16)(영속성·통합 클래스는 실제 PostgreSQL). 모듈 경계·순환 의존은 app `ModuleBoundaryTest`(G-D015). 인프라 자동 확인은 [smoke.sh](../../infrastructure/docker/streaming/smoke.sh), 실기기 HTTPS 실행 환경(ST-W18)은 [smoke-device.sh](../../infrastructure/docker/streaming/smoke-device.sh). 실행 결과는 [regression-log.md](regression-log.md).
 
 ## 3. 공개 API

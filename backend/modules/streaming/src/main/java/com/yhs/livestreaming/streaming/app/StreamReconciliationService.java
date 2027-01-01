@@ -178,10 +178,7 @@ public class StreamReconciliationService {
         return found.stream().findFirst();
     }
 
-    /**
-     * 지금 DB에 있는 값을 읽는다. {@code NEVER}는 트랜잭션은 없어도 동기화를 켜서, 자기 트랜잭션이 없는 조회들이 한 주기 동안 영속성
-     * 컨텍스트 하나를 함께 쓴다. 그대로 읽으면 앞에서 읽은 낡은 엔티티가 나오므로 새 트랜잭션(새 영속성 컨텍스트)에서 읽는다.
-     */
+    /** 지금 DB에 있는 값을 읽는다. 앞에서 읽은 엔티티가 아니라 새 트랜잭션(새 영속성 컨텍스트)에서 다시 읽는다. */
     private List<StreamSession> readByConnection(UUID connectionId) {
         return transactions.execute(status -> sessions.findByConnectionId(connectionId.toString()));
     }
