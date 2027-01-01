@@ -56,6 +56,8 @@ class LeftoverFilesTest {
         start();
         Path part = temporary(".part", 10);
         Path log = temporary(".video.log", 5);
+        Path videoDrop = temporary(".video.drop", 4);
+        Path audioDrop = temporary(".audio.drop", 4);
         Path list = write("postprocess-" + TOKEN + ".txt", 3);
         MergeRecord.write(part.getParent(), TOKEN, 1_000, MERGE);
 
@@ -69,7 +71,7 @@ class LeftoverFilesTest {
         Leftovers done = sweepAfter(Duration.ofSeconds(30));
 
         assertThat(done.pending()).isFalse();
-        assertThat(List.of(part, log, list, MergeRecord.pathOf(part.getParent(), TOKEN)))
+        assertThat(List.of(part, log, videoDrop, audioDrop, list, MergeRecord.pathOf(part.getParent(), TOKEN)))
                 .allSatisfy(path -> assertThat(path).doesNotExist());
     }
 

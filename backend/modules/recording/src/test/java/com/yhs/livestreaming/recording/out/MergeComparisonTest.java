@@ -105,6 +105,61 @@ class MergeComparisonTest {
         assertThatThrownBy(this::compare).as("음성 내용이 다름").isInstanceOf(MergeRejectedException.class);
     }
 
+    /** 손상돼 뺀 패킷은 결과에 없어야 하고, 나머지는 시각까지 그대로여야 한다(RC-D089 (1)·(2)). */
+    @Test
+    void droppedPacketsMustBeAbsentAndTheRestUnchanged() throws IOException {
+        log = new PacketLog(directory, "d");
+        for (int file = 1; file <= 2; file++) {
+            log.startFile(file);
+            for (int i = 0; i < 6; i++) {
+                log.add(MediaTrack.VIDEO, new Packet(i * 33_000L, 100 + i, 7L * file + i, i % 2 == 0));
+                log.add(MediaTrack.AUDIO, new Packet(i * 20_000L, 50, 70L * file + i, true));
+            }
+            log.drop(MediaTrack.VIDEO, file == 1 ? List.of(range(0, 2), range(4, 6)) : List.of(range(2, 4)));
+            log.drop(MediaTrack.AUDIO, file == 1 ? List.of() : List.of(range(5, 6)));
+        }
+        log.finish();
+        result.clear();
+        for (int file = 1; file <= 2; file++) {
+            for (int i = 0; i < 6; i++) {
+                boolean kept = file == 1 ? i == 2 || i == 3 : i != 2 && i != 3;
+                long offset = (file - 1) * 200_000L;
+                if (kept) {
+                    result.add(new Added(MediaTrack.VIDEO, new Packet(offset + i * 33_000L, 100 + i, 7L * file + i, i % 2 == 0)));
+                }
+                if (file == 1 || i < 5) {
+                    result.add(new Added(MediaTrack.AUDIO, new Packet(offset + i * 20_000L, 50, 70L * file + i, true)));
+                }
+            }
+        }
+        assertThat(compare()).containsExactly(0L, 200_000L);
+        assertThat(log.droppedIn(List.of(1L, 2L), MediaTrack.VIDEO)).containsExactly(new long[]{0, 2}, new long[]{4, 6},
+                new long[]{8, 10});
+        assertThat(log.droppedIn(List.of(2L), MediaTrack.VIDEO)).containsExactly(new long[]{2, 4});
+        result.add(3, new Added(MediaTrack.VIDEO, new Packet(132_000, 104, 11, true)));
+        assertThatThrownBy(this::compare).as("뺐어야 할 것이 남았다").isInstanceOf(MergeRejectedException.class);
+    }
+
+    private static DamageScanner.Range range(long from, long to) {
+        return new DamageScanner.Range(from, to, 0, 0);
+    }
+
+    /** ffmpeg는 결과가 시작하기 전의 키프레임이 아닌 영상을 필터 앞에서 버린다. 필터가 세는 번호는 그 뒤부터다. */
+    @Test
+    void numbersStartAtTheFirstKeyFrameOfTheResult() throws IOException {
+        log = new PacketLog(directory, "k");
+        for (int file = 1; file <= 2; file++) {
+            log.startFile(file);
+            for (int i = 0; i < 6; i++) {
+                log.add(MediaTrack.VIDEO, new Packet(i * 33_000L, 100, 0, i == 2 || i == 5));
+            }
+            log.drop(MediaTrack.VIDEO, List.of(range(0, 2), range(3, 5)));
+        }
+        log.finish();
+        assertThat(log.droppedIn(List.of(1L, 2L), MediaTrack.VIDEO)).containsExactly(new long[]{1, 3}, new long[]{4, 6},
+                new long[]{7, 9});
+    }
+
     /** 두 번째 트랙을 열지 못하면 먼저 연 것도 닫는다. */
     @Test
     void closesWhatItOpenedWhenItCannotStart() throws IOException {

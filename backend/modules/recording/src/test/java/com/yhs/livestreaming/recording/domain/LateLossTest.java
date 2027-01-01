@@ -137,6 +137,32 @@ class LateLossTest {
         assertThat(late(100, still).exceeds()).as("정지 화면").isTrue();
     }
 
+    // ---- 늦은 파일의 디코딩 손상 ----
+
+    /** 깨진 데이터도 그때 송출이 있었다는 증거다. 공개한 정상 영상이 있는 시간은 빼고 센다. */
+    @Test
+    void damagedTimeProvesPublishingOnlyWhereNothingWasPublished() {
+        published(0, 100);
+        List<TrackScan.Interval> all = List.of(interval(0, 6.5));
+        FileScan damaged = new FileScan(Damage.NONE, List.of(), track(6.5), track(6.5), all, List.of());
+        LateLoss loss = late(98.5, damaged);
+        assertThat(total(loss, MediaTrack.VIDEO)).as("공개한 1.5초는 뺀다").isEqualTo(Duration.ofSeconds(5));
+        assertThat(loss.exceeds()).isFalse();
+        assertThat(late(98.501, damaged).exceeds()).isTrue();
+    }
+
+    /** 같은 파일을 다시 판정해도 이미 남긴 시간은 더하지 않는다. */
+    @Test
+    void theSameLateFileAddsNothingTwice() {
+        published(0, 100);
+        FileScan damaged = new FileScan(Damage.NONE, List.of(), track(4), track(4), List.of(interval(1, 3)), List.of());
+        LateLoss first = late(100, damaged);
+        assertThat(total(first, MediaTrack.VIDEO)).isEqualTo(Duration.ofSeconds(4));
+        gaps.addAll(first.found());
+        assertThat(late(100, damaged).found()).isEmpty();
+        assertThat(late(100, damaged).exceeds()).isFalse();
+    }
+
     // ---- 음성의 짧은 공백과 나뉜 유실(RC-D041 (1)·(2)·(4)) ----
 
     private static Interval interval(double from, double to) {

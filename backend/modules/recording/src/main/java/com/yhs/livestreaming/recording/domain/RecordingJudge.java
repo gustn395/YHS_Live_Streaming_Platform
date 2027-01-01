@@ -12,7 +12,8 @@ import java.util.List;
 /**
  * 파일 검사와 송출 관찰로 공개를 보류할지 판정한다(RC-D041·RC-D042·RC-D047·RC-D048). 외부를 부르지 않는다.
  *
- * <p>파일 안의 빈 시간은 모름이다. 바이트가 늘었어도 다른 트랙의 것일 수 있어 송출을 확인한 증거가 아니다(RC-D041 (6)).
+ * <p>파일 안의 빈 시간은 모름이다. 바이트가 늘었어도 다른 트랙의 것일 수 있어 송출을 확인한 증거가 아니다(RC-D041 (6)). 디코딩되지 않는 시간은 그
+ * 트랙의 데이터가 왔던 것이므로 송출을 확인한 공백이고, 길이와 관계없이 누적에 더한다(RC-D089).
  */
 public final class RecordingJudge {
 
@@ -20,8 +21,8 @@ public final class RecordingJudge {
      * 병합하기 전의 판정.
      *
      * @param hold            공개를 보류할 이유. 없으면 null
-     * @param merged          병합할 파일. 영상이 없는 파일은 뺀다(RC-D021 (2))
-     * @param gaps            0.5초를 넘는 빈 시간. 송출이 없던 시간도 들어 있다
+     * @param merged          병합할 파일. 영상이 없거나 모두 손상된 파일은 뺀다(RC-D021 (2), RC-D089 (3))
+     * @param gaps            0.5초를 넘는 빈 시간과 모든 손상 시간. 송출이 없던 시간도 들어 있다
      * @param videoIntervalMs 공백으로 세지 않은 0.5초 초과 영상 간격의 합
      * @param shortAudioLossMs 0.5초 이하인 음성 공백의 합. 누적 판정에 들어간다
      * @param audioObserved   음성 유무를 송출 관찰로도 확인했는지(RC-D047 (5))
@@ -72,12 +73,14 @@ public final class RecordingJudge {
     }
 
     private Judgement judge() {
-        List<ScannedFile> merged = files.stream().filter(file -> !file.scan().video().isEmpty()).toList();
+        List<ScannedFile> merged = files.stream()
+                .filter(file -> !file.scan().video().isEmpty() && !file.scan().isVideoLost()).toList();
         List<RecordingGap> gaps = new ArrayList<>();
         HoldReason byGaps = worse(judgeTrack(MediaTrack.VIDEO, gaps),
                 anyAudio ? judgeTrack(MediaTrack.AUDIO, gaps) : null);
-        HoldReason hold = files.stream().anyMatch(file -> file.scan().damage() == Damage.BROKEN) ? HoldReason.LOST
-                : byGaps;
+        boolean lost = files.stream().anyMatch(file -> file.scan().damage() == Damage.BROKEN)
+                || merged.isEmpty() && files.stream().anyMatch(file -> file.scan().isVideoLost());
+        HoldReason hold = lost ? HoldReason.LOST : byGaps;
         if (hold != HoldReason.LOST) {
             if (!isMergeable(merged)) {
                 hold = HoldReason.UNSUPPORTED_TRACKS;
@@ -117,11 +120,15 @@ public final class RecordingJudge {
 
     private HoldReason judgeTrack(MediaTrack track, List<RecordingGap> gaps) {
         List<Interval> covered = new ArrayList<>();
+        List<Interval> damaged = new ArrayList<>();
         long shortLoss = 0;
         for (ScannedFile file : files) {
             TrackScan scan = track == MediaTrack.VIDEO ? file.scan().video() : file.scan().audio();
             shortLoss += unplacedOf(file, scan);
-            covered.addAll(coveredBy(file, track, scan));
+            List<Interval> filled = coveredBy(file, track, scan);
+            List<Interval> damage = damageOf(file, track, filled);
+            covered.addAll(LateLoss.subtract(filled, damage));
+            damaged.addAll(damage);
         }
         shortAudioLoss += track == MediaTrack.AUDIO ? shortLoss : 0;
 
@@ -141,12 +148,12 @@ public final class RecordingJudge {
         long at = start;
         for (Interval range : covered) {
             if (range.start() > at) {
-                pieces.addAll(classify(track, at, range.start()));
+                pieces.addAll(classify(track, at, range.start(), damaged));
             }
             at = Math.max(at, range.end());
         }
         if (end > at) {
-            pieces.addAll(classify(track, at, end));
+            pieces.addAll(classify(track, at, end, damaged));
         }
         // 마지막 파일 뒤의 무송출은 송출이 끝난 뒤의 시간이다. 그 앞의 무송출은 재판정의 근거로 남긴다(RC-D042 (4))
         while (!pieces.isEmpty() && pieces.get(pieces.size() - 1).kind() == GapKind.NOT_PUBLISHING
@@ -154,6 +161,18 @@ public final class RecordingJudge {
             pieces.remove(pieces.size() - 1);
         }
         return decide(track, pieces, shortLoss, gaps);
+    }
+
+    /** 그 파일에서 결과에 넣지 않는 손상 시간. 영상이 모두 손상된 파일은 정상 음성도 함께 빠진다(RC-D089 (3)). */
+    private List<Interval> damageOf(ScannedFile file, MediaTrack track, List<Interval> filled) {
+        List<Interval> damage = new ArrayList<>();
+        for (Interval range : file.scan().damageOf(track)) {
+            damage.add(new Interval(file.start() + range.start(), file.start() + range.end()));
+        }
+        if (track == MediaTrack.AUDIO && file.scan().isVideoLost() && !file.scan().audio().isEmpty()) {
+            damage.addAll(filled);
+        }
+        return damage;
     }
 
     /** 위치를 적지 않은 짧은 공백. 모두 중지 뒤의 것임이 분명할 때만 뺀다. */
@@ -181,7 +200,8 @@ public final class RecordingJudge {
         if (scan.endMicros() > from) {
             covered.add(new Interval(file.start() + from, file.start() + Math.max(scan.endMicros(), from)));
         }
-        if (track == MediaTrack.VIDEO && from < file.scan().endMicros()) {
+        // 깨진 채 끝난 영상 뒤에 남은 시간은 정상 화면이 이어진 것이 아니라 손상에 이어진 공백이다
+        if (track == MediaTrack.VIDEO && from < file.scan().endMicros() && !file.scan().endsDamaged()) {
             covered.add(new Interval(file.start() + from, file.end()));
         }
         return covered;
@@ -214,7 +234,9 @@ public final class RecordingJudge {
         }
         TrackScan audio = file.scan().audio();
         boolean still = audio.isEmpty() ? !anyAudio : isContinuous(file, audio, interval);
-        boolean cut = file.scan().damage() != Damage.NONE && interval.end() == file.scan().endMicros();
+        boolean cut = file.scan().damage() != Damage.NONE && interval.end() == file.scan().endMicros()
+                || file.scan().videoDamage().stream()
+                        .anyMatch(damage -> damage.start() <= interval.end() && interval.start() <= damage.end());
         return interval.length() > (still && !cut ? STILL_SCREEN : TrackScanner.SHORT);
     }
 
@@ -229,7 +251,18 @@ public final class RecordingJudge {
         return Boolean.TRUE.equals(published.audioOf(file));
     }
 
-    /** 파일이 있는 시간과 없는 시간을 나눠 판정한다. */
+    /** 손상, 파일이 있는 시간, 없는 시간을 나눠 판정한다. */
+    private List<Piece> classify(MediaTrack track, long start, long end, List<Interval> damaged) {
+        List<Piece> pieces = new ArrayList<>();
+        List<Interval> whole = List.of(new Interval(start, end));
+        List<Interval> others = LateLoss.subtract(whole, damaged);
+        others.forEach(range -> pieces.addAll(classify(track, range.start(), range.end())));
+        LateLoss.subtract(whole, others)
+                .forEach(range -> pieces.add(new Piece(GapKind.PUBLISHING, range.start(), range.end(), true)));
+        pieces.sort((a, b) -> Long.compare(a.start(), b.start()));
+        return pieces;
+    }
+
     private List<Piece> classify(MediaTrack track, long start, long end) {
         List<Piece> pieces = new ArrayList<>();
         long at = start;
@@ -260,11 +293,13 @@ public final class RecordingJudge {
             int next = i;
             long runPublished = 0;
             long runUnknown = 0;
+            long runDamaged = 0;
             while (next < pieces.size() && pieces.get(next).kind() != GapKind.NOT_PUBLISHING
                     && (next == i || pieces.get(next).start() == pieces.get(next - 1).end())) {
                 Piece piece = pieces.get(next++);
                 runPublished += piece.kind() == GapKind.PUBLISHING ? piece.length() : 0;
                 runUnknown += piece.kind() == GapKind.UNKNOWN ? piece.length() : 0;
+                runDamaged += piece.damaged() ? piece.length() : 0;
             }
             if (next == i) {
                 record(track, pieces.subList(i, ++next), gaps);
@@ -273,9 +308,14 @@ public final class RecordingJudge {
                 publishing += runPublished;
                 unknown += runUnknown;
                 hold = worse(hold, exceeds(runPublished, runUnknown, MAX_GAP));
-            } else if (track == MediaTrack.AUDIO) {
-                unknown += runPublished + runUnknown;
-                shortAudioLoss += runPublished + runUnknown;
+            } else {
+                // 짧아도 손상은 모두 센다. 나머지는 음성만 세고 어느 쪽인지 확인하지 않는다
+                record(track, pieces.subList(i, next).stream().filter(Piece::damaged).toList(), gaps);
+                publishing += runDamaged;
+                if (track == MediaTrack.AUDIO) {
+                    unknown += runPublished + runUnknown - runDamaged;
+                    shortAudioLoss += runPublished + runUnknown;
+                }
             }
             i = next;
         }

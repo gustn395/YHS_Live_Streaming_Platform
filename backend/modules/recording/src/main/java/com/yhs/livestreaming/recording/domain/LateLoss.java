@@ -119,7 +119,7 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
         return result;
     }
 
-    private static List<Interval> subtract(List<Interval> ranges, List<Interval> removed) {
+    static List<Interval> subtract(List<Interval> ranges, List<Interval> removed) {
         List<Interval> result = new ArrayList<>();
         List<Interval> holes = union(removed);
         for (Interval range : ranges) {

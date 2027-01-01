@@ -10,6 +10,7 @@ import com.yhs.livestreaming.recording.domain.PublishObservation.Sighting;
 import com.yhs.livestreaming.recording.domain.RecordingGap.GapKind;
 import com.yhs.livestreaming.recording.domain.RecordingJudge.Judgement;
 import com.yhs.livestreaming.recording.domain.TrackScan.Interval;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -633,6 +634,156 @@ class RecordingJudgeTest {
         assertThat(hold()).isNull();
         file(100, 200, new FileScan(Damage.BROKEN, List.of(AUDIO, VIDEO), track(0, 100), track(0, 100)));
         assertThat(hold()).isEqualTo(HoldReason.LOST);
+    }
+
+    // 디코딩 손상(RC-T095)
+
+    /** from초에 시작한 length초 파일. 손상은 파일의 시작부터 센 초다. */
+    private void damaged(double from, double length, List<Interval> video, List<Interval> audio) {
+        damaged(from, length, track(0, length), track(0, length), video, audio);
+    }
+
+    private void damaged(double from, double length, TrackScan video, TrackScan audio, List<Interval> videoDamage,
+                         List<Interval> audioDamage) {
+        file(from, from + length, new FileScan(Damage.NONE, List.of(AUDIO, VIDEO), video, audio, videoDamage,
+                audioDamage));
+    }
+
+    private List<RecordingGap> gapsOf(MediaTrack track) {
+        return judge().gaps().stream().filter(gap -> gap.getTrack() == track).toList();
+    }
+
+    @Test
+    void fiveSecondsOfDamagePassAndMoreIsLost() {
+        damaged(0, 100, List.of(interval(40, 45)), List.of());
+        assertThat(hold()).isNull();
+        assertThat(judge().gaps()).singleElement().satisfies(gap -> {
+            assertThat(gap.getTrack()).isEqualTo(MediaTrack.VIDEO);
+            assertThat(gap.getKind()).isEqualTo(GapKind.PUBLISHING);
+            assertThat(gap.getStartedAt()).isEqualTo(at(40));
+            assertThat(gap.getEndedAt()).isEqualTo(at(45));
+        });
+        files.clear();
+        damaged(0, 100, List.of(interval(40, 45.001)), List.of());
+        assertThat(hold()).isEqualTo(HoldReason.LOST);
+    }
+
+    @Test
+    void damageAtTheStartOrTheEndIsJudgedTheSame() {
+        for (double from : new double[]{0, 95}) {
+            files.clear();
+            damaged(0, 100, List.of(interval(from, from + 5)), List.of());
+            assertThat(hold()).as("%s초부터", from).isNull();
+            assertThat(gapsOf(MediaTrack.VIDEO)).singleElement().matches(gap -> gap.getStartedAt().equals(at(from)));
+        }
+        files.clear();
+        damaged(0, 100, List.of(interval(94.999, 100)), List.of());
+        assertThat(hold()).isEqualTo(HoldReason.LOST);
+    }
+
+    /** 영상의 짧은 간격은 세지 않지만 짧은 손상은 모두 센다(RC-D089 (4)). */
+    @Test
+    void everyShortDamageAddsUpToThirtySeconds() {
+        List<Interval> damage = new ArrayList<>();
+        for (int i = 0; i < 300; i++) {
+            damage.add(interval(i, i + 0.1));
+        }
+        damaged(0, 400, damage, List.of());
+        assertThat(hold()).as("0.1초 300번").isNull();
+        assertThat(gapsOf(MediaTrack.VIDEO)).hasSize(300);
+        damage.add(interval(300, 300.001));
+        assertThat(hold()).isEqualTo(HoldReason.LOST);
+        damage.clear();
+        for (int i = 0; i < 301; i++) {
+            damage.add(interval(i, i + 0.1));
+        }
+        files.clear();
+        damaged(0, 400, List.of(), damage);
+        assertThat(hold()).as("음성도 같다").isEqualTo(HoldReason.LOST);
+    }
+
+    /** 빈 시간은 모름이고 손상은 확인된 것이다. 이어지면 한 번의 공백이다. */
+    @Test
+    void damageNextToAGapIsOneGap() {
+        TrackScan video = track(0, 100, interval(40, 43));
+        damaged(0, 100, video, track(0, 100), List.of(interval(43, 45)), List.of());
+        assertThat(hold()).as("3초와 2초").isNull();
+        assertThat(gapsOf(MediaTrack.VIDEO)).extracting(RecordingGap::getKind)
+                .containsExactly(GapKind.UNKNOWN, GapKind.PUBLISHING);
+        files.clear();
+        damaged(0, 100, video, track(0, 100), List.of(interval(43, 45.001)), List.of());
+        assertThat(hold()).as("모름을 더해야 넘는다").isEqualTo(HoldReason.UNDETERMINED);
+        files.clear();
+        damaged(0, 100, video, track(0, 100), List.of(interval(39, 43.5)), List.of());
+        assertThat(hold()).as("겹친 3초는 한 번만 센다").isNull();
+    }
+
+    /** 손상에 닿은 간격은 정지 화면으로 보지 않는다(RC-D047 (2)). */
+    @Test
+    void anIntervalThatTouchesDamageIsNotAStillScreen() {
+        damaged(0, 100, track(0, 100, interval(40, 41.5)), track(0, 100), List.of(interval(41.5, 45.1)), List.of());
+        assertThat(hold()).as("1.5초와 3.6초").isEqualTo(HoldReason.UNDETERMINED);
+    }
+
+    @Test
+    void videoAndAudioDamageAreJudgedSeparately() {
+        damaged(0, 100, List.of(interval(40, 45)), List.of(interval(45, 50)));
+        assertThat(hold()).isNull();
+        assertThat(gapsOf(MediaTrack.AUDIO)).singleElement().matches(gap -> gap.getKind() == GapKind.PUBLISHING);
+    }
+
+    @Test
+    void aFileWhoseVideoIsAllDamagedIsLeftOutWithItsAudio() {
+        file(0, 100);
+        damaged(100, 5, List.of(interval(0, 5)), List.of());
+        file(105, 200);
+        assertThat(hold()).isNull();
+        assertThat(judge().merged()).extracting(ScannedFile::segmentId).containsExactly(1L, 3L);
+        for (MediaTrack track : MediaTrack.values()) {
+            assertThat(gapsOf(track)).singleElement().satisfies(gap -> {
+                assertThat(gap.getKind()).isEqualTo(GapKind.PUBLISHING);
+                assertThat(gap.getStartedAt()).isEqualTo(at(100));
+                assertThat(gap.getEndedAt()).isEqualTo(at(105));
+            });
+        }
+        files.remove(2);
+        files.remove(1);
+        damaged(100, 5, track(0, 4.9), track(0, 5.001), List.of(interval(0, 4.9)), List.of());
+        file(105.001, 200);
+        assertThat(hold()).as("함께 빠진 음성이 5초를 넘는다").isEqualTo(HoldReason.LOST);
+    }
+
+    /** 영상 끝까지 깨진 뒤 음성만 조금 더 이어진 시간도 볼 영상이 없다. 이어진 공백이다(RC-D089 (5)). */
+    @Test
+    void theRestOfAFileThatEndsDamagedIsPartOfTheGap() {
+        damaged(0, 10.4, track(0, 10), track(0, 10.4), List.of(interval(7, 10)), List.of());
+        file(12.9, 100);
+        assertThat(gapsOf(MediaTrack.VIDEO).stream().mapToLong(gap -> Duration.between(gap.getStartedAt(),
+                gap.getEndedAt()).toMillis()).sum()).isEqualTo(5_900);
+        assertThat(hold()).isNotNull();
+
+        files.clear();
+        damaged(0, 100.4, track(0, 100), track(0, 100.4), List.of(interval(95, 100)), List.of());
+        assertThat(hold()).isEqualTo(HoldReason.UNDETERMINED);
+        files.clear();
+        damaged(0, 100.4, track(0, 100), track(0, 100.4), List.of(), List.of());
+        assertThat(hold()).as("손상이 없으면 지금처럼 세지 않는다").isNull();
+    }
+
+    /** 허용 시간 안이라도 보여 줄 영상이 없다(RC-D089 (7)). */
+    @Test
+    void nothingIsPublishedWithoutAnyGoodVideo() {
+        damaged(0, 3, List.of(interval(0, 3)), List.of());
+        assertThat(hold()).isEqualTo(HoldReason.LOST);
+        assertThat(judge().merged()).isEmpty();
+    }
+
+    /** 중지한 뒤의 손상은 세지 않는다. */
+    @Test
+    void damageAfterTheStopIsNotCounted() {
+        stopRequestedAt = at(50);
+        damaged(0, 100, List.of(interval(60, 70)), List.of());
+        assertThat(hold()).isNull();
     }
 
     @Test
