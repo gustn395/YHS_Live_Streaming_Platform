@@ -178,6 +178,17 @@ def low_drives(free: dict, floors: dict) -> list[str]:
 
 # ---- 표본 ----
 
+class CpuTime:
+    """프로세스마다 이전 표본 뒤에 쓴 CPU 시간(초). baseline은 재기 시작할 때 돌고 있던 프로세스의 누적 시간이다."""
+
+    def __init__(self, baseline: dict[int, float]):
+        self.last = baseline
+
+    def since_last(self, total: dict[int, float]) -> dict[int, float]:
+        last, self.last = self.last, total
+        return {pid: seconds - last.get(pid, 0) for pid, seconds in total.items()}
+
+
 class Paging:
     """초당 페이지 수. 성능 카운터의 영어 이름을 쓰므로 Windows의 언어와 관계없다."""
 
@@ -261,7 +272,20 @@ def sample(args) -> int:
                "host_cpu", "available", "pages_in", "pages_out", *(f"{drive}free" for drive in drives), "disk_read",
                "disk_write"]
     cpu_of = lambda process: sum(process.cpu_times()[:2])
-    before, spent = time.monotonic(), {backend.pid: cpu_of(backend)}
+
+    def helpers():
+        """Backend가 띄운 FFmpeg와 ffprobe의 PID마다 (메모리, 누적 CPU 시간)."""
+        found = {}
+        for child in backend.children(recursive=True):
+            try:
+                if child.name().lower().startswith(("ffmpeg", "ffprobe")):
+                    found[child.pid] = child.memory_info().rss, cpu_of(child)
+            except psutil.NoSuchProcess:
+                pass
+        return found
+
+    before = time.monotonic()
+    spent = CpuTime({backend.pid: cpu_of(backend), **{pid: cpu for pid, (_, cpu) in helpers().items()}})
     disk, exit_code = psutil.disk_io_counters(), 0
     psutil.cpu_percent()
     with open(args.out, "w", newline="", encoding="utf-8") as out:
@@ -273,26 +297,17 @@ def sample(args) -> int:
                 now = time.monotonic()
                 elapsed, before = now - before, now
                 row = {"time": datetime.now().astimezone().isoformat(timespec="milliseconds")}
-                last, spent, helpers = spent, {}, []
                 try:
                     row["backend_working_set"], row["backend_private"] = backend.memory_info().rss, backend.memory_info().private
-                    spent[backend.pid] = cpu_of(backend)
-                    row["backend_cpu"] = round((spent[backend.pid] - last[backend.pid]) / elapsed * 100, 1)
-                    children = backend.children(recursive=True)
+                    backend_cpu, running = cpu_of(backend), helpers()
                 except psutil.NoSuchProcess:
                     print("[measure] Backend가 끝났다")
                     break
-                for child in children:
-                    try:
-                        if child.name().lower().startswith(("ffmpeg", "ffprobe")):
-                            memory, cpu = child.memory_info().rss, cpu_of(child)
-                            spent[child.pid] = cpu
-                            helpers.append((memory, cpu - last.get(child.pid, 0)))
-                    except psutil.NoSuchProcess:
-                        pass
-                row["ffmpeg_count"] = len(helpers)
-                row["ffmpeg_working_set"] = sum(memory for memory, _ in helpers)
-                row["ffmpeg_cpu"] = round(sum(cpu for _, cpu in helpers) / elapsed * 100, 1)
+                used = spent.since_last({backend.pid: backend_cpu, **{pid: cpu for pid, (_, cpu) in running.items()}})
+                row["backend_cpu"] = round(used.pop(backend.pid) / elapsed * 100, 1)
+                row["ffmpeg_count"] = len(running)
+                row["ffmpeg_working_set"] = sum(memory for memory, _ in running.values())
+                row["ffmpeg_cpu"] = round(sum(used.values()) / elapsed * 100, 1)
                 if jstat.last:
                     row["heap_used"], row["heap_committed"] = jstat_heap(jstat.first, jstat.last)
                 for name, (cpu, memory) in containers.values.items():
@@ -367,7 +382,7 @@ def delay(args) -> int:
         print(f"{name}  파일 {len(recordings[name])}개  지연 {one.seconds:.2f}초  오차 {one.error:.2f}초  {one.verdict}")
     result = delay_summary(list(delays.values()))
     print(result)
-    distorted = distortions(read_rows(args), [args.speed]) if args.csv and args.speed is not None else None
+    distorted = distortions(read_rows(args), [args.speed]) if args.csv else None
     print("왜곡:", "확인하지 않음(--csv와 --speed 필요)" if distorted is None else distorted or "없음")
     return 0 if result["verdict"] == "합격" and not distorted else 1
 
@@ -400,6 +415,8 @@ def main(arguments=None) -> int:
     three.add_argument("--to", dest="end")
     three.add_argument("--speed", type=float)
     args = parser.parse_args(arguments)
+    if args.command == "delay" and (args.csv is None) != (args.speed is None):
+        three.error("왜곡을 확인하려면 --csv와 --speed를 함께 줘야 한다")
     return {"sample": sample, "summary": summary, "delay": delay}[args.command](args)
 
 

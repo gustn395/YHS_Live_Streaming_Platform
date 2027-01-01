@@ -178,6 +178,37 @@ class DelayCommand(unittest.TestCase):
             saved.write_text(json.dumps({"1": [[0, 95.0, 95.0]]}), encoding="utf-8")
             self.assertEqual(1, self.run_command("--files", str(saved))[0])
 
+    def test_checks_the_distortion_only_with_both_the_samples_and_the_speed(self):
+        with tempfile.TemporaryDirectory() as root:
+            files, samples = Path(root, "files.json"), Path(root, "samples.csv")
+            files.write_text(json.dumps({"1": [[0, 67.2, 67.5]]}), encoding="utf-8")
+            samples.write_text("time,available,pages_out,host_cpu\n2026-12-31T15:00:00+09:00,3e9,0,40\n", encoding="utf-8")
+            base, with_csv, with_speed = ("--files", str(files)), ("--csv", str(samples)), ("--speed", "1.0")
+
+            code, text = self.run_command(*base)
+            self.assertEqual((0, True), (code, "왜곡: 확인하지 않음" in text))
+            code, text = self.run_command(*base, *with_csv, *with_speed)
+            self.assertEqual((0, True), (code, "왜곡: 없음" in text))
+            for only_one in (with_csv, with_speed):
+                with self.subTest(only_one[0]), contextlib.redirect_stderr(io.StringIO()) as error:
+                    with self.assertRaises(SystemExit) as stopped:
+                        self.run_command(*base, *only_one)
+                    self.assertEqual(2, stopped.exception.code)
+                    self.assertIn("--csv와 --speed", error.getvalue())
+
+
+class CpuTime(unittest.TestCase):
+    """누적 CPU 시간에서 표본 사이에 쓴 만큼만 센다."""
+
+    def test_leaves_out_what_a_process_spent_before_the_measurement(self):
+        spent = measure.CpuTime({1: 50.0, 2: 30.0})  # 재기 전부터 돌던 Backend와 FFmpeg
+        self.assertEqual({1: 1.0, 2: 2.0}, spent.since_last({1: 51.0, 2: 32.0}))
+        self.assertEqual({1: 0.5}, spent.since_last({1: 51.5}))
+
+    def test_counts_everything_of_a_process_started_between_samples(self):
+        spent = measure.CpuTime({1: 50.0})
+        self.assertEqual({1: 0.0, 3: 1.5}, spent.since_last({1: 50.0, 3: 1.5}))
+
 
 class Summary(unittest.TestCase):
     def test_gives_average_and_extremes_and_skips_missing_values(self):

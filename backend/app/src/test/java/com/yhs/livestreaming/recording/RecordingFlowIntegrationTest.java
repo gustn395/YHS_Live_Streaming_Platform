@@ -1,6 +1,12 @@
 package com.yhs.livestreaming.recording;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -10,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionApi;
 import com.yhs.livestreaming.broadcast.app.api.BroadcastTransitionResult;
+import com.yhs.livestreaming.recording.app.PostprocessMedia;
 import com.yhs.livestreaming.recording.app.PostprocessService;
 import com.yhs.livestreaming.recording.app.PostprocessStore;
 import com.yhs.livestreaming.recording.app.RecordingActivity;
@@ -35,6 +42,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
@@ -51,6 +59,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.util.FileSystemUtils;
@@ -63,7 +72,7 @@ import testsupport.TestAuthentications;
 /**
  * 녹화 파일이 생긴 때부터 공개, 삭제와 만료까지 이어서 확인한다(RC-T042, RC-T025·RC-T036의 연결 몫). PostgreSQL, SeaweedFS, FFmpeg, 방송
  * 상태와 이벤트, HTTP API, 주기 검사와 업로드 실행기가 모두 실제이고 MediaMTX의 응답만 대역이다. 후처리는 처리 도중의 상태를 만들기 위해 테스트가
- * 부른다. 완료 Hook 없는 마감이 30초를 기다리므로 방송 5개를 함께 진행하고, 테스트마다 자기 방송만 본다.
+ * 부르고, 처리 중 삭제는 병합 결과를 만든 직후에 잠시 멈춘다. 완료 Hook 없는 마감이 30초를 기다리므로 방송 5개를 함께 진행하고, 테스트마다 자기 방송만 본다.
  */
 @SpringBootTest(properties = {"recording.inspection.enabled=true", "recording.admission-threshold-bytes=2",
         "recording.stop-threshold-bytes=1"})
@@ -122,6 +131,8 @@ class RecordingFlowIntegrationTest {
     private PostprocessStore processing;
     @Autowired
     private PostprocessService postprocess;
+    @MockitoSpyBean
+    private PostprocessMedia media;
     @Autowired
     private ReplayStorage storage;
     @Value("${recording.hook-secret}")
@@ -164,10 +175,7 @@ class RecordingFlowIntegrationTest {
         // 선점한 뒤 죽은 Backend가 남긴 상태다
         assertThat(processing.claim(recordingOf(restarted))).isPresent();
         await("진행 중인 녹화가 없음을 안다", activity::isIdle);
-        CompletableFuture<Void> round = CompletableFuture.runAsync(postprocess::tick);
-        await("처리가 시작된다", () -> "PROCESSING".equals(statusOf(deletedMeanwhile)));
-        deleteReplay(deletedMeanwhile).andExpect(status().isNoContent());
-        round.get(LONG.toSeconds(), TimeUnit.SECONDS);
+        deleteWhileProcessing(deletedMeanwhile);
 
         assertThat(jdbc.queryForObject("SELECT failed_stage FROM recordings WHERE broadcast_id = ?", String.class,
                 restarted.id())).isEqualTo("INTERRUPTED");
@@ -219,8 +227,17 @@ class RecordingFlowIntegrationTest {
                 "-y"));
         command.addAll(List.of(arguments));
         Process process = new ProcessBuilder(command).inheritIO().start();
-        assertThat(process.waitFor(LONG.toSeconds(), TimeUnit.SECONDS)).isTrue();
-        assertThat(process.exitValue()).isZero();
+        try {
+            assertThat(process.waitFor(LONG.toSeconds(), TimeUnit.SECONDS)).as("샘플을 제한 시간 안에 만든다").isTrue();
+            assertThat(process.exitValue()).isZero();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw ex;
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly().onExit().orTimeout(10, TimeUnit.SECONDS).join(); // 인터럽트돼도 종료를 확인한다
+            }
+        }
     }
 
     private Broadcast broadcast(String title) {
@@ -269,6 +286,36 @@ class RecordingFlowIntegrationTest {
                         .param("event", event).param("path", path).param("segmentPath", "/recordings/" + path + "/" + name)
                         .param("duration", String.valueOf(LENGTH.toSeconds())))
                 .andExpect(status().is2xxSuccessful());
+    }
+
+    /** 병합 결과를 만들고 아직 확정하지 않은 때에 지운다. 그 결과가 확정되지 않고 버려지는 것까지 본다. */
+    private void deleteWhileProcessing(Broadcast broadcast) throws Exception {
+        CountDownLatch merged = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        doAnswer(open -> {
+            PostprocessMedia.Work work = (PostprocessMedia.Work) open.callRealMethod();
+            PostprocessMedia.Work paused = mock(PostprocessMedia.Work.class, delegatesTo(work));
+            doAnswer(publish -> {
+                String path = work.publish();
+                merged.countDown();
+                assertThat(resume.await(LONG.toSeconds(), TimeUnit.SECONDS)).as("처리를 재개한다").isTrue();
+                return path;
+            }).when(paused).publish();
+            return paused;
+        }).when(media).open(argThat(job -> job != null && job.broadcastId() == broadcast.id()), any());
+
+        CompletableFuture<Void> round = CompletableFuture.runAsync(postprocess::tick);
+        try {
+            assertThat(merged.await(LONG.toSeconds(), TimeUnit.SECONDS)).as("병합을 마친다").isTrue();
+            assertThat(statusOf(broadcast)).isEqualTo("PROCESSING");
+            deleteReplay(broadcast).andExpect(status().isNoContent());
+        } finally {
+            resume.countDown();
+            round.handle((done, failure) -> done).get(LONG.toSeconds(), TimeUnit.SECONDS); // 실패해도 끝날 때까지 기다린다
+        }
+        round.join();
+        verify(media).deleteResult(argThat(job -> job.broadcastId() == broadcast.id()));
+        assertThat(statusOf(broadcast)).isEqualTo("WITHHELD");
     }
 
     private void await(String what, Callable<Boolean> condition) throws Exception {
@@ -417,7 +464,13 @@ class RecordingFlowIntegrationTest {
         assertHidden(deletedMeanwhile);
         ownerStatus(deletedMeanwhile).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DELETED"));
         assertPurged(deletedMeanwhile);
+
+        postprocess.tick(); // 다음 회차도 다시 처리하거나 공개하지 않는다
+
+        assertThat(statusOf(deletedMeanwhile)).isEqualTo("WITHHELD");
         assertThat(count("SELECT count(*) FROM recordings WHERE broadcast_id = ? AND published_at IS NOT NULL",
                 deletedMeanwhile)).isZero();
+        assertPurged(deletedMeanwhile);
+        assertHidden(deletedMeanwhile);
     }
 }
