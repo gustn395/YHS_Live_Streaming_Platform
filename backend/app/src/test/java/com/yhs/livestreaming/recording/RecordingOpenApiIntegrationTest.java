@@ -5,6 +5,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.yhs.livestreaming.global.openapi.OpenApiConfig;
+import com.yhs.livestreaming.recording.app.OwnerRecording;
+import java.util.Arrays;
+import org.hamcrest.Matcher;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -84,6 +87,14 @@ class RecordingOpenApiIntegrationTest {
                 .andExpect(jsonPath(properties + "holdReason.enum", Matchers.contains("LOST", "UNDETERMINED",
                         "UNSUPPORTED_TRACKS", "BOUNDARY_UNKNOWN", null)))
                 .andExpect(jsonPath(properties + "status.enum", Matchers.not(Matchers.hasItem((Object) null))));
+    }
+
+    /** 상태가 늘면 설명도 함께 늘려야 한다(RC-D083 (5)). */
+    @Test
+    void describesEveryOwnerStatus() throws Exception {
+        docs().andExpect(jsonPath("$.components.schemas.RecordingStatusResponse.properties.status.description",
+                Matchers.allOf(Arrays.stream(OwnerRecording.Status.values())
+                        .<Matcher<? super String>>map(status -> Matchers.containsString(status.name() + "(")).toList())));
     }
 
     @Test

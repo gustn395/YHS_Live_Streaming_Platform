@@ -1940,7 +1940,7 @@ export interface components {
              */
             recordingId: number;
             /**
-             * @description RECORDING(녹화 파일을 모으는 중. 방송이 끝난 뒤에도 잠시 이 상태일 수 있다), PROCESSING(처리 중이거나 아직 공개 조회에 나오지 않음), PUBLISHED(공개), EXPIRED(만료), WITHHELD(공개 보류), UNAVAILABLE(볼 수 있는 녹화가 없음), FAILED(처리 실패. 자동으로 다시 처리하면 PROCESSING으로 바뀔 수 있다). 공개한 뒤 유실이 확인되면 PUBLISHED가 WITHHELD로 바뀔 수 있다
+             * @description RECORDING(녹화 파일을 모으는 중. 방송이 끝난 뒤에도 잠시 이 상태일 수 있다), PROCESSING(처리 중이거나 아직 공개 조회에 나오지 않음), PUBLISHED(공개), EXPIRED(만료), WITHHELD(공개 보류), UNAVAILABLE(볼 수 있는 녹화가 없음), FAILED(처리 실패. 자동으로 다시 처리하면 PROCESSING으로 바뀔 수 있다), DELETED(방송자가 다시보기를 삭제함. 다른 상태로 돌아가지 않는다). 공개한 뒤 유실이 확인되면 PUBLISHED가 WITHHELD로 바뀔 수 있다
              * @enum {string}
              */
             status: "RECORDING" | "PROCESSING" | "PUBLISHED" | "EXPIRED" | "WITHHELD" | "UNAVAILABLE" | "FAILED" | "DELETED";
