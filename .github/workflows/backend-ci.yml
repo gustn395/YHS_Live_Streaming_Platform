@@ -15,6 +15,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      # 임시(#313 비교 측정): 동시 실행 수를 고르면 이 입력을 지우고 값을 고정한다.
+      build_mode:
+        description: "빌드 방식 비교(baseline = 기존 명령 그대로)"
+        type: choice
+        options: [baseline, parallel-2, parallel-3]
+        default: baseline
 
 permissions:
   contents: read
@@ -117,8 +124,66 @@ jobs:
             echo "RECORDING_${program^^}_PATH=$path" >> "$GITHUB_ENV"
           done
 
+      - name: Start memory sampler
+        # 5초마다 여유 메모리(kB)를 적는다. 측정 실패는 빌드 결과를 바꾸지 않는다.
+        continue-on-error: true
+        run: |
+          (while sleep 5; do awk '/^MemAvailable/ {print $2}' /proc/meminfo; done > "$RUNNER_TEMP/mem-available.txt") > /dev/null 2>&1 &
+
       - name: Build and test
-        run: ./gradlew clean build --stacktrace
+        env:
+          PARALLEL_ARGS: ${{ inputs.build_mode == 'parallel-2' && '--parallel --max-workers=2' || inputs.build_mode == 'parallel-3' && '--parallel --max-workers=3' || '' }}
+        run: ./gradlew clean build --stacktrace $PARALLEL_ARGS
+
+      - name: Report build measurements
+        # 최소 여유 메모리, 메모리 부족 강제 종료, 테스트 건수, App·모듈 테스트가 겹쳐 실행된 시간을 주석으로 남긴다.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          BUILD_MODE: ${{ inputs.build_mode || 'baseline' }}
+        run: |
+          set -euo pipefail
+          OOM_KILLS="$(sudo dmesg | grep -ci 'out of memory: killed process' || true)" python3 -I - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from datetime import datetime, timedelta
+          from pathlib import Path
+
+          tests = skipped = 0
+          spans = {}
+          for path in Path(".").glob("**/build/test-results/test/TEST-*.xml"):
+              suite = ET.parse(path).getroot()
+              tests += int(suite.get("tests"))
+              skipped += int(suite.get("skipped"))
+              start = datetime.fromisoformat(suite.get("timestamp").replace("Z", "+00:00"))
+              module = path.parts[path.parts.index("build") - 1]
+              spans.setdefault(module, []).append((start, start + timedelta(seconds=float(suite.get("time")))))
+
+          # 태스크마다 첫 클래스 시작~마지막 클래스 끝을 한 구간으로 보고, 경계 사이마다 실행 중인 태스크를 센다.
+          tasks = {m: (min(s for s, _ in v), max(e for _, e in v)) for m, v in spans.items()}
+          edges = sorted({t for span in tasks.values() for t in span})
+          overlap = alone = peak = 0
+          for left, right in zip(edges, edges[1:]):
+              running = [m for m, (s, e) in tasks.items() if s <= left and right <= e]
+              peak = max(peak, len(running))
+              if "app" in running:
+                  seconds = (right - left).total_seconds()
+                  if len(running) > 1:
+                      overlap += seconds
+                  else:
+                      alone += seconds
+
+          samples = [int(v) for v in Path(os.environ["RUNNER_TEMP"], "mem-available.txt").read_text().split()]
+          first = edges[0] if edges else None
+          order = ", ".join(f"{m} {(s - first).total_seconds():.0f}~{(e - first).total_seconds():.0f}s"
+                            for m, (s, e) in sorted(tasks.items(), key=lambda item: item[1]))
+          message = (f"mode={os.environ['BUILD_MODE']} tests={tests} skipped={skipped} "
+                     f"min_available_mb={min(samples) // 1024} samples={len(samples)} oom_kills={os.environ['OOM_KILLS']} "
+                     f"peak_test_tasks={peak} app_overlap_s={overlap:.0f} app_alone_s={alone:.0f} | {order}")
+          print(f"::notice title=Backend build measurements::{message}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(f"### Backend build measurements\n\n{message}\n")
+          PY
 
       - name: Stop Gradle daemon before cache check
         id: gradle-stop
