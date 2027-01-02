@@ -429,6 +429,19 @@ class PostprocessStorePersistenceTest {
         assertThat(recording().getFailedElapsedMs()).isEqualTo(1234);
     }
 
+    /** 판정 기준이 바뀌어도 이미 보류한 녹화는 스스로 다시 처리하지 않는다(RC-D090). */
+    @Test
+    void aWithheldRecordingIsNotProcessedAgain() {
+        long id = finished();
+        ProcessJob job = postprocess.claim(id).orElseThrow();
+        assertThat(postprocess.confirm(job, ProcessOutcome.withheld(HoldReason.LOST,
+                RecordingResult.of(id, job.token(), NOTES), List.of()))).isTrue();
+
+        assertThat(postprocess.findProcessable()).isEmpty();
+        assertThat(postprocess.claim(id)).isEmpty();
+        assertThat(recording().getStatus()).isEqualTo(RecordingStatus.WITHHELD);
+    }
+
     // ---- 고착과 재시도(RC-T027·RC-T070) ----
 
     @Test

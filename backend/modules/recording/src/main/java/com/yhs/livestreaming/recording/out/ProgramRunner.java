@@ -33,7 +33,8 @@ class ProgramRunner {
 
     private static final Logger log = LoggerFactory.getLogger(ProgramRunner.class);
     static final int ERROR_TAIL_CHARS = 8_192;
-    private static final int MAX_LINE_CHARS = 65_536;
+    /** 프레임 하나의 디코더 로그가 한 줄에 모두 들어온다. */
+    private static final int MAX_LINE_CHARS = 1 << 20;
     private static final long POLL_MILLIS = 100;
     private static final long CLOSE_WAIT_MILLIS = 5_000;
 

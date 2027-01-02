@@ -41,16 +41,24 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
             List<Interval> anyGap = gaps.stream().filter(gap -> gap.getTrack() == track).map(LateLoss::rangeOf)
                     .toList();
             List<Interval> published = subtract(merged, anyGap);
-            List<Interval> received = receivedBy(late, track);
-            List<Interval> added = new ArrayList<>(subtract(subtract(received, published), known));
-            // 음성의 짧은 공백은 누적에 더한다. 영상은 프레임 간격이 원래 변한다(RC-D041 (2)·(3))
-            added.removeIf(range -> track == MediaTrack.VIDEO && range.length() <= TrackScanner.SHORT);
+            List<Interval> damaged = late.damageOf(track);
+            List<Interval> packets = packetsOf(late, track);
+            // 손상 범위 안에서 패킷이 비어도 확인된 손상이다(RC-D089 (5))
+            List<Interval> received = new ArrayList<>(packets);
+            received.addAll(damaged);
+            List<Interval> added = new ArrayList<>(subtract(subtract(union(received), published), known));
+            if (track == MediaTrack.VIDEO) {
+                // 음성의 짧은 공백은 누적에 더한다. 영상은 프레임 간격이 원래 변하므로 짧으면 손상만 더한다(RC-D041 (2)·(3), RC-D089 (4))
+                List<Interval> brief = added.stream().filter(range -> range.length() <= TrackScanner.SHORT).toList();
+                added.removeIf(range -> range.length() <= TrackScanner.SHORT);
+                added.addAll(subtract(brief, subtract(brief, damaged)));
+            }
             added.forEach(range -> found.add(gap(recordingId, track, GapKind.PUBLISHING, range)));
             if (!received.isEmpty()) {
-                // 다음 늦은 파일이 이 빈 시간의 앞뒤를 한 유실로 볼 수 있게 남긴다. 세지는 않는다
-                subtract(subtract(subtract(List.of(whole(late)), received), published), anyGap).stream()
-                        .filter(range -> range.length() > TrackScanner.SHORT)
-                        .forEach(range -> found.add(gap(recordingId, track, GapKind.UNKNOWN, range)));
+                // 다음 늦은 파일이 이 빈 시간의 앞뒤를 한 유실로 볼 수 있게 남긴다. 세지는 않는다. 손상이 그 일부를 덮었으면 남은 것이 짧아도 남긴다
+                List<Interval> empty = subtract(subtract(subtract(List.of(whole(late)), packets), published), anyGap)
+                        .stream().filter(range -> range.length() > TrackScanner.SHORT).toList();
+                subtract(empty, damaged).forEach(range -> found.add(gap(recordingId, track, GapKind.UNKNOWN, range)));
             }
             List<Interval> lost = new ArrayList<>(known);
             lost.addAll(added);
@@ -91,7 +99,7 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
         return total > RecordingJudge.MAX_TOTAL;
     }
 
-    private static List<Interval> receivedBy(ScannedFile late, MediaTrack track) {
+    private static List<Interval> packetsOf(ScannedFile late, MediaTrack track) {
         TrackScan scan = track == MediaTrack.VIDEO ? late.scan().video() : late.scan().audio();
         if (scan.isEmpty()) {
             return List.of();
@@ -100,10 +108,10 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
         if (track == MediaTrack.AUDIO) {
             holes.addAll(scan.shortLosses());
         } else {
-            holes.removeIf(hole -> hole.length() <= RecordingJudge.STILL_SCREEN);
+            holes.removeIf(hole -> hole.length() <= RecordingJudge.STILL_SCREEN && !late.scan().touchesVideoDamage(hole));
         }
-        return subtract(List.of(new Interval(scan.firstMicros(), Math.max(scan.firstMicros(), scan.endMicros()))), holes)
-                .stream().map(range -> new Interval(late.start() + range.start(), late.start() + range.end())).toList();
+        return late.shift(subtract(List.of(new Interval(scan.firstMicros(),
+                Math.max(scan.firstMicros(), scan.endMicros()))), holes));
     }
 
     private static List<Interval> union(List<Interval> ranges) {
@@ -119,15 +127,13 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
         return result;
     }
 
-    private static List<Interval> subtract(List<Interval> ranges, List<Interval> removed) {
+    static List<Interval> subtract(List<Interval> ranges, List<Interval> removed) {
         List<Interval> result = new ArrayList<>();
         List<Interval> holes = union(removed);
         for (Interval range : ranges) {
             long at = range.start();
-            for (Interval hole : holes) {
-                if (hole.end() <= at || hole.start() >= range.end()) {
-                    continue;
-                }
+            for (int i = firstEndingAfter(holes, at); i < holes.size() && holes.get(i).start() < range.end(); i++) {
+                Interval hole = holes.get(i);
                 if (hole.start() > at) {
                     result.add(new Interval(at, hole.start()));
                 }
@@ -138,6 +144,21 @@ public record LateLoss(List<RecordingGap> found, boolean exceeds) {
             }
         }
         return result;
+    }
+
+    /** @param sorted 순서대로이고 겹치지 않는다 */
+    private static int firstEndingAfter(List<Interval> sorted, long at) {
+        int low = 0;
+        int high = sorted.size();
+        while (low < high) {
+            int middle = (low + high) >>> 1;
+            if (sorted.get(middle).end() <= at) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        return low;
     }
 
     private static Interval whole(ScannedFile file) {

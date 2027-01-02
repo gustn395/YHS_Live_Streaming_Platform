@@ -38,7 +38,7 @@ class LeftoverFiles {
     private static final long QUIET = Duration.ofSeconds(30).toNanos();
     private static final String TOKEN = "([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})";
     private static final Pattern IN_FOLDER =
-            Pattern.compile(TOKEN + "(\\.part|\\.merge|\\.merge\\.new|\\.video\\.log|\\.audio\\.log|\\.mp4)");
+            Pattern.compile(TOKEN + "(\\.part|\\.merge|\\.merge\\.new|\\.video\\.log|\\.audio\\.log|\\.video\\.drop|\\.audio\\.drop|\\.mp4)");
     private static final Pattern MERGE_LIST = Pattern.compile("postprocess-" + TOKEN + "\\.txt");
 
     private record Look(long size, FileTime modifiedAt, long since) {

@@ -180,6 +180,8 @@ public class PostprocessService {
                 lateAfter.put(segment.getId(), nanos.getAsLong() + UNREADABLE_WAIT.toNanos());
                 return;
             }
+            log.warn("늦은 녹화 파일을 검사하지 못했다: recordingId={}, segmentId={}, reason={}, message={}", late.recordingId(),
+                    segment.getId(), ex.getReason(), ex.getMessage());
             scan = Optional.empty();
         }
         if (store.judgeLate(late, scan)) {

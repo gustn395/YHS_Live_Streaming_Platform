@@ -56,11 +56,14 @@ public interface PostprocessMedia {
 
     interface Work extends AutoCloseable {
 
-        /** 모든 패킷을 훑고 시작과 끝을 디코딩한다. 병합할 파일을 순서대로 모두 검사한 뒤에 병합한다. */
+        /**
+         * 모든 패킷을 훑고 디코딩해 손상된 구간을 찾는다(RC-D088). 병합할 파일을 순서대로 모두 검사한 뒤에 병합한다. 분석하지 못하면 손상이 아니라
+         * FAILED다.
+         */
         FileScan inspect(RecordingSegment segment) throws PostprocessException;
 
         /**
-         * 검사한 파일 가운데 주어진 것을 재인코딩 없이 합친다.
+         * 검사한 파일 가운데 주어진 것을 재인코딩 없이 합친다. 손상된 구간은 뺀다(RC-D089).
          *
          * @param expectedBytes 예상 결과 크기. Backend가 도중에 죽었을 때 다음 실행이 쓰도록 남긴다
          * @param mustStop      약 1초마다 지금까지 쓴 크기로 부른다. true면 공간 부족으로 멈춘다

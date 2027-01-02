@@ -137,6 +137,139 @@ class LateLossTest {
         assertThat(late(100, still).exceeds()).as("정지 화면").isTrue();
     }
 
+    // ---- 늦은 파일의 디코딩 손상 ----
+
+    /** 깨진 데이터도 그때 송출이 있었다는 증거다. 공개한 정상 영상이 있는 시간은 빼고 센다. */
+    @Test
+    void damagedTimeProvesPublishingOnlyWhereNothingWasPublished() {
+        published(0, 100);
+        List<TrackScan.Interval> all = List.of(interval(0, 6.5));
+        FileScan damaged = new FileScan(Damage.NONE, List.of(), track(6.5), track(6.5), all, List.of());
+        LateLoss loss = late(98.5, damaged);
+        assertThat(total(loss, MediaTrack.VIDEO)).as("공개한 1.5초는 뺀다").isEqualTo(Duration.ofSeconds(5));
+        assertThat(loss.exceeds()).isFalse();
+        assertThat(late(98.501, damaged).exceeds()).isTrue();
+    }
+
+    /** 같은 파일을 다시 판정해도 이미 남긴 시간은 더하지 않는다. */
+    @Test
+    void theSameLateFileAddsNothingTwice() {
+        published(0, 100);
+        FileScan damaged = new FileScan(Damage.NONE, List.of(), track(4), track(4), List.of(interval(1, 3)), List.of());
+        LateLoss first = late(100, damaged);
+        assertThat(total(first, MediaTrack.VIDEO)).isEqualTo(Duration.ofSeconds(4));
+        gaps.addAll(first.found());
+        assertThat(late(100, damaged).found()).isEmpty();
+        assertThat(late(100, damaged).exceeds()).isFalse();
+    }
+
+    private static FileScan damagedVideo(TrackScan video, Interval... damage) {
+        return new FileScan(Damage.NONE, List.of(), video, TrackScan.EMPTY, List.of(damage), List.of());
+    }
+
+    /** 손상에는 짧은 영상 간격의 예외가 없다(RC-D089 (4)). 같은 길이라도 손상이 아니면 지금처럼 세지 않는다. */
+    @Test
+    void shortDamageExtendsALossButAShortIntervalDoesNot() {
+        published(0, 95);
+        gap(MediaTrack.VIDEO, GapKind.PUBLISHING, 95, 99.8);
+        assertThat(late(99.8, damagedVideo(track(0.2), interval(0, 0.2))).exceeds()).as("4.8 + 0.2초").isFalse();
+        LateLoss over = late(99.8, damagedVideo(track(0.201), interval(0, 0.201)));
+        assertThat(total(over, MediaTrack.VIDEO)).isEqualTo(Duration.ofMillis(201));
+        assertThat(over.exceeds()).as("5.001초").isTrue();
+        assertThat(late(99.8, damagedVideo(track(0.201))).found()).as("손상이 아니다").isEmpty();
+        assertThat(total(late(99.8, damagedVideo(track(0.4), interval(0.1, 0.2))), MediaTrack.VIDEO))
+                .as("손상된 부분만").isEqualTo(Duration.ofMillis(100));
+    }
+
+    @Test
+    void shortDamageCountsTowardsThirtySeconds() {
+        published(0, 100);
+        for (int i = 0; i < 5; i++) {
+            gap(MediaTrack.VIDEO, GapKind.PUBLISHING, 300 + i * 10, 305 + i * 10);
+        }
+        gap(MediaTrack.VIDEO, GapKind.PUBLISHING, 400, 404.7);
+        assertThat(late(100, damagedVideo(track(0.3), interval(0, 0.3))).exceeds()).as("30.000초").isFalse();
+        assertThat(late(100, damagedVideo(track(0.301), interval(0, 0.301))).exceeds()).as("30.001초").isTrue();
+
+        // 짧은 손상이 쌓여 넘는 경우. 앞의 것이 기록돼 있어야 한다
+        gaps.addAll(late(100, damagedVideo(track(0.3), interval(0, 0.3))).found());
+        assertThat(late(200, damagedVideo(track(0.001), interval(0, 0.001))).exceeds()).as("30 + 0.001초").isTrue();
+    }
+
+    /** 손상 범위 안에서 패킷이 비어도 확인된 손상이다. 공개 전과 같게 세고, 겹친 시간은 한 번만 센다(RC-D089 (5)). */
+    @Test
+    void packetHolesInsideTheDamageAreCountedOnce() {
+        published(0, 100);
+        LateLoss five = late(100, damagedVideo(track(5, interval(1, 4)), interval(0.5, 4.5)));
+        assertThat(total(five, MediaTrack.VIDEO)).isEqualTo(Duration.ofSeconds(5));
+        assertThat(five.found()).as("빈 시간을 모름으로 또 남기지 않는다").singleElement();
+        assertThat(five.exceeds()).isFalse();
+        assertThat(late(100, damagedVideo(track(5.001, interval(1, 4)), interval(0.5, 4.5))).exceeds()).isTrue();
+
+        LateLoss partly = late(100, damagedVideo(track(8, interval(2, 6)), interval(1, 3)));
+        assertThat(total(partly, MediaTrack.VIDEO)).as("0~3초와 6~8초").isEqualTo(Duration.ofSeconds(5));
+        assertThat(partly.found()).filteredOn(gap -> gap.getKind() == GapKind.UNKNOWN).singleElement()
+                .matches(gap -> gap.getStartedAt().equals(at(103)) && gap.getEndedAt().equals(at(106)));
+
+        FileScan audio = new FileScan(Damage.NONE, List.of(), TrackScan.EMPTY, track(4, interval(1, 3)), List.of(),
+                List.of(interval(0.5, 3.5)));
+        assertThat(total(late(100, audio), MediaTrack.AUDIO)).isEqualTo(Duration.ofSeconds(4));
+    }
+
+    /** 공개한 정상 영상이 있는 시간은 손상과 빈 시간이 겹쳐도 세지 않고, 다시 판정해도 쌓이지 않는다. */
+    @Test
+    void damageWithHolesSparesThePublishedVideoAndIsNotCountedTwice() {
+        published(0, 100);
+        published(103, 200);
+        FileScan scan = damagedVideo(track(5, interval(1, 4)), interval(0, 5));
+        LateLoss first = late(99, scan);
+        assertThat(first.found()).singleElement().satisfies(gap -> {
+            assertThat(gap.getStartedAt()).isEqualTo(at(100));
+            assertThat(gap.getEndedAt()).isEqualTo(at(103));
+        });
+        gaps.addAll(first.found());
+        for (int i = 0; i < 20; i++) {
+            LateLoss again = late(99, scan);
+            assertThat(again.found()).isEmpty();
+            assertThat(again.exceeds()).isFalse();
+        }
+
+        FileScan brief = damagedVideo(track(0.2), interval(0, 0.2));
+        LateLoss small = late(200, brief);
+        assertThat(total(small, MediaTrack.VIDEO)).isEqualTo(Duration.ofMillis(200));
+        gaps.addAll(small.found());
+        assertThat(late(200, brief).found()).isEmpty();
+    }
+
+    /** 손상이 빈 시간의 일부만 덮고 남은 시간이 0.5초 이하여도, 나뉘어 온 파일을 한 유실로 잇는다. */
+    @Test
+    void theRestOfAHoleBesideDamageStillJoinsLateFiles() {
+        published(0, 100);
+        published(110, 200);
+        FileScan scan = new FileScan(Damage.NONE, List.of(), TrackScan.EMPTY, track(4.5, interval(3.45, 4)), List.of(),
+                List.of(interval(3.43, 3.55)));
+        LateLoss first = late(100, scan);
+        assertThat(total(first, MediaTrack.AUDIO)).isEqualTo(Duration.ofMillis(4_050));
+        assertThat(first.exceeds()).isFalse();
+        gaps.addAll(first.found());
+        assertThat(late(100, scan).found()).isEmpty();
+        assertThat(late(104.5, audio(0.95)).exceeds()).as("5.000초").isFalse();
+        assertThat(late(104.5, audio(0.951)).exceeds()).as("5.001초").isTrue();
+    }
+
+    /** 손상에 닿은 영상 간격은 정지 화면이라고 볼 수 없다. 공개 전처럼 모름이고, 모름으로는 공개를 내리지 않는다(RC-D062 (1)). */
+    @Test
+    void anIntervalTouchingDamageIsNotConfirmed() {
+        published(0, 100);
+        LateLoss loss = late(100, damagedVideo(track(5.4, interval(1, 2.5)), interval(0.5, 1)));
+        assertThat(total(loss, MediaTrack.VIDEO)).isEqualTo(Duration.ofMillis(3_900));
+        assertThat(loss.found()).filteredOn(gap -> gap.getKind() == GapKind.UNKNOWN).singleElement()
+                .matches(gap -> gap.getStartedAt().equals(at(101)) && gap.getEndedAt().equals(at(102.5)));
+        assertThat(loss.exceeds()).isFalse();
+        assertThat(late(100, damagedVideo(track(5.4, interval(1, 2.5)), interval(3, 3.5))).exceeds())
+                .as("손상에서 떨어진 간격은 정지 화면이다").isTrue();
+    }
+
     // ---- 음성의 짧은 공백과 나뉜 유실(RC-D041 (1)·(2)·(4)) ----
 
     private static Interval interval(double from, double to) {

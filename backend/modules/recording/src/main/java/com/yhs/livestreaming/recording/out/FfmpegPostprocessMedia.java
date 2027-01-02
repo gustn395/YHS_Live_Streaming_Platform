@@ -12,7 +12,10 @@ import com.yhs.livestreaming.recording.domain.FileScan.TrackFormat;
 import com.yhs.livestreaming.recording.domain.MediaTrack;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
 import com.yhs.livestreaming.recording.domain.TrackScan;
+import com.yhs.livestreaming.recording.domain.TrackScan.Interval;
 import com.yhs.livestreaming.recording.domain.TrackScanner;
+import com.yhs.livestreaming.recording.out.DamageScanner.AnalysisException;
+import com.yhs.livestreaming.recording.out.DamageScanner.Range;
 import com.yhs.livestreaming.recording.out.MergeComparison.MergeRejectedException;
 import com.yhs.livestreaming.recording.out.PacketLog.Packet;
 import com.yhs.livestreaming.recording.out.ProgramRunner.Ending;
@@ -21,6 +24,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -60,6 +64,7 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
     static final String DIRECTORY = "processed";
     private static final long DECODE_MICROS = 3_000_000;
     private static final long WATCH_NANOS = 1_000_000_000L;
+    private static final String PACKET_ENTRIES = "packet=stream_index,pts_time,duration_time,size,flags,data_hash";
     private static final List<String> INPUT = List.of("-protocol_whitelist", "file", "-f", "mp4");
 
     private final FfmpegProperties programs;
@@ -151,12 +156,32 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             return seconds == null || seconds.equals("N/A") ? null
                     : new BigDecimal(seconds).movePointRight(6).longValue();
         } catch (NumberFormatException ex) {
-            throw new UncheckedIOException(new IOException("ffprobe 출력의 시각을 해석하지 못했다"));
+            throw new AnalysisException("시각을 해석하지 못했다");
         }
     }
 
     private interface PacketConsumer {
         void accept(MediaTrack track, Packet packet, long duration) throws IOException;
+    }
+
+    /** 그 번호의 패킷을 빼는 bitstream filter. 구간은 하나 이상이다. */
+    static String dropFilter(List<long[]> ranges) {
+        return "noise=drop='" + anyOf(ranges) + "'";
+    }
+
+    /** FFmpeg는 항을 100개 넘게 이어 더한 식을 거부한다. 반씩 묶으면 수천 개도 된다. */
+    private static String anyOf(List<long[]> ranges) {
+        if (ranges.size() == 1) {
+            return "between(n," + ranges.get(0)[0] + "," + (ranges.get(0)[1] - 1) + ")";
+        }
+        int half = ranges.size() / 2;
+        return "(" + anyOf(ranges.subList(0, half)) + "+" + anyOf(ranges.subList(half, ranges.size())) + ")";
+    }
+
+    /** 디코더가 내용의 오류를 알렸는지. 프레임이 나왔거나, 자원이 부족했거나, 디코더가 알린 것이 없으면 파일의 손상으로 보지 않는다. */
+    static boolean isMediaFault(String codec, long frames, String errors) {
+        return frames == 0 && errors.contains("[" + codec + " @ ") && !errors.contains("Cannot allocate memory")
+                && !errors.contains("Resource temporarily unavailable");
     }
 
     /** 로그 한 줄에 넣을 수 있게 경로를 가리고 끝의 500자만 남긴다. */
@@ -199,7 +224,7 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             FileScan scan;
             try {
                 Mp4Boxes boxes = Mp4Boxes.read(root.resolve(path));
-                scan = boxes.playable() ? scan(path, boxes.damage())
+                scan = boxes.playable() ? scan(segment.getId(), path, boxes.damage())
                         : new FileScan(boxes.damage(), List.of(), TrackScan.EMPTY, TrackScan.EMPTY);
             } catch (IOException ex) {
                 throw failed("녹화 파일을 읽지 못했다", ex);
@@ -208,7 +233,7 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             return scan;
         }
 
-        private FileScan scan(String path, Damage structure) throws PostprocessException, IOException {
+        private FileScan scan(long segmentId, String path, Damage structure) throws PostprocessException, IOException {
             List<TrackFormat> formats = formatsOf(path);
             if (formats == null) {
                 return new FileScan(Damage.BROKEN, List.of(), TrackScan.EMPTY, TrackScan.EMPTY);
@@ -218,21 +243,97 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
                 scanners.put(track, new TrackScanner(track));
             }
             boolean[] corrupt = new boolean[1];
-            boolean readable = readPackets(path, formats, corrupt, (track, packet, duration) -> {
+            long[] videoSpan = {Long.MAX_VALUE, 0};
+            PacketConsumer consumer = (track, packet, duration) -> {
+                if (track == MediaTrack.VIDEO) {
+                    videoSpan[0] = Math.min(videoSpan[0], packet.pts());
+                    videoSpan[1] = Math.max(videoSpan[1], packet.pts() + duration);
+                }
                 scanners.get(track).add(packet.pts(), duration, packet.key());
                 packets.add(track, packet);
-            });
-            // 한 번 더 읽어 이번에는 끝까지 읽히면 파일이 아니라 프로그램이 도중에 죽은 것이다
-            if (!readable && readPackets(path, formats, new boolean[1], (track, packet, duration) -> { })) {
-                throw new PostprocessException(Reason.FAILED, "ffprobe가 도중에 끝났다");
+            };
+            // 영상이 없거나 지원하지 않는 구성이면 병합하지 않으므로 디코딩하지 않는다
+            DamageScanner decoded = isDecodable(formats) ? new DamageScanner() : null;
+            try {
+                boolean readable = decoded == null ? readPackets(path, formats, corrupt, consumer)
+                        : readDecoded(path, formats, corrupt, consumer, decoded);
+                // 디코딩하지 않고 한 번 더 읽어 이번에는 끝까지 읽히면 파일이 아니라 프로그램이 도중에 죽은 것이다
+                if (!readable && readPackets(path, formats, new boolean[1], (track, packet, duration) -> { })) {
+                    throw new AnalysisException("ffprobe가 도중에 끝났다");
+                }
+                TrackScan video = scanners.get(MediaTrack.VIDEO).finish();
+                TrackScan audio = scanners.get(MediaTrack.AUDIO).finish();
+                // 끝이 잘린 파일이면 마지막 조각의 덜 써진 패킷이 하나 보이는 것이 정상이다
+                if (!readable || corrupt[0] && structure != Damage.TAIL) {
+                    requireAccessible(path);
+                    return new FileScan(Damage.BROKEN, formats, video, audio);
+                }
+                if (decoded == null) {
+                    return new FileScan(structure, formats, video, audio);
+                }
+                DamageScanner.Result damage = decoded.finish(video.endMicros());
+                for (MediaTrack track : damage.undecoded()) {
+                    requireMediaFault(path, track, formats);
+                }
+                if (video.isEmpty() && damage.videoFaulty() && videoSpan[0] < videoSpan[1]) {
+                    // 키프레임의 앞부분까지 깨지면 키프레임 표시도 없다. 영상이 없는 파일이 아니라 모두 손상된 파일이다
+                    video = new TrackScan(packets.count(MediaTrack.VIDEO, segmentId), videoSpan[0], videoSpan[1], List.of(),
+                            List.of(), 0, 0);
+                    return new FileScan(structure, formats, video, audio,
+                            List.of(new Interval(videoSpan[0], videoSpan[1])), timesOf(damage.audio()));
+                }
+                packets.drop(MediaTrack.VIDEO, damage.video());
+                packets.drop(MediaTrack.AUDIO, damage.audio());
+                return new FileScan(structure, formats, video, audio,
+                        videoTimesOf(damage.video(), packets.count(MediaTrack.VIDEO, segmentId)), timesOf(damage.audio()));
+            } catch (AnalysisException ex) {
+                // 미디어의 손상(LOST)이 아니라 처리 실패다(RC-D088 (5))
+                throw failed("디코딩 결과를 분석하지 못했다(decode-analysis): " + ex.getMessage(), ex);
             }
-            TrackScan video = scanners.get(MediaTrack.VIDEO).finish();
-            TrackScan audio = scanners.get(MediaTrack.AUDIO).finish();
-            FileScan scan = new FileScan(structure, formats, video, audio);
-            // 끝이 잘린 파일이면 마지막 조각의 덜 써진 패킷이 하나 보이는 것이 정상이다
-            boolean broken = !readable || corrupt[0] && structure != Damage.TAIL
-                    || !video.isEmpty() && !(decodes(path, 0) && decodes(path, scan.endMicros() - DECODE_MICROS));
-            return broken ? new FileScan(Damage.BROKEN, formats, video, audio) : scan;
+        }
+
+        private static boolean isDecodable(List<TrackFormat> formats) {
+            return formats.stream().allMatch(format -> format.kind() != null)
+                    && formats.stream().filter(format -> format.kind() == MediaTrack.VIDEO).map(TrackFormat::codec).toList()
+                            .equals(List.of("h264"))
+                    && formats.stream().filter(format -> format.kind() == MediaTrack.AUDIO).count() <= 1;
+        }
+
+        /** 마지막 화면의 길이를 모르면 그 손상의 길이는 0이다. 영상이 깨진 채 끝났다는 것을 잃지 않게 그것은 남긴다. */
+        private static List<Interval> videoTimesOf(List<Range> ranges, long count) {
+            return ranges.stream().filter(range -> range.startMicros() < range.endMicros() || range.to() == count)
+                    .map(range -> new Interval(range.startMicros(), range.endMicros())).toList();
+        }
+
+        private static List<Interval> timesOf(List<Range> ranges) {
+            return ranges.stream().filter(range -> range.startMicros() < range.endMicros())
+                    .map(range -> new Interval(range.startMicros(), range.endMicros())).toList();
+        }
+
+        /** 파일을 읽지 못하는 것이 디스크나 권한의 문제이면 손상으로 세지 않는다. */
+        private void requireAccessible(String path) throws IOException {
+            try (FileChannel channel = FileChannel.open(root.resolve(path), StandardOpenOption.READ)) {
+                channel.read(ByteBuffer.allocate(1), Math.max(0, channel.size() - 1));
+            }
+        }
+
+        /**
+         * 프레임이 하나도 나오지 않은 트랙을 다른 프로그램으로 다시 디코딩한다. 종료 코드가 아니라 디코더가 내용의 오류를 알렸는지로 손상을 확정하고, 아니면
+         * 처리 실패다. 실행 실패, 시간 초과, 취소는 {@link #run}이 가린다.
+         */
+        private void requireMediaFault(String path, MediaTrack track, List<TrackFormat> formats)
+                throws PostprocessException, IOException {
+            requireAccessible(path);
+            String codec = formats.stream().filter(format -> format.kind() == track).findFirst().orElseThrow().codec();
+            List<String> command = new ArrayList<>(List.of(programs.ffmpegPath().toString(), "-nostdin", "-v", "error"));
+            command.addAll(INPUT);
+            command.addAll(List.of("-i", path, "-map", track == MediaTrack.VIDEO ? "0:v:0" : "0:a:0", "-f", "framecrc", "-"));
+            long[] frames = new long[1];
+            Result result = run(command, line -> frames[0] += line.startsWith("#") ? 0 : 1, () -> false);
+            if (!isMediaFault(codec, frames[0], result.errorTail())) {
+                throw new AnalysisException(track + " 프레임이 나오지 않은 이유가 파일의 손상인지 확인하지 못했다: frames=" + frames[0]
+                        + ", exit=" + result.exitCode() + ", " + withoutPaths(result.errorTail()));
+            }
         }
 
         /** @return 파일을 두 번 모두 열지 못했으면 null */
@@ -258,31 +359,70 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
         /** @return 끝까지 읽었는지. 시각이 없거나 손상 표시가 붙은 패킷은 넘기지 않고 corrupt에 표시한다 */
         private boolean readPackets(String path, List<TrackFormat> formats, boolean[] corrupt, PacketConsumer consumer)
                 throws PostprocessException {
-            Result result = run(probe(path, "packet=stream_index,pts_time,duration_time,size,flags,data_hash"),
-                    line -> {
-                        Map<String, String> fields = fieldsOf(line);
-                        int index = Integer.parseInt(fields.get("stream_index"));
-                        MediaTrack track = index < formats.size() ? formats.get(index).kind() : null;
-                        if (track == null) {
-                            return;
-                        }
-                        Long pts = microsOf(fields.get("pts_time"));
-                        Long duration = microsOf(fields.get("duration_time"));
-                        String flags = fields.getOrDefault("flags", "");
-                        if (pts == null || flags.contains("C")) {
-                            corrupt[0] = true;
-                            return;
-                        }
-                        String hash = fields.get("data_hash");
-                        try {
-                            consumer.accept(track, new Packet(pts, Integer.parseInt(fields.get("size")),
-                                    Long.parseLong(hash.substring(hash.indexOf(':') + 1), 16), flags.contains("K")),
-                                    duration == null ? 0 : duration);
-                        } catch (IOException ex) {
-                            throw new UncheckedIOException(ex);
-                        }
-                    }, () -> false);
-            return result.exitCode() == 0;
+            return run(probe(path, PACKET_ENTRIES), line -> readPacket(fieldsOf(line), formats, consumer,
+                    track -> corrupt[0] = true), () -> false).exitCode() == 0;
+        }
+
+        /** 패킷을 훑으면서 모두 디코딩한다. 같은 파일을 두 번 읽지 않으려고 패킷, 프레임, 로그를 한 번에 받는다(RC-D088 (1)). */
+        private boolean readDecoded(String path, List<TrackFormat> formats, boolean[] corrupt, PacketConsumer consumer,
+                                    DamageScanner decoded) throws PostprocessException {
+            List<String> command = new ArrayList<>(List.of(programs.ffprobePath().toString(), "-v", "quiet", "-threads", "1"));
+            command.addAll(INPUT);
+            command.addAll(List.of("-show_log", "48", "-show_entries", PACKET_ENTRIES
+                    + ":frame=stream_index,pts_time,key_frame:log=level,message", "-show_data_hash", "CRC32", "-of",
+                    "compact", path));
+            return run(command, line -> {
+                if (line.startsWith("packet|")) {
+                    readPacket(fieldsOf(line), formats, (track, packet, duration) -> {
+                        consumer.accept(track, packet, duration);
+                        decoded.packet(track, packet.pts(), duration, packet.key());
+                    }, track -> {
+                        corrupt[0] = true;
+                        decoded.skip(track);
+                    });
+                } else if (line.startsWith("frame|")) {
+                    int log = line.indexOf("|log|");
+                    Map<String, String> frame = fieldsOf(log < 0 ? line : line.substring(0, log));
+                    decoded.frame(formats.get(Integer.parseInt(required(frame, "stream_index"))).kind(),
+                            microsOf(frame.get("pts_time")), required(frame, "key_frame").equals("1"), line);
+                } else {
+                    decoded.more(line);
+                }
+            }, () -> false).exitCode() == 0;
+        }
+
+        private static void readPacket(Map<String, String> fields, List<TrackFormat> formats, PacketConsumer consumer,
+                                       Consumer<MediaTrack> corrupt) {
+            try {
+                int index = Integer.parseInt(required(fields, "stream_index"));
+                MediaTrack track = index < formats.size() ? formats.get(index).kind() : null;
+                if (track == null) {
+                    return;
+                }
+                Long pts = microsOf(fields.get("pts_time"));
+                Long duration = microsOf(fields.get("duration_time"));
+                String flags = fields.getOrDefault("flags", "");
+                if (pts == null || flags.contains("C")) {
+                    corrupt.accept(track);
+                    return;
+                }
+                String hash = required(fields, "data_hash");
+                consumer.accept(track, new Packet(pts, Integer.parseInt(required(fields, "size")),
+                        Long.parseLong(hash.substring(hash.indexOf(':') + 1), 16), flags.contains("K")),
+                        duration == null ? 0 : duration);
+            } catch (NumberFormatException ex) {
+                throw new AnalysisException("패킷의 값을 해석하지 못했다");
+            } catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        }
+
+        private static String required(Map<String, String> fields, String name) {
+            String value = fields.get(name);
+            if (value == null) {
+                throw new AnalysisException("출력에 " + name + "이 없다");
+            }
+            return value;
         }
 
         private List<String> probe(String path, String entries) {
@@ -292,7 +432,7 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             return command;
         }
 
-        /** 그 지점부터 3초를 오류 없이 디코딩하는지. 정상 파일도 오류 출력을 남길 수 있어 종료 코드로 판정하고, 두 번 모두 실패해야 한다. */
+        /** 병합 결과의 그 지점부터 3초를 오류 없이 디코딩하는지. 정상 파일도 오류 출력을 남길 수 있어 종료 코드로 판정하고, 두 번 모두 실패해야 한다. */
         private boolean decodes(String path, long fromMicros) throws PostprocessException {
             List<String> command = new ArrayList<>(List.of(programs.ffmpegPath().toString(), "-nostdin", "-v", "error",
                     "-xerror", "-fflags", "+discardcorrupt", "-ss",
@@ -315,7 +455,18 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             if (audio) {
                 command.addAll(List.of("-map", "0:a:0"));
             }
-            command.addAll(List.of("-c", "copy", "-movflags", "+faststart", "-f", "mp4", partName));
+            command.addAll(List.of("-c", "copy"));
+            Map<Path, String> filters = new HashMap<>();
+            for (MediaTrack track : audio ? MediaTrack.values() : new MediaTrack[]{MediaTrack.VIDEO}) {
+                List<long[]> dropped = packets.droppedIn(merged, track);
+                if (!dropped.isEmpty()) {
+                    // 구간이 많으면 명령줄에 넣을 수 없어 파일로 준다
+                    filters.put(dropPathOf(track), dropFilter(dropped));
+                    command.addAll(List.of(track == MediaTrack.VIDEO ? "-/bsf:v" : "-/bsf:a",
+                            directoryOf(job) + "/" + dropPathOf(track).getFileName()));
+                }
+            }
+            command.addAll(List.of("-movflags", "+faststart", "-f", "mp4", partName));
             // 짧은 병합은 첫 확인 전에 끝날 수 있어 시작하기 직전에도 본다
             boolean[] noSpace = {mustStop.test(0)};
             long[] watched = {System.nanoTime()};
@@ -326,6 +477,10 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
                     throw new PostprocessException(Reason.NO_SPACE, "공간이 부족해 병합을 시작하지 않았다");
                 }
                 MergeRecord.write(directory, job.token(), expectedBytes, null);
+                for (Map.Entry<Path, String> filter : filters.entrySet()) {
+                    Files.writeString(filter.getKey(), filter.getValue(), StandardCharsets.US_ASCII,
+                            StandardOpenOption.CREATE_NEW);
+                }
                 Files.writeString(list, merged.stream().map(id -> "file '" + paths.get(id) + "'\n")
                         .collect(Collectors.joining()), StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
                 result = run(command, line -> { }, () -> {
@@ -349,6 +504,10 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
                 throw new PostprocessException(Reason.FAILED, "병합의 종료 코드가 " + result.exitCode() + "이다: "
                         + withoutPaths(result.errorTail()));
             }
+        }
+
+        private Path dropPathOf(MediaTrack track) {
+            return directory.resolve(job.token() + "." + track.name().toLowerCase(Locale.ROOT) + ".drop");
         }
 
         private static long sizeOf(Path path) {
@@ -379,6 +538,8 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
                 grown = comparison.hasGrownKeyFrame();
             } catch (MergeRejectedException ex) {
                 throw failed("병합 결과가 입력과 다르다: " + ex.getMessage(), ex);
+            } catch (AnalysisException ex) {
+                throw failed("병합 결과를 분석하지 못했다(decode-analysis): " + ex.getMessage(), ex);
             } catch (IOException ex) {
                 throw failed("병합 결과를 견주지 못했다", ex);
             }
@@ -411,25 +572,40 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
             }
             Map<Long, String> paths = pathsById();
             MessageDigest inputs = sha256();
-            for (Long id : merged) {
-                addKeyFrames(paths.get(id), inputs);
+            try (PacketLog.Reader log = packets.read(MediaTrack.VIDEO)) {
+                for (Long id : merged) {
+                    log.moveTo(id);
+                    addKeyFrames(paths.get(id), inputs, () -> {
+                        try {
+                            return log.isNextKeyKept();
+                        } catch (IOException ex) {
+                            throw new UncheckedIOException(ex);
+                        }
+                    });
+                }
+            } catch (IOException ex) {
+                throw failed("병합 결과의 키프레임을 견주지 못했다", ex);
             }
             MessageDigest result = sha256();
-            addKeyFrames(partName, result);
+            addKeyFrames(partName, result, () -> true);
             if (!MessageDigest.isEqual(inputs.digest(), result.digest())) {
                 throw new PostprocessException(Reason.FAILED, "병합 결과의 키프레임이 입력과 다르다");
             }
         }
 
-        /** 키프레임마다 크기와 CRC32를 차례로 더한다. 조각 MP4에서는 키프레임이 아닌 것이 조금 섞여 나와 필터에서 한 번 더 거른다. */
-        private void addKeyFrames(String path, MessageDigest digest) throws PostprocessException {
+        /**
+         * 결과에 남는 키프레임마다 크기와 CRC32를 차례로 더한다. 조각 MP4에서는 키프레임이 아닌 것이 조금 섞여 나와 필터에서 한 번 더 거른다.
+         *
+         * @param kept 키프레임마다 한 번씩 부른다
+         */
+        private void addKeyFrames(String path, MessageDigest digest, BooleanSupplier kept) throws PostprocessException {
             List<String> command = new ArrayList<>(List.of(programs.ffmpegPath().toString(), "-nostdin", "-v", "error",
                     "-fflags", "+discardcorrupt", "-discard:v", "nokey"));
             command.addAll(INPUT);
             command.addAll(List.of("-i", path, "-map", "0:v:0", "-c", "copy", "-bsf:v",
                     "noise=drop=not(key),h264_mp4toannexb", "-f", "framehash", "-hash", "CRC32", "-"));
             Result result = run(command, line -> {
-                if (!line.startsWith("#")) {
+                if (!line.startsWith("#") && kept.getAsBoolean()) {
                     String[] fields = line.split(",");
                     digest.update((fields[4].strip() + "," + fields[5].strip() + "\n")
                             .getBytes(StandardCharsets.US_ASCII));
@@ -532,8 +708,8 @@ public class FfmpegPostprocessMedia implements PostprocessMedia {
                 return;
             }
             // 기록은 맨 뒤에 지운다. 앞의 파일이 남으면 다음 정리가 기록으로 종료를 증명한다
-            for (Path path : List.of(list, part, directory.resolve(job.token() + MergeRecord.WRITING_SUFFIX),
-                    MergeRecord.pathOf(directory, job.token()))) {
+            for (Path path : List.of(list, part, dropPathOf(MediaTrack.VIDEO), dropPathOf(MediaTrack.AUDIO),
+                    directory.resolve(job.token() + MergeRecord.WRITING_SUFFIX), MergeRecord.pathOf(directory, job.token()))) {
                 try {
                     Files.deleteIfExists(path);
                 } catch (IOException ex) {

@@ -25,6 +25,7 @@ import com.yhs.livestreaming.recording.domain.MediaTrack;
 import com.yhs.livestreaming.recording.domain.ProcessStage;
 import com.yhs.livestreaming.recording.domain.RecordingFile;
 import com.yhs.livestreaming.recording.domain.RecordingSegment;
+import com.yhs.livestreaming.recording.domain.ScannedFile;
 import com.yhs.livestreaming.recording.domain.TimelineEntry;
 import com.yhs.livestreaming.recording.domain.TrackScan;
 import java.net.URI;
@@ -37,10 +38,12 @@ import java.util.OptionalLong;
 import java.util.function.LongPredicate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import com.yhs.livestreaming.recording.domain.ScannedFile;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -430,11 +433,13 @@ class PostprocessServiceTest {
 
     @ParameterizedTest
     @EnumSource(value = Reason.class, names = {"FAILED", "TIMED_OUT"})
-    void aLateFileThatCannotBeInspectedProvesNothing(Reason reason) {
+    @ExtendWith(OutputCaptureExtension.class)
+    void aLateFileThatCannotBeInspectedProvesNothing(Reason reason, CapturedOutput output) {
         late();
         media.failInspect = reason;
         service.tick();
         assertThat(judged()).isEmpty();
+        assertThat(output).as("검사하지 못한 것과 손상을 로그로 구분한다").contains("늦은 녹화 파일을 검사하지 못했다", "reason=" + reason);
     }
 
     @Test

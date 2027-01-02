@@ -17,7 +17,13 @@ class PublishTimeline {
     private static final long END_CONFIRM = 30_000_000;
     private static final long MAX_INTERVAL = PublishObservation.MAX_INTERVAL.toNanos() / 1_000;
 
-    record Piece(GapKind kind, long start, long end) {
+    /** @param damaged 디코딩되지 않아 빠진 시간인지 */
+    record Piece(GapKind kind, long start, long end, boolean damaged) {
+
+        Piece(GapKind kind, long start, long end) {
+            this(kind, start, end, false);
+        }
+
         long length() {
             return end - start;
         }
