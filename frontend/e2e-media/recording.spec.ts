@@ -9,7 +9,7 @@ import type { Received } from '../e2e/support/tossStub';
 import { stubTossWidget } from '../e2e/support/tossWidgetStub';
 import { chatInput, sendTypedChat } from './support/interaction';
 import { kickPublisher, recordPeerConnections, sendingVideo } from './support/media';
-import { expectPlayingFrom, firstLineAt, getJson, pause, playback, probeObject, readOk, replayLines, sectionAfterGap, seekPaused, sendMoreFrames, shownPosition, type Section } from './support/recording';
+import { expectPlayingFrom, firstShownAt, getJson, openRecordingList, pause, playback, probeObject, readOk, replayLines, sectionAfterGap, seekPaused, sendMoreFrames, shownPosition, type Section } from './support/recording';
 import { openCameraStudio, startBroadcast } from './support/studio';
 
 /**
@@ -25,6 +25,11 @@ const REMOVAL_LIMIT_MS = 120_000;
 const RECONNECT_RESERVE_MS = 60_000;
 /** 구간마다 보낼 영상. 탐색과 경계를 확인할 만큼이면 된다. */
 const SECTION_FRAMES = 300;
+/**
+ * 채팅이 제 위치보다 늦게 보여도 되는 폭(1배속). 이어서 재생하는 동안 화면은 영상의 timeupdate에서 채팅을 갱신하고 그 간격은 길어야 250ms다(HTML 표준).
+ * 여기에 이벤트 지연과 그리기·관찰(한 프레임, 약 17ms)의 몫으로 한 간격을 더한다. 실기기 동기화 기준 2초(FE-D268)와는 다른 값이다.
+ */
+const SHOWN_LATE_LIMIT_SECONDS = 0.25 * 2;
 
 interface Broadcast {
   status: string;
@@ -90,6 +95,7 @@ test('R 송출이 끊겼다 이어진 방송이 녹화·공개되어 채팅과 �
   await logInToApp(owner);
   await logInToApp(donor);
   const id = await createReadyBroadcast(owner, title);
+  const stage = (signal: AbortSignal) => readRecordingStage(id, undefined, signal);
   const broadcast = () => readOk<Broadcast>(donor, `/api/v1/broadcasts/${id}`);
   const chats = async () => (await readOk<{ items: ChatMessage[] }>(donor, `/api/v1/broadcasts/${id}/chats?size=100`)).items.sort((a, b) => a.messageId - b.messageId);
 
@@ -169,7 +175,7 @@ test('R 송출이 끊겼다 이어진 방송이 녹화·공개되어 채팅과 �
       expect(status, '녹화 상태 응답').toBe(200);
       return body as RecordingState;
     };
-    const history = await waitForPublished(read, () => readRecordingStage(id), PUBLISH_LIMIT_MS);
+    const history = await waitForPublished(read, stage, PUBLISH_LIMIT_MS);
     console.log(`녹화 상태 ${history.join(' → ')}, 방송 종료부터 공개 확인까지 ${Math.round((Date.now() - endedAt) / 1000)}초`);
     await owner.goto(`/broadcasts/${id}`);
     await expect(owner.getByRole('region', { name: '다시보기' }).getByText('공개됨', { exact: true })).toBeVisible();
@@ -179,14 +185,17 @@ test('R 송출이 끊겼다 이어진 방송이 녹화·공개되어 채팅과 �
   const stored = await chats();
   let recordingId = 0;
   let signed = { url: '', expiresAt: 0 };
+  let listedQuery = '';
   await test.step('다시보기: 비로그인으로 목록에서 열어 두 구간을 재생하고, 채팅이 영상 위치에 맞게 나온다', async () => {
-    await viewer.goto('/recordings');
+    const listed = await openRecordingList(viewer);
+    listedQuery = listed.query;
     const issued = viewer.waitForResponse((r) => /^\/api\/v1\/recordings\/\d+\/playback$/.test(new URL(r.url()).pathname));
     await viewer.getByRole('link', { name: title }).click();
     await expect(viewer.getByRole('heading', { name: title })).toBeVisible();
     const { url, expiresAt } = (await (await issued).json()) as { url: string; expiresAt: string };
     signed = { url, expiresAt: Date.parse(expiresAt) };
     recordingId = Number(/\/recordings\/(\d+)$/.exec(new URL(viewer.url()).pathname)?.[1]);
+    expect(listed.ids, '삭제 전 목록').toContain(recordingId);
     await expect.poll(async () => (await playback(viewer)).readyState).toBeGreaterThan(0);
 
     const { timeline, durationMs } = await readOk<{ timeline: Section[]; durationMs: number }>(viewer, `/api/v1/recordings/${recordingId}`);
@@ -210,8 +219,13 @@ test('R 송출이 끊겼다 이어진 방송이 녹화·공개되어 채팅과 �
     // 경계 앞으로 옮기면 후원이 아직 없고, 경계를 지나면 두 건이 순서대로 한 번씩 나온다
     await seekPaused(viewer, boundary - 3);
     await expect.poll(() => replayLines(viewer), '경계 앞의 채팅').toEqual([]);
-    // 화면은 영상 위치를 1ms로 반올림해 채팅과 비교한다
-    expect(await firstLineAt(viewer, 20_000), '후원이 처음 보인 영상 위치').toBeGreaterThanOrEqual(boundary - 0.001);
+    const shownAt = await firstShownAt(viewer, donations.map((m) => m.messageId), 20_000);
+    console.log(`경계 뒤 후원이 처음 보일 때까지 ${shownAt.map((at) => `${Math.round((at - boundary) * 1000)}ms`).join(', ')}`);
+    for (const at of shownAt) {
+      // 화면은 영상 위치를 1ms로 반올림해 채팅과 비교한다
+      expect(at, '후원이 처음 보인 영상 위치').toBeGreaterThanOrEqual(boundary - 0.001);
+      expect(at, '후원이 처음 보인 영상 위치').toBeLessThanOrEqual(boundary + SHOWN_LATE_LIMIT_SECONDS);
+    }
     await expect.poll(() => replayLines(viewer), '경계를 지난 뒤의 채팅').toEqual(lines(donations));
     await expectPlayingFrom(viewer, boundary + 1);
     await pause(viewer);
@@ -230,13 +244,13 @@ test('R 송출이 끊겼다 이어진 방송이 녹화·공개되어 채팅과 �
     }
     await viewer.reload();
     await expect(viewer.getByRole('alert')).toHaveText('볼 수 없는 다시보기입니다.');
-    const listed = viewer.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/recordings');
-    await viewer.goto('/recordings');
-    expect(JSON.stringify(await (await listed).json())).not.toContain(title);
+    const listed = await openRecordingList(viewer);
+    expect(listed.query, '삭제 전과 같은 조회 조건').toBe(listedQuery);
+    expect(listed.ids, '삭제 뒤 목록').not.toContain(recordingId);
   });
 
   await test.step('물리 정리: 서명이 유효한 동안 같은 요청이 404가 된다', async () => {
-    const history = await waitForObjectRemoval(() => probeObject(signed.url), signed.expiresAt, REMOVAL_LIMIT_MS, () => readRecordingStage(id));
+    const history = await waitForObjectRemoval(() => probeObject(signed.url), signed.expiresAt, REMOVAL_LIMIT_MS, stage);
     console.log(`삭제 뒤 객체 응답 ${history.map((status) => status ?? '응답 없음').join(' → ')}`);
   });
 });

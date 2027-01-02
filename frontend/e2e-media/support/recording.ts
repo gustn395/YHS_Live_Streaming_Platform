@@ -90,18 +90,38 @@ export async function seekPaused(page: Page, seconds: number): Promise<void> {
   }, seconds);
 }
 
-/** 지금 위치부터 재생해 첫 채팅이 나타난 순간의 영상 위치(초). 밖에서 반복해 물으면 늦게 읽으므로 화면을 그릴 때마다 페이지 안에서 본다. */
-export function firstLineAt(page: Page, timeoutMs: number): Promise<number> {
-  return player(page).evaluate(async (element, limit) => {
-    const video = element as HTMLVideoElement;
-    const deadline = performance.now() + limit;
-    await video.play();
-    while (document.querySelector('[role=log] [data-message-id]') === null) {
-      if (performance.now() > deadline) throw new Error(`채팅이 나오지 않음(위치 ${video.currentTime})`);
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    }
-    return video.currentTime;
-  }, timeoutMs);
+/**
+ * 지금 위치부터 재생해 채팅이 하나씩 처음 나타난 순간의 영상 위치(초, ids 순서). 밖에서 반복해 물으면 늦게 읽으므로 화면을 그릴 때마다
+ * 페이지 안에서 본다.
+ */
+export function firstShownAt(page: Page, ids: readonly number[], timeoutMs: number): Promise<number[]> {
+  return player(page).evaluate(
+    async (element, { ids, limit }) => {
+      const video = element as HTMLVideoElement;
+      const shown = new Map<number, number>();
+      const deadline = performance.now() + limit;
+      await video.play();
+      for (;;) {
+        for (const id of ids) {
+          if (!shown.has(id) && document.querySelector(`[role=log] [data-message-id="${id}"]`) !== null) shown.set(id, video.currentTime);
+        }
+        if (shown.size === ids.length) return ids.map((id) => shown.get(id)!);
+        if (performance.now() > deadline) throw new Error(`채팅 ${ids.length}건 중 ${shown.size}건만 나옴(위치 ${video.currentTime})`);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    },
+    { ids, limit: timeoutMs },
+  );
+}
+
+/** 목록 화면을 열고, 화면이 보낸 목록 조회의 조건과 응답에 든 다시보기 ID를 돌려준다. */
+export async function openRecordingList(page: Page): Promise<{ query: string; ids: number[] }> {
+  const listed = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/recordings');
+  await page.goto('/recordings');
+  const response = await listed;
+  expect(response.status(), '다시보기 목록 응답').toBe(200);
+  const { items } = (await response.json()) as { items: { id: number }[] };
+  return { query: new URL(response.url()).search, ids: items.map((item) => item.id) };
 }
 
 /** 그 위치로 옮겨 재생하고, 거기서부터 영상과 음성이 실제로 디코딩되며 시각이 나아가는지 본다. */

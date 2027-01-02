@@ -56,6 +56,36 @@ describe('waitForPublished', () => {
   });
 });
 
+describe('내부 단계 진단의 상한', () => {
+  const held = () => sequence(state('WITHHELD', { holdReason: 'LOST' }));
+
+  it('끝나지 않는 진단은 5초에 취소하고 원래 실패를 보인다', async () => {
+    const started = Date.now();
+    let signal: AbortSignal | undefined;
+    const failure = await settle(waitForPublished(held(), (given) => ((signal = given), new Promise<string>(() => undefined)), 60_000));
+    expect((failure as Error).message).toMatch(/WITHHELD.*LOST.*진단 조회 실패/s);
+    expect(Date.now() - started).toBe(5_000);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('객체 정리의 실패도 끝나지 않는 진단에 막히지 않는다', async () => {
+    const failure = await settle(waitForObjectRemoval(sequence(206, 403), Date.now() + 3_600_000, 10_000, () => new Promise<string>(() => undefined)));
+    expect((failure as Error).message).toMatch(/206 → 403.*진단 조회 실패/s);
+  });
+
+  it.each([
+    ['성공', async () => 'status=PROCESSED'],
+    ['실패', async () => Promise.reject(new Error('docker 없음'))],
+  ])('진단이 상한 전에 %s하면 취소하지 않고 타이머를 남기지 않는다', async (_name, answer) => {
+    let signal: AbortSignal | undefined;
+    const failure = waitForPublished(held(), (given) => ((signal = given), answer()), 60_000).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await failure).toBeInstanceOf(Error);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(signal?.aborted).toBe(false);
+  });
+});
+
 describe('waitForObjectRemoval', () => {
   const far = () => Date.now() + 3_600_000;
 
