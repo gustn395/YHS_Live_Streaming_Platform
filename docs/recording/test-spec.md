@@ -123,9 +123,9 @@ FE 화면 합격 기준의 원본은 FE-T이고 이 표는 원문 추적과 링�
 | 구분 | 수 |
 | --- | --- |
 | RC-T 전체 | 94 (BE 합격 기준 87, 다른 모듈 추적 2, FE 추적 5) |
-| 모두 실행 | 78(RC-T001, RC-T002, RC-T004~RC-T007, RC-T010, RC-T013~RC-T015, RC-T017~RC-T027, RC-T029~RC-T039, RC-T041~RC-T044, RC-T049~RC-T054, RC-T056, RC-T058, RC-T059, RC-T061~RC-T067, RC-T069~RC-T073, RC-T075, RC-T080~RC-T097. 추적 항목 RC-T028은 [broadcast](../broadcast/regression-log.md), RC-T040은 [chat](../chat/regression-log.md), RC-T043은 [FE streaming](../frontend/streaming/regression-log.md)과 [FE recording](../frontend/recording/regression-log.md), RC-T044는 [FE recording](../frontend/recording/regression-log.md) 기록) |
+| 모두 실행 | 81(RC-T001, RC-T002, RC-T004~RC-T007, RC-T010, RC-T013~RC-T015, RC-T017~RC-T027, RC-T029~RC-T039, RC-T041~RC-T047, RC-T049~RC-T054, RC-T056, RC-T058, RC-T059, RC-T061~RC-T067, RC-T069~RC-T073, RC-T075, RC-T080~RC-T097. 추적 항목 RC-T028은 [broadcast](../broadcast/regression-log.md), RC-T040은 [chat](../chat/regression-log.md), RC-T043은 [FE streaming](../frontend/streaming/regression-log.md)과 [FE recording](../frontend/recording/regression-log.md), RC-T044~RC-T047은 [FE recording](../frontend/recording/regression-log.md) 기록) |
 | 일부 실행 | 12. RC-T076은 강제 종료 뒤의 정리를 Windows에서만 확인했다. Linux는 종료 판정만 컨테이너에서 확인했고, 확인하지 못한 범위는 regression-log에 적었다. RC-T074는 여러 날이 지난 뒤의 보존을 확인하지 않았다(지우는 코드가 없다). RC-T016은 제품이 만든 영상에서 실제 시각과의 1초 오차를 다시 재지 않았다(계산 방식은 POC와 같다). RC-T057의 화면 멈춤 7.8초는 송출 전체를 멈춰 재현했고, 음성은 이어지고 화면만 7.8초 멈추는 경우는 실제 스택에서 미실행이다. RC-T060은 CI 실행 기록이 없다. RC-T003·RC-T008·RC-T011·RC-T012는 RC-W04 몫만 실행했다. RC-T008의 심볼릭 링크 거부 테스트 1건은 Windows에서 건너뛰어 Linux CI에서 확인해야 한다. RC-T009는 미지원 코덱과 디스크 제한에서 송출 유지만 확인했고 새 시청자의 수신은 한도 중지에서만 확인했다. RC-T048은 시작 시각이 같을 때 같은 파일인지 확인한 기록이 없다. RC-T055는 Caddy를 거친 정상 송출의 녹화 완료와 전체 모드의 `bash -x` 출력이 미검증이다. |
-| 미실행 | 4(RC-T045~RC-T047, RC-T068) |
+| 미실행 | 1(RC-T068) |
 | 원문 기능 요구사항 R-01~R-12 | 12/12 추적 |
 | 원문 테스트 명세 REC-01~REC-19 | 19/19 추적 |
 | 원문 10장 완료 기준 5문장 | 5/5 추적 |

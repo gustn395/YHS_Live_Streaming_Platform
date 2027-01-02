@@ -2,9 +2,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
+/** 송출 코덱과 녹화는 H.264 인코더가 없는 번들 Chromium이 아니라 설치된 Chrome으로 확인한다(FE-D246 (1), FE-D265). */
+const NEEDS_CHROME = ['**/publishCodec.spec.ts', '**/recording.spec.ts'];
+
 /**
- * Streaming 실미디어 E2E(FE-D138). 일반 E2E(playwright.config.ts, `e2e/`)와 폴더·설정을 나눠 일반 수집과 E2E CI에 들어가지 않는다.
+ * Streaming과 Recording의 실미디어 E2E(FE-D138, FE-D265). 일반 E2E(playwright.config.ts, `e2e/`)와 폴더·설정을 나눠 일반 수집과 E2E CI에 들어가지 않는다.
  * 실행: `npm run e2e:media`. 일반 E2E 서버 묶음에 MediaMTX·Caddy와 Control API 값이 더 필요하다(docs/frontend/streaming/test-spec.md 3장).
+ * 녹화 시나리오는 Storage·녹화 폴더·Toss 스텁도 필요하다(docs/frontend/recording/test-spec.md 3장).
  * 송출 자격증명·세션 주소·쿠키가 남지 않도록 trace·스크린샷·영상을 만들지 않고 list 출력만 쓴다.
  */
 export default defineConfig({
@@ -38,8 +42,7 @@ export default defineConfig({
     },
   },
   projects: [
-    { name: 'chromium', testIgnore: '**/publishCodec.spec.ts', use: { ...devices['Desktop Chrome'] } },
-    // 송출 코덱은 번들 Chromium이 아니라 설치된 Chrome으로 확인한다(FE-D246 (1))
-    { name: 'chrome', testMatch: '**/publishCodec.spec.ts', use: { ...devices['Desktop Chrome'], channel: 'chrome' } },
+    { name: 'chromium', testIgnore: NEEDS_CHROME, use: { ...devices['Desktop Chrome'] } },
+    { name: 'chrome', testMatch: NEEDS_CHROME, use: { ...devices['Desktop Chrome'], channel: 'chrome' } },
   ],
 });

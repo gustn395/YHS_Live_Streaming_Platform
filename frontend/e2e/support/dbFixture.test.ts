@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertComments, insertDonationMessage, insertPublishedRecording, insertReplayChats, MAX_FIXTURE_COMMENTS, type DockerResult, type DockerRunner } from './dbFixture';
+import { advanceBroadcastState, applyBroadcastState, insertChatHistory, insertComments, insertDonationMessage, insertPublishedRecording, insertReplayChats, MAX_FIXTURE_COMMENTS, readRecordingStage, type DockerResult, type DockerRunner } from './dbFixture';
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: spawnMock }));
@@ -442,6 +442,33 @@ describe('insertReplayChats', () => {
   ])('입력이 틀리면 docker를 부르지 않는다: %s', async (_name, over) => {
     const { run, calls } = recorder([]);
     await expect(insertReplayChats({ broadcastId: 11, messages, ...over }, run)).rejects.toThrow('Fixture 입력 오류');
+    expect(calls).toEqual([]);
+  });
+});
+
+// 실미디어 E2E가 멈춘 단계를 알리는 진단 조회(FE-D265). 판정에는 쓰지 않는다.
+describe('readRecordingStage', () => {
+  it('읽기 전용 트랜잭션으로 그 방송의 녹화 한 건만 읽어 그대로 돌려준다', async () => {
+    const { run, calls } = recorder([ONE_CONTAINER, { ...OK, stdout: '{"status":"PROCESSED"}\n' }]);
+    expect(await readRecordingStage(11, run)).toBe('{"status":"PROCESSED"}');
+
+    expect(calls[1]?.args.slice(-4)).toEqual(['-v', 'broadcast_id=11', '-f', '-']);
+    const sql = calls[1]?.input ?? '';
+    expect(sql.indexOf('SET TRANSACTION READ ONLY')).toBeGreaterThanOrEqual(0);
+    expect(sql.indexOf('SET TRANSACTION READ ONLY')).toBeLessThan(sql.indexOf('SELECT'));
+    expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);
+    // 객체 키와 송출 경로를 만들 수 있는 값은 실패 출력에 남기지 않는다
+    expect(sql).not.toMatch(/stream_path_id|process_token/);
+  });
+
+  it('녹화가 없으면 없다고 알린다', async () => {
+    const { run } = recorder([ONE_CONTAINER, OK]);
+    expect(await readRecordingStage(11, run)).toBe('녹화 행 없음');
+  });
+
+  it('방송 ID가 틀리면 docker를 부르지 않는다', async () => {
+    const { run, calls } = recorder([]);
+    await expect(readRecordingStage(0, run)).rejects.toThrow('양의 안전 정수');
     expect(calls).toEqual([]);
   });
 });
