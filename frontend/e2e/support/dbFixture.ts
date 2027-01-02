@@ -23,8 +23,8 @@ export interface DockerResult {
   stderr: string;
 }
 
-/** docker CLI 실행(테스트에서 바꿔 끼운다). args는 셸을 거치지 않고 그대로 프로세스 인자가 된다. */
-export type DockerRunner = (args: readonly string[], input?: string) => Promise<DockerResult>;
+/** docker CLI 실행(테스트에서 바꿔 끼운다). args는 셸을 거치지 않고 그대로 프로세스 인자가 된다. signal이 취소되면 프로세스를 끝낸다. */
+export type DockerRunner = (args: readonly string[], input?: string, signal?: AbortSignal) => Promise<DockerResult>;
 
 const COMPOSE_PROJECT = 'yhs-e2e';
 const DB_SERVICE = 'postgres';
@@ -382,6 +382,23 @@ END
 $fixture$;
 `;
 
+/** 녹화의 내부 처리 단계(진단용, 읽기 전용). 송출 경로와 처리 토큰은 객체 키가 되므로 읽지 않는다. docker를 끝내도 남는 조회는 서버가 멈춘다(상한은 recordingWait.ts의 진단 상한과 같다). */
+const RECORDING_STAGE_SQL = `
+\\pset format unaligned
+\\pset tuples_only on
+SET TRANSACTION READ ONLY;
+SET LOCAL statement_timeout = '5s';
+SELECT json_build_object(
+         'status', r.status, 'stopReason', r.stop_reason, 'boundary', r.boundary_state, 'holdReason', r.hold_reason,
+         'failedStage', r.failed_stage, 'failureCount', r.failure_count, 'nextRetryAt', r.next_retry_at,
+         'ingestFinishedAt', r.ingest_finished_at, 'processStartedAt', r.process_started_at, 'publishedAt', r.published_at,
+         'deletedAt', r.deleted_at, 'purgedAt', r.purged_at,
+         'segments', (SELECT count(*) FROM recording_segments s WHERE s.recording_id = r.id),
+         'closedSegments', (SELECT count(*) FROM recording_segments s WHERE s.recording_id = r.id AND s.closed_at IS NOT NULL))
+  FROM recordings r
+ WHERE r.broadcast_id = :'broadcast_id'::bigint;
+`;
+
 function assertSafeId(name: string, value: number): void {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`Fixture 입력 오류: ${name}는 양의 안전 정수여야 합니다`);
@@ -397,9 +414,10 @@ function clip(text: string): string {
  * 기본 실행기: 셸 없이 docker를 부르고 stdin에 input을 쓴다. stdin 쓰기 오류(EPIPE 등)는 저장해 두고, docker가 0으로 끝나도
  * 성공으로 보지 않는다(SQL이 다 전달됐는지 알 수 없다). docker가 비정상 종료하면 그 종료 코드와 stderr를 그대로 돌려준다.
  */
-const runDocker: DockerRunner = (args, input) =>
+const runDocker: DockerRunner = (args, input, signal) =>
   new Promise((resolve, reject) => {
-    const child = spawn('docker', [...args], { shell: false, windowsHide: true });
+    signal?.throwIfAborted();
+    const child = spawn('docker', [...args], { shell: false, windowsHide: true, ...(signal && { signal }) });
     let stdout = '';
     let stderr = '';
     let stdinError: Error | undefined;
@@ -593,7 +611,7 @@ export async function insertReplayChats(
 }
 
 /** 확인한 E2E DB에서 상수 SQL을 한 트랜잭션으로 실행한다. 값은 psql 변수로만 넘긴다. */
-async function runFixtureSql(sql: string, variables: Record<string, string>, run: DockerRunner): Promise<void> {
+async function runFixtureSql(sql: string, variables: Record<string, string>, run: DockerRunner): Promise<string> {
   const containerId = await verifiedE2eDatabaseContainerId(run);
   let result: DockerResult;
   try {
@@ -614,6 +632,7 @@ async function runFixtureSql(sql: string, variables: Record<string, string>, run
     throw new Error(`Fixture 실패(psql 오류로 롤백됨, 종료 코드 ${result.code}): ${clip(result.stderr)}`);
   }
   if (result.code !== 0) throw unknownOutcome(`(종료 코드 ${result.code}): ${clip(result.stderr)}`);
+  return result.stdout.trim();
 }
 
 /**
@@ -625,4 +644,10 @@ function unknownOutcome(cause: string): Error {
     `Fixture 결과 불명${cause}. Fixture 변경(방송 상태·세션 이력, 채팅 기록, 댓글 또는 다시보기)이 이미 커밋됐을 수 있습니다. ` +
       `E2E 스택을 초기화한 뒤(\`docker compose -p ${COMPOSE_PROJECT} -f infrastructure/docker/e2e/compose.yml down -v\`, test-spec 3장) 다시 실행하세요.`,
   );
+}
+
+/** 그 방송의 녹화가 지금 어느 내부 단계에 있는지 읽는다(FE-D265). 실패 원인을 알리는 데만 쓴다. 합격 판정은 API와 화면으로 한다. signal로 취소할 수 있다. */
+export async function readRecordingStage(broadcastId: number, run: DockerRunner = runDocker, signal?: AbortSignal): Promise<string> {
+  assertSafeId('방송 ID', broadcastId);
+  return (await runFixtureSql(RECORDING_STAGE_SQL, { broadcast_id: String(broadcastId) }, (args, input) => run(args, input, signal))) || '녹화 행 없음';
 }

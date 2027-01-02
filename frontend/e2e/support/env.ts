@@ -25,7 +25,7 @@ export function readE2eEnv(): E2eEnv {
   };
 }
 
-/** Toss 승인 스텁 출처(FE-D238). 후원 E2E만 쓰므로 다른 E2E와 실미디어 E2E에는 요구하지 않는다. */
+/** Toss 승인 스텁 출처(FE-D238). 후원이 있는 시나리오(E2E-24, 실미디어 녹화)만 쓰므로 다른 E2E에는 요구하지 않는다. */
 export function readTossStubUrl(): string {
   return required('E2E_TOSS_STUB_URL');
 }

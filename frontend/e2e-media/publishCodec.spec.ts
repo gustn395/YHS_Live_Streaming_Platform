@@ -10,11 +10,20 @@ import { openCameraStudio, startBroadcast } from './support/studio';
  * 실제 송출 코덱은 브라우저 통계로 직접 읽어 화면의 안내와 따로 판정한다. `getStats`는 가짜로 만들지 않는다.
  */
 
+/** 자동 녹화·공개 안내(FE-D252). 녹화 불가 안내가 없을 때만 보인다. */
+const POLICY = '방송은 자동으로 녹화되며, 녹화본은 처리 완료 후 누구나 볼 수 있는 다시보기로 공개됩니다. 상황에 따라 녹화되지 않거나 일부만 녹화될 수 있습니다.';
 const NOTICE_BEFORE = '이 브라우저는 녹화에 필요한 영상 형식(H.264)을 지원하지 않아 여기서 송출하는 영상은 녹화할 수 없습니다. 실시간 방송은 할 수 있습니다.';
 const NOTICE_AFTER = '지금 송출하는 영상은 녹화할 수 없는 형식입니다. 실시간 방송은 계속됩니다.';
 
 /** 화면에 보이는 녹화 관련 문구 전부. 긍정적인 안내가 생겨도 여기서 드러난다. */
 const recordingTexts = (page: Page) => page.getByText(/녹화/);
+
+/** H264로 송출할 수 있는 화면: 자동 녹화·공개 안내가 보이고, 시작 전과 연결 후의 녹화 불가 안내는 둘 다 없다. */
+async function expectRecordable(page: Page): Promise<void> {
+  await expect(page.getByText(POLICY, { exact: true })).toBeVisible();
+  await expect(page.getByText(NOTICE_BEFORE, { exact: true })).toHaveCount(0);
+  await expect(page.getByText(NOTICE_AFTER, { exact: true })).toHaveCount(0);
+}
 
 let contexts: BrowserContext[] = [];
 let studio: Page | undefined;
@@ -61,7 +70,7 @@ async function expectPlaying(viewer: Page): Promise<void> {
 
 test('C-1 지원 브라우저는 H264로 송출하고, 재연결한 새 연결도 H264다', async ({ browser }) => {
   const { page, id } = await prepare(await open(browser));
-  await expect(recordingTexts(page)).toHaveCount(0);
+  await expectRecordable(page);
   const streamPath = await startBroadcast(page);
   const first = await sendingVideo(page, '첫 송출');
   expect(first.mimeType).toBe('video/H264');
@@ -70,7 +79,7 @@ test('C-1 지원 브라우저는 H264로 송출하고, 재연결한 새 연결�
   await viewer.goto(`/broadcasts/${id}`);
   await expectReceivingMedia(viewer, '시청');
   await expectPlaying(viewer);
-  await expect(recordingTexts(page)).toHaveCount(0);
+  await expectRecordable(page);
 
   const watched = await inbound(viewer);
   await kickPublisher(streamPath);
@@ -82,7 +91,7 @@ test('C-1 지원 브라우저는 H264로 송출하고, 재연결한 새 연결�
   await expect.poll(async () => (await inbound(viewer))?.peer ?? -1, { message: '새 시청 연결', timeout: 60_000 }).toBeGreaterThan(watched!.peer);
   await expectReceivingMedia(viewer, '복구한 시청');
   await expectPlaying(viewer);
-  await expect(recordingTexts(page)).toHaveCount(0);
+  await expectRecordable(page);
 });
 
 test('C-2 H264를 지원하지 않는 브라우저도 다른 코덱으로 송출·시청되고 안내가 바뀐다', async ({ browser }) => {
